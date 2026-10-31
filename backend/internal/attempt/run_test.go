@@ -15,8 +15,8 @@ import (
 
 type runnerValidation struct{}
 
-func (runnerValidation) BindingSignature(routingbundle.Target, routingbundle.Channel, routingbundle.Model, protocol.ID) (string, error) {
-	return "fixture-contract", nil
+func (runnerValidation) ResolveExecution(routingbundle.Target, routingbundle.Channel, routingbundle.Model, protocol.ID) (routingbundle.ExecutionProfile, error) {
+	return routingbundle.ExecutionProfile{Signature: "fixture-contract"}, nil
 }
 
 func (runnerValidation) MeterScheme(string, int) (metering.Scheme, error) {

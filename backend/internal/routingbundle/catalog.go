@@ -4,6 +4,7 @@ package routingbundle
 
 import (
 	"encoding/json"
+	"github.com/DevilGenius/airgate-sdk/execution"
 
 	"github.com/DevilGenius/airgate-sdk/pricing"
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -106,6 +107,7 @@ type dsl struct {
 // immutable compiled values, never provider execution request fields.
 type Binding struct {
 	contractSignature string
+	profile           ExecutionProfile
 	channel           Channel
 	TargetKey         string
 	RegisteredModel   string
@@ -116,6 +118,26 @@ type Binding struct {
 	Priority          int
 	ActualPrice       *pricing.Plan
 }
+
+// ExecutionProfile is resolved at publication, not reconstructed from JSON or
+// plugin handshakes during routing. It contains no credentials or prices.
+type ExecutionProfile struct {
+	Signature   string
+	AccountType string
+	AccountIDs  []string
+	Endpoints   []execution.Endpoint
+}
+
+func cloneProfile(p ExecutionProfile) ExecutionProfile {
+	p.AccountIDs = append([]string(nil), p.AccountIDs...)
+	p.Endpoints = append([]execution.Endpoint(nil), p.Endpoints...)
+	for i := range p.Endpoints {
+		p.Endpoints[i].Capabilities.Features = append([]string(nil), p.Endpoints[i].Capabilities.Features...)
+	}
+	return p
+}
+
+func (b Binding) ExecutionProfile() ExecutionProfile { return cloneProfile(b.profile) }
 
 func (b Binding) ContractSignature() string { return b.contractSignature }
 

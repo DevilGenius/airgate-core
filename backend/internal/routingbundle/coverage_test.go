@@ -15,8 +15,8 @@ type schemaValidation struct {
 	binding *metering.Scheme
 }
 
-func (schemaValidation) BindingSignature(Target, Channel, Model, protocol.ID) (string, error) {
-	return "fixture-contract", nil
+func (schemaValidation) ResolveExecution(Target, Channel, Model, protocol.ID) (ExecutionProfile, error) {
+	return ExecutionProfile{Signature: "fixture-contract"}, nil
 }
 
 func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {

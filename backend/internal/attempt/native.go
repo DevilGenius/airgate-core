@@ -3,6 +3,7 @@ package attempt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"strconv"
 
@@ -16,7 +17,8 @@ import (
 // NativeResolver is request-scoped. It never converts protocols or reads model
 // registries from plugins. Cross-protocol candidates require a bridge resolver.
 type NativeResolver struct {
-	Discovery      *routingbundle.Discovery
+	// Exact process handles captured by the discovery used to compile the
+	// active bundle. Never populate this with request-time platform lookups.
 	Executors      map[string]execution.Executor
 	Scheduler      *scheduler.Scheduler
 	GroupID        int
@@ -25,24 +27,19 @@ type NativeResolver struct {
 	AdapterVersion string
 	Interface      protocol.Interface
 	Input          protocol.RawRequest
+	// Nil means ingress has not inspected the request, not "no requirements".
+	Requirements *protocol.Requirements
 }
 
 func (r *NativeResolver) Select(ctx context.Context, b routingbundle.Binding, excluded []string) (Selection, error) {
-	if r.Discovery == nil || r.Scheduler == nil || r.GroupID <= 0 || r.AdapterVersion == "" {
+	if r.Scheduler == nil || r.GroupID <= 0 || r.AdapterVersion == "" || r.Requirements == nil {
 		return Selection{}, errors.New("native resolver dependencies missing")
 	}
 	if err := r.Interface.Validate(); err != nil {
 		return Selection{}, err
 	}
-	ch := b.Channel()
-	scope, endpoints, err := r.Discovery.Interfaces(ch, b.Protocol)
-	if err != nil {
-		return Selection{}, err
-	}
-	signature, err := r.Discovery.BindingSignature(routingbundle.Target{}, ch, routingbundle.Model{}, b.Protocol)
-	if err != nil || signature != b.ContractSignature() {
-		return Selection{}, errors.New("execution discovery differs from captured binding")
-	}
+	profile := b.ExecutionProfile()
+	endpoints := profile.Endpoints
 	var endpoint *execution.Endpoint
 	for i := range endpoints {
 		if endpoints[i].Interface == r.Interface {
@@ -53,19 +50,17 @@ func (r *NativeResolver) Select(ctx context.Context, b routingbundle.Binding, ex
 	if endpoint == nil {
 		return Selection{}, ErrNoCandidate
 	}
-	scheme, err := r.Discovery.MeterScheme(endpoint.MeterScheme, endpoint.MeterVersion)
-	if err != nil || b.ActualPrice == nil || !b.ActualPrice.Accepts(scheme) {
-		return Selection{}, errors.New("executor metering definition differs from captured price")
+	if err := r.Requirements.Validate(); err != nil {
+		return Selection{}, err
+	}
+	if err := endpoint.Capabilities.Supports(*r.Requirements); err != nil {
+		return Selection{}, fmt.Errorf("%w: %v", ErrNoCandidate, err)
 	}
 	executor := r.Executors[b.Platform]
 	if executor == nil {
 		return Selection{}, errors.New("captured executor unavailable")
 	}
-	accountType, err := r.Discovery.AccountType(b.Platform, scope.Template)
-	if err != nil {
-		return Selection{}, err
-	}
-	allowed, err := accountSet(scope.AccountIDs)
+	allowed, err := accountSet(profile.AccountIDs)
 	if err != nil {
 		return Selection{}, err
 	}
@@ -74,7 +69,7 @@ func (r *NativeResolver) Select(ctx context.Context, b routingbundle.Binding, ex
 		delete(allowed, n)
 	}
 	group := routegraph.Group(r.GroupID)
-	pool := group.CredentialAccounts(b.Platform, accountType, b.UpstreamModel, allowed)
+	pool := group.CredentialAccounts(b.Platform, profile.AccountType, b.UpstreamModel, allowed)
 	selected, err := r.Scheduler.SelectAuthorizedAccounts(ctx, b.Platform, b.UpstreamModel, r.UserID, r.GroupID, r.SessionID, scheduler.AccountSelectionOptions{}, pool)
 	if errors.Is(err, scheduler.ErrNoAvailableAccount) {
 		return Selection{}, ErrNoCandidate

@@ -1,6 +1,7 @@
 package routingbundle
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,6 +154,8 @@ func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (Credentia
 	}
 	var endpoints []execution.Endpoint
 	for _, e := range t.Interfaces {
+		e.Capabilities.Features = append([]string(nil), e.Capabilities.Features...)
+		sort.Strings(e.Capabilities.Features)
 		if selected != "auto" && e.Protocol != selected {
 			continue
 		}
@@ -182,13 +185,13 @@ func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (Credentia
 }
 
 func (d *Discovery) ValidateBinding(_ Target, ch Channel, m Model, selected protocol.ID) (metering.Scheme, error) {
-	_, endpoints, err := d.Interfaces(ch, selected)
+	_, endpoints, err := d.ModelInterfaces(ch, m, selected)
 	if err != nil {
 		return metering.Scheme{}, err
 	}
 	// Until a field has an executable schema, reject it instead of publishing a
 	// configuration that silently ignores endpoint or capability requirements.
-	for name, raw := range map[string]json.RawMessage{"endpoint_config": ch.EndpointConfig, "capability_overrides": ch.CapabilityOverrides, "capabilities": m.Capabilities} {
+	for name, raw := range map[string]json.RawMessage{"endpoint_config": ch.EndpointConfig} {
 		if len(raw) > 0 {
 			var object map[string]json.RawMessage
 			if err := json.Unmarshal(raw, &object); err != nil || object == nil || len(object) != 0 {
@@ -208,10 +211,10 @@ func (d *Discovery) ValidateBinding(_ Target, ch Channel, m Model, selected prot
 	return d.MeterScheme(first.MeterScheme, first.MeterVersion)
 }
 
-func (d *Discovery) BindingSignature(_ Target, ch Channel, _ Model, selected protocol.ID) (string, error) {
-	scope, endpoints, err := d.Interfaces(ch, selected)
+func (d *Discovery) ResolveExecution(_ Target, ch Channel, m Model, selected protocol.ID) (ExecutionProfile, error) {
+	scope, endpoints, err := d.ModelInterfaces(ch, m, selected)
 	if err != nil {
-		return "", err
+		return ExecutionProfile{}, err
 	}
 	accountType := d.platforms[ch.Platform].templates[scope.Template].AccountType
 	signature, _, err := digest(struct {
@@ -219,5 +222,64 @@ func (d *Discovery) BindingSignature(_ Target, ch Channel, _ Model, selected pro
 		AccountType string               `json:"account_type"`
 		Interfaces  []execution.Endpoint `json:"interfaces"`
 	}{scope, accountType, endpoints})
-	return signature, err
+	return ExecutionProfile{Signature: signature, AccountType: accountType, AccountIDs: scope.AccountIDs, Endpoints: endpoints}, err
+}
+
+// ModelInterfaces applies fixed model limits and channel restrictions on the
+// control plane. Unsupported feature combinations remove a candidate; they
+// never manufacture capabilities absent from the implementation template.
+func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (CredentialScope, []execution.Endpoint, error) {
+	scope, endpoints, err := d.Interfaces(ch, selected)
+	if err != nil {
+		return scope, nil, err
+	}
+	var model, override protocol.Capabilities
+	for _, entry := range []struct {
+		raw json.RawMessage
+		dst *protocol.Capabilities
+	}{{m.Capabilities, &model}, {ch.CapabilityOverrides, &override}} {
+		if len(entry.raw) == 0 {
+			continue
+		}
+		if bytes.Equal(bytes.TrimSpace(entry.raw), []byte("null")) {
+			return scope, nil, errors.New("capabilities must be an object")
+		}
+		if err := decodeStrict(entry.raw, entry.dst); err != nil {
+			return scope, nil, err
+		}
+		if err := entry.dst.Validate(); err != nil {
+			return scope, nil, err
+		}
+	}
+	// Model limits have dedicated columns; do not introduce competing sources.
+	if model.ContextWindow != 0 || model.MaxOutputTokens != 0 {
+		return scope, nil, errors.New("model limits belong in context_window/max_output_tokens columns")
+	}
+	if m.ContextWindow != nil {
+		model.ContextWindow = *m.ContextWindow
+	}
+	if m.MaxOutputTokens != nil {
+		model.MaxOutputTokens = *m.MaxOutputTokens
+	}
+	if (m.ContextWindow != nil && *m.ContextWindow <= 0) || (m.MaxOutputTokens != nil && *m.MaxOutputTokens <= 0) {
+		return scope, nil, errors.New("model limits must be positive")
+	}
+	var resolved []execution.Endpoint
+	for _, endpoint := range endpoints {
+		caps, err := endpoint.Capabilities.Restrict(model)
+		if err != nil {
+			continue
+		}
+		caps, err = caps.Restrict(override)
+		if err != nil {
+			continue
+		}
+		sort.Strings(caps.Features)
+		endpoint.Capabilities = caps
+		resolved = append(resolved, endpoint)
+	}
+	if len(resolved) == 0 {
+		return scope, nil, errors.New("no interface satisfies model/channel capability constraints")
+	}
+	return scope, resolved, nil
 }
