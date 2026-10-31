@@ -27,6 +27,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/infra/store"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/runtimefeatures"
 	"github.com/DevilGenius/airgate-core/internal/safego"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
@@ -59,6 +60,7 @@ type Server struct {
 	runtimeFeatures *runtimefeatures.Controller
 	events          *adminevents.Service
 	handlers        *bootstrap.HTTPHandlers
+	routingCatalog  *routingbundle.Repository
 
 	pluginStartCancel context.CancelFunc
 }
@@ -178,6 +180,9 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 		events:          events,
 	}
 
+	if sqlDB != nil {
+		s.routingCatalog = &routingbundle.Repository{DB: sqlDB}
+	}
 	s.handlers = bootstrap.NewHTTPHandlers(bootstrap.HTTPDependencies{
 		Config:      cfg,
 		DB:          db,

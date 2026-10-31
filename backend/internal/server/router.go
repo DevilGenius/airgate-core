@@ -104,6 +104,7 @@ func (s *Server) registerRoutes() {
 	// === 管理员路由（需要管理员 JWT + AdminOnly，支持 admin- 管理员 API Key） ===
 	adminGroup := v1.Group("/admin")
 	adminGroup.Use(middleware.JWTAuth(s.jwtMgr, s.db), middleware.AdminOnly())
+	s.registerRoutingCatalogRoutes(adminGroup)
 	{
 		// 管理员事件流（SSE）
 		adminGroup.GET("/events", handlers.Event.StreamAdminEvents)
