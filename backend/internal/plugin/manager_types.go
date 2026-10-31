@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
+
 	goplugin "github.com/hashicorp/go-plugin"
 
 	sdkgrpc "github.com/DevilGenius/airgate-sdk/runtimego/grpc"
@@ -53,6 +55,8 @@ type PluginInstance struct {
 	activeRequests int
 	draining       bool
 	idleCh         chan struct{}
+	executionMu    sync.Mutex
+	executionSpec  *execution.Description
 }
 
 var errPluginInstanceDraining = errors.New("plugin instance is reloading or stopping")

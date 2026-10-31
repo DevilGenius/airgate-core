@@ -19,7 +19,8 @@ type Permit interface {
 }
 
 type Admission interface {
-	Acquire(context.Context, execution.Request) (Permit, error)
+	// The returned context is canceled if the distributed execution lease is lost.
+	Acquire(context.Context, execution.Request) (context.Context, Permit, error)
 }
 
 type Controller struct {
@@ -41,6 +42,7 @@ type OutputSink interface {
 // Execute never retries. The caller must record this attempt's usage and decide
 // on another attempt after this function releases the permit, including repair.
 func (c *Controller) Execute(ctx context.Context, provider execution.Executor, req execution.Request, sink OutputSink, control Control) (result execution.Result, err error) {
+	result = execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.InvalidRequest}}
 	if c.Admission == nil || provider == nil || sink == nil {
 		return result, errors.New("attempt dependencies missing")
 	}
@@ -73,7 +75,7 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 	if sink.Committed() && (req.Continuation == nil || !control.AllowCommittedContinuation) {
 		return result, errors.New("attempt forbidden after response commitment")
 	}
-	permit, err := c.Admission.Acquire(ctx, req)
+	leaseCtx, permit, err := c.Admission.Acquire(ctx, req)
 	if err != nil {
 		return result, err
 	}
@@ -83,6 +85,11 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 	// Transport failure or panic is not proof that an upstream was never sent.
 	evidence := execution.PossiblyExecuted
 	defer func() { permit.Finish(evidence) }()
+	if leaseCtx == nil {
+		evidence = execution.NotSent
+		return result, errors.New("admission returned no lease context")
+	}
+	ctx = leaseCtx
 	if err := ctx.Err(); err != nil {
 		evidence = execution.NotSent
 		return result, err
@@ -91,6 +98,9 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 	defer guard.close()
 	result, err = provider.Execute(ctx, req, guard)
 	guard.close()
+	if err == nil {
+		err = context.Cause(ctx)
+	}
 	if err == nil {
 		err = guard.failure
 	}
@@ -151,6 +161,16 @@ func (g *outputGuard) Emit(_ context.Context, output protocol.Output) error {
 }
 
 func validateResult(result execution.Result) error {
+	if result.Failure != nil {
+		if result.Failure.RetryAfter < 0 {
+			return errors.New("negative retry delay")
+		}
+		switch result.Failure.Class {
+		case execution.InvalidRequest, execution.Authentication, execution.RateLimited, execution.Transient, execution.Unsupported, execution.ContextExceeded:
+		default:
+			return errors.New("unknown failure class")
+		}
+	}
 	switch result.Evidence {
 	case execution.NotSent, execution.Rejected, execution.PossiblyExecuted, execution.Executed:
 	default:

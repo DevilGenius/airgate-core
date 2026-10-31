@@ -19,8 +19,8 @@ func (p *fakePermit) Finish(e execution.Evidence) { p.calls++; p.evidence = e }
 
 type fakeAdmission struct{ permit *fakePermit }
 
-func (a fakeAdmission) Acquire(context.Context, execution.Request) (Permit, error) {
-	return a.permit, nil
+func (a fakeAdmission) Acquire(ctx context.Context, _ execution.Request) (context.Context, Permit, error) {
+	return ctx, a.permit, nil
 }
 
 type fakeProvider struct {
