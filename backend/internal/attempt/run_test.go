@@ -15,6 +15,10 @@ import (
 
 type runnerValidation struct{}
 
+func (runnerValidation) BindingSignature(routingbundle.Target, routingbundle.Channel, routingbundle.Model, protocol.ID) (string, error) {
+	return "fixture-contract", nil
+}
+
 func (runnerValidation) MeterScheme(string, int) (metering.Scheme, error) {
 	return metering.Scheme{ID: "test", Version: 1, Dimensions: []string{"input"}}, nil
 }

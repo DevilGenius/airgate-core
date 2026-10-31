@@ -23,6 +23,9 @@ type Validation interface {
 	// Returns the complete output metering contract for this execution binding.
 	// Auto is valid only if every selectable interface shares that contract.
 	ValidateBinding(Target, Channel, Model, protocol.ID) (metering.Scheme, error)
+	// Binds executable interfaces and credential scope into the artifact, so
+	// same-version plugin capability drift cannot silently activate a bundle.
+	BindingSignature(Target, Channel, Model, protocol.ID) (string, error)
 }
 
 func Compile(source Catalog, validation Validation) (*Snapshot, error) {
@@ -219,7 +222,11 @@ func Compile(source Catalog, validation Validation) (*Snapshot, error) {
 				if err := validateProtocol(t, ch, models[t.Model], protocol, prices[t.ActualPrice], validation); err != nil {
 					return Plan{}, err
 				}
-				p.Candidates = append(p.Candidates, Binding{TargetKey: t.Key, RegisteredModel: t.Model, ChannelKey: ch.Key, Platform: ch.Platform, UpstreamModel: t.UpstreamModel, Protocol: protocol, Priority: option.Priority, ActualPrice: prices[t.ActualPrice]})
+				signature, err := validation.BindingSignature(t, ch, models[t.Model], protocol)
+				if err != nil || signature == "" {
+					return Plan{}, fmt.Errorf("target %s: missing executable binding signature: %v", t.Key, err)
+				}
+				p.Candidates = append(p.Candidates, Binding{TargetKey: t.Key, RegisteredModel: t.Model, ChannelKey: ch.Key, Platform: ch.Platform, UpstreamModel: t.UpstreamModel, Protocol: protocol, Priority: option.Priority, ActualPrice: prices[t.ActualPrice], contractSignature: signature, channel: ch})
 			}
 			if len(p.Candidates) == 0 {
 				return Plan{}, errors.New("no authorized target")

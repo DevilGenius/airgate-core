@@ -46,14 +46,15 @@ type artifactPlan struct {
 }
 
 type artifactBinding struct {
-	Target        string      `json:"target"`
-	Model         string      `json:"model"`
-	Channel       string      `json:"channel"`
-	Platform      string      `json:"platform"`
-	UpstreamModel string      `json:"upstream_model"`
-	Protocol      protocol.ID `json:"protocol"`
-	Priority      int         `json:"priority"`
-	ActualPrice   string      `json:"actual_price"`
+	ContractSignature string      `json:"contract_signature"`
+	Target            string      `json:"target"`
+	Model             string      `json:"model"`
+	Channel           string      `json:"channel"`
+	Platform          string      `json:"platform"`
+	UpstreamModel     string      `json:"upstream_model"`
+	Protocol          protocol.ID `json:"protocol"`
+	Priority          int         `json:"priority"`
+	ActualPrice       string      `json:"actual_price"`
 }
 
 // Canonical JSON survives PostgreSQL jsonb whitespace and object-key rewriting.
@@ -86,7 +87,7 @@ func plansArtifact(plans map[string]Plan) map[string]artifactPlan {
 	for key, p := range plans {
 		x := artifactPlan{Requested: p.RequestedModel, Mapped: p.MappedModel, Effective: p.EffectiveModel, ChargePrice: p.ChargePrice.Key()}
 		for _, b := range p.Candidates {
-			x.Candidates = append(x.Candidates, artifactBinding{Target: b.TargetKey, Model: b.RegisteredModel, Channel: b.ChannelKey, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Priority: b.Priority, ActualPrice: b.ActualPrice.Key()})
+			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.contractSignature, Target: b.TargetKey, Model: b.RegisteredModel, Channel: b.ChannelKey, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Priority: b.Priority, ActualPrice: b.ActualPrice.Key()})
 		}
 		result[key] = x
 	}

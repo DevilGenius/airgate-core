@@ -11,6 +11,10 @@ import (
 
 type testValidation struct{}
 
+func (testValidation) BindingSignature(Target, Channel, Model, protocol.ID) (string, error) {
+	return "fixture-contract", nil
+}
+
 func (testValidation) MeterScheme(string, int) (metering.Scheme, error) {
 	return testMeterScheme(), nil
 }

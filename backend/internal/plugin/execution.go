@@ -4,11 +4,68 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
 
+	"github.com/DevilGenius/airgate-core/internal/accountscope"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 var _ execution.Executor = (*PluginInstance)(nil)
+
+// DiscoverExecution captures both the validator and the exact process handles
+// it describes. Callers must retain them together; platform lookup at each
+// attempt would bypass capability checks after a plugin reload.
+func (m *Manager) DiscoverExecution(ctx context.Context, platforms []string) (*routingbundle.Discovery, map[string]execution.Executor, error) {
+	if m.db == nil {
+		return nil, nil, errors.New("account repository unavailable")
+	}
+	instances := make(map[string]*PluginInstance, len(platforms))
+	m.mu.RLock()
+	for _, platform := range platforms {
+		if _, seen := instances[platform]; seen {
+			continue
+		}
+		var found *PluginInstance
+		for _, inst := range m.instances {
+			if inst.Platform == platform && inst.Gateway != nil {
+				if found != nil {
+					m.mu.RUnlock()
+					return nil, nil, fmt.Errorf("multiple executors for platform %s", platform)
+				}
+				found = inst
+			}
+		}
+		if found == nil {
+			m.mu.RUnlock()
+			return nil, nil, fmt.Errorf("executor unavailable for platform %s", platform)
+		}
+		instances[platform] = found
+	}
+	m.mu.RUnlock()
+	descriptions := make(map[string]execution.Description, len(instances))
+	executors := make(map[string]execution.Executor, len(instances))
+	for platform, inst := range instances {
+		d, err := inst.Describe(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("platform %s handshake: %w", platform, err)
+		}
+		descriptions[platform], executors[platform] = d, inst
+	}
+	accounts, err := accountscope.Query(m.db).All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	identities := make([]routingbundle.AccountIdentity, 0, len(accounts))
+	for _, a := range accounts {
+		if _, ok := instances[a.Platform]; ok {
+			identities = append(identities, routingbundle.AccountIdentity{ID: strconv.Itoa(a.ID), Platform: a.Platform, Type: a.Type})
+		}
+	}
+	discovery, err := routingbundle.NewDiscovery(descriptions, identities)
+	return discovery, executors, err
+}
 
 // Describe caches the handshake per process generation, never per platform.
 // Reload creates another instance; it cannot silently mutate a compiled

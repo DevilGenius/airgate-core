@@ -105,14 +105,30 @@ type dsl struct {
 // Binding contains resolved, same-bundle references. Price pointers are opaque
 // immutable compiled values, never provider execution request fields.
 type Binding struct {
-	TargetKey       string
-	RegisteredModel string
-	ChannelKey      string
-	Platform        string
-	UpstreamModel   string
-	Protocol        protocol.ID
-	Priority        int
-	ActualPrice     *pricing.Plan
+	contractSignature string
+	channel           Channel
+	TargetKey         string
+	RegisteredModel   string
+	ChannelKey        string
+	Platform          string
+	UpstreamModel     string
+	Protocol          protocol.ID
+	Priority          int
+	ActualPrice       *pricing.Plan
+}
+
+func (b Binding) ContractSignature() string { return b.contractSignature }
+
+// Channel returns detached configuration, never the snapshot's backing slices.
+func (b Binding) Channel() Channel {
+	c := b.channel
+	c.AccountSelector = append(json.RawMessage(nil), c.AccountSelector...)
+	c.EndpointConfig = append(json.RawMessage(nil), c.EndpointConfig...)
+	c.CapabilityOverrides = append(json.RawMessage(nil), c.CapabilityOverrides...)
+	if c.AllowedProtocols != nil {
+		c.AllowedProtocols = append([]protocol.ID{}, c.AllowedProtocols...)
+	}
+	return c
 }
 
 type Plan struct {

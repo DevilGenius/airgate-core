@@ -54,6 +54,44 @@ func (s *Scheduler) SelectAccountWithOptions(ctx context.Context, platform, mode
 	if candidates = excludeAccounts(candidates, excludeIDs); len(candidates) == 0 {
 		return nil, ErrNoAvailableAccount
 	}
+	return s.selectCandidates(ctx, platform, model, userID, groupID, sessionID, opts, candidates)
+}
+
+// SelectAuthorizedAccounts applies scheduling only. The caller has already
+// intersected published channel scope with live group/account authorization;
+// do not apply the old group platform, model mapping or dispatch DSL again.
+func (s *Scheduler) SelectAuthorizedAccounts(ctx context.Context, platform, model string, userID, groupID int, sessionID string, opts AccountSelectionOptions, candidates []*ent.Account) (*ent.Account, error) {
+	if len(candidates) == 0 {
+		return nil, ErrNoAvailableAccount
+	}
+	seen := make(map[int]bool, len(candidates))
+	for _, a := range candidates {
+		if a == nil || a.ID <= 0 || a.Platform != platform || a.DeletedAt != nil || seen[a.ID] {
+			return nil, errors.New("invalid authorized account pool")
+		}
+		seen[a.ID] = true
+	}
+	return s.selectCandidates(ctx, platform, model, userID, groupID, sessionID, opts, candidates)
+}
+
+// CheckAuthorizedAccount rechecks current health immediately before admission.
+// It does not acquire root-request concurrency or perform generation retries.
+func (s *Scheduler) CheckAuthorizedAccount(ctx context.Context, a *ent.Account, model string, continuation bool) error {
+	if s == nil || a == nil || a.DeletedAt != nil {
+		return ErrNoAvailableAccount
+	}
+	snapshot := s.loadedSelectionSnapshot(ctx, []*ent.Account{a}, model, time.Now())
+	if snapshot.err != nil {
+		return snapshot.err
+	}
+	result := s.checkSchedulabilityResult(ctx, a, model, time.Now(), continuation, snapshot)
+	if (continuation && result.hardAffinity == NotSchedulable) || (!continuation && result.normal == NotSchedulable) {
+		return ErrNoAvailableAccount
+	}
+	return nil
+}
+
+func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string, userID, groupID int, sessionID string, opts AccountSelectionOptions, candidates []*ent.Account) (selected *ent.Account, err error) {
 	now := time.Now()
 	if previousResponseID := strings.TrimSpace(opts.PreviousResponseID); previousResponseID != "" && s.responseAffinity != nil {
 		if selected, handled, err := s.selectPreviousResponseAffinity(ctx, platform, model, userID, groupID, sessionID, candidates, opts, previousResponseID, now); handled {
@@ -665,7 +703,13 @@ func (s *Scheduler) routeAccounts(platform, model string, groupID int) ([]*ent.A
 	if groupNode.Platform != platform {
 		return nil, ErrNoAvailableAccount
 	}
-	return groupNode.AccountsForModel(model), nil
+	var accounts []*ent.Account
+	for _, a := range groupNode.AccountsForModel(model) {
+		if a.Platform == platform {
+			accounts = append(accounts, a)
+		}
+	}
+	return accounts, nil
 }
 
 // checkSchedulability 先看状态（state + state_until），再叠加软约束（并发 / windowCost / RPM / session），取最严格者。

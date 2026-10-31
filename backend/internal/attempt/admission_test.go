@@ -43,7 +43,7 @@ func TestSchedulerAdmissionRefundAndRelease(t *testing.T) {
 	for _, evidence := range []execution.Evidence{execution.NotSent, execution.Rejected, execution.Executed, execution.PossiblyExecuted} {
 		t.Run(string(evidence), func(t *testing.T) {
 			slots, rpm := &admissionSlots{}, &admissionRPM{allowed: true}
-			a := &SchedulerAdmission{Slots: slots, RPM: rpm, Lookup: func(context.Context, execution.Account) (Limits, error) {
+			a := &SchedulerAdmission{Slots: slots, RPM: rpm, Lookup: func(context.Context, execution.Request) (Limits, error) {
 				return Limits{Concurrency: 1, RPM: 10}, nil
 			}}
 			req := testRequest()
@@ -71,7 +71,7 @@ func TestSchedulerAdmissionRefundAndRelease(t *testing.T) {
 func TestSchedulerAdmissionRejectsWithoutLeakingSlots(t *testing.T) {
 	for _, rpcErr := range []error{nil, errors.New("ambiguous redis response")} {
 		slots, rpm := &admissionSlots{}, &admissionRPM{err: rpcErr}
-		a := &SchedulerAdmission{Slots: slots, RPM: rpm, Lookup: func(context.Context, execution.Account) (Limits, error) {
+		a := &SchedulerAdmission{Slots: slots, RPM: rpm, Lookup: func(context.Context, execution.Request) (Limits, error) {
 			return Limits{Concurrency: 1}, nil
 		}}
 		req := testRequest()
@@ -86,7 +86,7 @@ func TestSchedulerAdmissionRejectsWithoutLeakingSlots(t *testing.T) {
 func TestSchedulerAdmissionChecksRevocationBeforeEachAttempt(t *testing.T) {
 	slots, rpm := &admissionSlots{}, &admissionRPM{allowed: true}
 	checks := 0
-	a := &SchedulerAdmission{Slots: slots, RPM: rpm, Lookup: func(context.Context, execution.Account) (Limits, error) {
+	a := &SchedulerAdmission{Slots: slots, RPM: rpm, Lookup: func(context.Context, execution.Request) (Limits, error) {
 		checks++
 		if checks > 1 {
 			return Limits{}, errors.New("account revoked")

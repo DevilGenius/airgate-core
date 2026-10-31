@@ -15,6 +15,10 @@ type schemaValidation struct {
 	binding *metering.Scheme
 }
 
+func (schemaValidation) BindingSignature(Target, Channel, Model, protocol.ID) (string, error) {
+	return "fixture-contract", nil
+}
+
 func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 	c := fixture()
 	c.Prices[0].Tiering = &pricing.Tiering{Sum: []string{"input"}, Bands: []pricing.Band{{From: "272000", Rates: []pricing.Rate{{Dimension: "input", Amount: "2", Per: "1000000"}}}}}

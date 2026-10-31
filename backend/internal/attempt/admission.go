@@ -20,7 +20,7 @@ type Limits struct {
 	RPM         int
 }
 
-type LimitsLookup func(context.Context, execution.Account) (Limits, error)
+type LimitsLookup func(context.Context, execution.Request) (Limits, error)
 
 type AccountSlots interface {
 	Distributed() bool
@@ -51,7 +51,7 @@ func (a *SchedulerAdmission) Acquire(ctx context.Context, req execution.Request)
 	if err != nil || id <= 0 || req.AttemptID == "" {
 		return nil, nil, errors.New("invalid account or attempt identity")
 	}
-	limits, err := a.Lookup(ctx, req.Account)
+	limits, err := a.Lookup(ctx, req)
 	if err != nil {
 		return nil, nil, err
 	}

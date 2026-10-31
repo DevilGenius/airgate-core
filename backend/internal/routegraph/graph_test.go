@@ -167,13 +167,14 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create account: %v", err)
 	}
-	if _, err := db.Account.Create().
+	otherAccount, err := db.Account.Create().
 		SetName("Claude Account").
 		SetPlatform("claude").
 		SetType("oauth").
 		SetCredentials(map[string]string{"plan_type": "Pro"}).
 		AddGroupIDs(group.ID).
-		Save(ctx); err != nil {
+		Save(ctx)
+	if err != nil {
 		t.Fatalf("create mismatched account: %v", err)
 	}
 	key, err := db.APIKey.Create().
@@ -194,7 +195,7 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 	}
 
 	groupNode := Group(group.ID)
-	if groupNode == nil || groupNode.Name != "OpenAI Primary" || len(groupNode.Accounts) != 1 || groupNode.Accounts[0].Account.ID != account.ID {
+	if groupNode == nil || groupNode.Name != "OpenAI Primary" || len(groupNode.Accounts) != 2 {
 		t.Fatalf("refreshed group = %+v", groupNode)
 	}
 	if _, ok := groupNode.AllowedUsers[user.ID]; !ok {
@@ -226,7 +227,7 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 	if err := RefreshAccount(ctx, db, addedAccount.ID); err != nil {
 		t.Fatalf("RefreshAccount add returned error: %v", err)
 	}
-	if got := accountIDs(Group(group.ID).AccountsForModel("anything")); !sameIDs(got, []int{account.ID, addedAccount.ID}) {
+	if got := accountIDs(Group(group.ID).AccountsForModel("anything")); !sameIDs(got, []int{account.ID, otherAccount.ID, addedAccount.ID}) {
 		t.Fatalf("accounts after add = %v", got)
 	}
 
@@ -236,8 +237,8 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 	if err := RefreshAccount(ctx, db, addedAccount.ID); err != nil {
 		t.Fatalf("RefreshAccount platform change returned error: %v", err)
 	}
-	if got := accountIDs(Group(group.ID).AccountsForModel("anything")); !sameIDs(got, []int{account.ID}) {
-		t.Fatalf("accounts after platform mismatch = %v", got)
+	if got := accountIDs(Group(group.ID).AccountsForModel("anything")); !sameIDs(got, []int{account.ID, otherAccount.ID, addedAccount.ID}) {
+		t.Fatalf("accounts after platform change = %v", got)
 	}
 	if err := db.Account.UpdateOneID(addedAccount.ID).SetPlatform("openai").Exec(ctx); err != nil {
 		t.Fatalf("restore account platform: %v", err)
@@ -245,7 +246,7 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 	if err := RefreshAccount(ctx, db, addedAccount.ID); err != nil {
 		t.Fatalf("RefreshAccount restored account returned error: %v", err)
 	}
-	if got := accountIDs(Group(group.ID).AccountsForModel("anything")); !sameIDs(got, []int{account.ID, addedAccount.ID}) {
+	if got := accountIDs(Group(group.ID).AccountsForModel("anything")); !sameIDs(got, []int{account.ID, otherAccount.ID, addedAccount.ID}) {
 		t.Fatalf("accounts after platform restore = %v", got)
 	}
 	if err := db.Account.UpdateOneID(addedAccount.ID).SetDeletedAt(time.Now()).Exec(ctx); err != nil {
@@ -254,7 +255,7 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 	if err := RefreshAccount(ctx, db, addedAccount.ID); err != nil {
 		t.Fatalf("RefreshAccount deleted returned error: %v", err)
 	}
-	if got := accountIDs(Group(group.ID).AccountsForModel("anything")); !sameIDs(got, []int{account.ID}) {
+	if got := accountIDs(Group(group.ID).AccountsForModel("anything")); !sameIDs(got, []int{account.ID, otherAccount.ID}) {
 		t.Fatalf("accounts after soft delete = %v", got)
 	}
 

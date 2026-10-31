@@ -62,6 +62,27 @@ type AccountNode struct {
 	categoryKeys []string
 }
 
+// CredentialAccounts is the live authorization view for bundle routing. It
+// deliberately excludes obsolete group model rules and platform restrictions;
+// account-local restrictions and current membership still narrow access.
+// Returned accounts are immutable cache objects; callers must not mutate them.
+func (g *GroupNode) CredentialAccounts(platform, accountType, model string, allowed map[int]bool) []*ent.Account {
+	if g == nil {
+		return nil
+	}
+	var result []*ent.Account
+	for _, node := range g.Accounts {
+		if node == nil || node.Account == nil {
+			continue
+		}
+		a := node.Account
+		if allowed[a.ID] && a.DeletedAt == nil && a.Platform == platform && a.Type == accountType && node.modelPolicy.Allows(model) {
+			result = append(result, a)
+		}
+	}
+	return result
+}
+
 type compiledAccountTypePolicy struct {
 	key    string
 	policy modelpolicy.Compiled
@@ -586,9 +607,6 @@ func buildGroupNode(group *ent.Group) *GroupNode {
 	}
 	accounts := make([]*AccountNode, 0, len(group.Edges.Accounts))
 	for _, account := range group.Edges.Accounts {
-		if account.Platform != group.Platform {
-			continue
-		}
 		accounts = append(accounts, buildAccountNode(account))
 	}
 	return withAccountNodes(node, accounts)
@@ -714,9 +732,6 @@ func putAccountNode(snapshot *Snapshot, account *AccountNode) {
 	changedGroups := make([]*GroupNode, 0, len(groupIDs)+1)
 	for groupID, group := range snapshot.groupsByID {
 		_, linked := groupIDs[groupID]
-		if linked && group.Platform != account.Account.Platform {
-			linked = false
-		}
 		accounts, changed := replaceAccountNode(group.Accounts, account, linked)
 		if changed {
 			changedGroups = append(changedGroups, withAccountNodes(group, accounts))
