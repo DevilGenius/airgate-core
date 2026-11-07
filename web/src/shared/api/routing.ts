@@ -1,0 +1,137 @@
+import { del, get, post, put } from './client';
+
+/** A rate is bound to one dimension; `when` narrows it to attribute values. */
+export interface RoutingRate {
+  dimension: string;
+  amount: string;
+  per: string;
+  when?: Record<string, string>;
+}
+
+/** Model-owned rate card: a model cannot be stored without one. */
+export interface RoutingPricing {
+  currency: string;
+  meter_scheme: string;
+  meter_scheme_version: number;
+  rates: RoutingRate[];
+  tiering?: unknown;
+}
+
+export interface RoutingModel {
+  key: string;
+  display_name?: string;
+  description?: string;
+  context_window?: number;
+  max_output_tokens?: number;
+  capabilities?: unknown;
+  enabled: boolean;
+  requestable: boolean;
+  pricing: RoutingPricing;
+}
+
+export interface RoutingChannel {
+  key: string;
+  display_name?: string;
+  enabled: boolean;
+  platform: string;
+  execution_template: string;
+  endpoint_config?: unknown;
+  capability_overrides?: unknown;
+  /** Omitted means every protocol implemented by the platform is allowed. */
+  allowed_protocols?: string[];
+}
+
+export interface RoutingTarget {
+  key: string;
+  enabled: boolean;
+  model_key: string;
+  channel_key: string;
+  upstream_model: string;
+  protocol: string;
+  /** Omitted means the target is priced by the model it executes. */
+  actual_pricing?: RoutingPricing;
+}
+
+export interface RoutingRuleWhen {
+  models?: string[];
+  model_prefixes?: string[];
+  model_suffixes?: string[];
+  client_protocols?: string[];
+  methods?: string[];
+  paths?: string[];
+  path_prefixes?: string[];
+}
+
+export interface RoutingRuleTarget {
+  ref: string;
+  priority?: number;
+  protocol?: string;
+}
+
+export interface RoutingRule {
+  id: string;
+  enabled?: boolean;
+  action?: 'route' | 'deny' | string;
+  when: RoutingRuleWhen;
+  map_to?: string;
+  use_mapped_model?: boolean;
+  targets?: RoutingRuleTarget[];
+}
+
+export interface RoutingDSL {
+  version: number;
+  defaults?: { use_mapped_model?: boolean };
+  unmatched?: 'auto' | 'reject' | string;
+  rules: RoutingRule[];
+}
+
+export interface RoutingBinding {
+ group_id: number;
+ bundle_id: number;
+ revision: number;
+}
+export interface RoutingCatalog {
+ bundle_id?: number;
+ models: RoutingModel[];
+ channels: RoutingChannel[];
+ targets: RoutingTarget[];
+ dsl: RoutingDSL;
+ authorized_targets: string[];
+ policy_snapshot?: unknown;
+}
+export interface RoutingDraft {
+  id: number;
+  revision: number;
+  state: string;
+  title?: string;
+  base_bundle_id?: number | null;
+  payload?: RoutingCatalog;
+}
+
+/** Draft row shown in the editor's draft list. */
+export interface RoutingDraftSummary {
+  id: number;
+  base_bundle_id: number | null;
+  revision: number;
+  state: string;
+  title: string;
+  updated_at: string;
+}
+
+const base = '/api/v1/admin/routing';
+export const routingApi = {
+  bindings: () => get<{ items: RoutingBinding[] }>(`${base}/bindings`),
+  bind: (groupID: number, bundleID: number, revision: number) =>
+    put<RoutingBinding & { snapshot_loaded: boolean; generation_ingress_attached: boolean }>(`${base}/bindings/${groupID}`, { bundle_id: bundleID, revision }),
+  bundle: (id: number) => get<{ catalog: RoutingCatalog; state: string }>(`${base}/bundles/${id}`),
+  bundles: (before?: number) => get<{ items: RoutingDraftSummary[]; next_before: number }>(`${base}/bundles${before ? `?before=${before}` : ''}`),
+  drafts: () => get<{ items: RoutingDraftSummary[] }>(`${base}/drafts`),
+  draft: (id: number) => get<RoutingDraft>(`${base}/drafts/${id}`),
+  removeBundle: (id: number) => del<{ id: number; deleted: boolean }>(`${base}/bundles/${id}`),
+  create: (baseBundle: number | null, payload: RoutingCatalog) =>
+    post<RoutingDraft>(`${base}/drafts`, { base_bundle_id: baseBundle, payload: { ...payload, bundle_id: 0 } }),
+  save: (draft: RoutingDraft, payload: RoutingCatalog) =>
+    put<RoutingDraft>(`${base}/drafts/${draft.id}`, { revision: draft.revision, title: draft.title ?? '', payload: { ...payload, bundle_id: 0 } }),
+  publish: (draft: RoutingDraft, operationID: string) =>
+    post<{ state: string; bundle_id: number; event_id: number }>(`${base}/drafts/${draft.id}/publish`, { revision: draft.revision, operation_id: operationID }),
+};

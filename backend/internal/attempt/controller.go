@@ -49,7 +49,7 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 	if req.RequestID == "" || req.AttemptID == "" || req.AdapterVersion == "" || req.Account.ID == "" || req.Account.Platform == "" || req.Model == "" || req.Deadline.IsZero() {
 		return result, errors.New("attempt requires resolved identity, protocol, operation, transport and deadline")
 	}
-	if err := req.Interface.Validate(); err != nil {
+	if err := req.Validate(); err != nil {
 		return result, err
 	}
 	if err := req.Input.Validate(); err != nil {

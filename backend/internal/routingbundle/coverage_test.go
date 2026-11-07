@@ -1,7 +1,6 @@
 package routingbundle
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -21,17 +20,17 @@ func (schemaValidation) ResolveExecution(Target, Channel, Model, protocol.ID) (E
 
 func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 	c := fixture()
-	c.Prices[0].Tiering = &pricing.Tiering{Sum: []string{"input"}, Bands: []pricing.Band{{From: "272000", Rates: []pricing.Rate{{Dimension: "input", Amount: "2", Per: "1000000"}}}}}
-	store := &memoryPublication{catalog: c, state: "sealed"}
+	c.Models[1].Pricing.Tiering = &pricing.Tiering{Sum: []string{"input"}, Bands: []pricing.Band{{From: "272000", Rates: []pricing.Rate{{Dimension: "input", Amount: "2", Per: "1000000"}}}}}
+	store := &memoryPublication{catalog: c, state: "draft"}
 	publisher := &Publisher{Store: store, Validation: testValidation{}, Runtime: &Runtime{}}
-	if err := publisher.Prepare(context.Background(), c.ID); err != nil {
+	if err := prepareTestArtifact(publisher, store); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Verify(c, store.artifact, testValidation{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := s.Resolve(1, Request{Model: "a"})
+	plan, err := s.Resolve(Request{Model: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +41,7 @@ func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 	if cost.Actual.Amount.RatString() != "68/125" || cost.Charge.Amount.RatString() != "68/125" {
 		t.Fatal("tiered prices not applied")
 	}
-	c.Prices[0].Tiering.Bands[0].From = "300000"
+	c.Models[1].Pricing.Tiering.Bands[0].From = "300000"
 	if _, err := Verify(c, store.artifact, testValidation{}); err == nil {
 		t.Fatal("tier modification bypassed artifact validation")
 	}
@@ -61,13 +60,16 @@ func domainFixture() (Catalog, schemaValidation) {
 	s := testMeterScheme()
 	standard := "standard"
 	s.Attributes = map[string]metering.Attribute{"service_tier": {Values: []string{"standard", "priority"}, Default: &standard}}
-	c.Prices[0].Rates = []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1", When: map[string]string{"service_tier": "standard"}}, {Dimension: "input", Amount: "2", Per: "1", When: map[string]string{"service_tier": "priority"}}}
-	charge := c.Prices[0]
-	charge.Key = "charge"
-	charge.Rates = []pricing.Rate{{Dimension: "input", Amount: "5", Per: "1"}}
-	c.Prices = append(c.Prices, charge)
+	actual := Price{Currency: "USD", Scheme: "tokens", Version: 1, Rates: []pricing.Rate{
+		{Dimension: "input", Amount: "1", Per: "1", When: map[string]string{"service_tier": "standard"}},
+		{Dimension: "input", Amount: "2", Per: "1", When: map[string]string{"service_tier": "priority"}},
+	}}
+	for i := range c.Targets {
+		price := actual
+		c.Targets[i].ActualPricing = &price
+	}
 	for i := range c.Models {
-		c.Models[i].ChargePrice = "charge"
+		c.Models[i].Pricing.Rates = []pricing.Rate{{Dimension: "input", Amount: "5", Per: "1"}}
 	}
 	return c, schemaValidation{schema: s}
 }
@@ -78,7 +80,7 @@ func TestBothPricePlansHaveTotalCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Resolve(1, Request{Model: "a"})
+	p, err := s.Resolve(Request{Model: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +95,12 @@ func TestBothPricePlansHaveTotalCoverage(t *testing.T) {
 	}
 	for _, index := range []int{0, 1} {
 		c, v := domainFixture()
-		c.Prices[index].Rates = []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1", When: map[string]string{"service_tier": "standard"}}}
+		partial := []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1", When: map[string]string{"service_tier": "standard"}}}
+		if index == 0 {
+			c.Targets[0].ActualPricing.Rates = partial
+		} else {
+			c.Models[1].Pricing.Rates = partial
+		}
 		if _, err := Compile(c, v); err == nil {
 			t.Fatalf("price %d has uncovered domain", index)
 		}
@@ -108,9 +115,9 @@ func TestExecutorContractAndSchemaDriftBlockActivation(t *testing.T) {
 		t.Fatal("executor schema mismatch accepted")
 	}
 	v.binding = nil
-	store := &memoryPublication{catalog: c, state: "sealed"}
-	p := &Publisher{Store: store, Validation: v, Runtime: &Runtime{}, Coordinator: testCoordinator{}}
-	if err := p.Prepare(context.Background(), c.ID); err != nil {
+	store := &memoryPublication{catalog: c, state: "draft"}
+	p := &Publisher{Store: store, Validation: v, Runtime: &Runtime{}}
+	if err := prepareTestArtifact(p, store); err != nil {
 		t.Fatal(err)
 	}
 	// Same scheme ID/version, changed observation semantics: even when pricing
@@ -123,17 +130,17 @@ func TestExecutorContractAndSchemaDriftBlockActivation(t *testing.T) {
 
 func TestCoverageFailureDoesNotPrepareOrActivate(t *testing.T) {
 	c, v := domainFixture()
-	c.Prices[0].Rates = c.Prices[0].Rates[:1]
-	store := &memoryPublication{catalog: c, state: "sealed"}
+	c.Targets[0].ActualPricing.Rates = c.Targets[0].ActualPricing.Rates[:1]
+	store := &memoryPublication{catalog: c, state: "draft"}
 	r := &Runtime{}
-	p := &Publisher{Store: store, Validation: v, Runtime: r, Coordinator: testCoordinator{}}
-	if err := p.Prepare(context.Background(), c.ID); err == nil {
+	p := &Publisher{Store: store, Validation: v, Runtime: r}
+	if err := prepareTestArtifact(p, store); err == nil {
 		t.Fatal("incomplete coverage prepared")
 	}
-	if store.state != "sealed" || store.active.Generation != 0 {
+	if store.state != "draft" || len(store.bindings) != 0 {
 		t.Fatal("failed compile changed active")
 	}
-	if _, err := r.Capture(0); !errors.Is(err, ErrNotReady) {
+	if _, err := r.CaptureGroup(1, 0); !errors.Is(err, ErrNotReady) {
 		t.Fatal("invalid snapshot activated")
 	}
 }

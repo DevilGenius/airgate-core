@@ -198,6 +198,8 @@ func (h *HostService) invoke(
 ) (map[string]interface{}, error) {
 	_ = metadata
 	switch method {
+	case sdk.CredentialsCASMethod:
+		return h.persistCredentials(ctx, pluginID, payload)
 	case sdk.RuntimeStateMethod:
 		if h.manager == nil {
 			return nil, status.Error(codes.Unavailable, "runtime state unavailable")

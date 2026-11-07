@@ -1,0 +1,34 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/gin-gonic/gin"
+)
+
+func TestRoutingIngressIsAttachedButEmptyRuntimeRemainsUnready(t *testing.T) {
+	s := &Server{routingCatalog: &routingbundle.Repository{}}
+	s.initRoutingRuntime()
+	if _, err := s.routingRuntime.CaptureGroup(1, 0); err == nil {
+		t.Fatal("empty runtime ready")
+	}
+	r := gin.New()
+	s.registerRoutingCatalogRoutes(r.Group("/admin"))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/routing/runtime", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"generation_ingress_attached":true`) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestCatalogPlatformsSortedAndDeduplicated(t *testing.T) {
+	got := catalogPlatforms(routingbundle.Catalog{Channels: []routingbundle.Channel{{Platform: "b"}, {Platform: "a"}, {Platform: "b"}}})
+	if !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Fatal(got)
+	}
+}

@@ -51,16 +51,18 @@ type Server struct {
 	extensionProxy *plugin.ExtensionProxy
 
 	// 核心服务组件
-	scheduler       *scheduler.Scheduler
-	concurrency     *scheduler.ConcurrencyManager
-	calculator      *billing.Calculator
-	recorder        *billing.Recorder
-	monitor         *appmonitor.Service
-	runtime         *appmonitor.RuntimeSampler
-	runtimeFeatures *runtimefeatures.Controller
-	events          *adminevents.Service
-	handlers        *bootstrap.HTTPHandlers
-	routingCatalog  *routingbundle.Repository
+	scheduler        *scheduler.Scheduler
+	concurrency      *scheduler.ConcurrencyManager
+	calculator       *billing.Calculator
+	recorder         *billing.Recorder
+	monitor          *appmonitor.Service
+	runtime          *appmonitor.RuntimeSampler
+	runtimeFeatures  *runtimefeatures.Controller
+	events           *adminevents.Service
+	handlers         *bootstrap.HTTPHandlers
+	routingCatalog   *routingbundle.Repository
+	routingRuntime   *routingbundle.Runtime
+	routingPublisher *routingbundle.Publisher
 
 	pluginStartCancel context.CancelFunc
 }
@@ -182,6 +184,7 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 
 	if sqlDB != nil {
 		s.routingCatalog = &routingbundle.Repository{DB: sqlDB}
+		s.initRoutingRuntime()
 	}
 	s.handlers = bootstrap.NewHTTPHandlers(bootstrap.HTTPDependencies{
 		Config:      cfg,
@@ -311,6 +314,15 @@ func (s *Server) StartPlugins(ctx context.Context) {
 
 		// 启动统一任务分发器
 		if pluginCtx.Err() == nil {
+			if s.routingPublisher != nil {
+				safego.Go("routing_active_reconciliation", func() {
+					s.routingPublisher.Watch(pluginCtx, 30*time.Second, func(err error) {
+						if pluginCtx.Err() == nil && !errors.Is(err, routingbundle.ErrNotReady) {
+							slog.Warn("routing_runtime_unready", "error", err)
+						}
+					})
+				})
+			}
 			s.pluginMgr.StartTaskDispatcher(pluginCtx)
 		}
 

@@ -12,30 +12,34 @@ func TestLocalIngressPublishesWithoutInvalidatingCapturedRequests(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &memoryPublication{catalog: fixture(), state: "sealed"}
-	p := &Publisher{Store: store, Validation: testValidation{}, Runtime: runtime, Coordinator: gate}
-	if err := p.Prepare(context.Background(), 1); err != nil {
-		t.Fatal(err)
+	activate := func(id, generation int64) {
+		t.Helper()
+		c := fixture()
+		c.ID = id
+		snapshot, artifact, err := compileArtifact(c, testValidation{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, _, err := digest(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := gate.WithReady(context.Background(), Release{id, artifact.SourceDigest, hash}, func(context.Context) error {
+			return runtime.Replace(map[int64]*Snapshot{id: snapshot}, []GroupBinding{{GroupID: 1, BundleID: id, Revision: generation}})
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := p.Publish(context.Background(), 1, 0, "first"); err != nil {
-		t.Fatal(err)
-	}
-	captured, err := gate.Capture(1)
+	activate(1, 1)
+	captured, err := gate.CaptureGroup(1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.catalog.ID = 2
-	store.state = "sealed"
-	if err := p.Prepare(context.Background(), 2); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.Publish(context.Background(), 2, 1, "second"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := gate.Capture(1); !errors.Is(err, ErrNotReady) {
+	activate(2, 2)
+	if _, err := gate.CaptureGroup(1, 1); !errors.Is(err, ErrNotReady) {
 		t.Fatal("old ingress version accepted")
 	}
-	if _, err := captured.Resolve(1, Request{Model: "a"}); err != nil {
+	if _, err := captured.Resolve(Request{Model: "a"}); err != nil {
 		t.Fatal("publication invalidated captured request", err)
 	}
 }

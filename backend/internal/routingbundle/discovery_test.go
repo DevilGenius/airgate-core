@@ -1,7 +1,6 @@
 package routingbundle
 
 import (
-	"context"
 	"testing"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -9,29 +8,29 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
-func discoveryFixture(t *testing.T) (Catalog, map[string]execution.Description, []AccountIdentity) {
+func discoveryFixture(t *testing.T) (Catalog, map[string]execution.Description) {
 	t.Helper()
 	c := fixture()
 	for i := range c.Channels {
-		c.Channels[i].AccountSelector = []byte(`{"template":"key","account_ids":["1"]}`)
+		c.Channels[i].ExecutionTemplate = "key"
 		c.Channels[i].Platform = "openai"
 	}
 	d := execution.Description{ContractVersion: 1, MeterSchemes: []metering.Scheme{testMeterScheme()}, Templates: []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{
 		{Interface: protocol.Interface{Protocol: "protocol-a", Operation: "generate", Transport: "http"}, MeterScheme: "tokens", MeterVersion: 1},
 		{Interface: protocol.Interface{Protocol: "protocol-b", Operation: "generate", Transport: "http"}, MeterScheme: "tokens", MeterVersion: 1},
 	}}}}
-	return c, map[string]execution.Description{"openai": d}, []AccountIdentity{{ID: "1", Platform: "openai", Type: "apikey"}}
+	return c, map[string]execution.Description{"openai": d}
 }
 
 func TestDiscoveryCompilesAndRejectsCapabilityDrift(t *testing.T) {
-	c, descriptions, accounts := discoveryFixture(t)
-	d, err := NewDiscovery(descriptions, accounts)
+	c, descriptions := discoveryFixture(t)
+	d, err := NewDiscovery(descriptions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &memoryPublication{catalog: c, state: "sealed"}
+	store := &memoryPublication{catalog: c, state: "draft"}
 	p := &Publisher{Store: store, Validation: d}
-	if err := p.Prepare(context.Background(), c.ID); err != nil {
+	if err := prepareTestArtifact(p, store); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Verify(c, store.artifact, d); err != nil {
@@ -40,7 +39,7 @@ func TestDiscoveryCompilesAndRejectsCapabilityDrift(t *testing.T) {
 	changed := descriptions["openai"]
 	changed.Templates[0].Interfaces[0].CommittedContinuation = true
 	descriptions["openai"] = changed
-	d2, err := NewDiscovery(descriptions, accounts)
+	d2, err := NewDiscovery(descriptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,32 +51,40 @@ func TestDiscoveryCompilesAndRejectsCapabilityDrift(t *testing.T) {
 	}
 }
 
-func TestDiscoveryRejectsInvalidCredentialScopes(t *testing.T) {
-	c, descriptions, accounts := discoveryFixture(t)
-	d, err := NewDiscovery(descriptions, accounts)
+func TestDiscoveryRejectsUnknownExecutionTemplates(t *testing.T) {
+	c, descriptions := discoveryFixture(t)
+	d, err := NewDiscovery(descriptions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, selector := range []string{`{}`, `{"template":"key","account_ids":[]}`, `{"template":"key","account_ids":["2"]}`, `{"template":"missing","account_ids":["1"]}`, `{"template":"key","account_ids":["1","1"]}`, `{"template":"key","account_ids":["1"],"allow_all":true}`} {
+	for _, template := range []string{"", "missing"} {
 		ch := c.Channels[0]
-		ch.AccountSelector = []byte(selector)
+		ch.ExecutionTemplate = template
 		if _, _, err := d.Interfaces(ch, "auto"); err == nil {
-			t.Fatal("invalid scope accepted", selector)
+			t.Fatal("invalid template accepted", template)
 		}
 	}
-	accounts[0].Type = "oauth"
-	d, err = NewDiscovery(descriptions, accounts)
-	if err != nil {
+	// Compilation requires no accounts or group membership.
+	if _, err := Compile(c, d); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := d.Interfaces(c.Channels[0], "auto"); err == nil {
-		t.Fatal("wrong credential type accepted")
+}
+
+func TestChannelRejectsAccountSelectorAndAccountIDs(t *testing.T) {
+	for _, raw := range []string{
+		`{"key":"c","execution_template":"oauth","account_selector":{"template":"oauth","account_ids":["1"]}}`,
+		`{"key":"c","execution_template":"oauth","account_ids":["1"]}`,
+	} {
+		var channel Channel
+		if err := decodeStrict([]byte(raw), &channel); err == nil {
+			t.Fatal("removed account selector accepted")
+		}
 	}
 }
 
 func TestDiscoveryIntersectsInterfacesAndRejectsMeterConflict(t *testing.T) {
-	c, descriptions, accounts := discoveryFixture(t)
-	d, err := NewDiscovery(descriptions, accounts)
+	c, descriptions := discoveryFixture(t)
+	d, err := NewDiscovery(descriptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +100,14 @@ func TestDiscoveryIntersectsInterfacesAndRejectsMeterConflict(t *testing.T) {
 	other := descriptions["openai"]
 	other.MeterSchemes = []metering.Scheme{{ID: "tokens", Version: 1, Dimensions: []string{"different"}}}
 	descriptions["other"] = other
-	if _, err := NewDiscovery(descriptions, accounts); err == nil {
+	if _, err := NewDiscovery(descriptions); err == nil {
 		t.Fatal("ambiguous global metering contract accepted")
 	}
 }
 
 func TestBindingChannelCannotMutateSnapshot(t *testing.T) {
-	c, descriptions, accounts := discoveryFixture(t)
-	d, err := NewDiscovery(descriptions, accounts)
+	c, descriptions := discoveryFixture(t)
+	d, err := NewDiscovery(descriptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,24 +115,24 @@ func TestBindingChannelCannotMutateSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Resolve(1, Request{Model: "a"})
+	p, err := s.Resolve(Request{Model: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	channel := p.Candidates[0].Channel()
-	channel.AccountSelector[0] = '!'
-	if p.Candidates[0].Channel().AccountSelector[0] != '{' {
+	channel.ExecutionTemplate = "changed"
+	if p.Candidates[0].Channel().ExecutionTemplate != "key" {
 		t.Fatal("mutable channel escaped snapshot")
 	}
 }
 
 func TestModelCapabilitiesFilterInterfacesAndFreezeLimits(t *testing.T) {
-	c, descriptions, accounts := discoveryFixture(t)
+	c, descriptions := discoveryFixture(t)
 	definition := descriptions["openai"]
 	definition.Templates[0].Interfaces[0].Capabilities = protocol.Capabilities{Features: []string{"image", "tools"}, ContextWindow: 200, MaxOutputTokens: 50}
 	definition.Templates[0].Interfaces[1].Capabilities = protocol.Capabilities{Features: []string{"tools"}}
 	descriptions["openai"] = definition
-	d, err := NewDiscovery(descriptions, accounts)
+	d, err := NewDiscovery(descriptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,8 +159,8 @@ func TestModelCapabilitiesFilterInterfacesAndFreezeLimits(t *testing.T) {
 }
 
 func TestCapabilityConfigurationRejectsUnknownFieldsAndDuplicateLimits(t *testing.T) {
-	c, descriptions, accounts := discoveryFixture(t)
-	d, err := NewDiscovery(descriptions, accounts)
+	c, descriptions := discoveryFixture(t)
+	d, err := NewDiscovery(descriptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +169,26 @@ func TestCapabilityConfigurationRejectsUnknownFieldsAndDuplicateLimits(t *testin
 		m.Capabilities = []byte(raw)
 		if _, _, err := d.ModelInterfaces(c.Channels[0], m, "auto"); err == nil {
 			t.Fatal("invalid capability config accepted", raw)
+		}
+	}
+}
+
+func TestEndpointConfigIsFrozenAndRejectsSecrets(t *testing.T) {
+	c, descriptions := discoveryFixture(t)
+	d, err := NewDiscovery(descriptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := c.Channels[0]
+	ch.EndpointConfig = []byte(`{"endpoint":"https://upstream.example/v1"}`)
+	profile, err := d.ResolveExecution(c.Targets[0], ch, c.Models[0], "auto")
+	if err != nil || profile.Endpoint != "https://upstream.example/v1" {
+		t.Fatal(profile, err)
+	}
+	for _, raw := range []string{`{"endpoint":"https://user:secret@example.test"}`, `{"endpoint":"https://example.test?token=secret"}`, `{"headers":{"Authorization":"secret"}}`, `null`} {
+		ch.EndpointConfig = []byte(raw)
+		if _, err := d.ResolveExecution(c.Targets[0], ch, c.Models[0], "auto"); err == nil {
+			t.Fatal("invalid endpoint accepted", raw)
 		}
 	}
 }

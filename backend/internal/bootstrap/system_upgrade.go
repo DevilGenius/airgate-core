@@ -113,6 +113,13 @@ func RunSystemUpgrades(ctx context.Context, drv *entsql.Driver) error {
 
 		start := time.Now()
 		slog.Info("system_upgrade_start", "id", upgrade.ID)
+		if atomicSystemUpgrade(upgrade.SQL) {
+			if err := executeAtomicSystemUpgrade(ctx, conn, upgrade); err != nil {
+				return fmt.Errorf("run atomic system upgrade %s: %w", upgrade.ID, err)
+			}
+			slog.Info("system_upgrade_done", "id", upgrade.ID, "duration_ms", time.Since(start).Milliseconds())
+			continue
+		}
 		if err := executeSystemUpgradeSQL(ctx, conn, upgrade); err != nil {
 			return fmt.Errorf("run system upgrade %s: %w", upgrade.ID, err)
 		}

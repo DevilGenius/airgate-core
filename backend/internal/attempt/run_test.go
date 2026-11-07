@@ -43,9 +43,20 @@ func (r *runnerResolver) Select(_ context.Context, b routingbundle.Binding, excl
 }
 
 type runnerJournal struct {
-	records []AttemptRecord
-	costs   []*routingbundle.BaseCost
-	err     error
+	delivered    []string
+	completed    bool
+	rootFinishes int
+	records      []AttemptRecord
+	costs        []*routingbundle.BaseCost
+	err          error
+}
+
+func (j *runnerJournal) BeginRequest(context.Context, RequestRecord) error { return j.err }
+func (j *runnerJournal) FinishRequest(_ context.Context, _ RequestRecord, delivered []string, completed bool, _ error) error {
+	j.delivered = append([]string(nil), delivered...)
+	j.completed = completed
+	j.rootFinishes++
+	return j.err
 }
 
 func (j *runnerJournal) Begin(_ context.Context, r AttemptRecord) error {
@@ -70,22 +81,22 @@ func (p *runnerProvider) Execute(_ context.Context, r execution.Request, _ execu
 
 func runnerFixture(t *testing.T, provider execution.Executor) (*Runner, *runnerJournal, *runnerResolver, RunRequest) {
 	t.Helper()
+	price := routingbundle.Price{Currency: "USD", Scheme: "test", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}
 	c := routingbundle.Catalog{ID: 1,
-		Prices:   []pricing.Spec{{Key: "p", Currency: "USD", Scheme: "test", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}},
-		Models:   []routingbundle.Model{{Key: "client", Enabled: true, Requestable: true, ChargePrice: "p"}, {Key: "backup", Enabled: true, ChargePrice: "p"}},
+		Models:   []routingbundle.Model{{Key: "client", Enabled: true, Requestable: true, Pricing: price}, {Key: "backup", Enabled: true, Pricing: price}},
 		Channels: []routingbundle.Channel{{Key: "channel", Platform: "test", Enabled: true}},
 		Targets: []routingbundle.Target{
-			{Key: "first", Model: "client", Channel: "channel", UpstreamModel: "first", Protocol: "test-protocol", ActualPrice: "p", Enabled: true},
-			{Key: "second", Model: "backup", Channel: "channel", UpstreamModel: "second", Protocol: "test-protocol", ActualPrice: "p", Enabled: true},
+			{Key: "first", Model: "client", Channel: "channel", UpstreamModel: "first", Protocol: "test-protocol", Enabled: true},
+			{Key: "second", Model: "backup", Channel: "channel", UpstreamModel: "second", Protocol: "test-protocol", Enabled: true},
 		},
-		Groups: []routingbundle.Group{{ID: 1, AuthorizedTargets: []string{"first", "second"}, DSL: []byte(`{"version":2,"unmatched":"reject","rules":[{"id":"r","when":{"models":["client"]},"targets":[{"ref":"first","priority":2},{"ref":"second","priority":1}]}]}`)}},
+		AuthorizedTargets: []string{"first", "second"}, DSL: []byte(`{"version":1,"unmatched":"reject","rules":[{"id":"r","when":{"models":["client"]},"targets":[{"ref":"first","priority":2},{"ref":"second","priority":1}]}]}`),
 	}
 	s, err := routingbundle.Compile(c, runnerValidation{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	runtime := &routingbundle.Runtime{}
-	if err := runtime.Activate(1, s); err != nil {
+	if err := runtime.Replace(map[int64]*routingbundle.Snapshot{1: s}, []routingbundle.GroupBinding{{GroupID: 1, BundleID: 1, Revision: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	j := &runnerJournal{}
@@ -115,6 +126,9 @@ func TestRunnerFallbackKeepsChargeIdentity(t *testing.T) {
 	if j.records[0].AttemptID == j.records[1].AttemptID {
 		t.Fatal("attempt identity reused")
 	}
+	if !j.completed || j.rootFinishes != 1 || len(j.delivered) != 1 || j.delivered[0] != j.records[1].AttemptID {
+		t.Fatal("root settlement included replaced attempt")
+	}
 }
 
 func TestRunnerRepairRetainsSelectionAndReleasesPermit(t *testing.T) {
@@ -135,6 +149,9 @@ func TestRunnerRepairRetainsSelectionAndReleasesPermit(t *testing.T) {
 	}
 	if r.Controller.Admission.(fakeAdmission).permit.calls != 2 {
 		t.Fatal("repair did not release individual permits")
+	}
+	if !j.completed || j.rootFinishes != 1 || len(j.delivered) != 2 {
+		t.Fatal("necessary repair missing from settlement")
 	}
 }
 

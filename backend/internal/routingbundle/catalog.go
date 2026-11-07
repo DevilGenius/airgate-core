@@ -10,6 +10,17 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
+// Price is the complete rate card owned by one model. Currency, meter scheme
+// and total coverage are part of that model's registration, so a model can
+// never be published without the price it charges.
+type Price struct {
+	Currency string           `json:"currency"`
+	Scheme   string           `json:"meter_scheme"`
+	Version  int              `json:"meter_scheme_version"`
+	Rates    []pricing.Rate   `json:"rates"`
+	Tiering  *pricing.Tiering `json:"tiering,omitempty"`
+}
+
 type Model struct {
 	DisplayName     string          `json:"display_name,omitempty"`
 	Description     string          `json:"description,omitempty"`
@@ -19,12 +30,12 @@ type Model struct {
 	Key             string          `json:"key"`
 	Enabled         bool            `json:"enabled"`
 	Requestable     bool            `json:"requestable"`
-	ChargePrice     string          `json:"charge_price_key"`
+	Pricing         Price           `json:"pricing"`
 }
 
 type Channel struct {
 	DisplayName         string          `json:"display_name,omitempty"`
-	AccountSelector     json.RawMessage `json:"account_selector"`
+	ExecutionTemplate   string          `json:"execution_template"`
 	EndpointConfig      json.RawMessage `json:"endpoint_config,omitempty"`
 	CapabilityOverrides json.RawMessage `json:"capability_overrides,omitempty"`
 	Key                 string          `json:"key"`
@@ -40,29 +51,21 @@ type Target struct {
 	Channel       string      `json:"channel_key"`
 	UpstreamModel string      `json:"upstream_model"`
 	Protocol      protocol.ID `json:"protocol"`
-	ActualPrice   string      `json:"actual_price_key"`
+	// ActualPricing optionally overrides the actual cost of this execution
+	// target. Nil means the target is priced by the model it executes.
+	ActualPricing *Price `json:"actual_pricing,omitempty"`
 }
 
-type Group struct {
-	Authorization  json.RawMessage `json:"authorization,omitempty"`
-	Enabled        *bool           `json:"enabled,omitempty"`
-	PolicySnapshot json.RawMessage `json:"policy_snapshot,omitempty"`
-	ID             int64           `json:"group_id"`
-	DSL            json.RawMessage `json:"dsl"`
-	// AuthorizedTargets is expanded by the authorization compiler. It is not a
-	// replacement for runtime credential membership and revocation checks.
-	AuthorizedTargets []string `json:"authorized_targets"`
-}
-
+// Catalog is one independently publishable bundle. Groups are external bindings.
 type Catalog struct {
-	ID       int64          `json:"bundle_id"`
-	Models   []Model        `json:"models"`
-	Prices   []pricing.Spec `json:"prices"`
-	Channels []Channel      `json:"channels"`
-	Targets  []Target       `json:"targets"`
-	Groups   []Group        `json:"groups"`
+	ID                int64           `json:"bundle_id"`
+	Models            []Model         `json:"models"`
+	Channels          []Channel       `json:"channels"`
+	Targets           []Target        `json:"targets"`
+	DSL               json.RawMessage `json:"dsl"`
+	PolicySnapshot    json.RawMessage `json:"policy_snapshot,omitempty"`
+	AuthorizedTargets []string        `json:"authorized_targets"`
 }
-
 type defaults struct {
 	UseMappedModel bool `json:"use_mapped_model"`
 }
@@ -91,9 +94,6 @@ type rule struct {
 	MapTo          string      `json:"map_to,omitempty"`
 	UseMappedModel *bool       `json:"use_mapped_model,omitempty"`
 	Targets        []candidate `json:"targets,omitempty"`
-	Pricing        *struct {
-		PriceRef string `json:"price_ref"`
-	} `json:"pricing,omitempty"`
 }
 
 type dsl struct {
@@ -106,6 +106,7 @@ type dsl struct {
 // Binding contains resolved, same-bundle references. Price pointers are opaque
 // immutable compiled values, never provider execution request fields.
 type Binding struct {
+	executor          execution.Executor
 	contractSignature string
 	profile           ExecutionProfile
 	channel           Channel
@@ -119,19 +120,21 @@ type Binding struct {
 	ActualPrice       *pricing.Plan
 }
 
+func (b Binding) Executor() execution.Executor { return b.executor }
+
 // ExecutionProfile is resolved at publication, not reconstructed from JSON or
 // plugin handshakes during routing. It contains no credentials or prices.
 type ExecutionProfile struct {
 	Signature   string
+	Endpoint    string
 	AccountType string
-	AccountIDs  []string
 	Endpoints   []execution.Endpoint
 }
 
 func cloneProfile(p ExecutionProfile) ExecutionProfile {
-	p.AccountIDs = append([]string(nil), p.AccountIDs...)
 	p.Endpoints = append([]execution.Endpoint(nil), p.Endpoints...)
 	for i := range p.Endpoints {
+		p.Endpoints[i].HTTPPaths = append([]string(nil), p.Endpoints[i].HTTPPaths...)
 		p.Endpoints[i].Capabilities.Features = append([]string(nil), p.Endpoints[i].Capabilities.Features...)
 	}
 	return p
@@ -144,7 +147,6 @@ func (b Binding) ContractSignature() string { return b.contractSignature }
 // Channel returns detached configuration, never the snapshot's backing slices.
 func (b Binding) Channel() Channel {
 	c := b.channel
-	c.AccountSelector = append(json.RawMessage(nil), c.AccountSelector...)
 	c.EndpointConfig = append(json.RawMessage(nil), c.EndpointConfig...)
 	c.CapabilityOverrides = append(json.RawMessage(nil), c.CapabilityOverrides...)
 	if c.AllowedProtocols != nil {
@@ -154,6 +156,7 @@ func (b Binding) Channel() Channel {
 }
 
 type Plan struct {
+	Policy         Policy
 	BundleID       int64
 	RequestedModel string
 	MappedModel    string
@@ -163,10 +166,11 @@ type Plan struct {
 }
 
 type Request struct {
-	Model    string
-	Protocol protocol.ID
-	Method   string
-	Path     string
+	Operation protocol.Operation
+	Model     string
+	Protocol  protocol.ID
+	Method    string
+	Path      string
 }
 
 type compiledRule struct {
@@ -175,15 +179,17 @@ type compiledRule struct {
 	plans map[string]Plan
 }
 
-type groupPlan struct {
+type bundlePlan struct {
 	rules []compiledRule
 	auto  map[string]Plan
 }
 
 type Snapshot struct {
+	nativeHTTP   map[string]protocol.Interface
+	executors    map[string]execution.Executor
 	priceSchemas map[string]string
 	id           int64
-	groups       map[int64]groupPlan
+	plan         bundlePlan
 	sourceDigest string
 }
 

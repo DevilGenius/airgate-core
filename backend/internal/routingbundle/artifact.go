@@ -18,15 +18,15 @@ type Requirements struct {
 }
 
 type Artifact struct {
-	PriceSchemas map[string]string       `json:"price_schemas"`
-	Compiler     string                  `json:"compiler"`
-	Requirements Requirements            `json:"requirements"`
-	BundleID     int64                   `json:"bundle_id"`
-	SourceDigest string                  `json:"source_digest"`
-	Groups       map[int64]artifactGroup `json:"groups"`
+	PriceSchemas map[string]string `json:"price_schemas"`
+	Compiler     string            `json:"compiler"`
+	Requirements Requirements      `json:"requirements"`
+	BundleID     int64             `json:"bundle_id"`
+	SourceDigest string            `json:"source_digest"`
+	Plan         artifactPlanSet   `json:"plan"`
 }
 
-type artifactGroup struct {
+type artifactPlanSet struct {
 	Rules []artifactRule          `json:"rules"`
 	Auto  map[string]artifactPlan `json:"auto"`
 }
@@ -38,6 +38,7 @@ type artifactRule struct {
 }
 
 type artifactPlan struct {
+	Policy      Policy            `json:"policy"`
 	Requested   string            `json:"requested"`
 	Mapped      string            `json:"mapped"`
 	Effective   string            `json:"effective"`
@@ -85,7 +86,7 @@ func digest(value any) (string, []byte, error) {
 func plansArtifact(plans map[string]Plan) map[string]artifactPlan {
 	result := make(map[string]artifactPlan, len(plans))
 	for key, p := range plans {
-		x := artifactPlan{Requested: p.RequestedModel, Mapped: p.MappedModel, Effective: p.EffectiveModel, ChargePrice: p.ChargePrice.Key()}
+		x := artifactPlan{Policy: clonePolicy(p.Policy), Requested: p.RequestedModel, Mapped: p.MappedModel, Effective: p.EffectiveModel, ChargePrice: p.ChargePrice.Key()}
 		for _, b := range p.Candidates {
 			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.contractSignature, Target: b.TargetKey, Model: b.RegisteredModel, Channel: b.ChannelKey, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Priority: b.Priority, ActualPrice: b.ActualPrice.Key()})
 		}
@@ -104,14 +105,15 @@ func compileArtifact(c Catalog, validation Validation) (*Snapshot, Artifact, err
 		return nil, Artifact{}, err
 	}
 	snapshot.sourceDigest = sourceDigest
-	a := Artifact{Compiler: CompilerVersion, Requirements: Requirements{execution.ContractVersion}, BundleID: c.ID, SourceDigest: sourceDigest, Groups: make(map[int64]artifactGroup)}
+	a := Artifact{Compiler: CompilerVersion, Requirements: Requirements{execution.ContractVersion}, BundleID: c.ID, SourceDigest: sourceDigest}
 	a.PriceSchemas = snapshot.priceSchemas
-	for id, g := range snapshot.groups {
-		x := artifactGroup{Auto: plansArtifact(g.auto)}
+	{
+		g := snapshot.plan
+		x := artifactPlanSet{Auto: plansArtifact(g.auto)}
 		for _, rule := range g.rules {
 			x.Rules = append(x.Rules, artifactRule{When: rule.when, Deny: rule.deny, Plans: plansArtifact(rule.plans)})
 		}
-		a.Groups[id] = x
+		a.Plan = x
 	}
 	return snapshot, a, nil
 }
@@ -126,7 +128,7 @@ type StoredArtifact struct {
 
 // Verify checks persisted hashes AND independently reproduces compiled plans.
 // A structurally valid JSON blob is not enough to activate a bundle. Only frozen
-// published/prepared sources are passed here, never editor drafts.
+// published sources are passed here, never editor drafts.
 func Verify(c Catalog, stored StoredArtifact, validation Validation) (*Snapshot, error) {
 	if stored.Compiler != CompilerVersion {
 		return nil, fmt.Errorf("unsupported compiler %q", stored.Compiler)

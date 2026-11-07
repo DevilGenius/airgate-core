@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -41,17 +42,6 @@ type Draft struct {
 	Payload      json.RawMessage `json:"payload"`
 }
 
-type Active struct {
-	BundleID   int64 `json:"bundle_id"`
-	Generation int64 `json:"generation"`
-}
-
-func (r *Repository) Active(ctx context.Context) (Active, error) {
-	var a Active
-	err := r.DB.QueryRowContext(ctx, `SELECT COALESCE(bundle_id,0),generation FROM routing.active WHERE singleton`).Scan(&a.BundleID, &a.Generation)
-	return a, err
-}
-
 // SaveDraft allows incomplete DSL, but never changes active or publishes an
 // event. Optimistic revision checking is performed by the database function.
 func (r *Repository) SaveDraft(ctx context.Context, id, revision int64, title string, payload json.RawMessage, actor string) (int64, error) {
@@ -59,7 +49,7 @@ func (r *Repository) SaveDraft(ctx context.Context, id, revision int64, title st
 		return 0, err
 	}
 	var next int64
-	err := r.DB.QueryRowContext(ctx, `SELECT routing.save_draft($1,$2,$3::jsonb,$4,$5)`, id, revision, string(payload), title, actor).Scan(&next)
+	err := r.DB.QueryRowContext(ctx, `SELECT public.routing_save_draft($1,$2,$3::jsonb,$4,$5)`, id, revision, string(payload), title, actor).Scan(&next)
 	return next, err
 }
 
@@ -68,14 +58,84 @@ func (r *Repository) CreateDraft(ctx context.Context, base *int64, payload json.
 		return 0, err
 	}
 	var id int64
-	err := r.DB.QueryRowContext(ctx, `SELECT routing.create_draft($1,$2::jsonb,$3)`, base, string(payload), actor).Scan(&id)
+	err := r.DB.QueryRowContext(ctx, `SELECT public.routing_create_draft($1,$2::jsonb,$3)`, base, string(payload), actor).Scan(&id)
 	return id, err
 }
 
 func (r *Repository) Draft(ctx context.Context, id int64) (Draft, error) {
 	var d Draft
-	err := r.DB.QueryRowContext(ctx, `SELECT id,base_bundle_id,revision,state,title,draft_payload FROM routing.bundles WHERE id=$1`, id).Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.Payload)
+	err := r.DB.QueryRowContext(ctx, `SELECT id,base_bundle_id,revision,state,title,draft_payload FROM public.routing_bundles WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.Payload)
 	return d, err
+}
+
+type DraftSummary struct {
+	ID           int64     `json:"id"`
+	BaseBundleID *int64    `json:"base_bundle_id"`
+	Revision     int64     `json:"revision"`
+	State        string    `json:"state"`
+	Title        string    `json:"title"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// Drafts lists editable drafts; published versions are listed separately.
+func (r *Repository) Drafts(ctx context.Context, limit int) ([]DraftSummary, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := r.DB.QueryContext(ctx, `SELECT id,base_bundle_id,revision,state,title,updated_at
+        FROM public.routing_bundles WHERE state='draft' AND deleted_at IS NULL
+        ORDER BY updated_at DESC, id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	drafts := make([]DraftSummary, 0, limit)
+	for rows.Next() {
+		var d DraftSummary
+		if err := rows.Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.UpdatedAt); err != nil {
+			return nil, err
+		}
+		drafts = append(drafts, d)
+	}
+	return drafts, rows.Err()
+}
+
+// Bundles lists immutable versions using an ID cursor, independently of drafts.
+func (r *Repository) Bundles(ctx context.Context, before int64, limit int) ([]DraftSummary, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := r.DB.QueryContext(ctx, `SELECT id,base_bundle_id,revision,state,title,updated_at
+        FROM public.routing_bundles WHERE state='published' AND deleted_at IS NULL
+        AND ($1::bigint=0 OR id<$1) ORDER BY id DESC LIMIT $2`, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]DraftSummary, 0, limit)
+	for rows.Next() {
+		var d DraftSummary
+		if err := rows.Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, d)
+	}
+	return items, rows.Err()
+}
+
+// DeleteBundle hides an unused bundle while retaining immutable audit content.
+func (r *Repository) DeleteBundle(ctx context.Context, id int64, actor string) error {
+	if actor == "" {
+		return &DraftError{errors.New("actor is missing")}
+	}
+	var deleted int64
+	if err := r.DB.QueryRowContext(ctx, `SELECT public.routing_delete_bundle($1,$2)`, id, actor).Scan(&deleted); err != nil {
+		return err
+	}
+	if deleted == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func decodeStrict(data []byte, destination any) error {
@@ -97,7 +157,6 @@ func jsonObject(raw json.RawMessage) string {
 	return string(raw)
 }
 
-func enabled(value *bool) bool { return value == nil || *value }
 func name(display, key string) string {
 	if display != "" {
 		return display
@@ -105,20 +164,13 @@ func name(display, key string) string {
 	return key
 }
 
-// Build materializes and seals in one transaction. Any bad reference, malformed
-// DSL or failed insert rolls back begin_build and leaves the editable draft.
-// It does not compile or activate; Prepare validates the frozen normalized data.
-func (r *Repository) Build(ctx context.Context, id, revision int64) (err error) {
-	tx, err := r.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT routing.begin_build($1,$2)`, id, revision); err != nil {
+// materialize writes normalized rows inside the publication transaction only.
+func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_lock_draft($1,$2)`, id, revision); err != nil {
 		return err
 	}
 	var payload []byte
-	if err := tx.QueryRowContext(ctx, `SELECT draft_payload FROM routing.bundles WHERE id=$1`, id).Scan(&payload); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT draft_payload FROM public.routing_bundles WHERE id=$1`, id).Scan(&payload); err != nil {
 		return err
 	}
 	var c Catalog
@@ -128,26 +180,20 @@ func (r *Repository) Build(ctx context.Context, id, revision int64) (err error) 
 	if c.ID != 0 && c.ID != id {
 		return &DraftError{errors.New("draft bundle identity mismatch")}
 	}
-	for _, p := range c.Prices {
-		rates, err := json.Marshal(p.Rates)
+	for _, m := range c.Models {
+		rates, err := json.Marshal(m.Pricing.Rates)
 		if err != nil {
 			return err
 		}
 		var tiering any
-		if p.Tiering != nil {
-			data, err := json.Marshal(p.Tiering)
+		if m.Pricing.Tiering != nil {
+			data, err := json.Marshal(m.Pricing.Tiering)
 			if err != nil {
 				return err
 			}
 			tiering = string(data)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO routing.prices(bundle_id,price_key,display_name,enabled,currency,meter_scheme,meter_scheme_version,rates,tiering) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb)`, id, p.Key, name(p.DisplayName, p.Key), enabled(p.Enabled), p.Currency, p.Scheme, p.Version, string(rates), tiering)
-		if err != nil {
-			return fmt.Errorf("prices.%s: %w", p.Key, err)
-		}
-	}
-	for _, m := range c.Models {
-		_, err := tx.ExecContext(ctx, `INSERT INTO routing.models(bundle_id,model_key,display_name,description,enabled,requestable,context_window,max_output_tokens,capabilities,charge_price_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,NULLIF($10,''))`, id, m.Key, name(m.DisplayName, m.Key), m.Description, m.Enabled, m.Requestable, m.ContextWindow, m.MaxOutputTokens, jsonObject(m.Capabilities), m.ChargePrice)
+		_, err = tx.ExecContext(ctx, `INSERT INTO public.routing_models(bundle_id,model_key,display_name,description,enabled,requestable,context_window,max_output_tokens,capabilities,currency,meter_scheme,meter_scheme_version,rates,tiering) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14::jsonb)`, id, m.Key, name(m.DisplayName, m.Key), m.Description, m.Enabled, m.Requestable, m.ContextWindow, m.MaxOutputTokens, jsonObject(m.Capabilities), m.Pricing.Currency, m.Pricing.Scheme, m.Pricing.Version, string(rates), tiering)
 		if err != nil {
 			return fmt.Errorf("models.%s: %w", m.Key, err)
 		}
@@ -160,7 +206,7 @@ func (r *Repository) Build(ctx context.Context, id, revision int64) (err error) 
 		if ch.AllowedProtocols == nil {
 			protocols = nil
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO routing.channels(bundle_id,channel_key,display_name,enabled,platform,account_selector,endpoint_config,allowed_protocols,capability_overrides) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9::jsonb)`, id, ch.Key, name(ch.DisplayName, ch.Key), ch.Enabled, ch.Platform, jsonObject(ch.AccountSelector), jsonObject(ch.EndpointConfig), pq.Array(protocols), jsonObject(ch.CapabilityOverrides))
+		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_channels(bundle_id,channel_key,display_name,enabled,platform,execution_template,endpoint_config,allowed_protocols,capability_overrides) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb)`, id, ch.Key, name(ch.DisplayName, ch.Key), ch.Enabled, ch.Platform, ch.ExecutionTemplate, jsonObject(ch.EndpointConfig), pq.Array(protocols), jsonObject(ch.CapabilityOverrides))
 		if err != nil {
 			return fmt.Errorf("channels.%s: %w", ch.Key, err)
 		}
@@ -170,30 +216,35 @@ func (r *Repository) Build(ctx context.Context, id, revision int64) (err error) 
 		if protocol == "" {
 			protocol = "auto"
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO routing.targets(bundle_id,target_key,model_key,channel_key,upstream_model,protocol,actual_price_key,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, t.Key, t.Model, t.Channel, t.UpstreamModel, protocol, t.ActualPrice, t.Enabled)
+		var currency, scheme, version, rates, tiering any
+		if p := t.ActualPricing; p != nil {
+			currency, scheme, version = p.Currency, p.Scheme, p.Version
+			data, err := json.Marshal(p.Rates)
+			if err != nil {
+				return err
+			}
+			rates = string(data)
+			if p.Tiering != nil {
+				data, err := json.Marshal(p.Tiering)
+				if err != nil {
+					return err
+				}
+				tiering = string(data)
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_targets(bundle_id,target_key,model_key,channel_key,upstream_model,protocol,enabled,actual_currency,actual_meter_scheme,actual_meter_scheme_version,actual_rates,actual_tiering) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb)`, id, t.Key, t.Model, t.Channel, t.UpstreamModel, protocol, t.Enabled, currency, scheme, version, rates, tiering)
 		if err != nil {
 			return fmt.Errorf("targets.%s: %w", t.Key, err)
 		}
 	}
-	for _, g := range c.Groups {
-		authorization, err := json.Marshal(struct {
-			Targets []string `json:"target_keys"`
-		}{g.AuthorizedTargets})
-		if err != nil {
-			return err
-		}
-		if len(g.Authorization) > 0 {
-			authorization = g.Authorization
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO routing.group_routes(bundle_id,group_id,enabled,dsl,authorization,policy_snapshot) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb)`, id, g.ID, enabled(g.Enabled), string(g.DSL), string(authorization), jsonObject(g.PolicySnapshot))
-		if err != nil {
-			return fmt.Errorf("groups.%d: %w", g.ID, err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `SELECT routing.seal_bundle($1)`, id); err != nil {
+	authorized, err := json.Marshal(c.AuthorizedTargets)
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_source($1,$2::jsonb,$3::jsonb,$4::jsonb)`, id, string(c.DSL), string(authorized), jsonObject(c.PolicySnapshot)); err != nil {
+		return err
+	}
+	return nil
 }
 
 // LoadSource reads one MVCC statement, including disabled records, in stable key
@@ -215,9 +266,8 @@ func (r *Repository) LoadSource(ctx context.Context, id int64) (Catalog, string,
 
 const sourceQuery = `SELECT b.state,jsonb_build_object(
  'bundle_id',b.id,
- 'prices',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',price_key,'display_name',display_name,'enabled',enabled,'currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering) ORDER BY price_key) FROM routing.prices WHERE bundle_id=b.id),'[]'::jsonb),
- 'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'requestable',requestable,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'charge_price_key',COALESCE(charge_price_key,'')) ORDER BY model_key) FROM routing.models WHERE bundle_id=b.id),'[]'::jsonb),
- 'channels',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',channel_key,'display_name',display_name,'enabled',enabled,'platform',platform,'account_selector',account_selector,'endpoint_config',endpoint_config,'allowed_protocols',allowed_protocols,'capability_overrides',capability_overrides) ORDER BY channel_key) FROM routing.channels WHERE bundle_id=b.id),'[]'::jsonb),
- 'targets',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',target_key,'model_key',model_key,'channel_key',channel_key,'upstream_model',upstream_model,'protocol',protocol,'actual_price_key',actual_price_key,'enabled',enabled) ORDER BY target_key) FROM routing.targets WHERE bundle_id=b.id),'[]'::jsonb),
- 'groups',COALESCE((SELECT jsonb_agg(jsonb_build_object('group_id',group_id,'enabled',enabled,'dsl',dsl,'authorization',authorization,'authorized_targets',authorization->'target_keys','policy_snapshot',policy_snapshot) ORDER BY group_id) FROM routing.group_routes WHERE bundle_id=b.id),'[]'::jsonb)
-) FROM routing.bundles b WHERE b.id=$1`
+ 'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'requestable',requestable,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'pricing',jsonb_build_object('currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering)) ORDER BY model_key) FROM public.routing_models WHERE bundle_id=b.id),'[]'::jsonb),
+ 'channels',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',channel_key,'display_name',display_name,'enabled',enabled,'platform',platform,'execution_template',execution_template,'endpoint_config',endpoint_config,'allowed_protocols',allowed_protocols,'capability_overrides',capability_overrides) ORDER BY channel_key) FROM public.routing_channels WHERE bundle_id=b.id),'[]'::jsonb),
+ 'targets',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',target_key,'model_key',model_key,'channel_key',channel_key,'upstream_model',upstream_model,'protocol',protocol,'enabled',enabled,'actual_pricing',CASE WHEN actual_currency IS NULL THEN NULL ELSE jsonb_build_object('currency',actual_currency,'meter_scheme',actual_meter_scheme,'meter_scheme_version',actual_meter_scheme_version,'rates',actual_rates,'tiering',actual_tiering) END) ORDER BY target_key) FROM public.routing_targets WHERE bundle_id=b.id),'[]'::jsonb),
+ 'dsl',b.dsl,'authorized_targets',b.authorized_targets,'policy_snapshot',b.policy_snapshot
+) FROM public.routing_bundles b WHERE b.id=$1`

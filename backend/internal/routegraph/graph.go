@@ -66,7 +66,7 @@ type AccountNode struct {
 // deliberately excludes obsolete group model rules and platform restrictions;
 // account-local restrictions and current membership still narrow access.
 // Returned accounts are immutable cache objects; callers must not mutate them.
-func (g *GroupNode) CredentialAccounts(platform, accountType, model string, allowed map[int]bool) []*ent.Account {
+func (g *GroupNode) CredentialAccounts(platform, accountType, model string) []*ent.Account {
 	if g == nil {
 		return nil
 	}
@@ -76,7 +76,7 @@ func (g *GroupNode) CredentialAccounts(platform, accountType, model string, allo
 			continue
 		}
 		a := node.Account
-		if allowed[a.ID] && a.DeletedAt == nil && a.Platform == platform && a.Type == accountType && node.modelPolicy.Allows(model) {
+		if a.DeletedAt == nil && a.Platform == platform && a.Type == accountType && node.modelPolicy.Allows(model) {
 			result = append(result, a)
 		}
 	}

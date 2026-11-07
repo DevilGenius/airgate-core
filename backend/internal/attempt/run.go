@@ -44,6 +44,8 @@ type AttemptRecord struct {
 // exact Core costs or an explicit reconciliation state, idempotently by AttemptID.
 // A failed write stops execution: another attempt must not hide unrecorded cost.
 type Journal interface {
+	BeginRequest(context.Context, RequestRecord) error
+	FinishRequest(context.Context, RequestRecord, []string, bool, error) error
 	Begin(context.Context, AttemptRecord) error
 	Finish(context.Context, AttemptRecord, execution.Result, *routingbundle.BaseCost, error) error
 }
@@ -58,10 +60,13 @@ type Runner struct {
 // Production injects the ingress barrier, not the bare runtime, so new
 // requests cannot capture an old root between SQL activation and local swap.
 type SnapshotSource interface {
-	Capture(int64) (*routingbundle.Snapshot, error)
+	CaptureGroup(int64, int64) (*routingbundle.Snapshot, error)
 }
 
 type RunRequest struct {
+	UserID         int64
+	APIKeyID       int64
+	SellRate       string
 	RequestID      string
 	GroupID        int64
 	ExpectedBundle int64
@@ -74,8 +79,7 @@ type RunRequest struct {
 // Run owns the retry budget and captures the configuration exactly once. The
 // resolver supplies request payloads, allowing a later protocol bridge without
 // coupling the execution controller to adapter implementations.
-func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (execution.Result, error) {
-	var result execution.Result
+func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (result execution.Result, runErr error) {
 	if r.Runtime == nil || r.Controller == nil || r.Resolver == nil || r.Journal == nil || sink == nil {
 		return result, errors.New("execution runner dependencies missing")
 	}
@@ -84,14 +88,35 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (exec
 	}
 	ctx, cancel := context.WithDeadline(ctx, req.Deadline)
 	defer cancel()
-	snapshot, err := r.Runtime.Capture(req.ExpectedBundle)
+	snapshot, err := r.Runtime.CaptureGroup(req.GroupID, req.ExpectedBundle)
 	if err != nil {
 		return result, err
 	}
-	plan, err := snapshot.Resolve(req.GroupID, req.Route)
+	plan, err := snapshot.Resolve(req.Route)
 	if err != nil {
 		return result, err
 	}
+	req.MaxAttempts = min(req.MaxAttempts, plan.Policy.MaxAttempts)
+	req.MaxRepairs = min(req.MaxRepairs, plan.Policy.MaxRepairs)
+	deadline := time.Now().Add(time.Duration(plan.Policy.TimeoutSeconds) * time.Second)
+	if deadline.Before(req.Deadline) {
+		req.Deadline = deadline
+	}
+	ctx, policyCancel := context.WithDeadline(ctx, req.Deadline)
+	defer policyCancel()
+	root := RequestRecord{RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, MappedModel: plan.MappedModel, EffectiveModel: plan.EffectiveModel, Policy: plan.Policy, SellRate: req.SellRate}
+	if err := r.Journal.BeginRequest(ctx, root); err != nil {
+		return result, err
+	}
+	var delivered []string
+	completed := false
+	defer func() {
+		persistCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer stop()
+		if err := r.Journal.FinishRequest(persistCtx, root, delivered, completed, runErr); err != nil {
+			runErr = errors.Join(runErr, err)
+		}
+	}()
 	var selected Selection
 	var lastErr error
 	var excluded []string
@@ -121,6 +146,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (exec
 			selected.Request.Continuation = nil
 		}
 		attempt := selected.Request
+		if !plan.Policy.Allows(attempt.Operation) {
+			return result, routingbundle.ErrDenied
+		}
 		attempt.RequestID = req.RequestID
 		attempt.AttemptID = rand.Text()
 		attempt.Deadline = req.Deadline
@@ -159,9 +187,22 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (exec
 		persistErr := r.Journal.Finish(persistCtx, record, result, cost, errors.Join(err, priceErr))
 		stop()
 		if persistErr != nil || err != nil || priceErr != nil {
-			return result, errors.Join(err, priceErr, persistErr)
+			var upstreamErr error
+			if result.Failure != nil {
+				upstreamErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
+			}
+			return result, errors.Join(upstreamErr, err, priceErr, persistErr)
+		}
+		if cost != nil {
+			delivered = append(delivered, record.AttemptID)
 		}
 		if result.Status == execution.Completed {
+			if finalizer, ok := sink.(interface{ Complete() error }); ok {
+				if err := finalizer.Complete(); err != nil {
+					return result, err
+				}
+			}
+			completed = true
 			return result, nil
 		}
 		if result.Status == execution.RepairRequired {
@@ -174,9 +215,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (exec
 			continue
 		}
 		if !CanReplay(result, sink.Committed()) {
-			return result, errors.New("execution cannot safely replay")
+			return result, fmt.Errorf("execution cannot safely replay: %s: %s", result.Failure.Class, result.Failure.Message)
 		}
 		continuing = false
+		delivered = nil
 		excluded = append(excluded, attempt.Account.ID)
 		lastErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
 		if result.Failure.RetryAfter > 0 {
@@ -202,7 +244,7 @@ func validateSelection(binding routingbundle.Binding, selected Selection, exclud
 			return errors.New("resolver selected an excluded account")
 		}
 	}
-	if err := req.Interface.Validate(); err != nil {
+	if err := req.Validate(); err != nil {
 		return err
 	}
 	if binding.Protocol != "auto" && req.Protocol != binding.Protocol {

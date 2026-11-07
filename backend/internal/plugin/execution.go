@@ -5,21 +5,46 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
+	"sort"
 
-	"github.com/DevilGenius/airgate-core/internal/accountscope"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 var _ execution.Executor = (*PluginInstance)(nil)
 
+// ExecutionPlatforms lists loaded gateway platforms that can serve execution
+// contracts. Catalogs without channels still carry model prices, so callers
+// need these platforms' metering schemes even before a channel exists.
+func (m *Manager) ExecutionPlatforms() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen := make(map[string]struct{}, len(m.instances))
+	platforms := make([]string, 0, len(m.instances))
+	for _, inst := range m.instances {
+		if inst.Platform == "" || inst.Gateway == nil {
+			continue
+		}
+		if _, ok := seen[inst.Platform]; ok {
+			continue
+		}
+		seen[inst.Platform] = struct{}{}
+		platforms = append(platforms, inst.Platform)
+	}
+	sort.Strings(platforms)
+	return platforms
+}
+
 // DiscoverExecution captures both the validator and the exact process handles
 // it describes. Callers must retain them together; platform lookup at each
 // attempt would bypass capability checks after a plugin reload.
 func (m *Manager) DiscoverExecution(ctx context.Context, platforms []string) (*routingbundle.Discovery, map[string]execution.Executor, error) {
-	if m.db == nil {
-		return nil, nil, errors.New("account repository unavailable")
+
+	// An empty selection discovers metering providers before channels exist.
+	// Explicit dependencies must never silently skip an unsupported executor.
+	optional := len(platforms) == 0
+	if optional {
+		platforms = m.ExecutionPlatforms()
 	}
 	instances := make(map[string]*PluginInstance, len(platforms))
 	m.mu.RLock()
@@ -44,27 +69,35 @@ func (m *Manager) DiscoverExecution(ctx context.Context, platforms []string) (*r
 		instances[platform] = found
 	}
 	m.mu.RUnlock()
-	descriptions := make(map[string]execution.Description, len(instances))
-	executors := make(map[string]execution.Executor, len(instances))
+	candidates := make(map[string]execution.Executor, len(instances))
 	for platform, inst := range instances {
-		d, err := inst.Describe(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("platform %s handshake: %w", platform, err)
-		}
-		descriptions[platform], executors[platform] = d, inst
+		candidates[platform] = inst
 	}
-	accounts, err := accountscope.Query(m.db).All(ctx)
+	descriptions, executors, err := discoverExecutionDescriptions(ctx, candidates, optional)
 	if err != nil {
 		return nil, nil, err
 	}
-	identities := make([]routingbundle.AccountIdentity, 0, len(accounts))
-	for _, a := range accounts {
-		if _, ok := instances[a.Platform]; ok {
-			identities = append(identities, routingbundle.AccountIdentity{ID: strconv.Itoa(a.ID), Platform: a.Platform, Type: a.Type})
-		}
-	}
-	discovery, err := routingbundle.NewDiscovery(descriptions, identities)
+	discovery, err := routingbundle.NewDiscovery(descriptions)
 	return discovery, executors, err
+}
+
+func discoverExecutionDescriptions(ctx context.Context, candidates map[string]execution.Executor, optional bool) (map[string]execution.Description, map[string]execution.Executor, error) {
+	descriptions := make(map[string]execution.Description, len(candidates))
+	executors := make(map[string]execution.Executor, len(candidates))
+	for platform, executor := range candidates {
+		d, err := executor.Describe(ctx)
+		if optional && errors.Is(err, execution.ErrNotImplemented) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("platform %s handshake: %w", platform, err)
+		}
+		if err := d.Validate(); err != nil {
+			return nil, nil, fmt.Errorf("platform %s handshake: %w", platform, err)
+		}
+		descriptions[platform], executors[platform] = d, executor
+	}
+	return descriptions, executors, nil
 }
 
 // Describe caches the handshake per process generation, never per platform.
@@ -75,8 +108,8 @@ func (inst *PluginInstance) Describe(ctx context.Context) (execution.Description
 		return execution.Description{}, errPluginInstanceDraining
 	}
 	defer inst.releaseRequest()
-	if inst.Gateway == nil || inst.Gateway.ExecutionClient == nil {
-		return execution.Description{}, errors.New("single-attempt executor unavailable")
+	if inst.Gateway == nil {
+		return execution.Description{}, execution.ErrNotImplemented
 	}
 	inst.executionMu.Lock()
 	defer inst.executionMu.Unlock()

@@ -4,17 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 // PublicationStore is intentionally independent of SQL and of HTTP handlers.
 type PublicationStore interface {
-	Active(context.Context) (Active, error)
+	Bindings(context.Context) ([]GroupBinding, error)
 	LoadSource(context.Context, int64) (Catalog, string, error)
 	Artifact(context.Context, int64) (StoredArtifact, error)
-	Prepare(context.Context, int64, Artifact) error
-	Publish(context.Context, int64, int64, string) (int64, error)
 }
 
 type Release struct {
@@ -23,81 +24,50 @@ type Release struct {
 	ArtifactDigest string
 }
 
-// Coordinator must hold a versioned-ingress barrier or pause new ingress while
-// commit runs. A readiness probe alone is insufficient. There is no default
-// no-op implementation: an unconfigured deployment cannot publish.
-type Coordinator interface {
-	WithReady(context.Context, Release, func(context.Context) error) error
-}
-
 type Publisher struct {
-	Store       PublicationStore
-	Validation  Validation
-	Runtime     *Runtime
-	Coordinator Coordinator
-	mu          sync.Mutex
+	Store      PublicationStore
+	Validation Validation
+	Discover   func(context.Context, Catalog) (Validation, map[string]execution.Executor, error)
+	Runtime    *Runtime
+	mu         sync.Mutex
 }
 
-func (p *Publisher) Prepare(ctx context.Context, id int64) error {
-	c, state, err := p.Store.LoadSource(ctx, id)
-	if err != nil {
-		return err
+func (p *Publisher) discover(ctx context.Context, catalog Catalog) (Validation, map[string]execution.Executor, error) {
+	if p.Discover != nil {
+		v, executors, err := p.Discover(ctx, catalog)
+		if err != nil {
+			return nil, nil, err
+		}
+		if v == nil {
+			return nil, nil, errors.New("discovery returned no validator")
+		}
+		platforms := make(map[string]string, len(catalog.Channels))
+		for _, channel := range catalog.Channels {
+			platforms[channel.Key] = channel.Platform
+		}
+		for _, target := range catalog.Targets {
+			if !target.Enabled {
+				continue
+			}
+			if platform := platforms[target.Channel]; platform == "" || executors[platform] == nil {
+				return nil, nil, fmt.Errorf("target %s has no execution handle", target.Key)
+			}
+		}
+		copy := make(map[string]execution.Executor, len(executors))
+		for platform, executor := range executors {
+			copy[platform] = executor
+		}
+		return v, copy, nil
 	}
-	if state != "sealed" {
-		return errors.New("only sealed bundles can be compiled")
+	if p.Validation == nil {
+		return nil, nil, errors.New("execution discovery unavailable")
 	}
-	_, artifact, err := compileArtifact(c, p.Validation)
-	if err != nil {
-		return err
-	}
-	return p.Store.Prepare(ctx, id, artifact)
+	return p.Validation, nil, nil
 }
 
 type PublishResult struct {
-	Generation int64 `json:"generation"`
-	Applied    bool  `json:"applied"`
-}
-
-func (p *Publisher) Publish(ctx context.Context, id, expectedGeneration int64, operationID string) (PublishResult, error) {
-	if p.Coordinator == nil {
-		return PublishResult{}, errors.New("publication coordinator unavailable")
-	}
-	c, state, err := p.Store.LoadSource(ctx, id)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	// A published bundle is accepted only for the SQL operation-id replay path;
-	// the database function rejects attempts to republish under a new identity.
-	if state != "prepared" && state != "published" {
-		return PublishResult{}, errors.New("bundle is not prepared")
-	}
-	stored, err := p.Store.Artifact(ctx, id)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	if _, err := Verify(c, stored, p.Validation); err != nil {
-		return PublishResult{}, err
-	}
-	result := PublishResult{}
-	err = p.Coordinator.WithReady(ctx, Release{id, stored.SourceDigest, stored.ArtifactDigest}, func(ctx context.Context) error {
-		generation, err := p.Store.Publish(ctx, id, expectedGeneration, operationID)
-		if err != nil {
-			return err
-		}
-		result.Generation = generation
-		// Reload actual active, not the operation's historical bundle. Retrying a
-		// successful old operation must never roll back a newer publication.
-		if err := p.Reconcile(ctx); err != nil {
-			return fmt.Errorf("database committed; local apply pending: %w", err)
-		}
-		current, err := p.Runtime.Capture(id)
-		result.Applied = err == nil && current != nil
-		return nil
-	})
-	if err == nil && result.Generation == 0 {
-		return result, errors.New("coordinator did not execute commit")
-	}
-	return result, err
+	BundleID int64 `json:"bundle_id"`
+	EventID  int64 `json:"event_id"`
 }
 
 // Reconcile is used at startup and after notifications; polling repairs lost
@@ -111,41 +81,60 @@ func (p *Publisher) Reconcile(ctx context.Context) (err error) {
 			p.Runtime.Block(err.Error())
 		}
 	}()
-	for i := 0; i < 3; i++ {
-		a, err := p.Store.Active(ctx)
-		if err != nil {
-			return err
-		}
-		if a.BundleID == 0 {
-			return ErrNotReady
-		}
-		c, state, err := p.Store.LoadSource(ctx, a.BundleID)
-		if err != nil {
-			return err
-		}
-		if state != "published" {
-			return errors.New("active bundle is not published")
-		}
-		stored, err := p.Store.Artifact(ctx, a.BundleID)
-		if err != nil {
-			return err
-		}
-		s, err := Verify(c, stored, p.Validation)
-		if err != nil {
-			return err
-		}
-		latest, err := p.Store.Active(ctx)
-		if err != nil {
-			return err
-		}
-		if latest != a {
+	bindings, err := p.Store.Bindings(ctx)
+	if err != nil {
+		return err
+	}
+	snapshots := make(map[int64]*Snapshot)
+	live := make([]GroupBinding, 0, len(bindings))
+	failures := make(map[int64]string)
+	for _, binding := range bindings {
+		if binding.BundleID == 0 {
 			continue
 		}
-		return p.Runtime.Activate(a.Generation, s)
+		live = append(live, binding)
+		if snapshots[binding.BundleID] != nil || failures[binding.BundleID] != "" {
+			continue
+		}
+		snapshot, loadErr := p.loadSnapshot(ctx, binding.BundleID)
+		if loadErr != nil {
+			failures[binding.BundleID] = loadErr.Error()
+			continue
+		}
+		snapshots[binding.BundleID] = snapshot
 	}
-	return errors.New("active changed repeatedly during reload")
+	latest, err := p.Store.Bindings(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(bindings, latest) {
+		return errors.New("group bindings changed during snapshot load; retry reconciliation")
+	}
+	return p.Runtime.replace(snapshots, live, failures)
 }
-
+func (p *Publisher) loadSnapshot(ctx context.Context, id int64) (*Snapshot, error) {
+	c, state, err := p.Store.LoadSource(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if state != "published" {
+		return nil, errors.New("bound bundle is not published")
+	}
+	stored, err := p.Store.Artifact(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	v, executors, err := p.discover(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := Verify(c, stored, v)
+	if err != nil {
+		return nil, err
+	}
+	snapshot.executors = executors
+	return snapshot, nil
+}
 func (p *Publisher) Watch(ctx context.Context, interval time.Duration, onError func(error)) {
 	if interval < time.Second {
 		interval = time.Second
@@ -166,25 +155,6 @@ func (p *Publisher) Watch(ctx context.Context, interval time.Duration, onError f
 
 func (r *Repository) Artifact(ctx context.Context, id int64) (StoredArtifact, error) {
 	var a StoredArtifact
-	err := r.DB.QueryRowContext(ctx, `SELECT compiler_version,source_digest,artifact_digest,contract_requirements,compiled_artifact FROM routing.bundles WHERE id=$1 AND state IN ('prepared','published')`, id).Scan(&a.Compiler, &a.SourceDigest, &a.ArtifactDigest, &a.Requirements, &a.Artifact)
+	err := r.DB.QueryRowContext(ctx, `SELECT compiler_version,source_digest,artifact_digest,contract_requirements,compiled_artifact FROM public.routing_bundles WHERE id=$1 AND state='published'`, id).Scan(&a.Compiler, &a.SourceDigest, &a.ArtifactDigest, &a.Requirements, &a.Artifact)
 	return a, err
-}
-
-func (r *Repository) Prepare(ctx context.Context, id int64, a Artifact) error {
-	artifactDigest, data, err := digest(a)
-	if err != nil {
-		return err
-	}
-	_, requirements, err := digest(a.Requirements)
-	if err != nil {
-		return err
-	}
-	_, err = r.DB.ExecContext(ctx, `SELECT routing.prepare_bundle($1,$2,$3,$4,$5::jsonb,$6::jsonb)`, id, a.Compiler, a.SourceDigest, artifactDigest, string(requirements), string(data))
-	return err
-}
-
-func (r *Repository) Publish(ctx context.Context, id, generation int64, operationID string) (int64, error) {
-	var next int64
-	err := r.DB.QueryRowContext(ctx, `SELECT routing.publish_bundle($1,$2,$3::uuid)`, id, generation, operationID).Scan(&next)
-	return next, err
 }

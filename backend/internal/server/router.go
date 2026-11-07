@@ -334,7 +334,7 @@ func (s *Server) registerRoutes() {
 				return
 			}
 			c.Params = append(c.Params, gin.Param{Key: "path", Value: c.Request.URL.Path})
-			s.dynamicRouter.Handle(c)
+			s.handleNativeGeneration(c)
 			return
 		}
 		webfs.SetIndexHTMLCacheHeaders(c.Writer.Header())

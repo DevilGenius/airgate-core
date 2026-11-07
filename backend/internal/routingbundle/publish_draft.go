@@ -1,0 +1,88 @@
+package routingbundle
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+)
+
+// PublishDraft has no intermediate durable state. Failed validation, CAS or
+// readiness checks roll back the entire normalized candidate to its draft.
+func (p *Publisher) PublishDraft(ctx context.Context, r *Repository, id, revision int64, operationID string) (PublishResult, error) {
+	if _, err := uuid.Parse(operationID); err != nil {
+		return PublishResult{}, &DraftError{errors.New("invalid operation_id")}
+	}
+	var priorID, priorEvent int64
+	err := r.DB.QueryRowContext(ctx, `SELECT bundle_id,event_id FROM public.routing_outbox WHERE operation_id=$1::uuid AND event_kind='published'`, operationID).Scan(&priorID, &priorEvent)
+	if err == nil {
+		if priorID != id {
+			return PublishResult{}, &DraftError{errors.New("operation_id reused for another bundle")}
+		}
+		return PublishResult{BundleID: id, EventID: priorEvent}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return PublishResult{}, err
+	}
+	d, err := r.Draft(ctx, id)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	if d.State != "draft" || d.Revision != revision {
+		return PublishResult{}, &DraftError{errors.New("draft revision conflict")}
+	}
+	var source Catalog
+	if err := decodeStrict(d.Payload, &source); err != nil {
+		return PublishResult{}, &DraftError{err}
+	}
+	source.ID = id
+	validation, _, err := p.discover(ctx, source)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	tx, err := r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	defer tx.Rollback()
+	if err := materialize(ctx, tx, id, revision); err != nil {
+		return PublishResult{}, err
+	}
+	var state string
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, sourceQuery, id).Scan(&state, &raw); err != nil {
+		return PublishResult{}, err
+	}
+	var normalized Catalog
+	if err := json.Unmarshal(raw, &normalized); err != nil {
+		return PublishResult{}, err
+	}
+	_, artifact, err := compileArtifact(normalized, validation)
+	if err != nil {
+		return PublishResult{}, &DraftError{err}
+	}
+	hash, data, err := digest(artifact)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	_, requirements, err := digest(artifact.Requirements)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_artifact($1,$2,$3,$4,$5::jsonb,$6::jsonb)`, id, artifact.Compiler, artifact.SourceDigest, hash, string(requirements), string(data)); err != nil {
+		return PublishResult{}, err
+	}
+	var eventID int64
+	if err := tx.QueryRowContext(ctx, `SELECT public.routing_publish_bundle($1,$2::uuid)`, id, operationID).Scan(&eventID); err != nil {
+		return PublishResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PublishResult{}, fmt.Errorf("publication outcome uncertain; query bundle and operation: %w", err)
+	}
+	return PublishResult{BundleID: id, EventID: eventID}, nil
+}

@@ -22,10 +22,10 @@ func NewLocalIngress(runtime *Runtime) (*LocalIngress, error) {
 	return &LocalIngress{runtime: runtime}, nil
 }
 
-func (g *LocalIngress) Capture(expectedBundle int64) (*Snapshot, error) {
+func (g *LocalIngress) CaptureGroup(groupID, expectedBundle int64) (*Snapshot, error) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return g.runtime.Capture(expectedBundle)
+	return g.runtime.CaptureGroup(groupID, expectedBundle)
 }
 
 // WithReady is invoked only after Publisher has verified the frozen artifact.

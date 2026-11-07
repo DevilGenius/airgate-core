@@ -9,6 +9,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 func TestCredentialAccountIDsAreCanonicalAndBounded(t *testing.T) {
@@ -19,6 +20,25 @@ func TestCredentialAccountIDsAreCanonicalAndBounded(t *testing.T) {
 	}
 	if got, err := accountSet([]string{"1", "2"}); err != nil || len(got) != 2 {
 		t.Fatal(got, err)
+	}
+}
+
+func TestNativeUnknownTokensDoNotInventOrRejectContextBounds(t *testing.T) {
+	caps := protocol.Capabilities{ContextWindow: 100, MaxOutputTokens: 50, Features: []string{"tools"}}
+	if err := supportsNative(caps, protocol.Requirements{Features: []string{"tools"}}); err != nil {
+		t.Fatal(err)
+	}
+	output := int64(51)
+	if err := supportsNative(caps, protocol.Requirements{MaxOutputTokens: &output}); err == nil {
+		t.Fatal("known output bound ignored")
+	}
+	input := int64(80)
+	output = 30
+	if err := supportsNative(caps, protocol.Requirements{InputTokens: &input, MaxOutputTokens: &output}); err == nil {
+		t.Fatal("known context bound ignored")
+	}
+	if err := supportsNative(caps, protocol.Requirements{Features: []string{"images"}}); err == nil {
+		t.Fatal("unsupported semantics accepted")
 	}
 }
 

@@ -4,7 +4,8 @@ param(
 
   [switch]$Build,
   [switch]$Install,
-  [switch]$ForcePortStop
+  [switch]$ForcePortStop,
+  [string]$ConfigFile = (Join-Path $PSScriptRoot "..\backend\config.yaml")
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,7 +29,7 @@ $BackendDir = Join-Path $CoreRoot "backend"
 $WebDist = Join-Path $WebDir "dist"
 $WebDistEmbed = Join-Path $BackendDir "internal\web\webdist"
 $StateDir = Join-Path $CoreRoot ".dev"
-$DevConfigFile = Join-Path $StateDir "config.yaml"
+$DevConfigFile = Join-Path $StateDir ([System.IO.Path]::GetFileName($ConfigFile))
 $BackendPidFile = Join-Path $StateDir "backend.pid"
 $FrontendPidFile = Join-Path $StateDir "frontend.pid"
 $BackendOut = Join-Path $BackendDir "tmp\backend.out.log"
@@ -314,7 +315,7 @@ function Get-DevPluginYamlLines {
 }
 
 function Write-DevConfig {
-  $sourceConfig = Join-Path $BackendDir "config.yaml"
+  $sourceConfig = $ConfigFile
   if (-not (Test-Path $sourceConfig)) {
     throw "Backend config not found: $sourceConfig"
   }

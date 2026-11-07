@@ -15,6 +15,7 @@ backend/tmp/
 backend/.gocache/
 backend/.gocache-test/
 .gocache/
+.gocache-tests/
 backend/web
 
 # TypeScript
@@ -45,6 +46,7 @@ Thumbs.db
 .dev/
 .tools/
 backend/config.yaml
+backend/config.lxc.yaml
 backend/config.docker.yaml
 web/tmp/
 

@@ -5,25 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
-	"strconv"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
-
-// CredentialScope is published configuration, never credentials. An explicit
-// template fixes the account type and upstream interface implementation.
-// Empty account sets deny access rather than expanding to every platform account.
-type CredentialScope struct {
-	Template   string   `json:"template"`
-	AccountIDs []string `json:"account_ids"`
-}
-
-type AccountIdentity struct {
-	ID, Platform, Type string
-}
 
 type discoveredPlatform struct {
 	templates map[string]execution.Template
@@ -35,7 +23,6 @@ type discoveredPlatform struct {
 type Discovery struct {
 	platforms map[string]discoveredPlatform
 	schemes   map[string]metering.Scheme
-	accounts  map[string]AccountIdentity
 }
 
 func (d *Discovery) AccountType(platform, template string) (string, error) {
@@ -52,15 +39,8 @@ func (d *Discovery) AccountType(platform, template string) (string, error) {
 
 func schemeKey(id string, version int) string { return fmt.Sprintf("%s/%d", id, version) }
 
-func NewDiscovery(descriptions map[string]execution.Description, accounts []AccountIdentity) (*Discovery, error) {
-	d := &Discovery{platforms: map[string]discoveredPlatform{}, schemes: map[string]metering.Scheme{}, accounts: map[string]AccountIdentity{}}
-	for _, a := range accounts {
-		id, err := strconv.Atoi(a.ID)
-		if err != nil || id <= 0 || strconv.Itoa(id) != a.ID || a.Platform == "" || a.Type == "" || d.accounts[a.ID].ID != "" {
-			return nil, errors.New("invalid or duplicate discovery account")
-		}
-		d.accounts[a.ID] = a
-	}
+func NewDiscovery(descriptions map[string]execution.Description) (*Discovery, error) {
+	d := &Discovery{platforms: map[string]discoveredPlatform{}, schemes: map[string]metering.Scheme{}}
 	for platform, description := range descriptions {
 		if platform == "" {
 			return nil, errors.New("empty discovery platform")
@@ -125,35 +105,25 @@ func (d *Discovery) MeterScheme(id string, version int) (metering.Scheme, error)
 
 // Interfaces intersects channel restrictions with actually implemented tuples.
 // Auto does not mean every protocol string or a Cartesian product of transports.
-func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (CredentialScope, []execution.Endpoint, error) {
-	var scope CredentialScope
-	if err := decodeStrict(channel.AccountSelector, &scope); err != nil {
-		return scope, nil, fmt.Errorf("channel %s selector: %w", channel.Key, err)
-	}
-	if scope.Template == "" || len(scope.AccountIDs) == 0 {
-		return scope, nil, fmt.Errorf("channel %s requires template and explicit account_ids", channel.Key)
+func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (string, []execution.Endpoint, error) {
+	template := channel.ExecutionTemplate
+	if template == "" {
+		return template, nil, fmt.Errorf("channel %s requires execution_template", channel.Key)
 	}
 	p, ok := d.platforms[channel.Platform]
 	if !ok {
-		return scope, nil, fmt.Errorf("platform %s executor unavailable", channel.Platform)
+		return template, nil, fmt.Errorf("platform %s executor unavailable", channel.Platform)
 	}
-	t, ok := p.templates[scope.Template]
+	t, ok := p.templates[template]
 	if !ok {
-		return scope, nil, fmt.Errorf("unknown execution template %s", scope.Template)
-	}
-	seen := map[string]bool{}
-	for _, id := range scope.AccountIDs {
-		a, ok := d.accounts[id]
-		if !ok || seen[id] || a.Platform != channel.Platform || a.Type != t.AccountType {
-			return scope, nil, fmt.Errorf("channel %s: invalid account %s for template %s", channel.Key, id, scope.Template)
-		}
-		seen[id] = true
+		return template, nil, fmt.Errorf("unknown execution template %s", template)
 	}
 	if selected == "" {
 		selected = "auto"
 	}
 	var endpoints []execution.Endpoint
 	for _, e := range t.Interfaces {
+		e.HTTPPaths = append([]string(nil), e.HTTPPaths...)
 		e.Capabilities.Features = append([]string(nil), e.Capabilities.Features...)
 		sort.Strings(e.Capabilities.Features)
 		if selected != "auto" && e.Protocol != selected {
@@ -168,9 +138,8 @@ func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (Credentia
 		}
 	}
 	if len(endpoints) == 0 {
-		return scope, nil, fmt.Errorf("channel %s has no implemented permitted interface", channel.Key)
+		return template, nil, fmt.Errorf("channel %s has no implemented permitted interface", channel.Key)
 	}
-	sort.Strings(scope.AccountIDs)
 	sort.Slice(endpoints, func(i, j int) bool {
 		a, b := endpoints[i], endpoints[j]
 		if a.Protocol != b.Protocol {
@@ -181,7 +150,7 @@ func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (Credentia
 		}
 		return a.Transport < b.Transport
 	})
-	return scope, endpoints, nil
+	return template, endpoints, nil
 }
 
 func (d *Discovery) ValidateBinding(_ Target, ch Channel, m Model, selected protocol.ID) (metering.Scheme, error) {
@@ -189,15 +158,8 @@ func (d *Discovery) ValidateBinding(_ Target, ch Channel, m Model, selected prot
 	if err != nil {
 		return metering.Scheme{}, err
 	}
-	// Until a field has an executable schema, reject it instead of publishing a
-	// configuration that silently ignores endpoint or capability requirements.
-	for name, raw := range map[string]json.RawMessage{"endpoint_config": ch.EndpointConfig} {
-		if len(raw) > 0 {
-			var object map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &object); err != nil || object == nil || len(object) != 0 {
-				return metering.Scheme{}, fmt.Errorf("%s requires an implemented execution schema", name)
-			}
-		}
+	if _, err := channelEndpoint(ch); err != nil {
+		return metering.Scheme{}, err
 	}
 	if (m.ContextWindow != nil && *m.ContextWindow <= 0) || (m.MaxOutputTokens != nil && *m.MaxOutputTokens <= 0) {
 		return metering.Scheme{}, errors.New("model limits must be positive")
@@ -212,26 +174,54 @@ func (d *Discovery) ValidateBinding(_ Target, ch Channel, m Model, selected prot
 }
 
 func (d *Discovery) ResolveExecution(_ Target, ch Channel, m Model, selected protocol.ID) (ExecutionProfile, error) {
-	scope, endpoints, err := d.ModelInterfaces(ch, m, selected)
+	template, endpoints, err := d.ModelInterfaces(ch, m, selected)
 	if err != nil {
 		return ExecutionProfile{}, err
 	}
-	accountType := d.platforms[ch.Platform].templates[scope.Template].AccountType
+	accountType := d.platforms[ch.Platform].templates[template].AccountType
+	endpoint, err := channelEndpoint(ch)
+	if err != nil {
+		return ExecutionProfile{}, err
+	}
 	signature, _, err := digest(struct {
-		Scope       CredentialScope      `json:"scope"`
+		Endpoint    string               `json:"endpoint"`
+		Template    string               `json:"execution_template"`
 		AccountType string               `json:"account_type"`
 		Interfaces  []execution.Endpoint `json:"interfaces"`
-	}{scope, accountType, endpoints})
-	return ExecutionProfile{Signature: signature, AccountType: accountType, AccountIDs: scope.AccountIDs, Endpoints: endpoints}, err
+	}{endpoint, template, accountType, endpoints})
+	return ExecutionProfile{Signature: signature, Endpoint: endpoint, AccountType: accountType, Endpoints: endpoints}, err
+}
+
+func channelEndpoint(ch Channel) (string, error) {
+	if len(ch.EndpointConfig) == 0 {
+		return "", nil
+	}
+	var config struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if bytes.Equal(bytes.TrimSpace(ch.EndpointConfig), []byte("null")) {
+		return "", errors.New("endpoint_config must be an object")
+	}
+	if err := decodeStrict(ch.EndpointConfig, &config); err != nil {
+		return "", fmt.Errorf("channel %s endpoint_config: %w", ch.Key, err)
+	}
+	if config.Endpoint == "" {
+		return "", nil
+	}
+	u, err := url.Parse(config.Endpoint)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "ws" && u.Scheme != "wss") {
+		return "", fmt.Errorf("channel %s: invalid endpoint or embedded credentials", ch.Key)
+	}
+	return u.String(), nil
 }
 
 // ModelInterfaces applies fixed model limits and channel restrictions on the
 // control plane. Unsupported feature combinations remove a candidate; they
 // never manufacture capabilities absent from the implementation template.
-func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (CredentialScope, []execution.Endpoint, error) {
-	scope, endpoints, err := d.Interfaces(ch, selected)
+func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (string, []execution.Endpoint, error) {
+	template, endpoints, err := d.Interfaces(ch, selected)
 	if err != nil {
-		return scope, nil, err
+		return template, nil, err
 	}
 	var model, override protocol.Capabilities
 	for _, entry := range []struct {
@@ -242,18 +232,18 @@ func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (
 			continue
 		}
 		if bytes.Equal(bytes.TrimSpace(entry.raw), []byte("null")) {
-			return scope, nil, errors.New("capabilities must be an object")
+			return template, nil, errors.New("capabilities must be an object")
 		}
 		if err := decodeStrict(entry.raw, entry.dst); err != nil {
-			return scope, nil, err
+			return template, nil, err
 		}
 		if err := entry.dst.Validate(); err != nil {
-			return scope, nil, err
+			return template, nil, err
 		}
 	}
 	// Model limits have dedicated columns; do not introduce competing sources.
 	if model.ContextWindow != 0 || model.MaxOutputTokens != 0 {
-		return scope, nil, errors.New("model limits belong in context_window/max_output_tokens columns")
+		return template, nil, errors.New("model limits belong in context_window/max_output_tokens columns")
 	}
 	if m.ContextWindow != nil {
 		model.ContextWindow = *m.ContextWindow
@@ -262,7 +252,7 @@ func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (
 		model.MaxOutputTokens = *m.MaxOutputTokens
 	}
 	if (m.ContextWindow != nil && *m.ContextWindow <= 0) || (m.MaxOutputTokens != nil && *m.MaxOutputTokens <= 0) {
-		return scope, nil, errors.New("model limits must be positive")
+		return template, nil, errors.New("model limits must be positive")
 	}
 	var resolved []execution.Endpoint
 	for _, endpoint := range endpoints {
@@ -279,7 +269,7 @@ func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (
 		resolved = append(resolved, endpoint)
 	}
 	if len(resolved) == 0 {
-		return scope, nil, errors.New("no interface satisfies model/channel capability constraints")
+		return template, nil, errors.New("no interface satisfies model/channel capability constraints")
 	}
-	return scope, resolved, nil
+	return template, resolved, nil
 }

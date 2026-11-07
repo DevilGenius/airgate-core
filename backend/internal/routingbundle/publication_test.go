@@ -5,27 +5,81 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 type memoryPublication struct {
-	catalog    Catalog
-	active     Active
-	state      string
-	artifact   StoredArtifact
-	publishes  int
-	prepareErr error
+	catalog  Catalog
+	bindings []GroupBinding
+	state    string
+	artifact StoredArtifact
 }
 
-func (m *memoryPublication) Active(context.Context) (Active, error) { return m.active, nil }
+type capturedExecutor struct{ execution.Executor }
+
+func TestReconcileSwapsConfigurationAndExecutorsTogether(t *testing.T) {
+	ctx := context.Background()
+	store := &memoryPublication{catalog: fixture(), state: "draft"}
+	runtime := &Runtime{}
+	first, second := &capturedExecutor{}, &capturedExecutor{}
+	handles := map[string]execution.Executor{"openai": first, "claude": first}
+	p := &Publisher{Store: store, Runtime: runtime, Discover: func(context.Context, Catalog) (Validation, map[string]execution.Executor, error) {
+		return testValidation{}, handles, nil
+	}}
+	if err := prepareTestArtifact(p, store); err != nil {
+		t.Fatal(err)
+	}
+	store.state, store.bindings = "published", []GroupBinding{{GroupID: 1, BundleID: 1, Revision: 1}}
+	if err := p.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old, err := runtime.CaptureGroup(1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handles["openai"], handles["claude"] = second, second
+	if err := p.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, err := runtime.CaptureGroup(1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPlan, _ := old.Resolve(Request{Model: "a"})
+	newPlan, _ := current.Resolve(Request{Model: "a"})
+	if oldPlan.Candidates[0].Executor() != first || newPlan.Candidates[0].Executor() != second {
+		t.Fatal("configuration/executor root was mixed")
+	}
+	delete(handles, "openai")
+	if err := p.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.CaptureGroup(1, 1); !errors.Is(err, ErrNotReady) {
+		t.Fatal("new requests not blocked")
+	}
+	if oldPlan.Candidates[0].Executor() != first {
+		t.Fatal("inflight executor replaced")
+	}
+}
+
+func (m *memoryPublication) Bindings(context.Context) ([]GroupBinding, error) { return m.bindings, nil }
 func (m *memoryPublication) LoadSource(context.Context, int64) (Catalog, string, error) {
 	return m.catalog, m.state, nil
 }
 func (m *memoryPublication) Artifact(context.Context, int64) (StoredArtifact, error) {
 	return m.artifact, nil
 }
-func (m *memoryPublication) Prepare(_ context.Context, _ int64, a Artifact) error {
-	if m.prepareErr != nil {
-		return m.prepareErr
+
+// Build stored bytes for reconciliation tests without pretending to publish.
+func prepareTestArtifact(p *Publisher, m *memoryPublication) error {
+	v, _, err := p.discover(context.Background(), m.catalog)
+	if err != nil {
+		return err
+	}
+	_, a, err := compileArtifact(m.catalog, v)
+	if err != nil {
+		return err
 	}
 	h, data, err := digest(a)
 	if err != nil {
@@ -36,85 +90,46 @@ func (m *memoryPublication) Prepare(_ context.Context, _ int64, a Artifact) erro
 		return err
 	}
 	m.artifact = StoredArtifact{Compiler: a.Compiler, SourceDigest: a.SourceDigest, ArtifactDigest: h, Requirements: requirements, Artifact: data}
-	m.state = "prepared"
 	return nil
-}
-func (m *memoryPublication) Publish(_ context.Context, id, generation int64, _ string) (int64, error) {
-	if m.active.Generation != generation {
-		return 0, errors.New("CAS conflict")
-	}
-	m.publishes++
-	m.active = Active{BundleID: id, Generation: generation + 1}
-	m.state = "published"
-	return generation + 1, nil
-}
-
-type testCoordinator struct{ err error }
-
-func (c testCoordinator) WithReady(ctx context.Context, _ Release, commit func(context.Context) error) error {
-	if c.err != nil {
-		return c.err
-	}
-	return commit(ctx)
 }
 
 func TestPublicationAndCorruptionIsolation(t *testing.T) {
 	ctx := context.Background()
-	store := &memoryPublication{catalog: fixture(), state: "sealed"}
+	store := &memoryPublication{catalog: fixture(), state: "draft"}
 	runtime := &Runtime{}
-	p := &Publisher{Store: store, Validation: testValidation{}, Runtime: runtime, Coordinator: testCoordinator{}}
-	if err := p.Prepare(ctx, 1); err != nil {
+	p := &Publisher{Store: store, Validation: testValidation{}, Runtime: runtime}
+	if err := prepareTestArtifact(p, store); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.Capture(0); !errors.Is(err, ErrNotReady) {
+	if _, err := runtime.CaptureGroup(1, 0); !errors.Is(err, ErrNotReady) {
 		t.Fatal("prepare activated runtime")
 	}
-	result, err := p.Publish(ctx, 1, 0, "operation")
-	if err != nil || !result.Applied || result.Generation != 1 {
-		t.Fatalf("%+v %v", result, err)
+	store.state, store.bindings = "published", []GroupBinding{{GroupID: 1, BundleID: 1, Revision: 1}}
+	if err := p.Reconcile(ctx); err != nil {
+		t.Fatal(err)
 	}
-	inflight, err := runtime.Capture(1)
+	inflight, err := runtime.CaptureGroup(1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.catalog.Prices[0].Rates[0].Amount = "999"
-	if err := p.Reconcile(ctx); err == nil {
-		t.Fatal("tampered source accepted")
+	store.catalog.Models[0].Pricing.Rates[0].Amount = "999"
+	if err := p.Reconcile(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := runtime.Capture(0); !errors.Is(err, ErrNotReady) {
+	if _, err := runtime.CaptureGroup(1, 0); !errors.Is(err, ErrNotReady) {
 		t.Fatal("bad active did not block new requests")
 	}
-	if _, err := inflight.Resolve(1, Request{Model: "a"}); err != nil {
+	if _, err := inflight.Resolve(Request{Model: "a"}); err != nil {
 		t.Fatal("in-flight snapshot invalidated")
 	}
 }
 
-func TestPublicationRequiresCoordinatorAndSuccessfulPrepare(t *testing.T) {
-	ctx := context.Background()
-	store := &memoryPublication{catalog: fixture(), state: "sealed", prepareErr: errors.New("database failure")}
-	p := &Publisher{Store: store, Validation: testValidation{}, Runtime: &Runtime{}}
-	if err := p.Prepare(ctx, 1); err == nil {
-		t.Fatal("persistence failure ignored")
-	}
-	if store.state != "sealed" || store.active.Generation != 0 {
-		t.Fatal("failed prepare activated bundle")
-	}
-	store.prepareErr = nil
-	if err := p.Prepare(ctx, 1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.Publish(ctx, 1, 0, "operation"); err == nil {
-		t.Fatal("missing coordinator accepted")
-	}
-	p.Coordinator = testCoordinator{err: errors.New("node not ready")}
-	if _, err := p.Publish(ctx, 1, 0, "operation"); err == nil {
-		t.Fatal("unready node accepted")
-	}
-	if store.publishes != 0 {
-		t.Fatal("committed before readiness")
+func TestDraftPublicationRequiresValidOperation(t *testing.T) {
+	p := &Publisher{Runtime: &Runtime{}}
+	if _, err := p.PublishDraft(context.Background(), nil, 1, 1, "invalid-uuid"); err == nil {
+		t.Fatal("invalid operation accepted")
 	}
 }
-
 func TestArtifactJSONBNormalizationAndContract(t *testing.T) {
 	c := fixture()
 	_, a, err := compileArtifact(c, testValidation{})
@@ -145,9 +160,12 @@ func TestArtifactJSONBNormalizationAndContract(t *testing.T) {
 }
 
 func TestDraftDoesNotBootAsActive(t *testing.T) {
-	store := &memoryPublication{catalog: fixture(), state: "draft", active: Active{BundleID: 1, Generation: 1}}
+	store := &memoryPublication{catalog: fixture(), state: "draft", bindings: []GroupBinding{{GroupID: 1, BundleID: 1, Revision: 1}}}
 	p := &Publisher{Store: store, Validation: testValidation{}, Runtime: &Runtime{}}
-	if err := p.Reconcile(context.Background()); err == nil {
-		t.Fatal("draft accepted as active")
+	if err := p.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Runtime.CaptureGroup(1, 0); !errors.Is(err, ErrNotReady) {
+		t.Fatal("draft admitted", err)
 	}
 }
