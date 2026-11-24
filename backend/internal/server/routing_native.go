@@ -22,12 +22,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type fixedRoutingSnapshot struct{ snapshot *routingbundle.Snapshot }
-
-func (f fixedRoutingSnapshot) CaptureGroup(_, _ int64) (*routingbundle.Snapshot, error) {
-	return f.snapshot, nil
-}
-
 type nativeRPM struct{ *scheduler.Scheduler }
 
 func (r nativeRPM) TryIncrementRPM(ctx context.Context, id, max int, reservation ...*scheduler.RPMReservation) (bool, error) {
@@ -84,7 +78,12 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 		nativeHTTPError(c, 400, err.Error())
 		return
 	}
-	route := routingbundle.Request{Model: model, Protocol: iface.Protocol, Operation: iface.Operation, Method: c.Request.Method, Path: c.Request.URL.Path}
+	effort, err := nativeEffort(body, iface.Protocol)
+	if err != nil {
+		nativeHTTPError(c, 400, err.Error())
+		return
+	}
+	route := routingbundle.Request{Model: model, Protocol: iface.Protocol, Operation: iface.Operation, Method: c.Request.Method, Path: c.Request.URL.Path, Effort: effort}
 	plan, err := snapshot.Resolve(route)
 	if err != nil {
 		nativeHTTPError(c, 403, "request denied by routing bundle")
@@ -93,6 +92,13 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 	if info.UserBalance <= 0 {
 		nativeHTTPError(c, 402, "insufficient balance")
 		return
+	}
+	if plan.MinEffort != "" && plan.MinEffort != effort {
+		body, err = applyNativeEffort(body, iface.Protocol, plan.MinEffort)
+		if err != nil {
+			nativeHTTPError(c, 403, err.Error())
+			return
+		}
 	}
 	if s.scheduler == nil || s.concurrency == nil || !s.concurrency.Distributed() {
 		nativeHTTPError(c, 503, "distributed admission unavailable")
@@ -117,24 +123,72 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 			headers[name] = value
 		}
 	}
-	resolver := &attempt.NativeResolver{Accounts: s.db, Scheduler: s.scheduler, GroupID: info.GroupID, UserID: info.UserID, AdapterVersion: "v1", Interface: iface, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
-	runner := attempt.Runner{Runtime: fixedRoutingSnapshot{snapshot}, Resolver: resolver,
-		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: attempt.GroupLimits(info.GroupID, s.scheduler)}},
+	resolver := &attempt.NativeResolver{Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
+	runner := attempt.Runner{Resolver: resolver,
+		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
 		Journal:    &attempt.SQLJournal{DB: s.routingCatalog.DB}}
 	c.Header("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	c.Header("X-Request-ID", id)
-	sink := &nativeHTTPSink{writer: c.Writer, stream: stream, model: plan.EffectiveModel}
-	result, err := runner.Run(ctx, attempt.RunRequest{RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), Route: route, SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink)
+	sink := &nativeHTTPSink{writer: c.Writer, stream: stream, model: plan.RequestedModel}
+	result, err := runner.Run(ctx, plan, attempt.RunRequest{RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink)
 	if err != nil {
 		slog.ErrorContext(ctx, "native_execution_failed", "request_id", id, "bundle_id", snapshot.ID(), "error", err)
-		if result.Failure != nil && result.Failure.Class == execution.InvalidRequest && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
+		if errors.Is(err, attempt.ErrNoCandidate) {
+			nativeHTTPError(c, 503, "no eligible upstream credential for this route")
+		} else if result.Failure != nil && result.Failure.Class == execution.InvalidRequest && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
 			nativeHTTPError(c, 400, result.Failure.Message)
 		} else {
 			nativeHTTPError(c, 502, "native execution failed; inspect request diagnostics")
 		}
 	} else {
-		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model, "effective_model", plan.EffectiveModel)
+		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model)
 	}
+}
+
+func nativeEffort(body []byte, id protocol.ID) (string, error) {
+	var fields struct {
+		Reasoning struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
+		Effort string `json:"reasoning_effort"`
+	}
+	if id != "responses" && id != "chat" {
+		return "", nil
+	}
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return "", errors.New("invalid reasoning options")
+	}
+	value := fields.Effort
+	if id == "responses" {
+		value = fields.Reasoning.Effort
+	}
+	if routingbundle.EffortLevel(value) < 0 {
+		return "", errors.New("unknown reasoning effort")
+	}
+	return value, nil
+}
+func applyNativeEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, err
+	}
+	value, _ := json.Marshal(effort)
+	switch id {
+	case "responses":
+		reasoning := map[string]json.RawMessage{}
+		if raw := fields["reasoning"]; len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &reasoning); err != nil {
+				return nil, err
+			}
+		}
+		reasoning["effort"] = value
+		fields["reasoning"], _ = json.Marshal(reasoning)
+	case "chat":
+		fields["reasoning_effort"] = value
+	default:
+		return nil, errors.New("native interface cannot enforce requested reasoning floor")
+	}
+	return json.Marshal(fields)
 }
 
 func (s *Server) acquireNativeRoot(ctx context.Context, info *auth.APIKeyInfo, id string) (context.Context, func(), error) {

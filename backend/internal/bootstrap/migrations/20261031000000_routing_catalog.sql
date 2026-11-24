@@ -19,8 +19,8 @@ CREATE TABLE public.routing_bundles (
     source_digest text CHECK (source_digest ~ '^[0-9a-f]{64}$'),
     artifact_digest text CHECK (artifact_digest ~ '^[0-9a-f]{64}$'),
     compiled_artifact jsonb,
-    dsl jsonb,
-    authorized_targets jsonb,
+    request_models jsonb,
+    capability_contracts jsonb,
     policy_snapshot jsonb,
     created_by text NOT NULL,
     updated_by text NOT NULL,
@@ -39,7 +39,7 @@ CREATE TABLE public.routing_bundles (
          contract_requirements IS NOT NULL AND jsonb_typeof(contract_requirements) = 'object' AND
          compiled_at IS NOT NULL)),
     CHECK (state <> 'published' OR published_at IS NOT NULL)
-    ,CHECK (state <> 'published' OR (dsl IS NOT NULL AND jsonb_typeof(dsl)='object' AND dsl->>'version'='1' AND authorized_targets IS NOT NULL AND jsonb_typeof(authorized_targets)='array' AND policy_snapshot IS NOT NULL AND jsonb_typeof(policy_snapshot)='object'))
+    ,CHECK (state <> 'published' OR (request_models IS NOT NULL AND jsonb_typeof(request_models)='array' AND capability_contracts IS NOT NULL AND jsonb_typeof(capability_contracts)='array' AND policy_snapshot IS NOT NULL AND jsonb_typeof(policy_snapshot)='object'))
 );
 CREATE INDEX routing_bundles_state_created_idx ON public.routing_bundles(state, created_at);
 
@@ -52,7 +52,7 @@ CREATE TABLE public.routing_models (
     display_name text NOT NULL,
     description text NOT NULL DEFAULT '',
     enabled boolean NOT NULL DEFAULT true,
-    requestable boolean NOT NULL DEFAULT true,
+    profile jsonb NOT NULL CHECK (jsonb_typeof(profile)='object'),
     context_window bigint CHECK (context_window > 0),
     max_output_tokens bigint CHECK (max_output_tokens > 0),
     capabilities jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(capabilities) = 'object'),
@@ -96,6 +96,8 @@ CREATE TABLE public.routing_targets (
     channel_key text COLLATE "C" NOT NULL,
     upstream_model text NOT NULL CHECK (upstream_model <> '' AND upstream_model = btrim(upstream_model)),
     protocol text NOT NULL DEFAULT 'auto' CHECK (protocol <> '' AND protocol = btrim(protocol)),
+    verified boolean NOT NULL DEFAULT false,
+    max_effort text NOT NULL DEFAULT '',
     -- Optional actual-cost override. NULL means the target is priced by its model.
     actual_currency text CHECK (actual_currency ~ '^[A-Z]{3}$'),
     actual_meter_scheme text CHECK (btrim(actual_meter_scheme) <> ''),
@@ -124,6 +126,13 @@ CREATE TABLE public.routing_group_bindings (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX routing_group_bindings_bundle_idx ON public.routing_group_bindings(bundle_id);
+CREATE TABLE public.routing_group_account_priorities (
+    account_id bigint NOT NULL,
+    group_id bigint NOT NULL,
+    priority integer NOT NULL CHECK (priority BETWEEN -99999 AND 99999),
+    PRIMARY KEY (group_id,account_id),
+    FOREIGN KEY (account_id,group_id) REFERENCES public.account_groups(account_id,group_id) ON DELETE CASCADE
+);
 -- Normalized candidates and artifacts cannot be committed as editable drafts.
 -- Publication changes the parent to published before this deferred check runs.
 CREATE FUNCTION public.routing_check_committed_draft() RETURNS trigger
@@ -134,7 +143,7 @@ BEGIN
     ELSE v_id := NEW.bundle_id; END IF;
     SELECT * INTO b FROM public.routing_bundles WHERE id = v_id;
     IF FOUND AND b.state = 'draft' AND (
-        b.compiled_artifact IS NOT NULL OR b.source_digest IS NOT NULL OR b.dsl IS NOT NULL OR
+        b.compiled_artifact IS NOT NULL OR b.source_digest IS NOT NULL OR b.request_models IS NOT NULL OR
         EXISTS (SELECT 1 FROM public.routing_models WHERE bundle_id=v_id) OR
         EXISTS (SELECT 1 FROM public.routing_channels WHERE bundle_id=v_id) OR
         EXISTS (SELECT 1 FROM public.routing_targets WHERE bundle_id=v_id)
@@ -231,7 +240,7 @@ END;
 $$;
 CREATE FUNCTION public.routing_delete_bundle(p_bundle_id bigint, p_actor text)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE b public.routing_bundles%ROWTYPE; current_id bigint;
+DECLARE b public.routing_bundles%ROWTYPE;
 BEGIN
     IF p_actor IS NULL OR btrim(p_actor) = '' THEN
         RAISE EXCEPTION 'actor required' USING ERRCODE = '22023';
@@ -243,7 +252,8 @@ BEGIN
     END IF;
     -- Retain immutable content for in-flight requests, billing and provenance.
     UPDATE public.routing_bundles SET deleted_at=COALESCE(deleted_at,clock_timestamp()),
-        updated_by=p_actor,updated_at=clock_timestamp() WHERE id=p_bundle_id;    RETURN p_bundle_id;
+        updated_by=p_actor,updated_at=clock_timestamp() WHERE id=p_bundle_id;
+    RETURN p_bundle_id;
 END;
 $$;
 CREATE FUNCTION public.routing_lock_draft(p_bundle_id bigint, p_expected_revision bigint) RETURNS void
@@ -275,10 +285,10 @@ BEGIN
         compiled_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = p_bundle_id;
 END;
 $$;
-CREATE FUNCTION public.routing_store_source(p_bundle_id bigint,p_dsl jsonb,p_authorized jsonb,p_policy jsonb)
+CREATE FUNCTION public.routing_store_source(p_bundle_id bigint,p_requests jsonb,p_contracts jsonb,p_policy jsonb)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
- UPDATE public.routing_bundles SET dsl=p_dsl,authorized_targets=p_authorized,policy_snapshot=p_policy WHERE id=p_bundle_id AND state='draft' AND deleted_at IS NULL;
+ UPDATE public.routing_bundles SET request_models=p_requests,capability_contracts=p_contracts,policy_snapshot=p_policy WHERE id=p_bundle_id AND state='draft' AND deleted_at IS NULL;
  IF NOT FOUND THEN RAISE EXCEPTION 'editable draft not found' USING ERRCODE='55000'; END IF;
 END;
 $$;
@@ -293,7 +303,7 @@ BEGIN
   IF e.bundle_id <> p_bundle_id OR e.event_kind <> 'published' THEN RAISE EXCEPTION 'operation reused' USING ERRCODE='23505'; END IF;
   RETURN e.event_id;
  END IF;
- IF b.deleted_at IS NOT NULL OR b.state <> 'draft' OR b.compiled_artifact IS NULL OR b.dsl IS NULL THEN RAISE EXCEPTION 'draft is not compiled' USING ERRCODE='55000'; END IF;
+ IF b.deleted_at IS NOT NULL OR b.state <> 'draft' OR b.compiled_artifact IS NULL OR b.request_models IS NULL THEN RAISE EXCEPTION 'draft is not compiled' USING ERRCODE='55000'; END IF;
  UPDATE public.routing_bundles SET state='published',draft_payload=NULL,published_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=p_bundle_id;
  INSERT INTO public.routing_outbox(operation_id,bundle_id,event_kind,generation,source_digest,artifact_digest)
  VALUES(p_operation_id,p_bundle_id,'published',b.revision,b.source_digest,b.artifact_digest) RETURNING event_id INTO e.event_id;
@@ -362,7 +372,7 @@ CREATE INDEX routing_execution_attempts_reconciliation_idx ON public.routing_exe
     WHERE state IN ('started', 'pending_reconciliation');
 
 -- Grant only reviewed per-role privileges; never app ownership/TRUNCATE/DDL.
-REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_channels, public.routing_targets, public.routing_group_bindings, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
+REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_channels, public.routing_targets, public.routing_group_bindings, public.routing_group_account_priorities, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
 REVOKE ALL ON SEQUENCE public.routing_bundles_id_seq, public.routing_outbox_event_id_seq FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.routing_valid_protocols(text[]),
     public.routing_check_committed_draft(),

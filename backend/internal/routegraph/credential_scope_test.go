@@ -7,6 +7,22 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 )
 
+func TestExecutionProxyUpdateDoesNotMutateCapturedGroup(t *testing.T) {
+	original := &ent.Proxy{ID: 8, Address: "first"}
+	account := &ent.Account{ID: 1, Platform: "one", Type: "oauth", Edges: ent.AccountEdges{Proxy: original}}
+	restore := SetSnapshotForTesting([]*ent.Group{{ID: 1, Edges: ent.GroupEdges{Accounts: []*ent.Account{account}}}})
+	defer restore()
+	before := Group(1)
+	SetExecutionProxy(8, &ent.Proxy{ID: 8, Address: "second"})
+	if Group(1).CredentialAccounts("one", "oauth", "m")[0].Edges.Proxy.Address != "second" || before.CredentialAccounts("one", "oauth", "m")[0].Edges.Proxy != original {
+		t.Fatal("proxy refresh was not an immutable swap")
+	}
+	SetExecutionProxy(8, nil)
+	if Group(1).CredentialAccounts("one", "oauth", "m")[0].Edges.Proxy != nil {
+		t.Fatal("deleted proxy retained")
+	}
+}
+
 func TestCredentialAccountsSupportsMixedPlatformsAndLiveMembership(t *testing.T) {
 	a := &ent.Account{ID: 1, Platform: "claude", Type: "apikey", ModelPolicy: modelpolicy.Policy{Deny: []string{"blocked"}}}
 	g := &ent.Group{ID: 1, Platform: "openai", Edges: ent.GroupEdges{Accounts: []*ent.Account{a}}}

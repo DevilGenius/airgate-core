@@ -1,14 +1,12 @@
 package routingbundle
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"sort"
+	"slices"
 	"strings"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/pricing"
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -16,417 +14,260 @@ import (
 
 var ErrDenied = errors.New("model or route not authorized")
 
-// Validation is implemented by Core's cached plugin capability/authorization
-// registry. Compile must not succeed without checking every execution binding.
 type Validation interface {
-	MeterScheme(scheme string, version int) (metering.Scheme, error)
-	// Returns the complete output metering contract for this execution binding.
-	// Auto is valid only if every selectable interface shares that contract.
-	ValidateBinding(Target, Channel, Model, protocol.ID) (metering.Scheme, error)
-	// Binds executable interfaces and credential type into the artifact, so
-	// same-version plugin capability drift cannot silently activate a bundle.
-	ResolveExecution(Target, Channel, Model, protocol.ID) (ExecutionProfile, error)
+	MeterScheme(string, int) (metering.Scheme, error)
+	ResolveBinding(Target, Channel, Model, protocol.ID) (ExecutionProfile, metering.Scheme, error)
 }
 
-func Compile(source Catalog, validation Validation) (*Snapshot, error) {
-	if source.ID <= 0 || validation == nil {
-		return nil, errors.New("bundle identity and capability validation required")
+type ingressKey struct{ model, path string }
+
+var efforts = []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+
+func EffortLevel(value string) int       { return slices.Index(efforts, value) }
+func canonicalModel(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
+
+func nativeEffortAllowed(endpoint execution.Endpoint, effort string) bool {
+	return effort == "" || (endpoint.Protocol == "responses" || endpoint.Protocol == "chat") &&
+		(effort == "none" || slices.Contains(endpoint.Capabilities.Features, "reasoning"))
+}
+
+func validKey(value string) bool {
+	return value != "" && len(value) <= 256 && value == canonicalModel(value)
+}
+func validSet(values []string) bool {
+	seen := map[string]bool{}
+	for _, value := range values {
+		if !validKey(value) || seen[value] {
+			return false
+		}
+		seen[value] = true
 	}
-	// Deep-copy caller-owned slices before they become an immutable snapshot.
-	data, err := json.Marshal(source)
+	return true
+}
+
+func (c Contract) accepts(m Model) bool {
+	if c.Series != "" && c.Series != m.Profile.Series || c.Edition != "" && c.Edition != m.Profile.Edition || EffortLevel(m.Profile.MaxEffort) < EffortLevel(c.MinEffort) {
+		return false
+	}
+	for _, tag := range c.Tags {
+		if !slices.Contains(m.Profile.Tags, tag) {
+			return false
+		}
+	}
+	return true
+}
+
+func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
+	if catalog.ID <= 0 || validation == nil {
+		return nil, errors.New("bundle and execution discovery required")
+	}
+	if catalog.Requests == nil {
+		return nil, errors.New("requests array is required")
+	}
+	if len(catalog.Requests) > 4096 || len(catalog.Models) > 4096 || len(catalog.Channels) > 4096 || len(catalog.Contracts) > 4096 || len(catalog.Targets) > 16384 {
+		return nil, errors.New("routing catalog exceeds compilation limits")
+	}
+	policy, err := compilePolicy(catalog.PolicySnapshot)
 	if err != nil {
 		return nil, err
 	}
-	var c Catalog
-	if err := json.Unmarshal(data, &c); err != nil {
-		return nil, err
-	}
-	modelPrices := make(map[string]*pricing.Plan)
-	models := make(map[string]Model)
-	for _, m := range c.Models {
-		if m.Key == "" || m.Key != canonicalModel(m.Key) {
-			return nil, fmt.Errorf("models.%s: key must be non-empty, lower-case and trimmed", m.Key)
-		}
-		if _, ok := models[m.Key]; ok {
-			return nil, fmt.Errorf("models.%s: duplicate key", m.Key)
-		}
-		price, err := compilePrice(m.Key, m.Pricing, validation)
+	snapshot := &Snapshot{id: catalog.ID, plans: map[string]Plan{}, priceSchemas: map[string]string{}, nativeHTTP: map[string]protocol.Interface{}, byIngress: map[ingressKey][]Binding{}}
+	price := func(key string, spec Price) (*pricing.Plan, error) {
+		schema, err := validation.MeterScheme(spec.Scheme, spec.Version)
 		if err != nil {
-			return nil, fmt.Errorf("models.%s.pricing: %w", m.Key, err)
+			return nil, err
 		}
-		modelPrices[m.Key] = price
-		models[m.Key] = m
+		return pricing.Compile(pricing.Spec{Key: key, Currency: spec.Currency, Scheme: spec.Scheme, Version: spec.Version, Rates: spec.Rates, Tiering: spec.Tiering}, schema)
 	}
-	channels := make(map[string]Channel)
-	for _, ch := range c.Channels {
-		if _, ok := channels[ch.Key]; ok || ch.Key == "" || ch.Platform == "" {
-			return nil, fmt.Errorf("channels.%s: invalid or duplicate identity", ch.Key)
+	models := map[string]Model{}
+	prices := map[string]*pricing.Plan{}
+	channels := map[string]Channel{}
+	paths := map[string][]Binding{}
+	targets := map[string]Target{}
+	contracts := map[string]Contract{}
+	for _, model := range catalog.Models {
+		if !validKey(model.Key) || prices[model.Key] != nil || EffortLevel(model.Profile.MaxEffort) < 0 || !validSet(model.Profile.Tags) {
+			return nil, fmt.Errorf("invalid or duplicate model %q", model.Key)
 		}
-		if ch.AllowedProtocols != nil && len(ch.AllowedProtocols) == 0 {
-			return nil, fmt.Errorf("channels.%s: empty allowed_protocols", ch.Key)
+		plan, err := price(model.Key, model.Pricing)
+		if err != nil {
+			return nil, fmt.Errorf("models.%s.pricing: %w", model.Key, err)
+		}
+		models[model.Key] = model
+		prices[model.Key] = plan
+		snapshot.priceSchemas["model:"+model.Key] = plan.SchemaDigest()
+	}
+	for _, channel := range catalog.Channels {
+		_, exists := channels[channel.Key]
+		if channel.Key == "" || exists || channel.Platform == "" || channel.AllowedProtocols != nil && len(channel.AllowedProtocols) == 0 {
+			return nil, fmt.Errorf("invalid channel %q", channel.Key)
 		}
 		seen := map[protocol.ID]bool{}
-		for _, p := range ch.AllowedProtocols {
-			if p == "" || p == "auto" || seen[p] {
-				return nil, fmt.Errorf("channels.%s: invalid protocol set", ch.Key)
+		for _, id := range channel.AllowedProtocols {
+			if id == "" || id == "auto" || seen[id] {
+				return nil, fmt.Errorf("invalid channel protocol %s", id)
 			}
-			seen[p] = true
+			seen[id] = true
 		}
-		channels[ch.Key] = ch
+		channels[channel.Key] = channel
 	}
-	targets := make(map[string]Target)
-	targetPrices := make(map[string]*pricing.Plan)
-	for _, target := range c.Targets {
-		if _, ok := targets[target.Key]; ok || target.Key == "" || target.UpstreamModel == "" {
-			return nil, fmt.Errorf("targets.%s: invalid or duplicate identity", target.Key)
+	for _, target := range catalog.Targets {
+		model, ok := models[target.Model]
+		channel, found := channels[target.Channel]
+		_, duplicate := targets[target.Key]
+		if !ok || !found || target.Key == "" || target.UpstreamModel == "" || duplicate || EffortLevel(target.MaxEffort) < 0 {
+			return nil, fmt.Errorf("invalid target %q", target.Key)
 		}
-		if target.Model != canonicalModel(target.Model) {
-			return nil, fmt.Errorf("targets.%s: model reference must be lower-case and trimmed", target.Key)
-		}
-		m, mok := models[target.Model]
-		ch, cok := channels[target.Channel]
-		if !mok || !cok {
-			return nil, fmt.Errorf("targets.%s: unresolved model or channel", target.Key)
-		}
-		actual := modelPrices[target.Model]
+		targets[target.Key] = target
+		actual := prices[model.Key]
 		if target.ActualPricing != nil {
-			price, err := compilePrice(target.Key, *target.ActualPricing, validation)
+			actual, err = price(target.Key, *target.ActualPricing)
 			if err != nil {
 				return nil, fmt.Errorf("targets.%s.actual_pricing: %w", target.Key, err)
 			}
-			actual = price
-			targetPrices[target.Key] = price
+			snapshot.priceSchemas["target:"+target.Key] = actual.SchemaDigest()
 		}
-		if target.Protocol == "" {
-			target.Protocol = "auto"
-		}
-		if target.Enabled && (!m.Enabled || !ch.Enabled) {
-			return nil, fmt.Errorf("targets.%s: disabled dependency", target.Key)
-		}
-		if err := validateProtocol(target, ch, m, target.Protocol, actual, validation); err != nil {
-			return nil, fmt.Errorf("targets.%s: %w", target.Key, err)
-		}
-		targets[target.Key] = target
-	}
-	s := &Snapshot{id: c.ID, priceSchemas: make(map[string]string)}
-	for key, price := range modelPrices {
-		s.priceSchemas["model:"+key] = price.SchemaDigest()
-	}
-	for key, price := range targetPrices {
-		s.priceSchemas["target:"+key] = price.SchemaDigest()
-	}
-	policy, err := compilePolicy(c.PolicySnapshot)
-	if err != nil {
-		return nil, fmt.Errorf("policy_snapshot: %w", err)
-	}
-	if len(c.DSL) > 1<<20 {
-		return nil, fmt.Errorf("DSL exceeds 1 MiB")
-	}
-	var d dsl
-	dec := json.NewDecoder(bytes.NewReader(c.DSL))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&d); err != nil {
-		return nil, fmt.Errorf("dsl: %w", err)
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return nil, fmt.Errorf("dsl: trailing data")
-	}
-	if d.Version != 1 || (d.Unmatched != "auto" && d.Unmatched != "reject") {
-		return nil, fmt.Errorf("dsl: version 1 and explicit unmatched required")
-	}
-	if len(d.Rules) > 1024 {
-		return nil, fmt.Errorf("too many rules")
-	}
-	authorized := make(map[string]bool)
-	for _, key := range c.AuthorizedTargets {
-		if _, ok := targets[key]; !ok {
-			return nil, fmt.Errorf("unknown authorized target %s", key)
-		}
-		authorized[key] = true
-	}
-	// A model is attached to a config only when one of its enabled targets is
-	// authorized there. Models without any attached target are legal catalog
-	// entries; catch-all and unmatched-auto routing skip them. Rules that name
-	// models explicitly stay strict and fail when a named model is unattached.
-	attached := func(model string) bool {
-		for _, t := range c.Targets {
-			if t.Enabled && t.Model == model && authorized[t.Key] {
-				return true
-			}
-		}
-		return false
-	}
-	build := func(requested string, r rule) (Plan, error) {
-		mapped := r.MapTo
-		if mapped == "" {
-			mapped = requested
-		}
-		m, ok := models[mapped]
-		if !ok || !m.Enabled {
-			return Plan{}, fmt.Errorf("unknown or disabled mapped model %s", mapped)
-		}
-		useMapped := d.Defaults.UseMappedModel
-		if r.UseMappedModel != nil {
-			useMapped = *r.UseMappedModel
-		}
-		effective := requested
-		if useMapped {
-			effective = mapped
-		}
-		charge := modelPrices[effective]
-		p := Plan{Policy: policy, BundleID: c.ID, RequestedModel: requested, MappedModel: mapped, EffectiveModel: effective, ChargePrice: charge}
-		candidates := r.Targets
-		if candidates == nil {
-			for _, t := range c.Targets {
-				if t.Enabled && t.Model == mapped && authorized[t.Key] {
-					candidates = append(candidates, candidate{Ref: t.Key})
-				}
-			}
-		} else if len(candidates) == 0 {
-			return Plan{}, errors.New("explicit empty targets")
-		}
-		seen := make(map[string]bool)
-		for _, option := range candidates {
-			t, ok := targets[option.Ref]
-			if !ok || !t.Enabled || !authorized[t.Key] {
-				return Plan{}, fmt.Errorf("target %s unavailable or unauthorized", option.Ref)
-			}
-			actual, ok := targetPrices[t.Key]
-			if !ok {
-				actual = modelPrices[t.Model]
-			}
-			if !p.ChargePrice.Compatible(actual) {
-				return Plan{}, fmt.Errorf("target %s: incompatible charge/actual meter schemes", t.Key)
-			}
-			if seen[t.Key] {
-				return Plan{}, fmt.Errorf("duplicate target %s", t.Key)
-			}
-			seen[t.Key] = true
-			if option.Priority < -99999 || option.Priority > 99999 {
-				return Plan{}, errors.New("priority out of range")
-			}
-			protocol := option.Protocol
-			if protocol == "" {
-				protocol = t.Protocol
-			}
-			ch := channels[t.Channel]
-			if err := validateProtocol(t, ch, models[t.Model], protocol, actual, validation); err != nil {
-				return Plan{}, err
-			}
-			profile, err := validation.ResolveExecution(t, ch, models[t.Model], protocol)
-			if err != nil || profile.Signature == "" {
-				return Plan{}, fmt.Errorf("target %s: missing executable binding signature: %v", t.Key, err)
-			}
-			p.Candidates = append(p.Candidates, Binding{TargetKey: t.Key, RegisteredModel: t.Model, ChannelKey: ch.Key, Platform: ch.Platform, UpstreamModel: t.UpstreamModel, Protocol: protocol, Priority: option.Priority, ActualPrice: actual, contractSignature: profile.Signature, profile: cloneProfile(profile), channel: ch})
-		}
-		if len(p.Candidates) == 0 {
-			return Plan{}, errors.New("no authorized target")
-		}
-		sort.SliceStable(p.Candidates, func(i, j int) bool { return p.Candidates[i].Priority > p.Candidates[j].Priority })
-		return p, nil
-	}
-	gp := bundlePlan{auto: make(map[string]Plan)}
-	seenRules := make(map[string]bool)
-	for i, r := range d.Rules {
-		if r.ID == "" || seenRules[r.ID] {
-			return nil, fmt.Errorf("rules[%d]: invalid or duplicate id", i)
-		}
-		seenRules[r.ID] = true
-		if r.Enabled != nil && !*r.Enabled {
+		if !target.Enabled {
 			continue
 		}
-		if r.Action != "" && r.Action != "route" && r.Action != "deny" {
-			return nil, fmt.Errorf("rules.%s: unknown action", r.ID)
+		if !model.Enabled || !channel.Enabled {
+			return nil, fmt.Errorf("targets.%s: disabled model or channel", target.Key)
 		}
-		if r.Targets != nil && len(r.Targets) == 0 {
-			return nil, fmt.Errorf("rules.%s: explicit empty targets", r.ID)
+		if model.Pricing.Currency != "USD" {
+			return nil, fmt.Errorf("targets.%s: user ledger requires a USD model price", target.Key)
 		}
-		if r.MapTo != "" {
-			if r.MapTo != canonicalModel(r.MapTo) {
-				return nil, fmt.Errorf("rules.%s: mapped model must be lower-case and trimmed", r.ID)
-			}
-			if m, ok := models[r.MapTo]; !ok || !m.Enabled {
-				return nil, fmt.Errorf("rules.%s: unknown or disabled mapped model", r.ID)
-			}
+		id := target.Protocol
+		if id == "" {
+			id = "auto"
 		}
-		cr := compiledRule{when: r.When, deny: r.Action == "deny", plans: make(map[string]Plan)}
-		if cr.deny && (r.MapTo != "" || r.Targets != nil || r.UseMappedModel != nil) {
-			return nil, fmt.Errorf("rules.%s: deny cannot route", r.ID)
+		if id != "auto" && channel.AllowedProtocols != nil && !slices.Contains(channel.AllowedProtocols, id) {
+			return nil, fmt.Errorf("protocol %s forbidden by channel %s", id, channel.Key)
 		}
-		for _, key := range r.When.Models {
-			if key != canonicalModel(key) {
-				return nil, fmt.Errorf("rules.%s: model filter must be lower-case and trimmed", r.ID)
-			}
-			if _, ok := models[key]; !ok {
-				return nil, fmt.Errorf("rules.%s: unknown model %s", r.ID, key)
-			}
+		profile, schema, err := validation.ResolveBinding(target, channel, model, id)
+		if err != nil {
+			return nil, fmt.Errorf("targets.%s: %w", target.Key, err)
 		}
-		for _, pattern := range r.When.ModelPrefixes {
-			if pattern != canonicalModel(pattern) {
-				return nil, fmt.Errorf("rules.%s: model prefix must be lower-case and trimmed", r.ID)
-			}
+		if profile.Signature == "" {
+			return nil, fmt.Errorf("targets.%s: missing execution signature", target.Key)
 		}
-		for _, pattern := range r.When.ModelSuffixes {
-			if pattern != canonicalModel(pattern) {
-				return nil, fmt.Errorf("rules.%s: model suffix must be lower-case and trimmed", r.ID)
-			}
+		if !actual.Accepts(schema) || !prices[model.Key].Compatible(actual) {
+			return nil, fmt.Errorf("targets.%s: incompatible prices or meter scheme", target.Key)
 		}
-		explicitModels := len(r.When.Models) > 0 || len(r.When.ModelPrefixes) > 0 || len(r.When.ModelSuffixes) > 0
-		for _, m := range c.Models {
-			if !m.Enabled || !m.Requestable || !matchesModel(r.When, m.Key) || cr.deny {
-				continue
-			}
-			mapped := r.MapTo
-			if mapped == "" {
-				mapped = m.Key
-			}
-			if r.Targets == nil && !attached(mapped) {
-				if explicitModels {
-					return nil, fmt.Errorf("rules.%s.models.%s: no authorized target", r.ID, m.Key)
-				}
-				continue
-			}
-			p, err := build(m.Key, r)
-			if err != nil {
-				return nil, fmt.Errorf("rules.%s.models.%s: %w", r.ID, m.Key, err)
-			}
-			cr.plans[m.Key] = p
-		}
-		gp.rules = append(gp.rules, cr)
+		ceiling := efforts[min(EffortLevel(model.Profile.MaxEffort), EffortLevel(target.MaxEffort))]
+		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, ChannelKey: channel.Key, Platform: channel.Platform, UpstreamModel: target.UpstreamModel, Protocol: id, profile: cloneProfile(profile), MaxEffort: ceiling, ActualPrice: actual, ChargePrice: prices[model.Key]})
 	}
-	if d.Unmatched == "auto" {
-		for _, m := range c.Models {
-			if !m.Enabled || !m.Requestable {
-				continue
+	for _, contract := range catalog.Contracts {
+		_, exists := contracts[contract.Key]
+		if !validKey(contract.Key) || exists || EffortLevel(contract.MinEffort) < 0 || !validSet(contract.Tags) || contract.Series == "" && contract.Edition == "" && len(contract.Tags) == 0 && contract.MinEffort == "" && !contract.Verified && !contract.CognitionPassed {
+			return nil, fmt.Errorf("invalid or empty capability contract %q", contract.Key)
+		}
+		contracts[contract.Key] = contract
+	}
+	const maxCompiledBindings = 65536
+	size := 0
+	for _, request := range catalog.Requests {
+		if _, exists := snapshot.plans[request.Key]; exists || !validKey(request.Key) || len(request.CredentialTypes) == 0 || !validSet(request.CredentialTypes) || !validSet(request.Models) {
+			return nil, fmt.Errorf("invalid or duplicate request model %q", request.Key)
+		}
+		for _, kind := range request.CredentialTypes {
+			if kind != "apikey" && kind != "oauth" {
+				return nil, fmt.Errorf("unknown credential type %q", kind)
 			}
-			covered := false
-			for _, cr := range gp.rules {
-				w := cr.when
-				if matchesModel(w, m.Key) && len(w.ClientProtocols) == 0 && len(w.Methods) == 0 && len(w.Paths) == 0 && len(w.PathPrefixes) == 0 {
-					covered = true
-					break
+		}
+		contract, exists := contracts[request.Contract]
+		if request.Contract != "" && !exists || len(request.Models) == 0 && !exists {
+			return nil, fmt.Errorf("requests.%s: model targets or a known contract required", request.Key)
+		}
+		keys := request.Models
+		ordered := len(keys) > 0
+		if !ordered {
+			keys = nil
+			for _, model := range catalog.Models {
+				if model.Enabled && contract.accepts(model) {
+					keys = append(keys, model.Key)
 				}
 			}
-			if covered {
+			slices.Sort(keys)
+		}
+		plan := Plan{BundleID: catalog.ID, RequestedModel: request.Key, Policy: policy, MinEffort: contract.MinEffort}
+		for index, key := range keys {
+			model, ok := models[key]
+			if !ok {
+				return nil, fmt.Errorf("requests.%s: unknown model %q", request.Key, key)
+			}
+			if !model.Enabled || !contract.accepts(model) {
 				continue
 			}
-			if !attached(m.Key) {
-				continue
-			}
-			p, err := build(m.Key, rule{})
-			if err != nil {
-				return nil, fmt.Errorf("unmatched.%s: %w", m.Key, err)
-			}
-			gp.auto[m.Key] = p
-		}
-	}
-	s.plan = gp
-	if err := s.indexNativeHTTP(); err != nil {
-		return nil, err
-	}
-	return s, nil
-}
-
-func compilePrice(key string, price Price, validation Validation) (*pricing.Plan, error) {
-	definition, err := validation.MeterScheme(price.Scheme, price.Version)
-	if err != nil {
-		return nil, err
-	}
-	return pricing.Compile(pricing.Spec{Key: key, Currency: price.Currency, Scheme: price.Scheme, Version: price.Version, Rates: price.Rates, Tiering: price.Tiering}, definition)
-}
-
-func validateProtocol(t Target, ch Channel, m Model, p protocol.ID, price *pricing.Plan, v Validation) error {
-	if p != "auto" && ch.AllowedProtocols != nil {
-		found := false
-		for _, allowed := range ch.AllowedProtocols {
-			if allowed == p {
-				found = true
+			for _, binding := range paths[key] {
+				if !slices.Contains(request.CredentialTypes, binding.profile.AccountType) || contract.Verified && !targets[binding.TargetKey].Verified || EffortLevel(binding.MaxEffort) < EffortLevel(contract.MinEffort) {
+					continue
+				}
+				if ordered {
+					binding.Layer = index
+				}
+				binding.RequireVerified = contract.Verified
+				binding.RequireCognitionPassed = contract.CognitionPassed
+				plan.Candidates = append(plan.Candidates, binding)
+				size++
+				if size > maxCompiledBindings {
+					return nil, errors.New("compiled routing catalog too large")
+				}
+				seenPaths := map[string]bool{}
+				for _, endpoint := range binding.profile.Endpoints {
+					for _, path := range endpoint.HTTPPaths {
+						if prev, ok := snapshot.nativeHTTP[path]; ok && prev != endpoint.Interface {
+							return nil, fmt.Errorf("conflicting native interfaces for %s", path)
+						}
+						snapshot.nativeHTTP[path] = endpoint.Interface
+						if !seenPaths[path] && nativeEffortAllowed(endpoint, plan.MinEffort) {
+							index := ingressKey{request.Key, path}
+							snapshot.byIngress[index] = append(snapshot.byIngress[index], binding)
+							seenPaths[path] = true
+						}
+					}
+				}
 			}
 		}
-		if !found {
-			return fmt.Errorf("protocol %s forbidden by channel %s", p, ch.Key)
-		}
+		snapshot.plans[request.Key] = plan
 	}
-	schema, err := v.ValidateBinding(t, ch, m, p)
-	if err != nil {
-		return err
-	}
-	if !price.Accepts(schema) {
-		return fmt.Errorf("target %s: executor metering contract differs from price contract", t.Key)
-	}
-	return nil
-}
-
-func anyMatch(values []string, value string, match func(string, string) bool) bool {
-	if len(values) == 0 {
-		return true
-	}
-	for _, item := range values {
-		if match(value, item) {
-			return true
-		}
-	}
-	return false
-}
-
-func equal(a, b string) bool { return a == b }
-
-func matchesModel(w when, model string) bool {
-	return anyMatch(w.Models, model, equal) && anyMatch(w.ModelPrefixes, model, strings.HasPrefix) && anyMatch(w.ModelSuffixes, model, strings.HasSuffix)
-}
-
-// canonicalModel is the single request-facing model form. Catalog keys and
-// ingress lookups both use it, so case or surrounding whitespace can never
-// create a second identity. Provider model IDs stay in upstream_model.
-func canonicalModel(value string) string {
-	return strings.ToLower(strings.TrimSpace(value))
+	return snapshot, nil
 }
 
 func (s *Snapshot) Resolve(request Request) (Plan, error) {
-	request.Model = canonicalModel(request.Model)
-	g := s.plan
-	for _, r := range g.rules {
-		w := r.when
-		if !matchesModel(w, request.Model) || !anyMatch(w.Methods, request.Method, equal) || !anyMatch(w.Paths, request.Path, equal) || !anyMatch(w.PathPrefixes, request.Path, strings.HasPrefix) {
-			continue
-		}
-		protocolOK := len(w.ClientProtocols) == 0
-		for _, p := range w.ClientProtocols {
-			if p == request.Protocol {
-				protocolOK = true
-			}
-		}
-		if !protocolOK {
-			continue
-		}
-		if r.deny {
-			return Plan{}, ErrDenied
-		}
-		p, ok := r.plans[request.Model]
-		if !ok {
-			return Plan{}, ErrDenied
-		}
-		p.Candidates = append([]Binding(nil), p.Candidates...)
-		if !p.Policy.Allows(request.Operation) {
-			return Plan{}, ErrDenied
-		}
-		p.Policy = clonePolicy(p.Policy)
-		for i := range p.Candidates {
-			p.Candidates[i].executor = s.executors[p.Candidates[i].Platform]
-		}
-		return p, nil
-	}
-	p, ok := g.auto[request.Model]
-	if !ok {
+	plan, ok := s.plans[canonicalModel(request.Model)]
+	if !ok || !plan.Policy.Allows(request.Operation) || EffortLevel(request.Effort) < 0 {
 		return Plan{}, ErrDenied
 	}
-	p.Candidates = append([]Binding(nil), p.Candidates...)
-	if !p.Policy.Allows(request.Operation) {
+	pool := plan.Candidates
+	var iface protocol.Interface
+	if request.Path != "" {
+		var found bool
+		iface, found = s.nativeHTTP[request.Path]
+		if !found || request.Method != "POST" || request.Protocol != iface.Protocol || request.Operation != iface.Operation {
+			return Plan{}, ErrDenied
+		}
+		pool = s.byIngress[ingressKey{plan.RequestedModel, request.Path}]
+	}
+	raised := EffortLevel(request.Effort) > EffortLevel(plan.MinEffort)
+	if raised {
+		plan.MinEffort = request.Effort
+	}
+	plan.Candidates = make([]Binding, 0, len(pool))
+	for _, binding := range pool {
+		if EffortLevel(binding.MaxEffort) < EffortLevel(plan.MinEffort) {
+			continue
+		}
+		if raised && request.Path != "" && !slices.ContainsFunc(binding.profile.Endpoints, func(endpoint execution.Endpoint) bool {
+			return endpoint.Interface == iface && nativeEffortAllowed(endpoint, plan.MinEffort)
+		}) {
+			continue
+		}
+		binding.executor = s.executors[binding.Platform]
+		plan.Candidates = append(plan.Candidates, binding)
+	}
+	if len(plan.Candidates) == 0 {
 		return Plan{}, ErrDenied
 	}
-	p.Policy = clonePolicy(p.Policy)
-	for i := range p.Candidates {
-		p.Candidates[i].executor = s.executors[p.Candidates[i].Platform]
-	}
-	return p, nil
+	plan.Policy = clonePolicy(plan.Policy)
+	return plan, nil
 }

@@ -16,17 +16,17 @@ import (
 // RequestRecord is Core-owned immutable settlement context. SellRate comes
 // from authenticated key configuration, never from the incoming request body.
 type RequestRecord struct {
-	RequestID                                   string
-	BundleID, GroupID, UserID, APIKeyID         int64
-	RequestedModel, MappedModel, EffectiveModel string
-	Policy                                      routingbundle.Policy
-	SellRate                                    string
+	RequestID                           string
+	BundleID, GroupID, UserID, APIKeyID int64
+	RequestedModel                      string
+	Policy                              routingbundle.Policy
+	SellRate                            string
 }
 
 var settlementDecimal = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]{1,12})?$`)
 
 func requestIdentity(record RequestRecord) ([]byte, error) {
-	if record.RequestID == "" || record.BundleID <= 0 || record.GroupID <= 0 || record.UserID <= 0 || record.APIKeyID <= 0 || record.RequestedModel == "" || record.MappedModel == "" || record.EffectiveModel == "" || len(record.SellRate) > 32 || !settlementDecimal.MatchString(record.SellRate) {
+	if record.RequestID == "" || record.BundleID <= 0 || record.GroupID <= 0 || record.UserID <= 0 || record.APIKeyID <= 0 || record.RequestedModel == "" || len(record.SellRate) > 32 || !settlementDecimal.MatchString(record.SellRate) {
 		return nil, errors.New("invalid root settlement identity")
 	}
 	rate, ok := new(big.Rat).SetString(record.SellRate)
@@ -184,7 +184,7 @@ func (j *SQLJournal) FinishRequest(ctx context.Context, record RequestRecord, de
 			rows.Close()
 			return err
 		}
-		if a.BundleID != record.BundleID || a.EffectiveModel != record.EffectiveModel {
+		if a.BundleID != record.BundleID || a.RequestedModel != record.RequestedModel {
 			rows.Close()
 			return ErrJournalConflict
 		}

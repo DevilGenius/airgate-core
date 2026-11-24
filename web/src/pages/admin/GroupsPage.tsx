@@ -25,7 +25,6 @@ import { SimpleSelect } from '../../shared/components/SimpleSelect';
 import { GroupFormModal } from './groups/EditGroupModal';
 import { GroupRateOverridesModal } from './groups/GroupRateOverridesModal';
 import { RoutingConfigEditor } from './groups/RoutingConfigEditor';
-import { GroupBindingsModal } from './groups/GroupBindingsModal';
 import type { GroupResp, CreateGroupReq, UpdateGroupReq } from '../../shared/types';
 
 type GroupRowActionTone = 'danger' | 'default' | 'primary';
@@ -94,7 +93,6 @@ export default function GroupsPage() {
   const [deletingGroup, setDeletingGroup] = useState<GroupResp | null>(null);
   const [rateOverrideGroup, setRateOverrideGroup] = useState<GroupResp | null>(null);
   const [showRoutingConfig, setShowRoutingConfig] = useState(false);
-  const [showGroupBindings, setShowGroupBindings] = useState(false);
 
   // 查询分组列表
   const { data, isLoading, isFetching, refetch } = useQuery({
@@ -175,7 +173,6 @@ export default function GroupsPage() {
             <RefreshCw className="w-4 h-4" />
           </Button>
           <Button className="ag-page-toolbar-button" variant="secondary" onPress={() => setShowRoutingConfig(true)}>全局路由配置</Button>
-          <Button className="ag-page-toolbar-button" variant="secondary" onPress={() => setShowGroupBindings(true)}>分组绑定</Button>
           <Button className="ag-page-toolbar-button" variant="primary" onPress={() => setShowCreateModal(true)}>
             <Plus className="w-4 h-4" />
             {t('groups.create')}
@@ -400,7 +397,6 @@ export default function GroupsPage() {
           onClose={() => setRateOverrideGroup(null)}
         />
       )}
-
       {/* 删除确认 */}
       <AlertDialog
         isOpen={!!deletingGroup}
@@ -436,7 +432,6 @@ export default function GroupsPage() {
         </AlertDialog.Backdrop>
       </AlertDialog>
       {showRoutingConfig && <RoutingConfigEditor onClose={() => setShowRoutingConfig(false)} />}
-      {showGroupBindings && <GroupBindingsModal onClose={() => setShowGroupBindings(false)} />}
     </TablePage>
   );
 }

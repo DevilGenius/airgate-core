@@ -63,9 +63,39 @@ func TestReconcileSwapsConfigurationAndExecutorsTogether(t *testing.T) {
 	}
 }
 
+func TestCanceledReconcileKeepsLoadedGroup(t *testing.T) {
+	store := &memoryPublication{catalog: fixture(), state: "published", bindings: []GroupBinding{{GroupID: 1, BundleID: 1, Revision: 1}}}
+	publisher := &Publisher{Store: store, Runtime: &Runtime{}, Validation: testValidation{}}
+	if err := prepareTestArtifact(publisher, store); err != nil {
+		t.Fatal(err)
+	}
+	if err := publisher.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := publisher.Runtime.CaptureGroup(1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	publisher.RefreshCredentials = func(ctx context.Context) error {
+		cancel()
+		return ctx.Err()
+	}
+	if err := publisher.Reconcile(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if current, err := publisher.Runtime.CaptureGroup(1, 1); current != loaded || err != nil {
+		t.Fatalf("canceled refresh replaced the running snapshot: %v", err)
+	}
+}
+
 func (m *memoryPublication) Bindings(context.Context) ([]GroupBinding, error) { return m.bindings, nil }
-func (m *memoryPublication) LoadSource(context.Context, int64) (Catalog, string, error) {
-	return m.catalog, m.state, nil
+func (m *memoryPublication) LoadPublished(context.Context, int64) (Catalog, error) {
+	if m.state != "published" {
+		return Catalog{}, errors.New("bundle not published")
+	}
+	return m.catalog, nil
 }
 func (m *memoryPublication) Artifact(context.Context, int64) (StoredArtifact, error) {
 	return m.artifact, nil

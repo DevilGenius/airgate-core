@@ -15,15 +15,13 @@ import (
 
 type runnerValidation struct{}
 
-func (runnerValidation) ResolveExecution(routingbundle.Target, routingbundle.Channel, routingbundle.Model, protocol.ID) (routingbundle.ExecutionProfile, error) {
-	return routingbundle.ExecutionProfile{Signature: "fixture-contract"}, nil
+func (v runnerValidation) ResolveBinding(routingbundle.Target, routingbundle.Channel, routingbundle.Model, protocol.ID) (routingbundle.ExecutionProfile, metering.Scheme, error) {
+	schema, err := v.MeterScheme("", 0)
+	return routingbundle.ExecutionProfile{Signature: "fixture-contract", AccountType: "apikey"}, schema, err
 }
 
 func (runnerValidation) MeterScheme(string, int) (metering.Scheme, error) {
 	return metering.Scheme{ID: "test", Version: 1, Dimensions: []string{"input"}}, nil
-}
-func (v runnerValidation) ValidateBinding(routingbundle.Target, routingbundle.Channel, routingbundle.Model, protocol.ID) (metering.Scheme, error) {
-	return v.MeterScheme("", 0)
 }
 
 type runnerResolver struct {
@@ -31,7 +29,8 @@ type runnerResolver struct {
 	calls    int
 }
 
-func (r *runnerResolver) Select(_ context.Context, b routingbundle.Binding, excluded []string) (Selection, error) {
+func (r *runnerResolver) Select(_ context.Context, bindings []routingbundle.Binding, excluded []string) (Selection, error) {
+	b := bindings[0]
 	r.calls++
 	if len(excluded) != 0 {
 		return Selection{}, ErrNoCandidate
@@ -79,30 +78,30 @@ func (p *runnerProvider) Execute(_ context.Context, r execution.Request, _ execu
 	return p.run(r), nil
 }
 
-func runnerFixture(t *testing.T, provider execution.Executor) (*Runner, *runnerJournal, *runnerResolver, RunRequest) {
+func runnerFixture(t *testing.T, provider execution.Executor) (*Runner, *runnerJournal, *runnerResolver, routingbundle.Plan, RunRequest) {
 	t.Helper()
 	price := routingbundle.Price{Currency: "USD", Scheme: "test", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}
 	c := routingbundle.Catalog{ID: 1,
-		Models:   []routingbundle.Model{{Key: "client", Enabled: true, Requestable: true, Pricing: price}, {Key: "backup", Enabled: true, Pricing: price}},
+		Models:   []routingbundle.Model{{Key: "client", Enabled: true, Pricing: price}, {Key: "backup", Enabled: true, Pricing: price}},
 		Channels: []routingbundle.Channel{{Key: "channel", Platform: "test", Enabled: true}},
 		Targets: []routingbundle.Target{
 			{Key: "first", Model: "client", Channel: "channel", UpstreamModel: "first", Protocol: "test-protocol", Enabled: true},
 			{Key: "second", Model: "backup", Channel: "channel", UpstreamModel: "second", Protocol: "test-protocol", Enabled: true},
 		},
-		AuthorizedTargets: []string{"first", "second"}, DSL: []byte(`{"version":1,"unmatched":"reject","rules":[{"id":"r","when":{"models":["client"]},"targets":[{"ref":"first","priority":2},{"ref":"second","priority":1}]}]}`),
+		Requests: []routingbundle.RequestModel{{Key: "client", Models: []string{"client", "backup"}, CredentialTypes: []string{"apikey"}}},
 	}
 	s, err := routingbundle.Compile(c, runnerValidation{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := &routingbundle.Runtime{}
-	if err := runtime.Replace(map[int64]*routingbundle.Snapshot{1: s}, []routingbundle.GroupBinding{{GroupID: 1, BundleID: 1, Revision: 1}}); err != nil {
+	plan, err := s.Resolve(routingbundle.Request{Model: "client"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	j := &runnerJournal{}
 	resolver := &runnerResolver{provider: provider}
-	r := &Runner{Runtime: runtime, Controller: &Controller{Admission: fakeAdmission{&fakePermit{}}}, Journal: j, Resolver: resolver}
-	return r, j, resolver, RunRequest{RequestID: "root", GroupID: 1, Route: routingbundle.Request{Model: "client"}, Deadline: time.Now().Add(time.Minute), MaxAttempts: 3, MaxRepairs: 1}
+	r := &Runner{Controller: &Controller{Admission: fakeAdmission{&fakePermit{}}}, Journal: j, Resolver: resolver}
+	return r, j, resolver, plan, RunRequest{RequestID: "root", GroupID: 1, Deadline: time.Now().Add(time.Minute), MaxAttempts: 3, MaxRepairs: 1}
 }
 
 func runnerUsage() *metering.Measurement {
@@ -116,11 +115,11 @@ func TestRunnerFallbackKeepsChargeIdentity(t *testing.T) {
 		}
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
-	r, j, _, req := runnerFixture(t, p)
-	if _, err := r.Run(context.Background(), req, fakeSink{}); err != nil {
+	r, j, _, plan, req := runnerFixture(t, p)
+	if _, err := r.Run(context.Background(), plan, req, fakeSink{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(j.records) != 2 || j.records[1].ExecutionModel != "second" || j.records[1].EffectiveModel != "client" || j.costs[1].Charge.Amount.RatString() != "2" {
+	if len(j.records) != 2 || j.records[1].ExecutionModel != "second" || j.records[1].EffectiveModel != "backup" || j.costs[1].Charge.Amount.RatString() != "2" {
 		t.Fatalf("fallback changed charge identity: %+v", j.records)
 	}
 	if j.records[0].AttemptID == j.records[1].AttemptID {
@@ -140,8 +139,8 @@ func TestRunnerRepairRetainsSelectionAndReleasesPermit(t *testing.T) {
 		}
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
-	r, j, resolver, req := runnerFixture(t, p)
-	if _, err := r.Run(context.Background(), req, fakeSink{}); err != nil {
+	r, j, resolver, plan, req := runnerFixture(t, p)
+	if _, err := r.Run(context.Background(), plan, req, fakeSink{}); err != nil {
 		t.Fatal(err)
 	}
 	if resolver.calls != 1 || len(j.records) != 2 || j.records[0].TargetKey != j.records[1].TargetKey {
@@ -158,9 +157,35 @@ func TestRunnerRepairRetainsSelectionAndReleasesPermit(t *testing.T) {
 func TestRunnerJournalFailurePreventsSending(t *testing.T) {
 	calls := 0
 	p := &runnerProvider{run: func(execution.Request) execution.Result { calls++; return execution.Result{} }}
-	r, j, _, req := runnerFixture(t, p)
+	r, j, _, plan, req := runnerFixture(t, p)
 	j.err = errors.New("disk unavailable")
-	if _, err := r.Run(context.Background(), req, fakeSink{}); err == nil || calls != 0 {
+	if _, err := r.Run(context.Background(), plan, req, fakeSink{}); err == nil || calls != 0 {
 		t.Fatal("sent without durable attempt record")
+	}
+}
+
+type revokeFirstAdmission struct{ fakeAdmission }
+
+func (a revokeFirstAdmission) Acquire(ctx context.Context, request execution.Request) (context.Context, Permit, error) {
+	if request.Model == "first" {
+		return nil, nil, ErrNoCandidate
+	}
+	return a.fakeAdmission.Acquire(ctx, request)
+}
+
+func TestRunnerFallsBackWhenCredentialWasRevokedBeforeSend(t *testing.T) {
+	provider := &runnerProvider{run: func(req execution.Request) execution.Result {
+		if req.Model != "second" {
+			t.Fatalf("sent to revoked path: %s", req.Model)
+		}
+		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
+	}}
+	runner, journal, _, plan, req := runnerFixture(t, provider)
+	runner.Controller.Admission = revokeFirstAdmission{fakeAdmission{&fakePermit{}}}
+	if _, err := runner.Run(t.Context(), plan, req, fakeSink{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(journal.records) != 2 || journal.records[1].EffectiveModel != "backup" || len(journal.delivered) != 1 {
+		t.Fatalf("unexpected fallback journal: %+v", journal.records)
 	}
 }

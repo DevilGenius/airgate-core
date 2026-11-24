@@ -114,13 +114,33 @@ func splitCommaSeparated(raw string) []string {
 }
 
 func applyAccountListOrder(query *ent.AccountQuery, filter appaccount.ListFilter) *ent.AccountQuery {
-	if strings.EqualFold(strings.TrimSpace(filter.SortBy), "priority") {
-		if strings.EqualFold(strings.TrimSpace(filter.SortDir), "asc") {
-			return query.Order(ent.Asc(entaccount.FieldPriority), ent.Asc(entaccount.FieldCreatedAt))
-		}
-		return query.Order(ent.Desc(entaccount.FieldPriority), ent.Desc(entaccount.FieldCreatedAt))
+	if !strings.EqualFold(strings.TrimSpace(filter.SortBy), "priority") {
+		return query.Order(ent.Desc(entaccount.FieldCreatedAt))
 	}
-	return query.Order(ent.Desc(entaccount.FieldCreatedAt))
+	order, direction := ent.Desc, " DESC"
+	if strings.EqualFold(strings.TrimSpace(filter.SortDir), "asc") {
+		order, direction = ent.Asc, " ASC"
+	}
+	if filter.SortGroupID <= 0 {
+		return query.Order(order(entaccount.FieldPriority, entaccount.FieldCreatedAt, entaccount.FieldID))
+	}
+	return query.Unique(false).Order(func(selector *sql.Selector) {
+		membership := sql.Table(entaccount.GroupsTable).As("priority_membership")
+		override := sql.Table("routing_group_account_priorities").As("priority_override")
+		selector.LeftJoin(membership).OnP(sql.And(
+			sql.ColumnsEQ(membership.C("account_id"), selector.C(entaccount.FieldID)),
+			sql.EQ(membership.C("group_id"), filter.SortGroupID),
+		))
+		selector.LeftJoin(override).OnP(sql.And(
+			sql.ColumnsEQ(override.C("account_id"), membership.C("account_id")),
+			sql.ColumnsEQ(override.C("group_id"), membership.C("group_id")),
+		))
+		selector.OrderExprFunc(func(expr *sql.Builder) {
+			expr.WriteString("CASE WHEN ").Ident(membership.C("account_id")).WriteString(" IS NOT NULL THEN COALESCE(").
+				Ident(override.C("priority")).WriteString(", ").Ident(selector.C(entaccount.FieldPriority)).
+				WriteString(") END").WriteString(direction).WriteString(" NULLS LAST")
+		})
+	}, order(entaccount.FieldCreatedAt, entaccount.FieldID))
 }
 
 func accountCredentialStringMatches(filter appaccount.CredentialStringFilter) predicate.Account {
@@ -739,33 +759,34 @@ func (s *AccountStore) Update(ctx context.Context, id int, input appaccount.Upda
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var currentProxyID *int
-	var preferredSlot *int
-	if input.HasProxyID {
-		if input.ProxyID != nil {
-			if _, proxyErr := tx.Proxy.Get(ctx, int(*input.ProxyID)); proxyErr != nil {
-				if ent.IsNotFound(proxyErr) {
-					return appaccount.Account{}, appproxy.ErrProxyNotFound
-				}
-				return appaccount.Account{}, proxyErr
+	if input.HasProxyID && input.ProxyID != nil {
+		if _, proxyErr := tx.Proxy.Get(ctx, int(*input.ProxyID)); proxyErr != nil {
+			if ent.IsNotFound(proxyErr) {
+				return appaccount.Account{}, appproxy.ErrProxyNotFound
+			}
+			return appaccount.Account{}, proxyErr
+		}
+	}
+
+	var current *ent.Account
+	if input.HasProxyID || input.HasGroupIDs {
+		query := accountscope.QueryByID(tx.Client(), id)
+		if input.HasProxyID {
+			query.WithProxy()
+		}
+		if input.HasGroupIDs {
+			query.WithGroups(func(groups *ent.GroupQuery) { groups.Select(entgroup.FieldID) })
+			if s.db.Driver().Dialect() == dialect.Postgres {
+				query.Unique(false).Where(func(selector *sql.Selector) { selector.For(sql.LockNoKeyUpdate) })
 			}
 		}
-		current, queryErr := accountscope.QueryByID(tx.Client(), id).
-			WithProxy().
-			Only(ctx)
+		var queryErr error
+		current, queryErr = query.Only(ctx)
 		if queryErr != nil {
 			if ent.IsNotFound(queryErr) {
 				return appaccount.Account{}, appaccount.ErrAccountNotFound
 			}
 			return appaccount.Account{}, queryErr
-		}
-		if current.Edges.Proxy != nil {
-			proxyID := current.Edges.Proxy.ID
-			currentProxyID = &proxyID
-		}
-		if current.ProxySlot != nil {
-			slot := *current.ProxySlot
-			preferredSlot = &slot
 		}
 	}
 
@@ -819,9 +840,19 @@ func (s *AccountStore) Update(ctx context.Context, id int, input appaccount.Upda
 		builder = builder.SetUpstreamIsPool(*input.UpstreamIsPool)
 	}
 	if input.HasGroupIDs {
-		builder = builder.ClearGroups()
-		if len(input.GroupIDs) > 0 {
-			builder = builder.AddGroupIDs(toIntSlice(input.GroupIDs)...)
+		requested := make(map[int]struct{}, len(input.GroupIDs))
+		for _, groupID := range input.GroupIDs {
+			requested[int(groupID)] = struct{}{}
+		}
+		for _, group := range current.Edges.Groups {
+			if _, keep := requested[group.ID]; keep {
+				delete(requested, group.ID)
+			} else {
+				builder.RemoveGroupIDs(group.ID)
+			}
+		}
+		for groupID := range requested {
+			builder.AddGroupIDs(groupID)
 		}
 	}
 	if input.HasProxyID {
@@ -846,8 +877,12 @@ func (s *AccountStore) Update(ctx context.Context, id int, input appaccount.Upda
 		return appaccount.Account{}, mapAccountEmailConstraint(err)
 	}
 	if input.HasProxyID && input.ProxyID != nil {
+		var currentProxyID *int
+		if current.Edges.Proxy != nil {
+			currentProxyID = &current.Edges.Proxy.ID
+		}
 		allocation := proxySlotAllocation{
-			preferred: preferredSlotForProxy(currentProxyID, preferredSlot, int(*input.ProxyID)),
+			preferred: preferredSlotForProxy(currentProxyID, current.ProxySlot, int(*input.ProxyID)),
 		}
 		switch input.ProxyAssignment {
 		case appproxy.AssignmentRandom:

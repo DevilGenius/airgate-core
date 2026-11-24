@@ -26,11 +26,19 @@ func validateDraft(payload json.RawMessage, actor string) error {
 	if len(payload) > 16<<20 || actor == "" {
 		return &DraftError{errors.New("draft exceeds 16 MiB or actor is missing")}
 	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &object); err != nil || object == nil {
-		return &DraftError{errors.New("draft payload must be a JSON object")}
+	_, err := DecodeCatalog(payload)
+	return err
+}
+
+func DecodeCatalog(payload json.RawMessage) (Catalog, error) {
+	var catalog Catalog
+	if err := decodeStrict(payload, &catalog); err != nil {
+		return Catalog{}, &DraftError{err}
 	}
-	return nil
+	if catalog.Requests == nil {
+		return Catalog{}, &DraftError{errors.New("requests array is required")}
+	}
+	return catalog, nil
 }
 
 type Draft struct {
@@ -173,9 +181,9 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 	if err := tx.QueryRowContext(ctx, `SELECT draft_payload FROM public.routing_bundles WHERE id=$1`, id).Scan(&payload); err != nil {
 		return err
 	}
-	var c Catalog
-	if err := decodeStrict(payload, &c); err != nil {
-		return &DraftError{fmt.Errorf("draft: %w", err)}
+	c, err := DecodeCatalog(payload)
+	if err != nil {
+		return err
 	}
 	if c.ID != 0 && c.ID != id {
 		return &DraftError{errors.New("draft bundle identity mismatch")}
@@ -193,7 +201,11 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 			}
 			tiering = string(data)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO public.routing_models(bundle_id,model_key,display_name,description,enabled,requestable,context_window,max_output_tokens,capabilities,currency,meter_scheme,meter_scheme_version,rates,tiering) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14::jsonb)`, id, m.Key, name(m.DisplayName, m.Key), m.Description, m.Enabled, m.Requestable, m.ContextWindow, m.MaxOutputTokens, jsonObject(m.Capabilities), m.Pricing.Currency, m.Pricing.Scheme, m.Pricing.Version, string(rates), tiering)
+		profile, err := json.Marshal(m.Profile)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO public.routing_models(bundle_id,model_key,display_name,description,enabled,profile,context_window,max_output_tokens,capabilities,currency,meter_scheme,meter_scheme_version,rates,tiering) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14::jsonb)`, id, m.Key, name(m.DisplayName, m.Key), m.Description, m.Enabled, string(profile), m.ContextWindow, m.MaxOutputTokens, jsonObject(m.Capabilities), m.Pricing.Currency, m.Pricing.Scheme, m.Pricing.Version, string(rates), tiering)
 		if err != nil {
 			return fmt.Errorf("models.%s: %w", m.Key, err)
 		}
@@ -232,42 +244,45 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 				tiering = string(data)
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_targets(bundle_id,target_key,model_key,channel_key,upstream_model,protocol,enabled,actual_currency,actual_meter_scheme,actual_meter_scheme_version,actual_rates,actual_tiering) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb)`, id, t.Key, t.Model, t.Channel, t.UpstreamModel, protocol, t.Enabled, currency, scheme, version, rates, tiering)
+		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_targets(bundle_id,target_key,model_key,channel_key,upstream_model,protocol,enabled,actual_currency,actual_meter_scheme,actual_meter_scheme_version,actual_rates,actual_tiering,verified,max_effort) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14)`, id, t.Key, t.Model, t.Channel, t.UpstreamModel, protocol, t.Enabled, currency, scheme, version, rates, tiering, t.Verified, t.MaxEffort)
 		if err != nil {
 			return fmt.Errorf("targets.%s: %w", t.Key, err)
 		}
 	}
-	authorized, err := json.Marshal(c.AuthorizedTargets)
+	requests, err := json.Marshal(c.Requests)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_source($1,$2::jsonb,$3::jsonb,$4::jsonb)`, id, string(c.DSL), string(authorized), jsonObject(c.PolicySnapshot)); err != nil {
+	if c.Contracts == nil {
+		c.Contracts = []Contract{}
+	}
+	contracts, err := json.Marshal(c.Contracts)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_source($1,$2::jsonb,$3::jsonb,$4::jsonb)`, id, string(requests), string(contracts), jsonObject(c.PolicySnapshot)); err != nil {
 		return err
 	}
 	return nil
 }
 
-// LoadSource reads one MVCC statement, including disabled records, in stable key
-// order. Hashes therefore cover all normalized configuration, not just routes
-// that happen to be reachable. Never read draft_payload as runtime configuration.
-func (r *Repository) LoadSource(ctx context.Context, id int64) (Catalog, string, error) {
-	var data []byte
-	var state string
-	err := r.DB.QueryRowContext(ctx, sourceQuery, id).Scan(&state, &data)
-	if err != nil {
-		return Catalog{}, "", err
-	}
-	var c Catalog
-	if err := decodeStrict(data, &c); err != nil {
-		return Catalog{}, "", fmt.Errorf("catalog: %w", err)
-	}
-	return c, state, nil
+// LoadPublished excludes editable and deleted configurations from routing reads.
+func (r *Repository) LoadPublished(ctx context.Context, id int64) (Catalog, error) {
+	return readCatalog(r.DB.QueryRowContext(ctx, sourceQuery+` AND b.state='published' AND b.deleted_at IS NULL`, id))
 }
 
-const sourceQuery = `SELECT b.state,jsonb_build_object(
+func readCatalog(row *sql.Row) (Catalog, error) {
+	var data []byte
+	if err := row.Scan(&data); err != nil {
+		return Catalog{}, err
+	}
+	return DecodeCatalog(data)
+}
+
+const sourceQuery = `SELECT jsonb_build_object(
  'bundle_id',b.id,
- 'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'requestable',requestable,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'pricing',jsonb_build_object('currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering)) ORDER BY model_key) FROM public.routing_models WHERE bundle_id=b.id),'[]'::jsonb),
+ 'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'profile',profile,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'pricing',jsonb_build_object('currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering)) ORDER BY model_key) FROM public.routing_models WHERE bundle_id=b.id),'[]'::jsonb),
  'channels',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',channel_key,'display_name',display_name,'enabled',enabled,'platform',platform,'execution_template',execution_template,'endpoint_config',endpoint_config,'allowed_protocols',allowed_protocols,'capability_overrides',capability_overrides) ORDER BY channel_key) FROM public.routing_channels WHERE bundle_id=b.id),'[]'::jsonb),
- 'targets',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',target_key,'model_key',model_key,'channel_key',channel_key,'upstream_model',upstream_model,'protocol',protocol,'enabled',enabled,'actual_pricing',CASE WHEN actual_currency IS NULL THEN NULL ELSE jsonb_build_object('currency',actual_currency,'meter_scheme',actual_meter_scheme,'meter_scheme_version',actual_meter_scheme_version,'rates',actual_rates,'tiering',actual_tiering) END) ORDER BY target_key) FROM public.routing_targets WHERE bundle_id=b.id),'[]'::jsonb),
- 'dsl',b.dsl,'authorized_targets',b.authorized_targets,'policy_snapshot',b.policy_snapshot
+ 'targets',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',target_key,'model_key',model_key,'channel_key',channel_key,'upstream_model',upstream_model,'protocol',protocol,'enabled',enabled,'verified',verified,'max_effort',max_effort,'actual_pricing',CASE WHEN actual_currency IS NULL THEN NULL ELSE jsonb_build_object('currency',actual_currency,'meter_scheme',actual_meter_scheme,'meter_scheme_version',actual_meter_scheme_version,'rates',actual_rates,'tiering',actual_tiering) END) ORDER BY target_key) FROM public.routing_targets WHERE bundle_id=b.id),'[]'::jsonb),
+ 'requests',b.request_models,'contracts',b.capability_contracts,'policy_snapshot',b.policy_snapshot
 ) FROM public.routing_bundles b WHERE b.id=$1`

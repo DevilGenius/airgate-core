@@ -3,8 +3,12 @@ package store
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 	"time"
+
+	entsql "entgo.io/ent/dialect/sql"
 
 	"github.com/DevilGenius/airgate-core/ent"
 	entaccount "github.com/DevilGenius/airgate-core/ent/account"
@@ -12,6 +16,90 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/app/account"
 	"github.com/DevilGenius/airgate-core/internal/testdb"
 )
+
+const accountPriorityOverridesTestSchema = `CREATE TABLE routing_group_account_priorities (
+	account_id INTEGER NOT NULL,
+	group_id INTEGER NOT NULL,
+	priority INTEGER NOT NULL,
+	PRIMARY KEY (group_id, account_id),
+	FOREIGN KEY (account_id, group_id) REFERENCES account_groups(account_id, group_id) ON DELETE CASCADE
+)`
+
+func TestAccountStoreUpdateGroupsPreservesRetainedPriorityOverrides(t *testing.T) {
+	db := testdb.OpenMemoryEnt(t, "account_group_priority", migrate.WithGlobalUniqueID(false))
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	createGroup := func(name string) int {
+		t.Helper()
+		group, err := db.Group.Create().SetName(name).SetPlatform("openai").Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return group.ID
+	}
+	retained, removed, added := createGroup("retained"), createGroup("removed"), createGroup("added")
+	item, err := db.Account.Create().SetName("credential").SetPlatform("openai").SetType("oauth").
+		AddGroupIDs(retained, removed).Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		var result entsql.Result
+		if err := db.Driver().Exec(ctx, query, args, &result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(accountPriorityOverridesTestSchema)
+	exec(`INSERT INTO routing_group_account_priorities (account_id, group_id, priority) VALUES (?, ?, ?), (?, ?, ?)`,
+		item.ID, retained, 0, item.ID, removed, -5)
+	assertOverrides := func(want map[int]int) {
+		t.Helper()
+		var rows entsql.Rows
+		if err := db.Driver().Query(ctx, `SELECT group_id, priority FROM routing_group_account_priorities WHERE account_id = ?`, []any{item.ID}, &rows); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		got := make(map[int]int)
+		for rows.Next() {
+			var groupID, priority int
+			if err := rows.Scan(&groupID, &priority); err != nil {
+				t.Fatal(err)
+			}
+			got[groupID] = priority
+		}
+		if err := rows.Err(); err != nil || !maps.Equal(got, want) {
+			t.Fatalf("overrides = %v, want %v, error = %v", got, want, err)
+		}
+	}
+	store := NewAccountStore(db)
+	name := "renamed credential"
+	if _, err := store.Update(ctx, item.ID, account.UpdateInput{
+		Name: &name, HasGroupIDs: true, GroupIDs: []int64{int64(removed), int64(retained)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertOverrides(map[int]int{retained: 0, removed: -5})
+
+	if _, err := store.Update(ctx, item.ID, account.UpdateInput{
+		HasGroupIDs: true, GroupIDs: []int64{int64(retained), int64(added) + 100},
+	}); err == nil {
+		t.Fatal("expected unknown group to reject the update")
+	}
+	assertOverrides(map[int]int{retained: 0, removed: -5})
+
+	updated, err := store.Update(ctx, item.ID, account.UpdateInput{
+		HasGroupIDs: true, GroupIDs: []int64{int64(retained), int64(added)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(updated.GroupIDs)
+	if !slices.Equal(updated.GroupIDs, []int64{int64(retained), int64(added)}) {
+		t.Fatalf("unexpected memberships: %v", updated.GroupIDs)
+	}
+	assertOverrides(map[int]int{retained: 0})
+}
 
 func TestAccountStoreOccupiedPrioritiesGroupsAndExcludes(t *testing.T) {
 	db := enttestOpen(t)
@@ -736,6 +824,60 @@ func TestAccountStoreListSortsByPriority(t *testing.T) {
 		t.Fatalf("asc total = %d, want 3", total)
 	}
 	assertAccountNames(t, asc, []string{"Low", "Middle", "High"})
+}
+
+func TestAccountStoreListSortsGroupPriorityBeforePagination(t *testing.T) {
+	db := testdb.OpenMemoryEnt(t, "account_list_group_priority", migrate.WithGlobalUniqueID(false))
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	createGroup := func(name string) int {
+		t.Helper()
+		item, err := db.Group.Create().SetName(name).SetPlatform("openai").Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item.ID
+	}
+	selected, other := createGroup("selected"), createGroup("other")
+	createAccount := func(name string, priority int, groupIDs ...int) int {
+		t.Helper()
+		item, err := db.Account.Create().SetName(name).SetPlatform("openai").SetType("apikey").
+			SetPriority(priority).AddGroupIDs(groupIDs...).Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item.ID
+	}
+	inherited := createAccount("Inherited", 10, selected, other)
+	zero := createAccount("Zero", 90, selected)
+	negative := createAccount("Negative", 100, selected)
+	createAccount("Nonmember", 200, other)
+	var result entsql.Result
+	if err := db.Driver().Exec(ctx, accountPriorityOverridesTestSchema, []any{}, &result); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Driver().Exec(ctx, `INSERT INTO routing_group_account_priorities (account_id, group_id, priority) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
+		[]any{zero, selected, 0, negative, selected, -5, inherited, other, -100}, &result); err != nil {
+		t.Fatal(err)
+	}
+	store := NewAccountStore(db)
+	for _, test := range []struct {
+		direction string
+		pages     [][]string
+	}{
+		{"desc", [][]string{{"Inherited", "Zero"}, {"Negative", "Nonmember"}}},
+		{"asc", [][]string{{"Negative", "Zero"}, {"Inherited", "Nonmember"}}},
+	} {
+		for index, expected := range test.pages {
+			items, total, err := store.List(ctx, account.ListFilter{
+				Page: index + 1, PageSize: 2, SortBy: "priority", SortDir: test.direction, SortGroupID: selected,
+			})
+			if err != nil || total != 4 {
+				t.Fatalf("group %s page %d: total = %d, error = %v", test.direction, index+1, total, err)
+			}
+			assertAccountNames(t, items, expected)
+		}
+	}
 }
 
 func assertAccountNames(t *testing.T, got []account.Account, want []string) {

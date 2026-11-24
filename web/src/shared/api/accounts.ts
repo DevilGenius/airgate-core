@@ -23,6 +23,7 @@ export type AccountListFilter = {
   proxy_id?: number | string;
   sort_by?: 'priority';
   sort_dir?: 'asc' | 'desc';
+  sort_group_id?: number;
 };
 
 export interface CompatibleImportResult {

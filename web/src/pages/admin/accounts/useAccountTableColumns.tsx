@@ -382,6 +382,7 @@ type UseAccountTableColumnsArgs = {
   platformFilter: string;
   platformName: (platform: string) => string;
   platformsKey: string;
+  priorityColumn: AccountTableColumn;
   rows: AccountResp[];
   usageData: AccountUsageData | undefined;
 };
@@ -465,6 +466,7 @@ export function useAccountTableColumns({
   platformFilter,
   platformName,
   platformsKey,
+  priorityColumn,
   rows,
   usageData,
 }: UseAccountTableColumnsArgs): UseAccountTableColumnsResult {
@@ -653,27 +655,7 @@ export function useAccountTableColumns({
         />
       ),
     },
-    {
-      key: 'priority',
-      title: t('accounts.priority'),
-      width: '80px',
-      mobileWidth: '72px',
-      align: 'center',
-      sortKey: 'priority',
-      render: (row) => (
-        <div className="flex min-w-0 flex-col items-center">
-          <span className="font-mono" style={{ color: 'var(--ag-primary)' }}>
-            {row.priority}
-          </span>
-          <span
-            className="max-w-full truncate text-[10px] leading-4 text-text-tertiary"
-            title={t('accounts.scheduling_weight_value', { weight: row.scheduling_weight })}
-          >
-            {t('accounts.scheduling_weight_value', { weight: row.scheduling_weight })}
-          </span>
-        </div>
-      ),
-    },
+    priorityColumn,
     {
       key: 'usage_window',
       title: t('accounts.usage_window'),
@@ -909,6 +891,7 @@ export function useAccountTableColumns({
     platformIconVersion,
     platformsKey,
     queryClient,
+    priorityColumn,
     t,
     toast,
   ]);

@@ -25,7 +25,7 @@ export interface RoutingModel {
   max_output_tokens?: number;
   capabilities?: unknown;
   enabled: boolean;
-  requestable: boolean;
+  profile?: { series?: string; edition?: string; max_effort?: string; tags?: string[] };
   pricing: RoutingPricing;
 }
 
@@ -37,8 +37,8 @@ export interface RoutingChannel {
   execution_template: string;
   endpoint_config?: unknown;
   capability_overrides?: unknown;
-  /** Omitted means every protocol implemented by the platform is allowed. */
-  allowed_protocols?: string[];
+  /** Null or omitted means every protocol implemented by the platform is allowed. */
+  allowed_protocols?: string[] | null;
 }
 
 export interface RoutingTarget {
@@ -48,56 +48,63 @@ export interface RoutingTarget {
   channel_key: string;
   upstream_model: string;
   protocol: string;
+  verified?: boolean;
+  max_effort?: string;
   /** Omitted means the target is priced by the model it executes. */
   actual_pricing?: RoutingPricing;
 }
 
-export interface RoutingRuleWhen {
+export type CredentialType = 'apikey' | 'oauth';
+export interface RoutingRequest {
+  key: string;
+  contract?: string;
   models?: string[];
-  model_prefixes?: string[];
-  model_suffixes?: string[];
-  client_protocols?: string[];
-  methods?: string[];
-  paths?: string[];
-  path_prefixes?: string[];
+  credential_types: CredentialType[];
+}
+export interface RoutingContract {
+  cognition_passed?: boolean;
+  key: string;
+  series?: string;
+  edition?: string;
+  min_effort?: string;
+  verified?: boolean;
+  tags?: string[];
+}
+export interface GroupCredentialPriority {
+  id: number;
+  override: number | null;
 }
 
-export interface RoutingRuleTarget {
-  ref: string;
-  priority?: number;
-  protocol?: string;
-}
-
-export interface RoutingRule {
-  id: string;
-  enabled?: boolean;
-  action?: 'route' | 'deny' | string;
-  when: RoutingRuleWhen;
-  map_to?: string;
-  use_mapped_model?: boolean;
-  targets?: RoutingRuleTarget[];
-}
-
-export interface RoutingDSL {
-  version: number;
-  defaults?: { use_mapped_model?: boolean };
-  unmatched?: 'auto' | 'reject' | string;
-  rules: RoutingRule[];
+export interface PreviewCandidate {
+  account_id: number;
+  account_name: string;
+  platform: string;
+  credential_type: string;
+  model: string;
+  target: string;
+  layer: number;
+  priority: number;
+  base_priority: number;
+  override: number | null;
 }
 
 export interface RoutingBinding {
- group_id: number;
- bundle_id: number;
- revision: number;
+  group_id: number;
+  bundle_id: number;
+  revision: number;
+}
+export interface RoutingBindingChange {
+  group_id: number;
+  action: 'bind' | 'unbind';
 }
 export interface RoutingCatalog {
- bundle_id?: number;
- models: RoutingModel[];
- channels: RoutingChannel[];
- targets: RoutingTarget[];
- dsl: RoutingDSL;
- authorized_targets: string[];
- policy_snapshot?: unknown;
+  bundle_id?: number;
+  models: RoutingModel[];
+  channels: RoutingChannel[];
+  targets: RoutingTarget[];
+  requests: RoutingRequest[];
+  contracts: RoutingContract[];
+  policy_snapshot?: unknown;
 }
 export interface RoutingDraft {
   id: number;
@@ -120,18 +127,42 @@ export interface RoutingDraftSummary {
 
 const base = '/api/v1/admin/routing';
 export const routingApi = {
+  groupPriorities: (groupID: number) => get<{ items: GroupCredentialPriority[] }>(`${base}/groups/${groupID}/priorities`),
+  saveGroupPriority: (groupID: number, accountID: number, priority: number | null) =>
+    put<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/priorities`, { changes: [{ account_id: accountID, priority }] }),
+  preview: (id: number, catalog: RoutingCatalog | undefined, group_id: number, model: string, path: string, effort: string) =>
+    post<{ candidates: PreviewCandidate[]; reason?: string }>(`${base}/bundles/${id}/preview`, {
+      catalog,
+      group_id,
+      model,
+      path,
+      effort,
+    }),
   bindings: () => get<{ items: RoutingBinding[] }>(`${base}/bindings`),
-  bind: (groupID: number, bundleID: number, revision: number) =>
-    put<RoutingBinding & { snapshot_loaded: boolean; generation_ingress_attached: boolean }>(`${base}/bindings/${groupID}`, { bundle_id: bundleID, revision }),
+  saveBindings: (bundleID: number, changes: RoutingBindingChange[]) =>
+    put<{ items: RoutingBinding[]; snapshot_loaded: boolean; generation_ingress_attached: boolean }>(
+      `${base}/bundles/${bundleID}/bindings`,
+      { changes },
+    ),
   bundle: (id: number) => get<{ catalog: RoutingCatalog; state: string }>(`${base}/bundles/${id}`),
-  bundles: (before?: number) => get<{ items: RoutingDraftSummary[]; next_before: number }>(`${base}/bundles${before ? `?before=${before}` : ''}`),
+  bundles: (before?: number) =>
+    get<{ items: RoutingDraftSummary[]; next_before: number }>(
+      `${base}/bundles${before ? `?before=${before}` : ''}`,
+    ),
   drafts: () => get<{ items: RoutingDraftSummary[] }>(`${base}/drafts`),
   draft: (id: number) => get<RoutingDraft>(`${base}/drafts/${id}`),
   removeBundle: (id: number) => del<{ id: number; deleted: boolean }>(`${base}/bundles/${id}`),
   create: (baseBundle: number | null, payload: RoutingCatalog) =>
     post<RoutingDraft>(`${base}/drafts`, { base_bundle_id: baseBundle, payload: { ...payload, bundle_id: 0 } }),
   save: (draft: RoutingDraft, payload: RoutingCatalog) =>
-    put<RoutingDraft>(`${base}/drafts/${draft.id}`, { revision: draft.revision, title: draft.title ?? '', payload: { ...payload, bundle_id: 0 } }),
+    put<RoutingDraft>(`${base}/drafts/${draft.id}`, {
+      revision: draft.revision,
+      title: draft.title ?? '',
+      payload: { ...payload, bundle_id: 0 },
+    }),
   publish: (draft: RoutingDraft, operationID: string) =>
-    post<{ state: string; bundle_id: number; event_id: number }>(`${base}/drafts/${draft.id}/publish`, { revision: draft.revision, operation_id: operationID }),
+    post<{ state: string; bundle_id: number; event_id: number }>(`${base}/drafts/${draft.id}/publish`, {
+      revision: draft.revision,
+      operation_id: operationID,
+    }),
 };

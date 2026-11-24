@@ -3,7 +3,6 @@ package routingbundle
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -34,9 +33,9 @@ func (p *Publisher) PublishDraft(ctx context.Context, r *Repository, id, revisio
 	if d.State != "draft" || d.Revision != revision {
 		return PublishResult{}, &DraftError{errors.New("draft revision conflict")}
 	}
-	var source Catalog
-	if err := decodeStrict(d.Payload, &source); err != nil {
-		return PublishResult{}, &DraftError{err}
+	source, err := DecodeCatalog(d.Payload)
+	if err != nil {
+		return PublishResult{}, err
 	}
 	source.ID = id
 	validation, _, err := p.discover(ctx, source)
@@ -53,13 +52,8 @@ func (p *Publisher) PublishDraft(ctx context.Context, r *Repository, id, revisio
 	if err := materialize(ctx, tx, id, revision); err != nil {
 		return PublishResult{}, err
 	}
-	var state string
-	var raw []byte
-	if err := tx.QueryRowContext(ctx, sourceQuery, id).Scan(&state, &raw); err != nil {
-		return PublishResult{}, err
-	}
-	var normalized Catalog
-	if err := json.Unmarshal(raw, &normalized); err != nil {
+	normalized, err := readCatalog(tx.QueryRowContext(ctx, sourceQuery, id))
+	if err != nil {
 		return PublishResult{}, err
 	}
 	_, artifact, err := compileArtifact(normalized, validation)

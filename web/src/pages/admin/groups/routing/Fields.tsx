@@ -1,79 +1,124 @@
-import { useEffect, useState, type ChangeEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react';
+import { Accordion, Checkbox, ComboBox, Input, Label, ListBox, Select as HeroSelect } from '@heroui/react';
 import type { RoutingPricing } from '../../../../shared/api/routing';
-import { baseRate, canonicalKey, conditionalRateCount, priceDimensions, setBaseRate } from '../routingEditor';
+import { DropdownIndicator } from '../../../../shared/components/DropdownIndicator';
+import { baseRate, canonicalKey, conditionalRateCount, efforts, priceDimensions, setBaseRate } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 
 export function replaceAt<T>(rows: T[], index: number, next: T): T[] {
   return rows.map((row, i) => (i === index ? next : row));
 }
 
+const FieldLabelContext = createContext<string | undefined>(undefined);
+
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  const labelId = useId();
   return (
     <div className={styles.field}>
       <span>
-        {label}
+        <span id={labelId}>{label}</span>
         {hint ? <small className={styles.hint}> {hint}</small> : null}
       </span>
-      {children}
+      <FieldLabelContext.Provider value={labelId}>{children}</FieldLabelContext.Provider>
     </div>
   );
 }
 
-export function TextInput({ value, onChange, placeholder, disabled, mono }: {
+export function TextInput({ value, onChange, placeholder, disabled, inputMode }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
-  mono?: boolean;
+  inputMode?: 'decimal';
 }) {
+  const labelId = useContext(FieldLabelContext);
   return (
-    <input
-      type="text"
-      className={mono ? styles.mono : undefined}
+    <Input
+      fullWidth
+      aria-labelledby={labelId}
+      inputMode={inputMode}
       value={value}
       placeholder={placeholder}
       disabled={disabled}
-      onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value)}
+      onChange={(event) => onChange(event.target.value)}
     />
   );
 }
 
 /** Key inputs commit on blur so renaming cascades once, not on every keystroke. */
-export function KeyField({ value, onCommit, placeholder, disabled, ariaLabel }: {
+export function KeyField({ value, onCommit, placeholder, disabled, ariaLabel, taken = [] }: {
   value: string;
   onCommit: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
   ariaLabel: string;
+  taken?: string[];
 }) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const [error, setError] = useState('');
+  useEffect(() => { setDraft(value); setError(''); }, [value]);
   return (
-    <input
-      type="text"
-      aria-label={ariaLabel}
-      className={styles.mono}
-      value={draft}
-      placeholder={placeholder}
-      disabled={disabled}
-      onChange={(event: ChangeEvent<HTMLInputElement>) => setDraft(event.target.value)}
-      onBlur={() => {
-        const next = canonicalKey(draft);
-        if (!next) {
-          setDraft(value);
-          return;
-        }
-        if (next === value) {
-          setDraft(value);
-          return;
-        }
-        onCommit(next);
-      }}
-      onKeyDown={event => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-      }}
-    />
+    <>
+      <Input
+        fullWidth
+        aria-label={ariaLabel}
+        className={styles.mono}
+        value={draft}
+        placeholder={placeholder}
+        disabled={disabled}
+        aria-invalid={!!error}
+        onChange={(event) => { setDraft(event.target.value); setError(''); }}
+        onBlur={() => {
+          const next = canonicalKey(draft);
+          if (!next || next !== value && taken.includes(next)) {
+            setDraft(value);
+            setError(next ? '标识已存在，未修改。' : '标识不能为空，未修改。');
+            return;
+          }
+          if (next === value) {
+            setDraft(value);
+            return;
+          }
+          onCommit(next);
+        }}
+        onKeyDown={event => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+      />
+      {error && <small role="alert" className={styles.error}>{error}</small>}
+    </>
   );
+}
+
+export function TagsInput({ value, onChange, disabled }: {
+  value: string[] | undefined;
+  onChange: (value: string[]) => void;
+  disabled?: boolean;
+}) {
+  const labelId = useContext(FieldLabelContext);
+  const committed = value?.join(', ') ?? '';
+  const [text, setText] = useState(committed);
+  useEffect(() => setText(committed), [committed]);
+  return (
+    <Input fullWidth aria-labelledby={labelId} value={text} disabled={disabled} placeholder="例如 tools, vision"
+      onChange={(event) => setText(event.target.value)}
+      onBlur={() => {
+        const tags = [...new Set(text.toLowerCase().split(/[,，\s]+/).filter(Boolean))];
+        const normalized = tags.join(', ');
+        setText(normalized);
+        if (normalized !== committed) onChange(tags);
+      }} />
+  );
+}
+
+export function EffortInput({ value, onChange, emptyLabel, disabled }: {
+  value?: string;
+  onChange: (value: string) => void;
+  emptyLabel: string;
+  disabled?: boolean;
+}) {
+  return <Select value={value ?? ''} onChange={onChange} disabled={disabled}
+    options={efforts.map((effort) => ({ value: effort, label: effort || emptyLabel }))} />;
 }
 
 export function NumberInput({ value, onChange, placeholder, disabled }: {
@@ -82,13 +127,16 @@ export function NumberInput({ value, onChange, placeholder, disabled }: {
   placeholder?: string;
   disabled?: boolean;
 }) {
+  const labelId = useContext(FieldLabelContext);
   return (
-    <input
+    <Input
+      fullWidth
+      aria-labelledby={labelId}
       type="number"
       value={value ?? ''}
       placeholder={placeholder}
       disabled={disabled}
-      onChange={(event: ChangeEvent<HTMLInputElement>) => {
+      onChange={(event) => {
         const raw = event.target.value;
         if (raw === '') {
           onChange(undefined);
@@ -108,10 +156,12 @@ export function Toggle({ checked, onChange, label, disabled }: {
   disabled?: boolean;
 }) {
   return (
-    <label className={styles.inline}>
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(event.target.checked)} />
-      {label}
-    </label>
+    <Checkbox isSelected={checked} isDisabled={disabled} onChange={onChange}>
+      <Checkbox.Content>
+        <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+        <Label>{label}</Label>
+      </Checkbox.Content>
+    </Checkbox>
   );
 }
 
@@ -120,64 +170,118 @@ export interface SelectOption {
   label: string;
 }
 
-export function Select({ value, onChange, options, placeholder, disabled, ariaLabel, className }: {
+export function Select({ value, onChange, options, placeholder, disabled, ariaLabel }: {
   value: string;
   onChange: (value: string) => void;
   options: SelectOption[];
   placeholder?: string;
   disabled?: boolean;
   ariaLabel?: string;
-  className?: string;
 }) {
+  const labelId = useContext(FieldLabelContext);
+  const selected = options.some((option) => option.value === value) ? `value:${value}` : null;
   return (
-    <select
+    <HeroSelect
+      fullWidth
+      className={styles.dropdownField}
       aria-label={ariaLabel}
-      className={className}
-      value={value}
-      disabled={disabled}
-      onChange={(event: ChangeEvent<HTMLSelectElement>) => onChange(event.target.value)}
+      aria-labelledby={labelId}
+      placeholder={placeholder}
+      value={selected}
+      isDisabled={disabled || !options.length}
+      onChange={(key) => {
+        if (key != null) onChange(String(key).slice('value:'.length));
+      }}
     >
-      {placeholder ? <option value="">{placeholder}</option> : null}
-      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
+      <HeroSelect.Trigger className={styles.selectTrigger}>
+        <HeroSelect.Value className={styles.selectValue}>
+          {({ isPlaceholder, selectedText }) => {
+            const text = isPlaceholder ? placeholder ?? '请选择' : selectedText;
+            return <span className={styles.selectText} title={text}>{text}</span>;
+          }}
+        </HeroSelect.Value>
+        <HeroSelect.Indicator><DropdownIndicator /></HeroSelect.Indicator>
+      </HeroSelect.Trigger>
+      <HeroSelect.Popover className={styles.dropdownPopover} placement="bottom start" offset={4}>
+        <ListBox className={styles.dropdownList}>
+          {options.map((option) => (
+            <ListBox.Item key={option.value} id={`value:${option.value}`} textValue={option.label} className={styles.dropdownOption}>
+              <span>{option.label}</span><ListBox.ItemIndicator />
+            </ListBox.Item>
+          ))}
+        </ListBox>
+      </HeroSelect.Popover>
+    </HeroSelect>
   );
 }
 
-export function PriceFields({ pricing, onChange, disabled }: {
+export function SuggestedInput({ value, onChange, options, disabled }: {
+  value: string;
+  onChange: (value: string) => void;
+  options: SelectOption[];
+  disabled?: boolean;
+}) {
+  const labelId = useContext(FieldLabelContext);
+  return (
+    <ComboBox fullWidth allowsCustomValue className={styles.dropdownField} menuTrigger="manual" aria-labelledby={labelId} isDisabled={disabled}
+      inputValue={value} items={options} selectedKey={options.some((option) => option.value === value) ? value : null}
+      onInputChange={onChange} onSelectionChange={(key) => { if (key != null && key !== value) onChange(String(key)); }}>
+      <ComboBox.InputGroup>
+        <Input className={styles.dropdownInput} autoComplete="off" />
+        <ComboBox.Trigger aria-label="查看建议"><DropdownIndicator slot="combo-box-trigger-default-icon" /></ComboBox.Trigger>
+      </ComboBox.InputGroup>
+      <ComboBox.Popover className={styles.dropdownPopover} placement="bottom start" offset={4}>
+        <ListBox className={styles.dropdownList}>
+          {(option: SelectOption) => (
+            <ListBox.Item id={option.value} textValue={option.value} className={styles.dropdownOption}>
+              <span>{option.label}</span><ListBox.ItemIndicator />
+            </ListBox.Item>
+          )}
+        </ListBox>
+      </ComboBox.Popover>
+    </ComboBox>
+  );
+}
+
+export function Collapsible({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Accordion hideSeparator>
+      <Accordion.Item className={styles.details}>
+        <Accordion.Heading>
+          <Accordion.Trigger className={styles.detailsTrigger}>{title}<Accordion.Indicator /></Accordion.Trigger>
+        </Accordion.Heading>
+        <Accordion.Panel><Accordion.Body className={styles.detailsBody}>{children}</Accordion.Body></Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
+  );
+}
+
+export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
   pricing: RoutingPricing;
   onChange: (next: RoutingPricing) => void;
   disabled?: boolean;
+  label?: string;
 }) {
-  const per = baseRate(pricing, 'input')?.per ?? '1000000';
-  const parsed = Number(per);
-  const perLabel = Number.isFinite(parsed) && parsed > 0 ? parsed.toLocaleString('en-US') : per;
   const conditional = conditionalRateCount(pricing);
   return (
     <div className={styles.priceBlock}>
       <div className={styles.priceHead}>
-        <strong>价格</strong>
-        <span className={styles.hint}>{pricing.currency} / {perLabel} tokens · {pricing.meter_scheme} v{pricing.meter_scheme_version}</span>
+        <strong>{label}</strong>
+        <span className={styles.hint}>{pricing.currency} · {pricing.meter_scheme} v{pricing.meter_scheme_version}</span>
       </div>
       <div className={styles.priceGrid}>
-        {priceDimensions.map(dimension => (
-          <label key={dimension.id} className={styles.priceCell}>
-            <span>{dimension.label}</span>
-            <input
-              inputMode="decimal"
-              value={baseRate(pricing, dimension.id)?.amount ?? ''}
-              placeholder="0"
-              disabled={disabled}
-              onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(setBaseRate(pricing, dimension.id, event.target.value))}
-            />
-          </label>
-        ))}
+        {priceDimensions.map(dimension => {
+          const rate = baseRate(pricing, dimension.id);
+          const per = rate?.per ?? '1000000';
+          return (
+            <Field key={dimension.id} label={dimension.label} hint={`/ ${per === '1000000' ? '百万' : per} tokens`}>
+              <TextInput inputMode="decimal" value={rate?.amount ?? ''} placeholder="0" disabled={disabled}
+                onChange={(amount) => onChange(setBaseRate(pricing, dimension.id, amount))} />
+            </Field>
+          );
+        })}
       </div>
-      <details className={styles.details}>
-        <summary>
-          计量契约
-          {conditional > 0 ? ` · ${conditional} 条条件价` : ''}
-          {pricing.tiering ? ' · 阶梯价' : ''}
-        </summary>
+      <Collapsible title={`高级计价设置${conditional > 0 ? ` · ${conditional} 条条件价` : ''}${pricing.tiering ? ' · 阶梯价' : ''}`}>
         <div className={styles.grid3}>
           <Field label="货币">
             <TextInput value={pricing.currency} disabled={disabled} onChange={currency => onChange({ ...pricing, currency })} />
@@ -190,7 +294,7 @@ export function PriceFields({ pricing, onChange, disabled }: {
           </Field>
         </div>
         <p className={styles.hint}>这里只改四条基础价；带 service_tier 的条件价和长上下文阶梯价会在保存时原样保留，需要时到“高级 JSON”里维护。</p>
-      </details>
+      </Collapsible>
     </div>
   );
 }

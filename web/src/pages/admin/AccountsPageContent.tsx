@@ -46,6 +46,7 @@ import { STORAGE_KEYS } from '../../shared/storageKeys';
 import { CreateAccountModal } from './accounts/CreateAccountModal';
 import { EditAccountModal } from './accounts/EditAccountModal';
 import { useAccountTableColumns } from './accounts/useAccountTableColumns';
+import { useAccountPriorityColumn } from './accounts/useAccountPriorityColumn';
 import {
   ACCOUNT_POOL_ADJUSTMENT_CONFIG_KEY,
   ACCOUNT_POOL_ADJUSTMENT_SHOW_5H_CONFIG_KEY,
@@ -255,7 +256,20 @@ export default function AccountsPageContent() {
   const platformFilter = selectedPlatformFilters.join(',');
   const stateFilter = selectedStateFilters.join(',');
   const debouncedKeyword = useDebouncedValue(keyword.trim(), REMOTE_SEARCH_DEBOUNCE_MS);
-  const filterQuery = useMemo(() => accountFiltersToQuery(filters), [filters]);
+  const { data: allGroups } = useQuery({
+    queryKey: queryKeys.groups('account-options'),
+    queryFn: groupsApi.listAll,
+  });
+  const groupMap = useMemo(
+    () => new Map((allGroups ?? []).map((group) => [group.id, group.name])),
+    [allGroups],
+  );
+  const handlePriorityScopeChange = useCallback(() => {
+    if (prioritySortDir) setPage(1);
+  }, [prioritySortDir, setPage]);
+  const { priorityColumn, priorityGroupID } = useAccountPriorityColumn(groupMap, handlePriorityScopeChange);
+  const sortGroupID = prioritySortDir ? priorityGroupID : null;
+  const filterQuery = useMemo(() => accountFiltersToQuery(filters, sortGroupID), [filters, sortGroupID]);
   const setKeyword = useCallback((value: string) => updateFilters({ keyword: value }), [updateFilters]);
   const sortBy = prioritySortDir ? ACCOUNT_PRIORITY_SORT_KEY : '';
   const sortDir: AccountTableSortDirection = prioritySortDir || 'desc';
@@ -315,7 +329,7 @@ export default function AccountsPageContent() {
   // 切换筛选/分页时清空选择，避免不可见行仍被选中导致误操作
   useEffect(() => {
     selectionStore.clear();
-  }, [filters, page, pageSize, selectionStore]);
+  }, [filters, page, pageSize, selectionStore, sortGroupID]);
 
   const accountListQueryKey = useMemo(
     () => queryKeys.accounts({ page, page_size: pageSize, keyword: debouncedKeyword, ...filterQuery }),
@@ -550,16 +564,6 @@ export default function AccountsPageContent() {
       queueCapacityUpdate(accountId, currentConcurrency);
     });
   }, [cancelPendingAccountFlush, queryClient, queueCapacityUpdate, queueAccountChange, refreshVisibleCapacity, scheduleFilteredAccountsRefresh, scheduleWorkingAccountsRefresh, stateFilterRef, prioritySortRef]);
-  // 查询分组列表（用于表格中 ID→名称映射）
-  const { data: allGroupsData } = useQuery({
-    queryKey: queryKeys.groupsAll(),
-    queryFn: () => groupsApi.list(FETCH_ALL_PARAMS),
-  });
-  const groupMap = useMemo(
-    () => new Map((allGroupsData?.list ?? []).map((g) => [g.id, g.name])),
-    [allGroupsData?.list],
-  );
-
   const importConfigQuery = useQuery({
     queryKey: queryKeys.accountImportConfig(),
     queryFn: accountsApi.getImportConfig,
@@ -732,7 +736,7 @@ export default function AccountsPageContent() {
       }
       return accountsApi.export({
         keyword: debouncedKeyword || undefined,
-        ...filterQuery,
+        ...accountFiltersToQuery(filters),
       });
     },
     onSuccess: (file: AccountExportFile) => {
@@ -1202,6 +1206,7 @@ export default function AccountsPageContent() {
     platformFilter,
     platformName,
     platformsKey,
+    priorityColumn,
     rows,
     usageData,
   });
@@ -1262,11 +1267,11 @@ export default function AccountsPageContent() {
   }, [filters.plans, oauthPlanFilters, platformName, selectedPlatformFilters, selectedPlanFilters]);
   const groupOptions = useMemo(() => [
     { id: UNGROUPED_GROUP_FILTER, label: t('accounts.ungrouped') },
-    ...(allGroupsData?.list ?? [])
+    ...(allGroups ?? [])
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id - b.id)
       .map((g) => ({ id: String(g.id), label: g.name })),
-  ], [allGroupsData?.list, t]);
+  ], [allGroups, t]);
   const proxyOptions = useMemo(() => [
     ...(allProxiesData?.list ?? []).map((p) => ({ id: String(p.id), label: p.name })),
   ], [allProxiesData?.list]);
@@ -1590,7 +1595,7 @@ export default function AccountsPageContent() {
         <ImportConfigModal
           open
           dsl={importConfigQuery.data?.dsl ?? ''}
-          groups={allGroupsData?.list ?? []}
+          groups={allGroups ?? []}
           proxies={allProxiesData?.list ?? []}
           loading={importConfigQuery.isLoading || importConfigMutation.isPending}
           onClose={() => setShowImportConfigModal(false)}

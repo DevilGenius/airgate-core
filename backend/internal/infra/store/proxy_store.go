@@ -9,6 +9,7 @@ import (
 	entaccount "github.com/DevilGenius/airgate-core/ent/account"
 	entproxy "github.com/DevilGenius/airgate-core/ent/proxy"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 )
 
 // ProxyStore 使用 Ent 实现代理仓储。
@@ -236,6 +237,7 @@ func (s *ProxyStore) Update(ctx context.Context, id int, input appproxy.UpdateIn
 	if err := tx.Commit(); err != nil {
 		return appproxy.Proxy{}, err
 	}
+	routegraph.SetExecutionProxy(id, item)
 	return result, nil
 }
 
@@ -265,7 +267,11 @@ func (s *ProxyStore) Delete(ctx context.Context, id int) error {
 		}
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	routegraph.SetExecutionProxy(id, nil)
+	return nil
 }
 
 func mapProxyList(items []*ent.Proxy) []appproxy.Proxy {

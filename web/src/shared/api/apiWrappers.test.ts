@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountsApi } from './accounts';
 import { apikeysApi } from './apikeys';
 import { authApi } from './auth';
+import { groupsApi } from './groups';
+import { routingApi } from './routing';
 import { del, get, patch, post, put, upload } from './client';
 
 vi.mock('./client', () => ({
@@ -12,6 +14,26 @@ vi.mock('./client', () => ({
   put: vi.fn(),
   upload: vi.fn(),
 }));
+
+it('loads group choices past the first API page', async () => {
+  vi.clearAllMocks();
+  const first = Array.from({ length: 100 }, (_, index) => ({ id: index + 1 }));
+  vi.mocked(get).mockResolvedValueOnce({ list: first, total: 101, page_size: 100 })
+    .mockResolvedValueOnce({ list: [{ id: 101 }], total: 101, page_size: 100 });
+  await expect(groupsApi.listAll()).resolves.toEqual([...first, { id: 101 }]);
+  expect(get).toHaveBeenNthCalledWith(1, '/api/v1/admin/groups', { page: 1, page_size: 100 });
+  expect(get).toHaveBeenNthCalledWith(2, '/api/v1/admin/groups', { page: 2, page_size: 100 });
+});
+
+it('uses the group priorities API and sends null to inherit', () => {
+  vi.clearAllMocks();
+  routingApi.groupPriorities(7);
+  routingApi.saveGroupPriority(7, 1, null);
+  expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/groups/7/priorities');
+  expect(put).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/groups/7/priorities', {
+    changes: [{ account_id: 1, priority: null }],
+  });
+});
 
 describe('authApi', () => {
   beforeEach(() => {

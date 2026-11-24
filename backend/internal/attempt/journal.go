@@ -46,7 +46,7 @@ type recordedOutcome struct {
 }
 
 func identityJSON(record AttemptRecord) ([]byte, error) {
-	if record.RequestID == "" || record.AttemptID == "" || record.BundleID <= 0 || record.TargetKey == "" || record.ChannelKey == "" || record.AccountID == "" || record.RequestedModel == "" || record.MappedModel == "" || record.EffectiveModel == "" || record.ExecutionModel == "" {
+	if record.RequestID == "" || record.AttemptID == "" || record.BundleID <= 0 || record.TargetKey == "" || record.ChannelKey == "" || record.AccountID == "" || record.RequestedModel == "" || record.EffectiveModel == "" || record.ExecutionModel == "" {
 		return nil, errors.New("incomplete attempt identity")
 	}
 	if err := record.Interface.Validate(); err != nil {
@@ -63,26 +63,9 @@ func (j *SQLJournal) Begin(ctx context.Context, record AttemptRecord) error {
 	if err != nil {
 		return err
 	}
-	tx, err := j.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var rootJSON []byte
-	var rootState string
-	if err := tx.QueryRowContext(ctx, `SELECT identity,state FROM public.routing_execution_requests WHERE request_id=$1 FOR UPDATE`, record.RequestID).Scan(&rootJSON, &rootState); err != nil {
-		return err
-	}
-	var root RequestRecord
-	if err := json.Unmarshal(rootJSON, &root); err != nil {
-		return err
-	}
-	if rootState != "started" || root.BundleID != record.BundleID || root.RequestedModel != record.RequestedModel || root.MappedModel != record.MappedModel || root.EffectiveModel != record.EffectiveModel {
-		return ErrJournalConflict
-	}
 	// A repeated Begin must never authorize a second physical send. Even an
 	// identical previously started row may represent an uncertain execution.
-	result, err := tx.ExecContext(ctx, `INSERT INTO public.routing_execution_attempts(attempt_id,request_id,bundle_id,target_key,identity) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT (attempt_id) DO NOTHING`, record.AttemptID, record.RequestID, record.BundleID, record.TargetKey, string(identity))
+	result, err := j.DB.ExecContext(ctx, `WITH root AS (SELECT request_id,bundle_id FROM public.routing_execution_requests WHERE request_id=$2 AND bundle_id=$3 AND state='started' AND identity->>'RequestedModel'=$6 FOR UPDATE) INSERT INTO public.routing_execution_attempts(attempt_id,request_id,bundle_id,target_key,identity) SELECT $1,request_id,bundle_id,$4,$5::jsonb FROM root ON CONFLICT (attempt_id) DO NOTHING`, record.AttemptID, record.RequestID, record.BundleID, record.TargetKey, string(identity), record.RequestedModel)
 	if err != nil {
 		return err
 	}
@@ -93,7 +76,7 @@ func (j *SQLJournal) Begin(ctx context.Context, record AttemptRecord) error {
 	if n != 1 {
 		return ErrJournalConflict
 	}
-	return tx.Commit()
+	return nil
 }
 
 func encodeCost(key, currency string, amount *big.Rat) (exactCost, error) {

@@ -25,6 +25,15 @@ it('applies plans only when OAuth is enabled and preserves explicit empty select
   expect(normalizeAccountFilters(JSON.parse(JSON.stringify(empty)))).toEqual(empty);
 });
 
+it('uses the selected priority scope only for sorting, not for membership filtering', () => {
+  const filters = normalizeAccountFilters({ groupIds: [3], prioritySort: 'asc' });
+  expect(accountFiltersToQuery(filters, 7)).toMatchObject({
+    group_id: '3', sort_by: 'priority', sort_dir: 'asc', sort_group_id: 7,
+  });
+  expect(accountFiltersToQuery(filters)).not.toHaveProperty('sort_group_id');
+  expect(accountFiltersToQuery({ ...filters, prioritySort: '' }, 7)).not.toHaveProperty('sort_group_id');
+});
+
 it('validates persisted values and keeps unknown but well-formed plugin plans', () => {
   const filters = normalizeAccountFilters({ platforms: ['kiro', 'openai', 'openai', null, 'bad,platform'],
     accountTypes: ['oauth', 'oauth', 'invalid'], groupIds: [1, 1, -1, '3'], states: ['unknown', 'disabled'],

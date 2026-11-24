@@ -4,3 +4,8 @@ export interface GroupOption {
   platform: string;
 }
 
+export interface RoutingGroupList {
+  items: GroupOption[];
+  error?: string;
+}
+

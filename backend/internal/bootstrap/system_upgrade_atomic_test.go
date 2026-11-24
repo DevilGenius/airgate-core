@@ -26,8 +26,8 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 		if _, err := atomicUpgradeStatements(upgrade.SQL); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 8 {
-			t.Fatal("expected six configuration/control tables plus two journals")
+		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 9 {
+			t.Fatal("expected seven configuration/control tables plus two journals")
 		}
 		if !strings.Contains(upgrade.SQL, "CREATE TABLE public.routing_execution_attempts") || !strings.Contains(upgrade.SQL, "CREATE FUNCTION public.routing_publish_bundle") {
 			t.Fatal("merged migration incomplete")
@@ -37,9 +37,9 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 				t.Fatalf("unexpected schema or broad privilege operation: %s", forbidden)
 			}
 		}
-		for _, required := range []string{"CREATE TABLE public.routing_group_bindings", "CREATE FUNCTION public.routing_bind_group", "only published bundles can be bound", "binding revision conflict", "event_kind", "draft publication must commit atomically"} {
+		for _, required := range []string{"CREATE TABLE public.routing_group_bindings", "CREATE FUNCTION public.routing_bind_group", "only published bundles can be bound", "binding revision conflict", "event_kind", "draft publication must commit atomically", "request_models jsonb", "capability_contracts jsonb", "CREATE TABLE public.routing_group_account_priorities", "REFERENCES public.account_groups(account_id,group_id) ON DELETE CASCADE"} {
 			if !strings.Contains(upgrade.SQL, required) {
-				t.Fatalf("missing bundle binding constraint: %s", required)
+				t.Fatalf("missing routing catalog requirement: %s", required)
 			}
 		}
 	}

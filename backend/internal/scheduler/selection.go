@@ -57,23 +57,6 @@ func (s *Scheduler) SelectAccountWithOptions(ctx context.Context, platform, mode
 	return s.selectCandidates(ctx, platform, model, userID, groupID, sessionID, opts, candidates)
 }
 
-// SelectAuthorizedAccounts applies scheduling only. The caller has already
-// intersected published channel scope with live group/account authorization;
-// do not apply the old group platform, model mapping or dispatch DSL again.
-func (s *Scheduler) SelectAuthorizedAccounts(ctx context.Context, platform, model string, userID, groupID int, sessionID string, opts AccountSelectionOptions, candidates []*ent.Account) (*ent.Account, error) {
-	if len(candidates) == 0 {
-		return nil, ErrNoAvailableAccount
-	}
-	seen := make(map[int]bool, len(candidates))
-	for _, a := range candidates {
-		if a == nil || a.ID <= 0 || a.Platform != platform || a.DeletedAt != nil || seen[a.ID] {
-			return nil, errors.New("invalid authorized account pool")
-		}
-		seen[a.ID] = true
-	}
-	return s.selectCandidates(ctx, platform, model, userID, groupID, sessionID, opts, candidates)
-}
-
 // CheckAuthorizedAccount rechecks current health immediately before admission.
 // It does not acquire root-request concurrency or perform generation retries.
 func (s *Scheduler) CheckAuthorizedAccount(ctx context.Context, a *ent.Account, model string, continuation bool) error {

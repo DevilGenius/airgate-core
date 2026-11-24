@@ -65,7 +65,7 @@ export function parseAccountPlanFilterIds(values: readonly string[]): AccountFil
 
 // Both list and export use the account_type OR union. Plans replace only the
 // OAuth branch, so API Key visibility depends solely on its icon.
-export function accountFiltersToQuery(filters: AccountFilters): AccountListFilter {
+export function accountFiltersToQuery(filters: AccountFilters, priorityGroupID: number | null = null): AccountListFilter {
   const types = filters.accountTypes.length ? filters.accountTypes : ['oauth', 'apikey'];
   const accountTypes = types.flatMap((type) => type === 'oauth' && filters.plans.length
     ? filters.plans.map(accountPlanFilterId) : [type]);
@@ -79,5 +79,6 @@ export function accountFiltersToQuery(filters: AccountFilters): AccountListFilte
     proxy_id: filters.proxyIds.join(',') || undefined,
     sort_by: filters.prioritySort ? 'priority' : undefined,
     sort_dir: filters.prioritySort || undefined,
+    ...(filters.prioritySort && priorityGroupID !== null ? { sort_group_id: priorityGroupID } : {}),
   };
 }

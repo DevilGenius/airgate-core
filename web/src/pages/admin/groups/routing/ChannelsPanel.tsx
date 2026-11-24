@@ -1,111 +1,95 @@
-import { useRoutingConfirmation } from './Confirmation';
 import { Button } from '@heroui/react';
-import { Plus, Trash2 } from 'lucide-react';
-import type { RoutingCatalog, RoutingChannel } from '../../../../shared/api/routing';
+import { ArrowUpRight, Trash2 } from 'lucide-react';
+import type { RoutingChannel } from '../../../../shared/api/routing';
 import { newChannel, removeChannel, renameChannel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
-import { Field, KeyField, Select, TextInput, replaceAt } from './Fields';
+import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
+import { Field, KeyField, Select, SuggestedInput, TextInput, Toggle, replaceAt } from './Fields';
+import { useRoutingConfirmation } from './Confirmation';
 
-const protocolOptions = ['chat', 'responses', 'messages', 'bps'];
+const commonProtocols = ['chat', 'responses', 'messages', 'bps'];
+const templates = [{ value: 'api_key', label: 'API Key' }, { value: 'oauth', label: 'OAuth' }];
 
-interface Props {
-  catalog: RoutingCatalog;
+export function ChannelsPanel({ catalog, platforms, platformName, onChange, disabled, selectedIndex, onSelect, onOpenModel }: CatalogPanelProps & {
   platforms: string[];
   platformName: (platform: string) => string;
-  onChange: (next: RoutingCatalog) => void;
-  disabled?: boolean;
-}
-
-export function ChannelsPanel({ catalog, platforms, platformName, onChange, disabled }: Props) {
+  onOpenModel: (index?: number) => void;
+}) {
   const confirm = useRoutingConfirmation();
-  const update = (index: number, patch: Partial<RoutingChannel>) => {
-    const channel = catalog.channels[index];
+  const channel = catalog.channels[selectedIndex];
+  const targets = channel ? catalog.targets.filter((target) => target.channel_key === channel.key) : [];
+  const platformOptions = [...new Set([...platforms, ...catalog.channels.map((item) => item.platform), 'openai'])]
+    .filter(Boolean).map((platform) => ({ value: platform, label: platformName(platform) }));
+
+  function update(patch: Partial<RoutingChannel>) {
     if (!channel) return;
-    onChange({ ...catalog, channels: replaceAt(catalog.channels, index, { ...channel, ...patch }) });
-  };
-  const platformOptions = [...new Set([...platforms, ...catalog.channels.map(channel => channel.platform)])]
-    .map(platform => ({ value: platform, label: platformName(platform) }));
+    const invalidatesVerification = patch.platform !== undefined || patch.execution_template !== undefined || 'allowed_protocols' in patch;
+    onChange({
+      ...catalog,
+      channels: replaceAt(catalog.channels, selectedIndex, { ...channel, ...patch }),
+      targets: invalidatesVerification ? catalog.targets.map((target) => target.channel_key === channel.key ? { ...target, verified: false } : target) : catalog.targets,
+    });
+  }
 
   return (
-    <section className={styles.section}>
-      <div className={styles.sectionHead}>
-        <div>
-          <h3>渠道执行条件</h3>
-          <p className={styles.hint}>
-            渠道只定义平台、执行模板及协议限制；账号由使用此配置的分组授权，调度器从分组当前绑定账号中选择。
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          isDisabled={disabled}
-          onPress={() => onChange({
-            ...catalog,
-            channels: [...catalog.channels, { ...newChannel(platforms[0] ?? 'openai'), key: uniqueKey('channel', catalog.channels.map(channel => channel.key)) }],
-          })}
-        >
-          <Plus className="h-3.5 w-3.5" /> 添加渠道
-        </Button>
-      </div>
-
-      {catalog.channels.length === 0 ? <p className={styles.empty}>还没有渠道。每条执行线路都需要一个渠道。</p> : null}
-
-      {catalog.channels.map((channel, index) => (
-        <article key={`${channel.key}-${index}`} className={styles.card}>
-          <div className={styles.row}>
-            <TextInput
-              value={channel.display_name ?? ''}
-              placeholder={`${platformName(channel.platform)} 渠道（名称可选）`}
-              disabled={disabled}
-              onChange={display_name => update(index, { display_name })}
-            />
-            <Select
-              ariaLabel="渠道平台"
-              value={channel.platform}
-              disabled={disabled}
-              onChange={platform => update(index, { platform })}
-              options={platformOptions}
-            />
-            <div className={styles.grow} />
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={`删除渠道 ${channel.display_name || channel.key}`}
-              isDisabled={disabled}
-              onPress={() => {
-                confirm({title: '确认删除？', message: `删除渠道「${channel.key}」？使用它的线路会一并删除。`, onConfirm: () => {
-                onChange(removeChannel(catalog, index));
-                }});
-              }}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
+    <CatalogSection title="共享渠道" description="渠道决定如何接入平台；哪些账号能使用由分组管理。一个渠道可以被多个模型的线路复用。"
+      entries={catalog.channels.map((item) => ({ key: item.key, title: item.display_name, inactive: !item.enabled,
+        summary: `${platformName(item.platform)} · ${item.execution_template}${item.enabled ? '' : ' · 已停用'}` }))}
+      selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加渠道" onAdd={disabled ? undefined : () => {
+        const key = uniqueKey('channel', catalog.channels.map((item) => item.key));
+        onChange({ ...catalog, channels: [...catalog.channels, { ...newChannel(platforms[0] ?? 'openai'), key }] });
+        onSelect(catalog.channels.length);
+      }} empty="尚无共享渠道。先创建渠道，然后在实际模型里添加执行线路。">
+      {channel && <>
+        <section className={styles.card}>
+          <div className={styles.sectionHead}>
+            <h4>接入设置</h4>
+            <span className={styles.badge}>{channel.enabled ? '已启用' : '已停用'}</span>
           </div>
-
-          {!channel.enabled ? <p className={styles.hint}>此渠道已在 DSL 中禁用；需要使用时请在 DSL 中启用。</p> : null}
-          <div className={styles.channelFields}>
-            <Field label="内部标识" hint="自动生成，供线路引用">
-              <KeyField value={channel.key} ariaLabel="渠道键" placeholder="渠道键" disabled={disabled} onCommit={next => onChange(renameChannel(catalog, index, next))} />
-            </Field>
-            <Field label="执行模板" hint="模板决定凭证类型">
-              <TextInput value={channel.execution_template ?? ''} disabled={disabled} onChange={execution_template => update(index, { execution_template })} />
-            </Field>
-            <Field label="允许协议" hint="不勾选表示不限制">
-              <div className={styles.protocolChecks}>
-                {protocolOptions.map(protocol => {
-                  const checked = channel.allowed_protocols?.includes(protocol) ?? false;
-                  return <label key={protocol} className={styles.protocolCheck}><input type="checkbox" checked={checked} disabled={disabled} onChange={event => {
-                    const current = channel.allowed_protocols ?? [];
-                    const next = event.target.checked ? [...new Set([...current, protocol])] : current.filter(item => item !== protocol);
-                    update(index, { allowed_protocols: next.length ? next : undefined });
-                  }} />{protocol}</label>;
-                })}
-              </div>
+          {!channel.enabled && <p className={styles.hint}>此渠道已在 DSL 中禁用，可在高级 JSON 中恢复。</p>}
+          <div className={styles.formGrid}>
+            <Field label="显示名称"><TextInput value={channel.display_name ?? ''} disabled={disabled} onChange={(display_name) => update({ display_name })} /></Field>
+            <Field label="渠道标识"><KeyField ariaLabel="渠道标识" value={channel.key} disabled={disabled}
+              taken={catalog.channels.map((item) => item.key)} onCommit={(key) => onChange(renameChannel(catalog, selectedIndex, key))} /></Field>
+            <Field label="平台"><Select value={channel.platform} options={platformOptions} disabled={disabled} onChange={(platform) => update({ platform })} /></Field>
+            <Field label="执行模板" hint="由平台插件提供">
+              <SuggestedInput value={channel.execution_template} options={templates} disabled={disabled}
+                onChange={(execution_template) => update({ execution_template })} />
             </Field>
           </div>
-          {channel.endpoint_config || channel.capability_overrides ? <p className={styles.hint}>该渠道还有 endpoint_config / capability_overrides，保存时原样保留。</p> : null}
-        </article>
-      ))}
-    </section>
+          <fieldset className={styles.choiceGroup} disabled={disabled}>
+            <legend>允许协议</legend>
+            <p className={styles.hint}>全不勾选时使用模板支持的全部协议；已指定协议的线路仍须符合此限制。</p>
+            <div className={styles.row}>
+              {[...new Set([...commonProtocols, ...(channel.allowed_protocols ?? [])])].map((protocol) => (
+                <Toggle key={protocol} checked={!!channel.allowed_protocols?.includes(protocol)} label={protocol} disabled={disabled} onChange={(checked) => {
+                  const current = channel.allowed_protocols ?? [];
+                  const next = checked ? [...current, protocol] : current.filter((item) => item !== protocol);
+                  update({ allowed_protocols: next.length ? next : undefined });
+                }} />
+              ))}
+            </div>
+          </fieldset>
+          {Boolean(channel.endpoint_config || channel.capability_overrides) && <p className={styles.hint}>高级端点与能力限制原样保留，可在高级 JSON 中维护。</p>}
+        </section>
+        <section className={styles.card}>
+          <div className={styles.sectionHead}>
+            <div><h4>关联模型</h4><p className={styles.hint}>{targets.length} 条线路使用此渠道。</p></div>
+            <Button variant="ghost" size="sm" onPress={() => onOpenModel()}>返回实际模型 <ArrowUpRight aria-hidden="true" size={14} /></Button>
+          </div>
+          {targets.length > 0 && <div className={styles.row}>
+            {catalog.models.map((model, index) => targets.some((target) => target.model_key === model.key) && (
+              <Button key={index} variant="ghost" size="sm" onPress={() => onOpenModel(index)}>{model.display_name || model.key}</Button>
+            ))}
+          </div>}
+        </section>
+        {!disabled && <div className={styles.detailActions}>
+          <Button size="sm" variant="ghost" onPress={() => confirm({
+            title: '删除共享渠道？', message: `删除「${channel.key}」时将一并移除引用它的 ${targets.length} 条线路。`, confirmLabel: '删除渠道',
+            onConfirm: () => onChange(removeChannel(catalog, selectedIndex)),
+          })}><Trash2 aria-hidden="true" size={16} /> 删除渠道</Button>
+        </div>}
+      </>}
+    </CatalogSection>
   );
 }

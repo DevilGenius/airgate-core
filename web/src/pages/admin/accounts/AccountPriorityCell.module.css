@@ -1,0 +1,117 @@
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.number, .input {
+  font-family: var(--ag-font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1rem;
+  text-align: center;
+}
+
+.cell {
+  inline-size: 100%;
+  min-block-size: 2.5rem;
+}
+
+.content {
+  display: grid;
+  grid-template-rows: 1.5rem 1rem;
+  align-content: center;
+  align-items: center;
+  justify-items: center;
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.trigger {
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+td:has(> .cell) { position: relative; }
+
+td > .cell > .trigger {
+  position: absolute;
+  inset: 0;
+  block-size: 100%;
+}
+
+.number { color: var(--ag-primary); }
+
+.weight, .unavailable {
+  max-inline-size: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weight { font-size: 0.625rem; line-height: 1rem; }
+.inherited::before { content: ' · '; }
+
+.scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  min-width: 0;
+  max-width: min(16rem, 100%);
+}
+
+.scopeTrigger[data-slot='dropdown-trigger'] {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 1.5rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.scopeValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scopeChevron { flex-shrink: 0; }
+.scopeTrigger[data-slot='dropdown-trigger']:is(:hover, [aria-expanded='true']) { color: var(--ag-primary); }
+
+.input {
+  appearance: textfield;
+  box-sizing: border-box;
+  inline-size: min(100%, 3.375rem);
+  min-inline-size: 0;
+  block-size: 100%;
+  padding: 0 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--field-background);
+  color: inherit;
+}
+
+.input::-webkit-inner-spin-button, .input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.input[aria-invalid='true'] { border-color: var(--danger); }
+
+.action {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.trigger:hover { background: var(--ag-glass-border); }
+.action:not(:disabled):hover { background: var(--surface-secondary); }
+.action:disabled { opacity: var(--disabled-opacity, 0.5); cursor: default; }

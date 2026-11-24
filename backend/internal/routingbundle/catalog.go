@@ -4,8 +4,8 @@ package routingbundle
 
 import (
 	"encoding/json"
-	"github.com/DevilGenius/airgate-sdk/execution"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/pricing"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
@@ -29,7 +29,7 @@ type Model struct {
 	Capabilities    json.RawMessage `json:"capabilities,omitempty"`
 	Key             string          `json:"key"`
 	Enabled         bool            `json:"enabled"`
-	Requestable     bool            `json:"requestable"`
+	Profile         ModelProfile    `json:"profile"`
 	Pricing         Price           `json:"pricing"`
 }
 
@@ -51,6 +51,8 @@ type Target struct {
 	Channel       string      `json:"channel_key"`
 	UpstreamModel string      `json:"upstream_model"`
 	Protocol      protocol.ID `json:"protocol"`
+	Verified      bool        `json:"verified,omitempty"`
+	MaxEffort     string      `json:"max_effort,omitempty"`
 	// ActualPricing optionally overrides the actual cost of this execution
 	// target. Nil means the target is priced by the model it executes.
 	ActualPricing *Price `json:"actual_pricing,omitempty"`
@@ -58,69 +60,62 @@ type Target struct {
 
 // Catalog is one independently publishable bundle. Groups are external bindings.
 type Catalog struct {
-	ID                int64           `json:"bundle_id"`
-	Models            []Model         `json:"models"`
-	Channels          []Channel       `json:"channels"`
-	Targets           []Target        `json:"targets"`
-	DSL               json.RawMessage `json:"dsl"`
-	PolicySnapshot    json.RawMessage `json:"policy_snapshot,omitempty"`
-	AuthorizedTargets []string        `json:"authorized_targets"`
+	ID             int64           `json:"bundle_id"`
+	Models         []Model         `json:"models"`
+	Channels       []Channel       `json:"channels"`
+	Targets        []Target        `json:"targets"`
+	Requests       []RequestModel  `json:"requests"`
+	Contracts      []Contract      `json:"contracts"`
+	PolicySnapshot json.RawMessage `json:"policy_snapshot,omitempty"`
 }
-type defaults struct {
-	UseMappedModel bool `json:"use_mapped_model"`
+type ModelProfile struct {
+	Series    string   `json:"series,omitempty"`
+	Edition   string   `json:"edition,omitempty"`
+	MaxEffort string   `json:"max_effort,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 }
-
-type when struct {
-	Models          []string      `json:"models,omitempty"`
-	ModelPrefixes   []string      `json:"model_prefixes,omitempty"`
-	ModelSuffixes   []string      `json:"model_suffixes,omitempty"`
-	ClientProtocols []protocol.ID `json:"client_protocols,omitempty"`
-	Methods         []string      `json:"methods,omitempty"`
-	Paths           []string      `json:"paths,omitempty"`
-	PathPrefixes    []string      `json:"path_prefixes,omitempty"`
+type Contract struct {
+	Key             string   `json:"key"`
+	Series          string   `json:"series,omitempty"`
+	Edition         string   `json:"edition,omitempty"`
+	MinEffort       string   `json:"min_effort,omitempty"`
+	Tags            []string `json:"tags,omitempty"`
+	Verified        bool     `json:"verified,omitempty"`
+	CognitionPassed bool     `json:"cognition_passed,omitempty"`
 }
-
-type candidate struct {
-	Ref      string      `json:"ref"`
-	Priority int         `json:"priority,omitempty"`
-	Protocol protocol.ID `json:"protocol,omitempty"`
-}
-
-type rule struct {
-	ID             string      `json:"id"`
-	Enabled        *bool       `json:"enabled,omitempty"`
-	Action         string      `json:"action,omitempty"`
-	When           when        `json:"when"`
-	MapTo          string      `json:"map_to,omitempty"`
-	UseMappedModel *bool       `json:"use_mapped_model,omitempty"`
-	Targets        []candidate `json:"targets,omitempty"`
-}
-
-type dsl struct {
-	Version   int      `json:"version"`
-	Defaults  defaults `json:"defaults"`
-	Unmatched string   `json:"unmatched"`
-	Rules     []rule   `json:"rules"`
+type RequestModel struct {
+	Key             string   `json:"key"`
+	Contract        string   `json:"contract,omitempty"`
+	Models          []string `json:"models,omitempty"`
+	CredentialTypes []string `json:"credential_types"`
 }
 
 // Binding contains resolved, same-bundle references. Price pointers are opaque
 // immutable compiled values, never provider execution request fields.
 type Binding struct {
-	executor          execution.Executor
-	contractSignature string
-	profile           ExecutionProfile
-	channel           Channel
-	TargetKey         string
-	RegisteredModel   string
-	ChannelKey        string
-	Platform          string
-	UpstreamModel     string
-	Protocol          protocol.ID
-	Priority          int
-	ActualPrice       *pricing.Plan
+	executor               execution.Executor
+	profile                ExecutionProfile
+	TargetKey              string
+	RegisteredModel        string
+	ChannelKey             string
+	Platform               string
+	UpstreamModel          string
+	Protocol               protocol.ID
+	Layer                  int
+	RequireVerified        bool
+	RequireCognitionPassed bool
+	MaxEffort              string
+	ChargePrice            *pricing.Plan
+	ActualPrice            *pricing.Plan
 }
 
 func (b Binding) Executor() execution.Executor { return b.executor }
+
+func (b Binding) AllowsCredential(extra map[string]any) bool {
+	verified, _ := extra["routing_verified"].(bool)
+	degraded, tested := extra["cognition_degraded"].(bool)
+	return (!b.RequireVerified || verified) && (!b.RequireCognitionPassed || tested && !degraded)
+}
 
 // ExecutionProfile is resolved at publication, not reconstructed from JSON or
 // plugin handshakes during routing. It contains no credentials or prices.
@@ -142,26 +137,11 @@ func cloneProfile(p ExecutionProfile) ExecutionProfile {
 
 func (b Binding) ExecutionProfile() ExecutionProfile { return cloneProfile(b.profile) }
 
-func (b Binding) ContractSignature() string { return b.contractSignature }
-
-// Channel returns detached configuration, never the snapshot's backing slices.
-func (b Binding) Channel() Channel {
-	c := b.channel
-	c.EndpointConfig = append(json.RawMessage(nil), c.EndpointConfig...)
-	c.CapabilityOverrides = append(json.RawMessage(nil), c.CapabilityOverrides...)
-	if c.AllowedProtocols != nil {
-		c.AllowedProtocols = append([]protocol.ID{}, c.AllowedProtocols...)
-	}
-	return c
-}
-
 type Plan struct {
 	Policy         Policy
 	BundleID       int64
 	RequestedModel string
-	MappedModel    string
-	EffectiveModel string
-	ChargePrice    *pricing.Plan
+	MinEffort      string
 	Candidates     []Binding
 }
 
@@ -171,17 +151,7 @@ type Request struct {
 	Protocol  protocol.ID
 	Method    string
 	Path      string
-}
-
-type compiledRule struct {
-	when  when
-	deny  bool
-	plans map[string]Plan
-}
-
-type bundlePlan struct {
-	rules []compiledRule
-	auto  map[string]Plan
+	Effort    string
 }
 
 type Snapshot struct {
@@ -189,8 +159,18 @@ type Snapshot struct {
 	executors    map[string]execution.Executor
 	priceSchemas map[string]string
 	id           int64
-	plan         bundlePlan
-	sourceDigest string
+	priorities   map[int]int
+	plans        map[string]Plan
+	byIngress    map[ingressKey][]Binding
 }
 
 func (s *Snapshot) ID() int64 { return s.id }
+
+func (s *Snapshot) EffectivePriority(accountID, base int) int {
+	if s != nil {
+		if priority, ok := s.priorities[accountID]; ok {
+			return priority
+		}
+	}
+	return base
+}

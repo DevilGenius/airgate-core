@@ -105,7 +105,7 @@ func TestDiscoveryIntersectsInterfacesAndRejectsMeterConflict(t *testing.T) {
 	}
 }
 
-func TestBindingChannelCannotMutateSnapshot(t *testing.T) {
+func TestExecutionProfileCannotMutateSnapshot(t *testing.T) {
 	c, descriptions := discoveryFixture(t)
 	d, err := NewDiscovery(descriptions)
 	if err != nil {
@@ -119,10 +119,11 @@ func TestBindingChannelCannotMutateSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	channel := p.Candidates[0].Channel()
-	channel.ExecutionTemplate = "changed"
-	if p.Candidates[0].Channel().ExecutionTemplate != "key" {
-		t.Fatal("mutable channel escaped snapshot")
+	profile := p.Candidates[0].ExecutionProfile()
+	original := profile.Endpoints[0].Protocol
+	profile.Endpoints[0].Protocol = "changed"
+	if p.Candidates[0].ExecutionProfile().Endpoints[0].Protocol != original {
+		t.Fatal("mutable execution profile escaped snapshot")
 	}
 }
 
@@ -181,13 +182,13 @@ func TestEndpointConfigIsFrozenAndRejectsSecrets(t *testing.T) {
 	}
 	ch := c.Channels[0]
 	ch.EndpointConfig = []byte(`{"endpoint":"https://upstream.example/v1"}`)
-	profile, err := d.ResolveExecution(c.Targets[0], ch, c.Models[0], "auto")
+	profile, _, err := d.ResolveBinding(c.Targets[0], ch, c.Models[0], "auto")
 	if err != nil || profile.Endpoint != "https://upstream.example/v1" {
 		t.Fatal(profile, err)
 	}
 	for _, raw := range []string{`{"endpoint":"https://user:secret@example.test"}`, `{"endpoint":"https://example.test?token=secret"}`, `{"headers":{"Authorization":"secret"}}`, `null`} {
 		ch.EndpointConfig = []byte(raw)
-		if _, err := d.ResolveExecution(c.Targets[0], ch, c.Models[0], "auto"); err == nil {
+		if _, _, err := d.ResolveBinding(c.Targets[0], ch, c.Models[0], "auto"); err == nil {
 			t.Fatal("invalid endpoint accepted", raw)
 		}
 	}

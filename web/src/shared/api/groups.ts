@@ -1,4 +1,5 @@
 import { del, get, post, put } from './client';
+import { FETCH_ALL_PARAMS } from '../constants';
 import type {
   GroupResp,
   GroupOverviewResp,
@@ -9,14 +10,24 @@ import type {
   GroupRateOverrideResp,
 } from '../types';
 
+const listGroups = (params: PageReq & { platform?: string; service_tier?: string }) =>
+  get<PagedData<GroupResp>>('/api/v1/admin/groups', params);
+
 export const groupsApi = {
   // 用户接口
   listAvailable: (params: PageReq & { platform?: string }) =>
     get<PagedData<GroupResp>>('/api/v1/groups', params),
 
   // 管理员轻量配置列表
-  list: (params: PageReq & { platform?: string; service_tier?: string }) =>
-    get<PagedData<GroupResp>>('/api/v1/admin/groups', params),
+  list: listGroups,
+  listAll: async () => {
+    const groups: GroupResp[] = [];
+    for (let page = 1; ; page++) {
+      const { list, total, page_size } = await listGroups({ ...FETCH_ALL_PARAMS, page });
+      groups.push(...list);
+      if (list.length === 0 || page * page_size >= total) return groups;
+    }
+  },
   // 分组管理页完整视图（显式包含账号/容量/用量统计）
   overview: (params: PageReq & { platform?: string; service_tier?: string }) =>
     get<PagedData<GroupOverviewResp>>('/api/v1/admin/groups/overview', params),

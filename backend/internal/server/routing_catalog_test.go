@@ -65,3 +65,52 @@ func TestRoutingPublicationRejectsInvalidOperationAndRemovesOldRoutes(t *testing
 		}
 	}
 }
+
+func TestRoutingBindingRejectsDuplicateGroupsAndRemovesGroupCentricRoute(t *testing.T) {
+	s := &Server{routingCatalog: &routingbundle.Repository{}}
+	router := gin.New()
+	s.registerRoutingCatalogRoutes(router.Group("/admin"))
+	for _, test := range []struct {
+		path string
+		body string
+		code int
+	}{
+		{"/admin/routing/bundles/1/bindings", `{"changes":[{"group_id":1,"action":"bind"},{"group_id":1,"action":"unbind"}]}`, http.StatusBadRequest},
+		{"/admin/routing/bundles/1/bindings", `{"changes":[{"group_id":1}]}`, http.StatusBadRequest},
+		{"/admin/routing/bindings/1", `{"bundle_id":2,"revision":0}`, http.StatusNotFound},
+	} {
+		request := httptest.NewRequest(http.MethodPut, test.path, strings.NewReader(test.body))
+		request.Header.Set("Content-Type", "application/json")
+		writer := httptest.NewRecorder()
+		router.ServeHTTP(writer, request)
+		if writer.Code != test.code {
+			t.Fatalf("%s: got %d, want %d: %s", test.path, writer.Code, test.code, writer.Body.String())
+		}
+	}
+}
+
+func TestRoutingPrioritiesRejectInvalidBatchesAndRemoveSingleAccountRoute(t *testing.T) {
+	s := &Server{routingCatalog: &routingbundle.Repository{}}
+	router := gin.New()
+	s.registerRoutingCatalogRoutes(router.Group("/admin"))
+	for _, test := range []struct {
+		path string
+		body string
+		code int
+	}{
+		{"/admin/routing/groups/1/priorities", `{"changes":[]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/priorities", `{"changes":[{"account_id":1}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/priorities", `{"changes":[{"account_id":1,"priority":1.5}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/priorities", `{"changes":[{"account_id":1,"priority":-100000}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/priorities", `{"changes":[{"account_id":1,"priority":0},{"account_id":1,"priority":null}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/priorities/1", `{"priority":0}`, http.StatusNotFound},
+	} {
+		request := httptest.NewRequest(http.MethodPut, test.path, strings.NewReader(test.body))
+		request.Header.Set("Content-Type", "application/json")
+		writer := httptest.NewRecorder()
+		router.ServeHTTP(writer, request)
+		if writer.Code != test.code {
+			t.Fatalf("%s %s: got %d, want %d: %s", test.path, test.body, writer.Code, test.code, writer.Body.String())
+		}
+	}
+}

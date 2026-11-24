@@ -18,13 +18,13 @@ func TestBundleHasOneDSLIndependentOfGroups(t *testing.T) {
 			t.Fatal("bundle not shared", err)
 		}
 	}
-	c.DSL = []byte(`{"version":2}`)
+	c.Requests[0].Contract = "missing"
 	if _, err := Compile(c, testValidation{}); err == nil {
 		t.Fatal("invalid DSL accepted")
 	}
 }
 func TestOldConfigAndGroupFieldsRejected(t *testing.T) {
-	for _, raw := range []string{`{"configs":[]}`, `{"groups":[]}`} {
+	for _, raw := range []string{`{"configs":[]}`, `{"groups":[]}`, `{"dsl":{}}`, `{"authorized_targets":[]}`, `{"models":[{"requestable":true}]}`} {
 		var c Catalog
 		if err := decodeStrict([]byte(raw), &c); err == nil {
 			t.Fatal("old contract accepted")

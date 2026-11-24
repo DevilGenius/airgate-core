@@ -49,6 +49,7 @@ type GroupNode struct {
 	Accounts                 []*AccountNode
 
 	accountRefs         []*ent.Account
+	credentials         map[[2]string][]*AccountNode
 	modelPolicy         modelpolicy.Compiled
 	accountTypePolicies []compiledAccountTypePolicy
 	hasModelConstraints bool
@@ -71,16 +72,23 @@ func (g *GroupNode) CredentialAccounts(platform, accountType, model string) []*e
 		return nil
 	}
 	var result []*ent.Account
-	for _, node := range g.Accounts {
-		if node == nil || node.Account == nil {
-			continue
-		}
-		a := node.Account
-		if a.DeletedAt == nil && a.Platform == platform && a.Type == accountType && node.modelPolicy.Allows(model) {
-			result = append(result, a)
+	for _, node := range g.credentials[[2]string{platform, accountType}] {
+		if node.Account.DeletedAt == nil && node.modelPolicy.Allows(model) {
+			result = append(result, node.Account)
 		}
 	}
 	return result
+}
+
+func (g *GroupNode) CredentialAccount(id int, platform, accountType, model string) *ent.Account {
+	if g != nil {
+		for _, node := range g.credentials[[2]string{platform, accountType}] {
+			if node.Account.ID == id && node.Account.DeletedAt == nil && node.modelPolicy.Allows(model) {
+				return node.Account
+			}
+		}
+	}
+	return nil
 }
 
 type compiledAccountTypePolicy struct {
@@ -672,6 +680,7 @@ func compileAccountTypePolicies(input map[string]modelpolicy.Policy) []compiledA
 
 func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 	next := *group
+	next.credentials = make(map[[2]string][]*AccountNode)
 	next.Accounts = make([]*AccountNode, 0, len(accounts))
 	next.accountRefs = make([]*ent.Account, 0, len(accounts))
 	next.hasModelConstraints = len(next.ModelRouting) > 0 ||
@@ -684,6 +693,8 @@ func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 		}
 		next.Accounts = append(next.Accounts, account)
 		next.accountRefs = append(next.accountRefs, account.Account)
+		scope := [2]string{account.Account.Platform, account.Account.Type}
+		next.credentials[scope] = append(next.credentials[scope], account)
 		if account.modelPolicy.Restricts() {
 			next.hasModelConstraints = true
 		}

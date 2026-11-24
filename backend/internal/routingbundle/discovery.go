@@ -153,43 +153,33 @@ func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (string, [
 	return template, endpoints, nil
 }
 
-func (d *Discovery) ValidateBinding(_ Target, ch Channel, m Model, selected protocol.ID) (metering.Scheme, error) {
-	_, endpoints, err := d.ModelInterfaces(ch, m, selected)
+func (d *Discovery) ResolveBinding(_ Target, ch Channel, m Model, selected protocol.ID) (ExecutionProfile, metering.Scheme, error) {
+	template, endpoints, err := d.ModelInterfaces(ch, m, selected)
 	if err != nil {
-		return metering.Scheme{}, err
+		return ExecutionProfile{}, metering.Scheme{}, err
 	}
-	if _, err := channelEndpoint(ch); err != nil {
-		return metering.Scheme{}, err
-	}
-	if (m.ContextWindow != nil && *m.ContextWindow <= 0) || (m.MaxOutputTokens != nil && *m.MaxOutputTokens <= 0) {
-		return metering.Scheme{}, errors.New("model limits must be positive")
+	endpoint, err := channelEndpoint(ch)
+	if err != nil {
+		return ExecutionProfile{}, metering.Scheme{}, err
 	}
 	first := endpoints[0]
 	for _, e := range endpoints[1:] {
 		if e.MeterScheme != first.MeterScheme || e.MeterVersion != first.MeterVersion {
-			return metering.Scheme{}, errors.New("target interfaces have different metering schemes; register separate targets")
+			return ExecutionProfile{}, metering.Scheme{}, errors.New("target interfaces have different metering schemes; register separate targets")
 		}
 	}
-	return d.MeterScheme(first.MeterScheme, first.MeterVersion)
-}
-
-func (d *Discovery) ResolveExecution(_ Target, ch Channel, m Model, selected protocol.ID) (ExecutionProfile, error) {
-	template, endpoints, err := d.ModelInterfaces(ch, m, selected)
+	schema, err := d.MeterScheme(first.MeterScheme, first.MeterVersion)
 	if err != nil {
-		return ExecutionProfile{}, err
+		return ExecutionProfile{}, metering.Scheme{}, err
 	}
 	accountType := d.platforms[ch.Platform].templates[template].AccountType
-	endpoint, err := channelEndpoint(ch)
-	if err != nil {
-		return ExecutionProfile{}, err
-	}
 	signature, _, err := digest(struct {
 		Endpoint    string               `json:"endpoint"`
 		Template    string               `json:"execution_template"`
 		AccountType string               `json:"account_type"`
 		Interfaces  []execution.Endpoint `json:"interfaces"`
 	}{endpoint, template, accountType, endpoints})
-	return ExecutionProfile{Signature: signature, Endpoint: endpoint, AccountType: accountType, Endpoints: endpoints}, err
+	return ExecutionProfile{Signature: signature, Endpoint: endpoint, AccountType: accountType, Endpoints: endpoints}, schema, err
 }
 
 func channelEndpoint(ch Channel) (string, error) {

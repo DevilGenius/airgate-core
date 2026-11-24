@@ -11,39 +11,26 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
-const CompilerVersion = "routing-v1"
+const CompilerVersion = "request-catalog-v2"
 
 type Requirements struct {
 	ExecutionContract int `json:"execution_contract"`
 }
 
 type Artifact struct {
-	PriceSchemas map[string]string `json:"price_schemas"`
-	Compiler     string            `json:"compiler"`
-	Requirements Requirements      `json:"requirements"`
-	BundleID     int64             `json:"bundle_id"`
-	SourceDigest string            `json:"source_digest"`
-	Plan         artifactPlanSet   `json:"plan"`
-}
-
-type artifactPlanSet struct {
-	Rules []artifactRule          `json:"rules"`
-	Auto  map[string]artifactPlan `json:"auto"`
-}
-
-type artifactRule struct {
-	When  when                    `json:"when"`
-	Deny  bool                    `json:"deny"`
-	Plans map[string]artifactPlan `json:"plans"`
+	PriceSchemas map[string]string       `json:"price_schemas"`
+	Compiler     string                  `json:"compiler"`
+	Requirements Requirements            `json:"requirements"`
+	BundleID     int64                   `json:"bundle_id"`
+	SourceDigest string                  `json:"source_digest"`
+	Plan         map[string]artifactPlan `json:"plan"`
 }
 
 type artifactPlan struct {
-	Policy      Policy            `json:"policy"`
-	Requested   string            `json:"requested"`
-	Mapped      string            `json:"mapped"`
-	Effective   string            `json:"effective"`
-	ChargePrice string            `json:"charge_price"`
-	Candidates  []artifactBinding `json:"candidates"`
+	Policy     Policy            `json:"policy"`
+	Requested  string            `json:"requested"`
+	MinEffort  string            `json:"min_effort,omitempty"`
+	Candidates []artifactBinding `json:"candidates"`
 }
 
 type artifactBinding struct {
@@ -54,7 +41,8 @@ type artifactBinding struct {
 	Platform          string      `json:"platform"`
 	UpstreamModel     string      `json:"upstream_model"`
 	Protocol          protocol.ID `json:"protocol"`
-	Priority          int         `json:"priority"`
+	Layer             int         `json:"layer"`
+	ChargePrice       string      `json:"charge_price"`
 	ActualPrice       string      `json:"actual_price"`
 }
 
@@ -86,9 +74,9 @@ func digest(value any) (string, []byte, error) {
 func plansArtifact(plans map[string]Plan) map[string]artifactPlan {
 	result := make(map[string]artifactPlan, len(plans))
 	for key, p := range plans {
-		x := artifactPlan{Policy: clonePolicy(p.Policy), Requested: p.RequestedModel, Mapped: p.MappedModel, Effective: p.EffectiveModel, ChargePrice: p.ChargePrice.Key()}
+		x := artifactPlan{Policy: clonePolicy(p.Policy), Requested: p.RequestedModel, MinEffort: p.MinEffort}
 		for _, b := range p.Candidates {
-			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.contractSignature, Target: b.TargetKey, Model: b.RegisteredModel, Channel: b.ChannelKey, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Priority: b.Priority, ActualPrice: b.ActualPrice.Key()})
+			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, Target: b.TargetKey, Model: b.RegisteredModel, Channel: b.ChannelKey, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ChargePrice: b.ChargePrice.Key(), ActualPrice: b.ActualPrice.Key()})
 		}
 		result[key] = x
 	}
@@ -104,17 +92,9 @@ func compileArtifact(c Catalog, validation Validation) (*Snapshot, Artifact, err
 	if err != nil {
 		return nil, Artifact{}, err
 	}
-	snapshot.sourceDigest = sourceDigest
 	a := Artifact{Compiler: CompilerVersion, Requirements: Requirements{execution.ContractVersion}, BundleID: c.ID, SourceDigest: sourceDigest}
 	a.PriceSchemas = snapshot.priceSchemas
-	{
-		g := snapshot.plan
-		x := artifactPlanSet{Auto: plansArtifact(g.auto)}
-		for _, rule := range g.rules {
-			x.Rules = append(x.Rules, artifactRule{When: rule.when, Deny: rule.deny, Plans: plansArtifact(rule.plans)})
-		}
-		a.Plan = x
-	}
+	a.Plan = plansArtifact(snapshot.plans)
 	return snapshot, a, nil
 }
 

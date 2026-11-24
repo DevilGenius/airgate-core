@@ -8,6 +8,7 @@ import { AccountSelectionStore } from './accountRuntimeStores';
 export interface AccountTableColumn {
   key: string;
   title: ReactNode;
+  headerControl?: ReactNode;
   width?: string;
   mobileWidth?: string;
   maxWidth?: string;
@@ -205,7 +206,9 @@ export function accountTableCellRowsEqual(columnKey: string, left: AccountResp, 
       return left.id === right.id
         && left.state === right.state;
     case 'priority':
-      return left.priority === right.priority
+      return left.id === right.id
+        && left.name === right.name
+        && left.priority === right.priority
         && left.scheduling_weight === right.scheduling_weight;
     case 'rate_multiplier':
       return left.rate_multiplier === right.rate_multiplier;

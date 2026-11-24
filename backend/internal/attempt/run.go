@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
@@ -17,13 +18,14 @@ var ErrNoCandidate = errors.New("no execution candidate available")
 // Selection is Core-owned. The resolver checks credentials/authorization and
 // resolves a concrete interface; no binding or pricing identity reaches plugins.
 type Selection struct {
+	BindingIndex               int
 	Executor                   execution.Executor
 	Request                    execution.Request
 	AllowCommittedContinuation bool
 }
 
 type Resolver interface {
-	Select(context.Context, routingbundle.Binding, []string) (Selection, error)
+	Select(context.Context, []routingbundle.Binding, []string) (Selection, error)
 }
 
 type AttemptRecord struct {
@@ -33,7 +35,6 @@ type AttemptRecord struct {
 	TargetKey      string
 	ChannelKey     string
 	RequestedModel string
-	MappedModel    string
 	EffectiveModel string
 	ExecutionModel string
 	AccountID      string
@@ -51,51 +52,35 @@ type Journal interface {
 }
 
 type Runner struct {
-	Runtime    SnapshotSource
 	Controller *Controller
 	Resolver   Resolver
 	Journal    Journal
 }
 
-// Production injects the ingress barrier, not the bare runtime, so new
-// requests cannot capture an old root between SQL activation and local swap.
-type SnapshotSource interface {
-	CaptureGroup(int64, int64) (*routingbundle.Snapshot, error)
-}
-
 type RunRequest struct {
-	UserID         int64
-	APIKeyID       int64
-	SellRate       string
-	RequestID      string
-	GroupID        int64
-	ExpectedBundle int64
-	Route          routingbundle.Request
-	Deadline       time.Time
-	MaxAttempts    int
-	MaxRepairs     int
+	UserID      int64
+	APIKeyID    int64
+	SellRate    string
+	RequestID   string
+	GroupID     int64
+	Deadline    time.Time
+	MaxAttempts int
+	MaxRepairs  int
 }
 
-// Run owns the retry budget and captures the configuration exactly once. The
-// resolver supplies request payloads, allowing a later protocol bridge without
-// coupling the execution controller to adapter implementations.
-func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (result execution.Result, runErr error) {
-	if r.Runtime == nil || r.Controller == nil || r.Resolver == nil || r.Journal == nil || sink == nil {
+// Run owns the retry budget and uses the pre-resolved route and prices for every attempt.
+func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunRequest, sink OutputSink) (result execution.Result, runErr error) {
+	if r.Controller == nil || r.Resolver == nil || r.Journal == nil || sink == nil {
 		return result, errors.New("execution runner dependencies missing")
+	}
+	if plan.BundleID <= 0 || len(plan.Candidates) == 0 {
+		return result, routingbundle.ErrDenied
 	}
 	if req.RequestID == "" || req.Deadline.IsZero() || req.MaxAttempts < 1 || req.MaxAttempts > 32 || req.MaxRepairs < 0 || req.MaxRepairs >= req.MaxAttempts {
 		return result, errors.New("invalid root execution budget")
 	}
 	ctx, cancel := context.WithDeadline(ctx, req.Deadline)
 	defer cancel()
-	snapshot, err := r.Runtime.CaptureGroup(req.GroupID, req.ExpectedBundle)
-	if err != nil {
-		return result, err
-	}
-	plan, err := snapshot.Resolve(req.Route)
-	if err != nil {
-		return result, err
-	}
 	req.MaxAttempts = min(req.MaxAttempts, plan.Policy.MaxAttempts)
 	req.MaxRepairs = min(req.MaxRepairs, plan.Policy.MaxRepairs)
 	deadline := time.Now().Add(time.Duration(plan.Policy.TimeoutSeconds) * time.Second)
@@ -104,7 +89,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (resu
 	}
 	ctx, policyCancel := context.WithDeadline(ctx, req.Deadline)
 	defer policyCancel()
-	root := RequestRecord{RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, MappedModel: plan.MappedModel, EffectiveModel: plan.EffectiveModel, Policy: plan.Policy, SellRate: req.SellRate}
+	root := RequestRecord{RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, Policy: plan.Policy, SellRate: req.SellRate}
 	if err := r.Journal.BeginRequest(ctx, root); err != nil {
 		return result, err
 	}
@@ -118,33 +103,42 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (resu
 		}
 	}()
 	var selected Selection
+	var err error
 	var lastErr error
 	var excluded []string
-	index, repairs := 0, 0
+	start, index, repairs := 0, 0, 0
 	continuing := false
 	for count := 0; count < req.MaxAttempts; {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if index >= len(plan.Candidates) {
+		if start >= len(plan.Candidates) {
 			break
 		}
-		binding := plan.Candidates[index]
 		if !continuing {
-			selected, err = r.Resolver.Select(ctx, binding, append([]string(nil), excluded...))
+			end := start + 1
+			for end < len(plan.Candidates) && plan.Candidates[start].Layer == plan.Candidates[end].Layer {
+				end++
+			}
+			selected, err = r.Resolver.Select(ctx, plan.Candidates[start:end], excluded)
 			if errors.Is(err, ErrNoCandidate) {
-				index++
+				start = end
 				excluded = nil
 				continue
 			}
 			if err != nil {
 				return result, err
 			}
-			if err := validateSelection(binding, selected, excluded); err != nil {
+			if selected.BindingIndex < 0 || selected.BindingIndex >= end-start {
+				return result, errors.New("invalid execution binding index")
+			}
+			index = start + selected.BindingIndex
+			if err := validateSelection(plan.Candidates[index], selected, excluded); err != nil {
 				return result, err
 			}
 			selected.Request.Continuation = nil
 		}
+		binding := plan.Candidates[index]
 		attempt := selected.Request
 		if !plan.Policy.Allows(attempt.Operation) {
 			return result, routingbundle.ErrDenied
@@ -156,7 +150,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (resu
 		record := AttemptRecord{
 			RequestID: req.RequestID, AttemptID: attempt.AttemptID, BundleID: plan.BundleID,
 			TargetKey: binding.TargetKey, ChannelKey: binding.ChannelKey,
-			RequestedModel: plan.RequestedModel, MappedModel: plan.MappedModel, EffectiveModel: plan.EffectiveModel,
+			RequestedModel: plan.RequestedModel, EffectiveModel: binding.RegisteredModel,
 			ExecutionModel: binding.UpstreamModel, AccountID: attempt.Account.ID, Interface: attempt.Interface,
 		}
 		if err := r.Journal.Begin(ctx, record); err != nil {
@@ -186,6 +180,12 @@ func (r *Runner) Run(ctx context.Context, req RunRequest, sink OutputSink) (resu
 		persistCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		persistErr := r.Journal.Finish(persistCtx, record, result, cost, errors.Join(err, priceErr))
 		stop()
+		if persistErr == nil && priceErr == nil && !continuing && !sink.Committed() && result.Evidence == execution.NotSent &&
+			(errors.Is(err, ErrNoCandidate) || errors.Is(err, ErrRPM) || errors.Is(err, scheduler.ErrConcurrencyLimit)) {
+			excluded = append(excluded, attempt.Account.ID)
+			lastErr = err
+			continue
+		}
 		if persistErr != nil || err != nil || priceErr != nil {
 			var upstreamErr error
 			if result.Failure != nil {

@@ -1,0 +1,187 @@
+package routingbundle
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestPostgresPublicationAndGroupPriority(t *testing.T) {
+	dsn := os.Getenv("AIRGATE_ROUTING_EPHEMERAL_DSN")
+	if dsn == "" {
+		t.Skip("requires an empty disposable database named airgate_routing_test")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var fresh bool
+	if err = db.QueryRow(`SELECT current_database()='airgate_routing_test' AND NOT EXISTS(SELECT FROM pg_tables WHERE schemaname='public')`).Scan(&fresh); err != nil || !fresh {
+		t.Fatal("requires an empty disposable database", err)
+	}
+	if _, err = db.Exec(`CREATE TABLE groups(id bigint PRIMARY KEY); CREATE TABLE accounts(id bigint PRIMARY KEY,name text,platform text,type text,priority int,deleted_at timestamptz); CREATE TABLE account_groups(account_id bigint REFERENCES accounts, group_id bigint REFERENCES groups, PRIMARY KEY(account_id,group_id));INSERT INTO groups VALUES(1),(2),(3),(4); INSERT INTO accounts VALUES(10,'team','openai','apikey',80,NULL);INSERT INTO account_groups VALUES(10,1),(10,2)`); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := os.ReadFile("../bootstrap/migrations/20261031000000_routing_catalog.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(string(migration)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := &Repository{DB: db}
+	pub := Publisher{Store: repo, Runtime: &Runtime{}, Validation: testValidation{}}
+	source := fixture()
+	for index := range source.Channels {
+		source.Channels[index].ExecutionTemplate = "api_key"
+	}
+	source.ID = 0
+	raw, _ := json.Marshal(source)
+	id, err := repo.CreateDraft(ctx, nil, raw, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.LoadPublished(ctx, id); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("draft exposed as published: %v", err)
+	}
+	if _, err = pub.PublishDraft(ctx, repo, id, 1, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if published, err := repo.LoadPublished(ctx, id); err != nil || published.ID != id {
+		t.Fatalf("published bundle unavailable: %v", err)
+	}
+	unused, err := repo.CreateDraft(ctx, nil, raw, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pub.PublishDraft(ctx, repo, unused, 1, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.DeleteBundle(ctx, unused, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.LoadPublished(ctx, unused); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleted bundle exposed as published: %v", err)
+	}
+	if _, err = repo.Artifact(ctx, unused); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleted bundle artifact exposed: %v", err)
+	}
+	initial, err := repo.ChangeBindings(ctx, id, []BindingChange{{GroupID: 2, Action: "bind"}, {GroupID: 1, Action: "bind"}}, "test")
+	if err != nil || len(initial) != 2 || initial[0].GroupID != 1 || initial[0].Revision != 1 || initial[1].BundleID != id {
+		t.Fatal(initial, err)
+	}
+	value := 0
+	if err = repo.SaveCredentialPriorities(ctx, 1, []CredentialPriorityChange{{AccountID: 10, Priority: &value}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = pub.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	shot, err := pub.Runtime.CaptureGroup(1, id)
+	if err != nil || shot.EffectivePriority(10, 80) != 0 {
+		t.Fatal(err)
+	}
+	peer, err := pub.Runtime.CaptureGroup(2, id)
+	if err != nil || peer.EffectivePriority(10, 80) != 80 {
+		t.Fatal(err)
+	}
+	listed, err := repo.CredentialPriorities(ctx, 1)
+	if err != nil || len(listed) != 1 || listed[0].Override == nil || *listed[0].Override != 0 {
+		t.Fatal(listed, err)
+	}
+	if err = repo.SaveCredentialPriorities(ctx, 1, []CredentialPriorityChange{{AccountID: 10}, {AccountID: 999, Priority: &value}}); err == nil {
+		t.Fatal("accepted batch with a nonmember")
+	}
+	listed, err = repo.CredentialPriorities(ctx, 1)
+	if err != nil || len(listed) != 1 || listed[0].Override == nil || *listed[0].Override != 0 {
+		t.Fatal("rejected batch changed a saved override", listed, err)
+	}
+	if _, err = db.Exec(`INSERT INTO accounts VALUES(20,'backup','openai','oauth',70,NULL); INSERT INTO account_groups VALUES(20,1)`); err != nil {
+		t.Fatal(err)
+	}
+	fallback := -10
+	if err = repo.SaveCredentialPriorities(ctx, 1, []CredentialPriorityChange{{AccountID: 10}, {AccountID: 20, Priority: &fallback}}); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = repo.CredentialPriorities(ctx, 1)
+	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Override != nil || listed[1].ID != 20 || listed[1].Override == nil || *listed[1].Override != fallback {
+		t.Fatal("batch did not clear and set priorities together", listed, err)
+	}
+	if err = repo.SaveCredentialPriorities(ctx, 1, []CredentialPriorityChange{{AccountID: 10, Priority: &value}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`DELETE FROM account_groups WHERE account_id=10 AND group_id=1; INSERT INTO account_groups VALUES(10,1)`); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = repo.CredentialPriorities(ctx, 1)
+	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Override != nil {
+		t.Fatal("membership removal did not clear override", err)
+	}
+	testPostgresBatchBindings(t, repo, &pub, id, raw)
+	source.Requests[0].Contract = "missing"
+	raw, _ = json.Marshal(source)
+	bad, err := repo.CreateDraft(ctx, nil, raw, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pub.PublishDraft(ctx, repo, bad, 1, uuid.NewString()); err == nil {
+		t.Fatal("invalid publication succeeded")
+	}
+	var clean bool
+	if err = db.QueryRow(`SELECT state='draft' AND draft_payload IS NOT NULL AND request_models IS NULL AND NOT EXISTS(SELECT FROM routing_models WHERE bundle_id=$1) FROM routing_bundles WHERE id=$1`, bad).Scan(&clean); err != nil || !clean {
+		t.Fatal("failed publication leaked state", err)
+	}
+}
+
+func testPostgresBatchBindings(t *testing.T, repo *Repository, pub *Publisher, first int64, raw json.RawMessage) {
+	t.Helper()
+	ctx := t.Context()
+	second, err := repo.CreateDraft(ctx, nil, raw, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pub.PublishDraft(ctx, repo, second, 1, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 3, Action: "bind"}, {GroupID: 999, Action: "bind"}}, "test"); err == nil {
+		t.Fatal("accepted batch containing a missing group")
+	}
+	moved, err := repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 1, Action: "bind"}, {GroupID: 3, Action: "bind"}}, "test")
+	if err != nil || len(moved) != 2 || moved[0].BundleID != second || moved[0].Revision != 2 || moved[1].Revision != 1 {
+		t.Fatalf("batch did not move and add groups together: %+v %v", moved, err)
+	}
+	repeat, err := repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 1, Action: "bind"}}, "test")
+	if err != nil || len(repeat) != 1 || repeat[0].Revision != moved[0].Revision {
+		t.Fatalf("repeated bind changed revision: %+v %v", repeat, err)
+	}
+	unbound, err := repo.ChangeBindings(ctx, first, []BindingChange{{GroupID: 1, Action: "unbind"}, {GroupID: 2, Action: "unbind"}}, "test")
+	if err != nil || len(unbound) != 2 || unbound[0].BundleID != second || unbound[0].Revision != 2 || unbound[1].BundleID != 0 || unbound[1].Revision != 2 {
+		t.Fatalf("unbind did not preserve group already moved elsewhere: %+v %v", unbound, err)
+	}
+	started := make(chan struct{})
+	results := make(chan error, 2)
+	for _, bundleID := range []int64{first, second} {
+		go func() {
+			<-started
+			_, err := repo.ChangeBindings(ctx, bundleID, []BindingChange{{GroupID: 4, Action: "bind"}}, "test")
+			results <- err
+		}()
+	}
+	close(started)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	bindings, err := repo.Bindings(ctx)
+	if err != nil || len(bindings) != 4 || bindings[3].GroupID != 4 || bindings[3].Revision != 2 || (bindings[3].BundleID != first && bindings[3].BundleID != second) {
+		t.Fatalf("concurrent binds did not serialize to one effective binding: %+v %v", bindings, err)
+	}
+}

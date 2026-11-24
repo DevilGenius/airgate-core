@@ -1,229 +1,115 @@
-import { useRoutingConfirmation } from './Confirmation';
-import { Fragment, useState } from 'react';
+import { useMemo } from 'react';
 import { Button } from '@heroui/react';
-import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
-import type { RoutingCatalog, RoutingModel } from '../../../../shared/api/routing';
-import { baseRate, conditionalRateCount, newModel, priceDimensions, removeModel, renameModel, setBaseRate } from '../routingEditor';
+import { ArrowUpRight, Plus, Trash2 } from 'lucide-react';
+import type { RoutingModel } from '../../../../shared/api/routing';
+import { newModel, removeModel, renameModel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
-import { KeyField, NumberInput, TextInput } from './Fields';
+import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
+import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
+import { useRoutingConfirmation } from './Confirmation';
+import { TargetsPanel } from './TargetsPanel';
 
-interface Props {
-  catalog: RoutingCatalog;
-  onChange: (next: RoutingCatalog) => void;
-  disabled?: boolean;
-}
-
-export function ModelsPanel({ catalog, onChange, disabled }: Props) {
+export function ModelsPanel({ catalog, onChange, disabled, selectedIndex, onSelect, onManageChannels, onOpenRequest, onAddAlias }: CatalogPanelProps & {
+  onManageChannels: (index?: number) => void;
+  onOpenRequest: (index: number) => void;
+  onAddAlias: (modelKey: string) => void;
+}) {
   const confirm = useRoutingConfirmation();
-  const [expanded, setExpanded] = useState<number | null>(null);
+  const model = catalog.models[selectedIndex];
+  const lineCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const target of catalog.targets) counts.set(target.model_key, (counts.get(target.model_key) ?? 0) + 1);
+    return counts;
+  }, [catalog.targets]);
+  const linkedRequests = model ? catalog.requests.flatMap((request, index) =>
+    request.models?.includes(model.key) ? [{ key: request.key, index }] : [],
+  ) : [];
 
-  const update = (index: number, patch: Partial<RoutingModel>) => {
-    const model = catalog.models[index];
-    if (!model) return;
-    const models = catalog.models.slice();
-    models[index] = { ...model, ...patch };
-    onChange({ ...catalog, models });
-  };
+  function addModel() {
+    const key = uniqueKey('model', catalog.models.map((item) => item.key));
+    onChange({ ...catalog, models: [...catalog.models, { ...newModel(), key }] });
+    onSelect(catalog.models.length);
+  }
 
-  const updatePrice = (index: number, dimension: string, amount: string) => {
-    const model = catalog.models[index];
+  function update(patch: Partial<RoutingModel>) {
+    if (model) onChange({ ...catalog, models: replaceAt(catalog.models, selectedIndex, { ...model, ...patch }) });
+  }
+
+  function setEnabled(enabled: boolean) {
     if (!model) return;
-    update(index, { pricing: setBaseRate(model.pricing, dimension, amount) });
-  };
+    const targets = catalog.targets.filter((target) => target.enabled && target.model_key === model.key);
+    if (enabled || !targets.length) return update({ enabled });
+    confirm({
+      title: '停用此模型及其线路？',
+      message: `将同时停用「${model.key}」的 ${targets.length} 条线路，保留价格和请求关联。重新启用模型后可逐条恢复线路。`,
+      confirmLabel: '停用模型',
+      onConfirm: () => onChange({
+        ...catalog,
+        models: replaceAt(catalog.models, selectedIndex, { ...model, enabled: false }),
+        targets: catalog.targets.map((target) => target.model_key === model.key ? { ...target, enabled: false } : target),
+      }),
+    });
+  }
 
   return (
-    <section className={styles.section}>
-      <div className={styles.sectionHead}>
-        <div>
-          <h3>模型与价格</h3>
-          <p className={styles.hint}>
-            一行一个模型，价格属于模型自身。模型可以先只建在这里，不接入任何路由方案；等在线路和方案里接入时，构建会再做严格编译。
-          </p>
-        </div>
-        <span className={styles.badge}>{catalog.models.length} 个模型</span>
-      </div>
-
-      <div className={styles.tableWrap}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>模型 ID</th>
-              <th>显示名</th>
-              <th>上下文</th>
-              <th>最大输出</th>
-              <th>输入 $/1M</th>
-              <th>输出 $/1M</th>
-              <th>缓存读 $/1M</th>
-              <th>缓存写 $/1M</th>
-              <th>启用</th>
-              <th>可请求</th>
-              <th aria-label="操作" />
-            </tr>
-          </thead>
-          <tbody>
-            {catalog.models.length === 0 ? (
-              <tr>
-                <td colSpan={11} className={styles.empty}>
-                  还没有模型。点击下面的“添加模型”新增一行。
-                </td>
-              </tr>
-            ) : null}
-            {catalog.models.map((model, index) => {
-              const open = expanded === index;
-              return (
-                <Fragment key={`${model.key}-${index}`}>
-                  <tr className={styles.modelRow}>
-                    <td>
-                      <KeyField
-                        value={model.key}
-                        ariaLabel="模型 ID"
-                        placeholder="gpt-4o"
-                        disabled={disabled}
-                        onCommit={next => onChange(renameModel(catalog, index, next))}
-                      />
-                    </td>
-                    <td>
-                      <TextInput
-                        value={model.display_name ?? ''}
-                        placeholder="可选"
-                        disabled={disabled}
-                        onChange={display_name => update(index, { display_name })}
-                      />
-                    </td>
-                    <td>
-                      <NumberInput
-                        value={model.context_window}
-                        placeholder="128000"
-                        disabled={disabled}
-                        onChange={context_window => update(index, { context_window })}
-                      />
-                    </td>
-                    <td>
-                      <NumberInput
-                        value={model.max_output_tokens}
-                        placeholder="16384"
-                        disabled={disabled}
-                        onChange={max_output_tokens => update(index, { max_output_tokens })}
-                      />
-                    </td>
-                    {priceDimensions.map(dimension => (
-                      <td key={dimension.id}>
-                        <TextInput
-                          value={baseRate(model.pricing, dimension.id)?.amount ?? ''}
-                          placeholder="0"
-                          mono
-                          disabled={disabled}
-                          onChange={amount => updatePrice(index, dimension.id, amount)}
-                        />
-                      </td>
-                    ))}
-                    <td className={styles.center}>
-                      <input
-                        type="checkbox"
-                        aria-label={`${model.key || '模型'} 启用`}
-                        checked={model.enabled}
-                        disabled={disabled}
-                        onChange={event => update(index, { enabled: event.target.checked })}
-                      />
-                    </td>
-                    <td className={styles.center}>
-                      <input
-                        type="checkbox"
-                        aria-label={`${model.key || '模型'} 可请求`}
-                        checked={model.requestable}
-                        disabled={disabled}
-                        onChange={event => update(index, { requestable: event.target.checked })}
-                      />
-                    </td>
-                    <td>
-                      <div className={styles.tableActions}>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          isDisabled={disabled}
-                          aria-label="价格高级设置"
-                          onPress={() => setExpanded(open ? null : index)}
-                        >
-                          {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          isDisabled={disabled}
-                          aria-label="删除模型"
-                          onPress={() => {
-                            confirm({title: '确认删除？', message: `删除模型「${model.key || '未命名'}」？它的线路和规则引用会一并清理。`, onConfirm: () => {
-                            setExpanded(null);
-                            onChange(removeModel(catalog, index));
-                            }});
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                  {open ? (
-                    <tr key={`${model.key}-${index}-advanced`} className={styles.advancedRow}>
-                      <td colSpan={11}>
-                        <div className={styles.inline}>
-                          <label className={styles.field}>
-                            <span>货币</span>
-                            <TextInput
-                              value={model.pricing.currency}
-                              mono
-                              disabled={disabled}
-                              onChange={currency => update(index, { pricing: { ...model.pricing, currency } })}
-                            />
-                          </label>
-                          <label className={styles.field}>
-                            <span>计量方案</span>
-                            <TextInput
-                              value={model.pricing.meter_scheme}
-                              mono
-                              disabled={disabled}
-                              onChange={meter_scheme => update(index, { pricing: { ...model.pricing, meter_scheme } })}
-                            />
-                          </label>
-                          <label className={styles.field}>
-                            <span>方案版本</span>
-                            <NumberInput
-                              value={model.pricing.meter_scheme_version}
-                              disabled={disabled}
-                              onChange={version => update(index, { pricing: { ...model.pricing, meter_scheme_version: version ?? 1 } })}
-                            />
-                          </label>
-                          <p className={styles.hint}>
-                            分档价 {model.pricing.tiering ? '已设置' : '未设置'}
-                            {conditionalRateCount(model.pricing) > 0
-                              ? ` · 有 ${conditionalRateCount(model.pricing)} 条条件价，需在“高级 JSON”中维护`
-                              : ''}
-                          </p>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : null}
-                </Fragment>
-              );
-            })}
-            <tr>
-              <td colSpan={11}>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  isDisabled={disabled}
-                  onPress={() => {
-                    setExpanded(catalog.models.length);
-                    onChange({ ...catalog, models: [...catalog.models, newModel()] });
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" /> 添加模型
-                </Button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <CatalogSection title="实际模型" description="一个实际模型维护一套售价，可以通过多条线路接入，也可以有多个请求名。"
+      entries={catalog.models.map((item) => ({
+        key: item.key, title: item.display_name, inactive: !item.enabled,
+        summary: `${lineCounts.get(item.key) ?? 0} 条线路${item.enabled ? '' : ' · 已停用'}`,
+      }))}
+      selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加模型" onAdd={disabled ? undefined : addModel}
+      empty="尚无实际模型。先添加一个模型，登记模型标识和售价。">
+      {model && <>
+        <section className={styles.card}>
+          <div className={styles.sectionHead}>
+            <h4>模型资料</h4>
+            <Toggle checked={model.enabled} label="启用模型" disabled={disabled} onChange={setEnabled} />
+          </div>
+          <div className={styles.formGrid}>
+            <Field label="模型 ID" hint="供线路和请求引用">
+              <KeyField value={model.key} ariaLabel="模型 ID" placeholder="例如 gpt-6.1-sol" disabled={disabled}
+                taken={catalog.models.map((item) => item.key)} onCommit={(key) => onChange(renameModel(catalog, selectedIndex, key))} />
+            </Field>
+            <Field label="显示名称" hint="可选">
+              <TextInput value={model.display_name ?? ''} disabled={disabled} onChange={(display_name) => update({ display_name })} />
+            </Field>
+          </div>
+          <Collapsible title="能力与用量限制">
+            <p className={styles.hint}>模型路由接口使用系列、版本和标签筛选模型。推理上限还须在线路上登记。</p>
+            <div className={styles.formGrid}>
+              <Field label="模型系列"><TextInput value={model.profile?.series ?? ''} disabled={disabled} onChange={(series) => update({ profile: { ...model.profile, series } })} /></Field>
+              <Field label="模型版本"><TextInput value={model.profile?.edition ?? ''} disabled={disabled} onChange={(edition) => update({ profile: { ...model.profile, edition } })} /></Field>
+              <Field label="推理上限"><EffortInput value={model.profile?.max_effort} emptyLabel="未登记" disabled={disabled} onChange={(max_effort) => update({ profile: { ...model.profile, max_effort } })} /></Field>
+              <Field label="能力标签"><TagsInput value={model.profile?.tags} disabled={disabled} onChange={(tags) => update({ profile: { ...model.profile, tags } })} /></Field>
+              <Field label="上下文窗口"><NumberInput value={model.context_window} disabled={disabled} onChange={(context_window) => update({ context_window })} /></Field>
+              <Field label="最大输出 tokens"><NumberInput value={model.max_output_tokens} disabled={disabled} onChange={(max_output_tokens) => update({ max_output_tokens })} /></Field>
+            </div>
+          </Collapsible>
+        </section>
+        <PriceFields pricing={model.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />
+        <TargetsPanel key={model.key} model={model} catalog={catalog} onChange={onChange} disabled={disabled} onManageChannels={onManageChannels} />
+        <section className={styles.card}>
+          <div className={styles.sectionHead}>
+            <div><h4>关联请求名</h4><p className={styles.hint}>这里只显示直接引用此模型的请求；按接口自动匹配的请求不在此列。</p></div>
+            <Button size="sm" variant="secondary" isDisabled={disabled || !model.key} onPress={() => onAddAlias(model.key)}>
+              <Plus aria-hidden="true" size={16} /> 添加请求别名
+            </Button>
+          </div>
+          {linkedRequests.length ? <div className={styles.row}>
+            {linkedRequests.map((request) => <Button key={request.index} size="sm" variant="ghost" onPress={() => onOpenRequest(request.index)}>
+              {request.key} <ArrowUpRight aria-hidden="true" size={14} />
+            </Button>)}
+          </div> : <p className={styles.hint}>还没有请求直接引用此模型。</p>}
+        </section>
+        {!disabled && <div className={styles.detailActions}>
+          <Button size="sm" variant="ghost" onPress={() => confirm({
+            title: '删除实际模型？',
+            message: `将删除「${model.key}」及其执行线路。请求列表会移除此引用；只指定此模型的请求名也会删除，不会自动扩大候选范围。`,
+            confirmLabel: '删除模型',
+            onConfirm: () => onChange(removeModel(catalog, selectedIndex)),
+          })}><Trash2 aria-hidden="true" size={16} /> 删除模型</Button>
+        </div>}
+      </>}
+    </CatalogSection>
   );
 }

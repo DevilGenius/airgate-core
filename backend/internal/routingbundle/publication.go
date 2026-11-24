@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -14,22 +15,17 @@ import (
 // PublicationStore is intentionally independent of SQL and of HTTP handlers.
 type PublicationStore interface {
 	Bindings(context.Context) ([]GroupBinding, error)
-	LoadSource(context.Context, int64) (Catalog, string, error)
+	LoadPublished(context.Context, int64) (Catalog, error)
 	Artifact(context.Context, int64) (StoredArtifact, error)
 }
 
-type Release struct {
-	BundleID       int64
-	SourceDigest   string
-	ArtifactDigest string
-}
-
 type Publisher struct {
-	Store      PublicationStore
-	Validation Validation
-	Discover   func(context.Context, Catalog) (Validation, map[string]execution.Executor, error)
-	Runtime    *Runtime
-	mu         sync.Mutex
+	RefreshCredentials func(context.Context) error
+	Store              PublicationStore
+	Validation         Validation
+	Discover           func(context.Context, Catalog) (Validation, map[string]execution.Executor, error)
+	Runtime            *Runtime
+	mu                 sync.Mutex
 }
 
 func (p *Publisher) discover(ctx context.Context, catalog Catalog) (Validation, map[string]execution.Executor, error) {
@@ -76,11 +72,19 @@ type PublishResult struct {
 func (p *Publisher) Reconcile(ctx context.Context) (err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	defer func() {
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			p.Runtime.Block(err.Error())
 		}
 	}()
+	if p.RefreshCredentials != nil {
+		if err = p.RefreshCredentials(ctx); err != nil {
+			return err
+		}
+	}
 	bindings, err := p.Store.Bindings(ctx)
 	if err != nil {
 		return err
@@ -107,18 +111,20 @@ func (p *Publisher) Reconcile(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(bindings, latest) {
+	if !slices.EqualFunc(bindings, latest, func(left, right GroupBinding) bool {
+		return left.GroupID == right.GroupID && left.BundleID == right.BundleID && left.Revision == right.Revision && maps.Equal(left.Priorities, right.Priorities)
+	}) {
 		return errors.New("group bindings changed during snapshot load; retry reconciliation")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return p.Runtime.replace(snapshots, live, failures)
 }
 func (p *Publisher) loadSnapshot(ctx context.Context, id int64) (*Snapshot, error) {
-	c, state, err := p.Store.LoadSource(ctx, id)
+	c, err := p.Store.LoadPublished(ctx, id)
 	if err != nil {
 		return nil, err
-	}
-	if state != "published" {
-		return nil, errors.New("bound bundle is not published")
 	}
 	stored, err := p.Store.Artifact(ctx, id)
 	if err != nil {
@@ -155,6 +161,6 @@ func (p *Publisher) Watch(ctx context.Context, interval time.Duration, onError f
 
 func (r *Repository) Artifact(ctx context.Context, id int64) (StoredArtifact, error) {
 	var a StoredArtifact
-	err := r.DB.QueryRowContext(ctx, `SELECT compiler_version,source_digest,artifact_digest,contract_requirements,compiled_artifact FROM public.routing_bundles WHERE id=$1 AND state='published'`, id).Scan(&a.Compiler, &a.SourceDigest, &a.ArtifactDigest, &a.Requirements, &a.Artifact)
+	err := r.DB.QueryRowContext(ctx, `SELECT compiler_version,source_digest,artifact_digest,contract_requirements,compiled_artifact FROM public.routing_bundles WHERE id=$1 AND state='published' AND deleted_at IS NULL`, id).Scan(&a.Compiler, &a.SourceDigest, &a.ArtifactDigest, &a.Requirements, &a.Artifact)
 	return a, err
 }

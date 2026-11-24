@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
 )
@@ -12,8 +13,9 @@ import (
 func (s *Server) initRoutingRuntime() {
 	s.routingRuntime = &routingbundle.Runtime{}
 	s.routingPublisher = &routingbundle.Publisher{
-		Store:   s.routingCatalog,
-		Runtime: s.routingRuntime,
+		RefreshCredentials: func(ctx context.Context) error { return routegraph.RefreshCredentialGroups(ctx, s.db) },
+		Store:              s.routingCatalog,
+		Runtime:            s.routingRuntime,
 		Discover: func(ctx context.Context, catalog routingbundle.Catalog) (routingbundle.Validation, map[string]execution.Executor, error) {
 			if s.pluginMgr == nil {
 				return nil, nil, errors.New("plugin manager unavailable")

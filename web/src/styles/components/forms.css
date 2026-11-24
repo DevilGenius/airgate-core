@@ -25,14 +25,12 @@
   .textarea,
   .date-input-group,
   .select__trigger,
-  .ag-simple-select-trigger,
-  .search-field__input),
+  .ag-simple-select-trigger),
 .ag-elevation-modal :where(.input,
   .textarea,
   .date-input-group,
   .select__trigger,
-  .ag-simple-select-trigger,
-  .search-field__input) {
+  .ag-simple-select-trigger) {
   background-color: var(--field-background) !important;
   border-color: var(--field-border) !important;
   color: var(--field-foreground) !important;
@@ -46,25 +44,21 @@
   .date-input-group:hover,
   .select__trigger:hover,
   .ag-simple-select-trigger:hover,
-  .search-field__input:hover,
   .input[data-hovered="true"],
   .textarea[data-hovered="true"],
   .date-input-group[data-hovered="true"],
   .select__trigger[data-hovered="true"],
-  .ag-simple-select-trigger[data-open="true"],
-  .search-field__input[data-hovered="true"]),
+  .ag-simple-select-trigger[data-open="true"]),
 .ag-elevation-modal :where(.input:hover,
   .textarea:hover,
   .date-input-group:hover,
   .select__trigger:hover,
   .ag-simple-select-trigger:hover,
-  .search-field__input:hover,
   .input[data-hovered="true"],
   .textarea[data-hovered="true"],
   .date-input-group[data-hovered="true"],
   .select__trigger[data-hovered="true"],
-  .ag-simple-select-trigger[data-open="true"],
-  .search-field__input[data-hovered="true"]) {
+  .ag-simple-select-trigger[data-open="true"]) {
   background-color: color-mix(in oklab, var(--field-background) 86%, var(--surface) 14%) !important;
   border-color: color-mix(in oklab, var(--border) 92%, var(--foreground) 8%) !important;
 }
@@ -74,25 +68,21 @@
   .date-input-group:focus-within,
   .select__trigger:focus-visible,
   .ag-simple-select-trigger:focus-visible,
-  .search-field__input:focus,
   .input[data-focused="true"],
   .textarea[data-focused="true"],
   .date-input-group[data-focus-within="true"],
   .select__trigger[data-focus-visible="true"],
-  .ag-simple-select-trigger[data-open="true"],
-  .search-field__input[data-focused="true"]),
+  .ag-simple-select-trigger[data-open="true"]),
 .ag-elevation-modal :where(.input:focus,
   .textarea:focus,
   .date-input-group:focus-within,
   .select__trigger:focus-visible,
   .ag-simple-select-trigger:focus-visible,
-  .search-field__input:focus,
   .input[data-focused="true"],
   .textarea[data-focused="true"],
   .date-input-group[data-focus-within="true"],
   .select__trigger[data-focus-visible="true"],
-  .ag-simple-select-trigger[data-open="true"],
-  .search-field__input[data-focused="true"]) {
+  .ag-simple-select-trigger[data-open="true"]) {
   background-color: color-mix(in oklab, var(--field-background) 72%, var(--surface) 28%) !important;
   border-color: var(--focus) !important;
   box-shadow: var(--field-shadow), 0 0 0 1px var(--focus) !important;

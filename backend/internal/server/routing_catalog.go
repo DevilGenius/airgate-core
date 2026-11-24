@@ -1,16 +1,19 @@
 package server
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/DevilGenius/airgate-core/internal/server/response"
@@ -19,7 +22,20 @@ import (
 	"github.com/lib/pq"
 )
 
-// Publishing creates a selectable immutable bundle; binding is a separate CAS.
+type routingPreviewCandidate struct {
+	AccountID      int    `json:"account_id"`
+	AccountName    string `json:"account_name"`
+	CredentialType string `json:"credential_type"`
+	Model          string `json:"model"`
+	Platform       string `json:"platform"`
+	Target         string `json:"target"`
+	Layer          int    `json:"layer"`
+	BasePriority   int    `json:"base_priority"`
+	Override       *int   `json:"override"`
+	Priority       int    `json:"priority"`
+}
+
+// Publishing creates a selectable immutable bundle; binding is a separate transaction.
 // No standalone materialize/compile endpoints may leave frozen draft states.
 func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 	routes := admin.Group("/routing")
@@ -40,40 +56,84 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		}
 		response.Success(c, gin.H{"items": items})
 	})
-	routes.PUT("/bindings/:id", func(c *gin.Context) {
+	routes.PUT("/bundles/:id/bindings", func(c *gin.Context) {
 		id, ok := routingID(c)
 		if !ok {
 			return
 		}
 		var req struct {
-			BundleID int64 `json:"bundle_id"`
-			Revision int64 `json:"revision"`
+			Changes []routingbundle.BindingChange `json:"changes"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			response.BindError(c, err)
 			return
 		}
-		if req.BundleID < 0 || req.Revision < 0 {
-			response.BadRequest(c, "invalid binding")
-			return
-		}
-		next, err := s.routingCatalog.BindGroup(c.Request.Context(), id, req.BundleID, req.Revision, routingActor(c))
+		items, err := s.routingCatalog.ChangeBindings(c.Request.Context(), id, req.Changes, routingActor(c))
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		applied := false
-		if s.routingPublisher != nil {
-			applied = s.routingPublisher.Reconcile(c.Request.Context()) == nil
-			if applied && req.BundleID != 0 {
-				_, captureErr := s.routingRuntime.CaptureGroup(id, req.BundleID)
-				applied = captureErr == nil
+		applied := s.routingPublisher != nil && s.routingRuntime != nil && s.routingPublisher.Reconcile(c.Request.Context()) == nil
+		if applied {
+			for _, item := range items {
+				_, captureErr := s.routingRuntime.CaptureGroup(item.GroupID, item.BundleID)
+				if (item.BundleID == 0 && !errors.Is(captureErr, routingbundle.ErrDenied)) || (item.BundleID != 0 && captureErr != nil) {
+					applied = false
+					break
+				}
 			}
 		}
-		response.Success(c, gin.H{"group_id": id, "bundle_id": req.BundleID, "revision": next, "snapshot_loaded": applied, "generation_ingress_attached": s.routingRuntime != nil})
+		response.Success(c, gin.H{"items": items, "snapshot_loaded": applied, "generation_ingress_attached": s.routingRuntime != nil})
 	})
 	routes.GET("/runtime", func(c *gin.Context) {
 		response.Success(c, gin.H{"generation_ingress_attached": s.routingRuntime != nil})
+	})
+	routes.GET("/groups/:id/priorities", func(c *gin.Context) {
+		id, ok := routingID(c)
+		if !ok {
+			return
+		}
+		items, err := s.routingCatalog.CredentialPriorities(c.Request.Context(), id)
+		if err != nil {
+			routingCatalogError(c, err)
+			return
+		}
+		response.Success(c, gin.H{"items": items})
+	})
+	routes.PUT("/groups/:id/priorities", func(c *gin.Context) {
+		group, ok := routingID(c)
+		if !ok {
+			return
+		}
+		var req struct {
+			Changes []struct {
+				AccountID int64           `json:"account_id"`
+				Priority  json.RawMessage `json:"priority"`
+			} `json:"changes"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			response.BindError(c, err)
+			return
+		}
+		changes := make([]routingbundle.CredentialPriorityChange, 0, len(req.Changes))
+		for _, item := range req.Changes {
+			var priority *int
+			if json.Unmarshal(item.Priority, &priority) != nil {
+				response.BadRequest(c, "each change requires an integer or null priority")
+				return
+			}
+			changes = append(changes, routingbundle.CredentialPriorityChange{AccountID: item.AccountID, Priority: priority})
+		}
+		if err := s.routingCatalog.SaveCredentialPriorities(c.Request.Context(), group, changes); err != nil {
+			routingCatalogError(c, err)
+			return
+		}
+		loaded := s.routingPublisher != nil && s.routingRuntime != nil && s.routingPublisher.Reconcile(c.Request.Context()) == nil
+		if loaded {
+			_, err := s.routingRuntime.CaptureGroup(group, 0)
+			loaded = err == nil
+		}
+		response.Success(c, gin.H{"snapshot_loaded": loaded})
 	})
 	routes.GET("/attempts/pending", func(c *gin.Context) {
 		limit := 100
@@ -129,39 +189,50 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		if !ok {
 			return
 		}
-		catalog, state, err := s.routingCatalog.LoadSource(c.Request.Context(), id)
+		catalog, err := s.routingCatalog.LoadPublished(c.Request.Context(), id)
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"state": state, "catalog": catalog})
+		response.Success(c, gin.H{"state": "published", "catalog": catalog})
 	})
 	routes.POST("/bundles/:id/preview", func(c *gin.Context) {
-		id, ok := routingID(c)
-		if !ok {
+		id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+		if parseErr != nil || id < 0 {
+			response.BadRequest(c, "invalid preview identity")
 			return
 		}
 		var request struct {
 			GroupID      int64                 `json:"group_id"`
 			Model        string                `json:"model"`
-			Interface    protocol.Interface    `json:"interface"`
-			Method       string                `json:"method"`
 			Path         string                `json:"path"`
 			Requirements protocol.Requirements `json:"requirements"`
+			Effort       string                `json:"effort"`
+			Catalog      json.RawMessage       `json:"catalog"`
 		}
 		if err := c.ShouldBindJSON(&request); err != nil {
 			response.BindError(c, err)
-			return
-		}
-		if err := request.Interface.Validate(); err != nil {
-			response.BadRequest(c, err.Error())
 			return
 		}
 		if err := request.Requirements.Validate(); err != nil {
 			response.BadRequest(c, err.Error())
 			return
 		}
-		catalog, _, err := s.routingCatalog.LoadSource(c.Request.Context(), id)
+		if request.GroupID <= 0 || request.Model == "" || request.Path == "" || routingbundle.EffortLevel(request.Effort) < 0 {
+			response.BadRequest(c, "select a credential group, request model and native entrypoint with a valid effort")
+			return
+		}
+		var catalog routingbundle.Catalog
+		var err error
+		if request.Catalog != nil {
+			catalog, err = routingbundle.DecodeCatalog(request.Catalog)
+			catalog.ID = max(1, id)
+		} else if id > 0 {
+			catalog, err = s.routingCatalog.LoadPublished(c.Request.Context(), id)
+		} else {
+			response.BadRequest(c, "draft payload required")
+			return
+		}
 		if err != nil {
 			routingCatalogError(c, err)
 			return
@@ -175,27 +246,44 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			response.BadRequest(c, err.Error())
 			return
 		}
-		plan, err := snapshot.Resolve(routingbundle.Request{Operation: request.Interface.Operation, Model: request.Model, Protocol: request.Interface.Protocol, Method: request.Method, Path: request.Path})
-		if err != nil {
-			response.BadRequest(c, err.Error())
+		iface, found := snapshot.NativeHTTP(request.Path)
+		candidates := []routingPreviewCandidate{}
+		if !found {
+			response.Success(c, gin.H{"candidates": candidates, "reason": "此配置未注册该原生入口"})
 			return
 		}
-		candidates := make([]gin.H, 0, len(plan.Candidates))
+		plan, err := snapshot.Resolve(routingbundle.Request{Operation: iface.Operation, Model: request.Model, Protocol: iface.Protocol, Method: http.MethodPost, Path: request.Path, Effort: request.Effort})
+		if err != nil {
+			response.Success(c, gin.H{"candidates": candidates, "reason": "请求名、入口或推理档位不匹配"})
+			return
+		}
+		priorities, err := s.routingCatalog.CredentialPriorities(c.Request.Context(), request.GroupID)
+		if err != nil {
+			routingCatalogError(c, err)
+			return
+		}
+		byID := map[int]routingbundle.CredentialPriority{}
+		for _, item := range priorities {
+			byID[item.ID] = item
+		}
+		group := routegraph.Group(int(request.GroupID))
 		for _, binding := range plan.Candidates {
-			reason := "native interface unavailable; protocol bridge required"
-			for _, endpoint := range binding.ExecutionProfile().Endpoints {
-				if endpoint.Interface != request.Interface {
+			accounts, _ := attempt.EligibleAccounts(group, binding, iface, request.Requirements)
+			for _, account := range accounts {
+				item, ok := byID[account.ID]
+				if !ok {
 					continue
 				}
-				reason = ""
-				if err := endpoint.Capabilities.Supports(request.Requirements); err != nil {
-					reason = err.Error()
-				}
-				break
+				candidates = append(candidates, routingPreviewCandidate{AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
 			}
-			candidates = append(candidates, gin.H{"target": binding.TargetKey, "channel": binding.ChannelKey, "platform": binding.Platform, "execution_model": binding.UpstreamModel, "priority": binding.Priority, "actual_price": binding.ActualPrice.Key(), "eligible": reason == "", "reason": reason})
 		}
-		response.Success(c, gin.H{"bundle_id": plan.BundleID, "requested_model": plan.RequestedModel, "mapped_model": plan.MappedModel, "effective_model": plan.EffectiveModel, "charge_price": plan.ChargePrice.Key(), "candidates": candidates, "scope": "static_native_capabilities_only"})
+		slices.SortStableFunc(candidates, func(left, right routingPreviewCandidate) int {
+			if left.Layer != right.Layer {
+				return cmp.Compare(left.Layer, right.Layer)
+			}
+			return cmp.Compare(right.Priority, left.Priority)
+		})
+		response.Success(c, gin.H{"bundle_id": id, "requested_model": plan.RequestedModel, "candidates": candidates, "scope": "static_group_candidates_without_admission"})
 	})
 	routes.POST("/drafts", func(c *gin.Context) {
 		var req struct {

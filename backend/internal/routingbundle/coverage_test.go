@@ -14,10 +14,6 @@ type schemaValidation struct {
 	binding *metering.Scheme
 }
 
-func (schemaValidation) ResolveExecution(Target, Channel, Model, protocol.ID) (ExecutionProfile, error) {
-	return ExecutionProfile{Signature: "fixture-contract"}, nil
-}
-
 func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 	c := fixture()
 	c.Models[1].Pricing.Tiering = &pricing.Tiering{Sum: []string{"input"}, Bands: []pricing.Band{{From: "272000", Rates: []pricing.Rate{{Dimension: "input", Amount: "2", Per: "1000000"}}}}}
@@ -48,11 +44,12 @@ func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 }
 
 func (v schemaValidation) MeterScheme(string, int) (metering.Scheme, error) { return v.schema, nil }
-func (v schemaValidation) ValidateBinding(Target, Channel, Model, protocol.ID) (metering.Scheme, error) {
+func (v schemaValidation) ResolveBinding(Target, Channel, Model, protocol.ID) (ExecutionProfile, metering.Scheme, error) {
+	profile := ExecutionProfile{Signature: "fixture-contract", AccountType: "apikey"}
 	if v.binding != nil {
-		return *v.binding, nil
+		return profile, *v.binding, nil
 	}
-	return v.schema, nil
+	return profile, v.schema, nil
 }
 
 func domainFixture() (Catalog, schemaValidation) {

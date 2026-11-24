@@ -8,6 +8,7 @@ import { TablePage } from '../../../shared/components/TablePage';
 import { AccountCapacityStore, AccountSelectionStore } from './accountRuntimeStores';
 import { AccountTableRow } from './accountTableSupport';
 import { AccountTypeIcon } from './AccountTypeIcon';
+import { useAccountPriorityColumn } from './useAccountPriorityColumn';
 import { useAccountTableColumns } from './useAccountTableColumns';
 
 const stable = vi.hoisted(() => ({ t: (key: string) => key, toast: () => {} }));
@@ -26,10 +27,11 @@ const platformName = () => 'Test platform';
 function Harness({ rows, selection, capacity, fetching = false }: {
   rows: AccountResp[]; selection: AccountSelectionStore; capacity: AccountCapacityStore; fetching?: boolean;
 }) {
+  const { priorityColumn } = useAccountPriorityColumn(groups);
   const { columns } = useAccountTableColumns({
     accountPoolAdjustmentPlans: plans, showAccountPoolAdjustedBaseFiveHour: false,
     capacityStore: capacity, groupMap: groups, rows, usageData: undefined,
-    platformFilter: '', platformName, platformsKey: 'icon-render-test',
+    platformFilter: '', platformName, platformsKey: 'icon-render-test', priorityColumn,
     onClearRateLimitMarkers: noop, onDeleteAccount: noop, onEditAccount: noop,
     onRefreshToken: noop, onStatsAccount: noop, onTestAccount: noop, onToggleScheduling: noop,
   });

@@ -430,6 +430,7 @@ export function EditAccountModal({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4 pb-2">
+                    <NativeCheckbox isSelected={form.extra?.routing_verified === true} onChange={checked=>setForm({...form,extra:{...form.extra,routing_verified:checked}})}>已核验原模型及推理权限（路由）</NativeCheckbox>
                     <NativeCheckbox
                       isSelected={form.extra?.plan_type_locked === true}
                       onChange={(checked) => setForm({ ...form, extra: { ...form.extra, plan_type_locked: checked } })}

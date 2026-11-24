@@ -47,7 +47,7 @@ func TestGroupLimitsUsesExecutionModelAndLiveMembership(t *testing.T) {
 	g := &ent.Group{ID: 1, Platform: "openai", Edges: ent.GroupEdges{Accounts: []*ent.Account{a}}}
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{g})
 	defer restore()
-	lookup := GroupLimits(1, scheduler.NewScheduler(nil, nil))
+	lookup := (&NativeResolver{GroupID: 1, Scheduler: scheduler.NewScheduler(nil, nil)}).Limits
 	request := execution.Request{Account: execution.Account{ID: "1", Platform: "claude", Type: "apikey"}, Model: "blocked"}
 	if _, err := lookup(context.Background(), request); err == nil {
 		t.Fatal("account model policy bypassed")

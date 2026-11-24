@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,15 @@ func (h *AccountHandler) ListAccounts(c *gin.Context) {
 
 	groupIDs := parseIDList(c.Query("group_id"))
 	ungrouped := parseOptionalBool(c.Query("ungrouped"))
+	sortGroupID := 0
+	if raw := c.Query("sort_group_id"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			response.BadRequest(c, "sort_group_id must be a positive integer")
+			return
+		}
+		sortGroupID = parsed
+	}
 
 	result, familyCooldowns, err := h.listAccountsWithStateFilters(c.Request.Context(), appaccount.ListFilter{
 		Page:        page.Page,
@@ -41,6 +51,7 @@ func (h *AccountHandler) ListAccounts(c *gin.Context) {
 		ProxyIDs:    parseIDList(c.Query("proxy_id")),
 		SortBy:      c.Query("sort_by"),
 		SortDir:     c.Query("sort_dir"),
+		SortGroupID: sortGroupID,
 	})
 	if err != nil {
 		httpCode, message := h.handleError("查询账号列表失败", "查询失败", err)

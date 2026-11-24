@@ -119,6 +119,7 @@ type ListFilter struct {
 	IDs         []int
 	SortBy      string
 	SortDir     string
+	SortGroupID int
 }
 
 // CredentialStringFilter 表示由插件声明的账号 credentials 字段筛选。
