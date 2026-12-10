@@ -46,7 +46,7 @@ func lintCommand(linter, repoRoot, backendDir string, unusedOnly bool) (*exec.Cm
 	stateDir := filepath.Join(repoRoot, ".tools", "golangci-lint")
 	tmpDir := filepath.Join(stateDir, "tmp")
 	cacheDir := filepath.Join(stateDir, "cache")
-	goCacheDir := filepath.Join(stateDir, "go-build")
+	goCacheDir := goBuildCache(repoRoot)
 	for _, dir := range []string{tmpDir, cacheDir, goCacheDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("create lint state directory %s: %w", dir, err)
@@ -60,10 +60,8 @@ func lintCommand(linter, repoRoot, backendDir string, unusedOnly bool) (*exec.Cm
 	args = append(args, "./...")
 	cmd := exec.Command(linter, args...)
 	cmd.Dir = backendDir
-	// golangci-lint uses os.TempDir()/golangci-lint.lock, not its cache directory,
-	// for locking. Its go list subprocess also needs a writable Go build cache;
-	// inaccessible shared cache entries otherwise surface as "no go files".
-	// Isolate all three for the linter and its children, not the caller's Go env.
+	// golangci-lint locks in its temp directory. Keep that lock local while
+	// sharing Go build results with other commands in the workspace.
 	cmd.Env = append(os.Environ(),
 		"TMP="+tmpDir,
 		"TEMP="+tmpDir,
@@ -74,6 +72,17 @@ func lintCommand(linter, repoRoot, backendDir string, unusedOnly bool) (*exec.Cm
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd, nil
+}
+
+func goBuildCache(repoRoot string) string {
+	parent := filepath.Dir(repoRoot)
+	if fileExists(filepath.Join(parent, "go.work")) {
+		return filepath.Join(parent, ".gocache")
+	}
+	if dir := os.Getenv("GOCACHE"); dir != "" {
+		return dir
+	}
+	return filepath.Join(repoRoot, ".gocache")
 }
 
 func findRepoDirs() (string, string, error) {
@@ -109,6 +118,7 @@ func ensureGolangciLint(repoRoot string) (string, error) {
 	fmt.Printf("Installing golangci-lint %s...\n", golangciLintVersion)
 	env := append(os.Environ(),
 		"GOBIN="+toolsBin,
+		"GOCACHE="+goBuildCache(repoRoot),
 		"GOTOOLCHAIN=local",
 	)
 	if err := run("go", []string{"install", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@" + golangciLintVersion}, repoRoot, env); err != nil {

@@ -26,15 +26,16 @@ STUDIO_ASSETS := $(BACKEND_DIR)/data/plugins/airgate-studio/assets
 BINARY := $(BACKEND_DIR)/server
 WEBDIST := $(BACKEND_DIR)/internal/web/webdist
 GO := GOTOOLCHAIN=local go
+ifneq ($(wildcard ../go.work),)
+export GOCACHE := $(abspath ..)/.gocache
+endif
 GOLANGCI_LINT_VERSION := v2.15.0
 TOOLS_DIR := $(CURDIR)/.tools
 TOOLS_BIN := $(TOOLS_DIR)/bin
-# Keep lint subprocesses away from shared caches/locks that may be inaccessible
-# in restricted development environments. All paths follow the checkout.
-LINT_GO_CACHE := $(TOOLS_DIR)/go-build-cache
+# Keep the linter's own cache and lock local to this checkout.
 LINT_CACHE := $(TOOLS_DIR)/golangci-cache
 LINT_TEMP := $(TOOLS_DIR)/lint-temp
-LINT_ENV := GOCACHE="$(LINT_GO_CACHE)" GOLANGCI_LINT_CACHE="$(LINT_CACHE)" TMPDIR="$(LINT_TEMP)" TMP="$(LINT_TEMP)" TEMP="$(LINT_TEMP)"
+LINT_ENV := GOLANGCI_LINT_CACHE="$(LINT_CACHE)" TMPDIR="$(LINT_TEMP)" TMP="$(LINT_TEMP)" TEMP="$(LINT_TEMP)"
 ifeq ($(OS),Windows_NT)
 GOLANGCI_LINT_EXE := golangci-lint.exe
 else
@@ -269,7 +270,7 @@ ent: ## 生成 Ent ORM 代码
 # ===================== 质量检查 =====================
 
 lint-tools: ## 安装本地 lint 工具（版本与 CI 固定一致）
-	@mkdir -p "$(TOOLS_BIN)" "$(LINT_GO_CACHE)" "$(LINT_CACHE)" "$(LINT_TEMP)"
+	@mkdir -p "$(TOOLS_BIN)" "$(LINT_CACHE)" "$(LINT_TEMP)"
 	@$(LINT_ENV) GOBIN="$(TOOLS_BIN)" $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 lint: lint-tools ## 代码检查

@@ -9,8 +9,12 @@ import (
 	"testing"
 )
 
-func TestLintCommandLoadsPackagesWithUnusableSharedState(t *testing.T) {
-	repoRoot := t.TempDir()
+func TestLintCommandUsesWorkspaceGoCache(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "go.work"), []byte("go 1.25.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Join(workspace, "airgate-core")
 	backendDir := filepath.Join(repoRoot, "backend")
 	if err := os.MkdirAll(backendDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -53,7 +57,7 @@ func TestLintCommandLoadsPackagesWithUnusableSharedState(t *testing.T) {
 	cmd.Dir, cmd.Env = linter.Dir, linter.Env
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("go list failed with isolated lint state: %v\n%s", err, output)
+		t.Fatalf("go list failed with the workspace Go cache: %v\n%s", err, output)
 	}
 	var pkg struct {
 		ImportPath string
@@ -66,10 +70,10 @@ func TestLintCommandLoadsPackagesWithUnusableSharedState(t *testing.T) {
 	if pkg.ImportPath != "example.com/lintprobe" || len(pkg.GoFiles) != 1 {
 		t.Fatalf("package sources were not loaded: %+v", pkg)
 	}
-	cacheDir := filepath.Join(repoRoot, ".tools", "golangci-lint", "go-build")
+	cacheDir := filepath.Join(workspace, ".gocache")
 	rel, err := filepath.Rel(cacheDir, pkg.Export)
 	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		t.Fatalf("export %q is outside local Go cache %q: %v", pkg.Export, cacheDir, err)
+		t.Fatalf("export %q is outside workspace Go cache %q: %v", pkg.Export, cacheDir, err)
 	}
 	if _, err := os.Stat(pkg.Export); err != nil {
 		t.Fatalf("missing compiled package export: %v", err)

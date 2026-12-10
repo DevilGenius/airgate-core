@@ -183,14 +183,17 @@ func (m *Manager) prepareArtifact(ctx context.Context, binary []byte, source str
 				return nil, fmt.Errorf("解析插件构建目录失败: %w", err)
 			}
 			goTmpDir := filepath.Join(pluginBuildRoot, ".go-tmp")
-			goCacheDir := filepath.Join(pluginBuildRoot, ".go-cache")
 			if err := os.MkdirAll(goTmpDir, 0755); err != nil {
 				return nil, fmt.Errorf("创建插件构建临时目录失败: %w", err)
 			}
-			if err := os.MkdirAll(goCacheDir, 0755); err != nil {
-				return nil, fmt.Errorf("创建插件构建缓存目录失败: %w", err)
+			cmd.Env = append(os.Environ(), "GOTMPDIR="+goTmpDir)
+			if os.Getenv("GOCACHE") == "" {
+				goCacheDir := filepath.Join(pluginBuildRoot, ".go-cache")
+				if err := os.MkdirAll(goCacheDir, 0755); err != nil {
+					return nil, fmt.Errorf("创建插件构建缓存目录失败: %w", err)
+				}
+				cmd.Env = append(cmd.Env, "GOCACHE="+goCacheDir)
 			}
-			cmd.Env = append(os.Environ(), "GOTMPDIR="+goTmpDir, "GOCACHE="+goCacheDir)
 		}
 		before, _ := scanSourceFingerprint(a.SourcePath)
 		cmd.Dir = a.SourcePath

@@ -10,5 +10,5 @@ param(
 $ErrorActionPreference = "Stop"
 
 # Share the dev process lifecycle; only the configuration source differs.
-& (Join-Path $PSScriptRoot "dev.ps1") @PSBoundParameters `
+& (Join-Path $PSScriptRoot "dev.lan.ps1") @PSBoundParameters -EntryPoint 'dev.lxc.ps1' `
   -ConfigFile (Join-Path $PSScriptRoot "..\backend\config.lxc.yaml")

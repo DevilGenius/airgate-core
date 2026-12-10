@@ -5,40 +5,20 @@
 是否能读写 Go 构建缓存。受限环境中的 `Access is denied` 可能被包加载器
 掩盖为这条错误。全局临时目录不可写还可能被误报为已有 lint 进程运行。
 
-`make lint` 和 `make lint-unused` 使用仓库 `.tools/` 内的 Go 构建缓存、
-golangci-lint 缓存和临时目录；安装固定版本工具时也使用相同环境。
-这些目录已被 Git 忽略，路径根据当前检出目录计算，不依赖开发者机器。
-原有全局缓存和权限不会被修改。
+`make lint` 和 `make lint-unused` 在 AirGate 工作区使用主仓库的 `.gocache`。
+独立检出时，这两个目标沿用环境中的 `GOCACHE` 或 Go 的默认缓存路径。
+golangci-lint 自己的缓存和锁仍位于 `airgate-core/.tools/`。
 
-没有 Make 的 PowerShell 环境，可从仓库根目录运行已安装的固定版本工具：
+没有 Make 的 PowerShell 环境，可从 AirGate 主仓库根目录运行本地检查命令。
 
 ```powershell
-$lintRepo = (Get-Location).Path
-$lintEnvironment = @{
-    GOCACHE = Join-Path $lintRepo '.tools/go-build-cache'
-    GOLANGCI_LINT_CACHE = Join-Path $lintRepo '.tools/golangci-cache'
-    TMPDIR = Join-Path $lintRepo '.tools/lint-temp'
-    TMP = Join-Path $lintRepo '.tools/lint-temp'
-    TEMP = Join-Path $lintRepo '.tools/lint-temp'
-}
-$previousEnvironment = @{}
+.\script\use-shared-caches.ps1
+Push-Location .\airgate-core\backend
 try {
-    foreach ($name in $lintEnvironment.Keys) {
-        $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-        New-Item -ItemType Directory -Force $lintEnvironment[$name] | Out-Null
-        [Environment]::SetEnvironmentVariable($name, $lintEnvironment[$name], 'Process')
-    }
-    Push-Location (Join-Path $lintRepo 'backend')
-    try {
-        & (Join-Path $lintRepo '.tools/bin/golangci-lint.exe') run ./...
-        if ($LASTEXITCODE -ne 0) { throw 'Go lint failed' }
-    } finally {
-        Pop-Location
-    }
+    go run ./cmd/local-lint
+    if ($LASTEXITCODE -ne 0) { throw 'Go lint failed' }
 } finally {
-    foreach ($name in $previousEnvironment.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name], 'Process')
-    }
+    Pop-Location
 }
 ```
 
