@@ -213,6 +213,14 @@ func (h *AccountHandler) CreateAccount(c *gin.Context) {
 	response.Success(c, resp)
 }
 
+func hasPlanEdit(payload map[string]json.RawMessage, credentials map[string]string, extra map[string]any) bool {
+	_, topLevel := payload["plan_type"]
+	_, nested := credentials["plan_type"]
+	_, extraPlan := extra["plan_type"]
+	_, lock := extra["plan_type_locked"]
+	return topLevel || nested || extraPlan || lock
+}
+
 // UpdateAccount 更新账号。
 func (h *AccountHandler) UpdateAccount(c *gin.Context) {
 	id, err := parseAccountID(c.Param("id"))
@@ -233,8 +241,11 @@ func (h *AccountHandler) UpdateAccount(c *gin.Context) {
 		return
 	}
 
+	if hasPlanEdit(rawPayload, req.Credentials, req.Extra) {
+		response.BadRequest(c, "账号套餐由上游维护，不支持手动修改或锁定")
+		return
+	}
 	input := appaccount.UpdateInput{
-		PlanType:                req.PlanType,
 		Name:                    req.Name,
 		Email:                   req.Email,
 		Type:                    req.Type,
@@ -321,6 +332,14 @@ func (h *AccountHandler) BulkUpdateAccounts(c *gin.Context) {
 		response.BadRequest(c, "请求体格式错误")
 		return
 	}
+	if _, supplied := rawPayload["credentials"]; supplied {
+		response.BadRequest(c, "不支持批量修改凭证内容")
+		return
+	}
+	if hasPlanEdit(rawPayload, nil, req.Extra) {
+		response.BadRequest(c, "账号套餐由上游维护，不支持手动修改或锁定")
+		return
+	}
 	var prioritySequence *appaccount.PrioritySequenceInput
 	if req.PrioritySequence != nil {
 		prioritySequence = &appaccount.PrioritySequenceInput{
@@ -332,7 +351,6 @@ func (h *AccountHandler) BulkUpdateAccounts(c *gin.Context) {
 
 	_, hasProxyID := rawPayload["proxy_id"]
 	result := h.service.BulkUpdate(c.Request.Context(), appaccount.BulkUpdateInput{
-		PlanType:                req.PlanType,
 		UpstreamIsPool:          req.UpstreamIsPool,
 		IDs:                     req.AccountIDs,
 		State:                   req.State,

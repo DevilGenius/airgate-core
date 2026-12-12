@@ -17,7 +17,6 @@ import { FETCH_ALL_PARAMS } from '../../../shared/constants';
 import { CommonModal } from '../../../shared/components/CommonModal';
 import { NativeCheckbox } from '../../../shared/components/NativeCheckbox';
 import { NativeSwitch } from '../../../shared/components/NativeSwitch';
-import { AccountPlanTypeInput } from './AccountPlanTypeInput';
 import { ProxyBindingFields, resolveProxyBinding } from './ProxyBindingFields';
 import type { BulkUpdateAccountsReq } from '../../../shared/types';
 import {
@@ -57,8 +56,6 @@ export function BulkEditAccountModal({
   initialPriority,
   initialPriorityMax,
   initialPriorityMin,
-  initialPlanType,
-  initialPlanTypeLocked,
   initialPoolMode,
   initialMessageLockEnabled,
   initialDispatchEnabled,
@@ -75,8 +72,6 @@ export function BulkEditAccountModal({
   initialPriority?: number;
   initialPriorityMax?: number;
   initialPriorityMin?: number;
-  initialPlanType?: string;
-  initialPlanTypeLocked?: boolean;
   initialPoolMode?: boolean;
   initialMessageLockEnabled?: boolean;
   initialDispatchEnabled?: boolean;
@@ -99,10 +94,7 @@ export function BulkEditAccountModal({
   const schedulingWeightValue = parseSchedulingWeightInput(schedulingWeightInput);
   const schedulingWeightValid = !enableSchedulingWeight || schedulingWeightValue != null;
   const [enableConcurrency, setEnableConcurrency] = useState(false);
-  const [enablePlanType, setEnablePlanType] = useState(false);
-  const [enablePlanTypeLock, setEnablePlanTypeLock] = useState(false);
   const [enablePoolMode, setEnablePoolMode] = useState(false);
-  const [planTypeLocked, setPlanTypeLocked] = useState(initialPlanTypeLocked ?? false);
   const [poolMode, setPoolMode] = useState(initialPoolMode ?? false);
   const [enableModelDowngradeThreshold, setEnableModelDowngradeThreshold] = useState(false);
   const [enableGroups, setEnableGroups] = useState(false);
@@ -124,7 +116,6 @@ export function BulkEditAccountModal({
   );
   const [priorityOffsetInput, setPriorityOffsetInput] = useState('');
   const [maxConcurrency, setMaxConcurrency] = useState(() => initialMaxConcurrency ?? DEFAULT_ACCOUNT_MAX_CONCURRENCY);
-  const [planType, setPlanType] = useState(initialPlanType ?? '');
   const [modelDowngradeThreshold, setModelDowngradeThreshold] = useState(
     () => String(initialModelDowngradeThreshold ?? DEFAULT_MODEL_DOWNGRADE_THRESHOLD),
   );
@@ -145,7 +136,7 @@ export function BulkEditAccountModal({
 
   // The group checkbox only permits edits; it never changes account state itself.
   const hasSchedulingChanges = enableSchedulingOptions && (
-    enableDispatchState || enablePlanTypeLock || enablePoolMode || enableMessageLock
+    enableDispatchState || enablePoolMode || enableMessageLock
   );
   const hasAnyField =
     hasSchedulingChanges ||
@@ -154,7 +145,6 @@ export function BulkEditAccountModal({
     enablePriorityOffset ||
     enableSchedulingWeight ||
     enableConcurrency ||
-    enablePlanType ||
     enableModelDowngradeThreshold ||
     enableGroups ||
     enableProxy;
@@ -201,7 +191,6 @@ export function BulkEditAccountModal({
     if (enablePriorityOffset && parsedPriorityOffset != null) patch.priority_offset = parsedPriorityOffset;
     if (enableSchedulingWeight) patch.scheduling_weight = schedulingWeightValue!;
     if (enableConcurrency) patch.max_concurrency = maxConcurrency;
-    if (enablePlanType) patch.plan_type = planType.trim();
     if (enableSchedulingOptions && enablePoolMode) patch.upstream_is_pool = poolMode;
     if (enableModelDowngradeThreshold) {
       patch.model_downgrade_threshold = modelDowngradeThresholdEmpty ? null : modelDowngradeThresholdValue;
@@ -214,12 +203,9 @@ export function BulkEditAccountModal({
         patch.proxy_slot = proxyBinding.slot;
       }
     }
-    let extraPatch: Record<string, unknown> | undefined;
-    if (enableSchedulingOptions && enablePlanTypeLock) extraPatch = { plan_type_locked: planTypeLocked };
     if (enableSchedulingOptions && enableMessageLock) {
-      extraPatch = setAccountMessageLockEnabled(extraPatch, messageLockEnabled);
+      patch.extra = setAccountMessageLockEnabled(undefined, messageLockEnabled);
     }
-    if (extraPatch) patch.extra = extraPatch;
     onSubmit(patch);
   };
   const handleProxyChange = (nextProxyID: number | null, proxy: typeof proxyBinding.proxy) => {
@@ -386,19 +372,7 @@ export function BulkEditAccountModal({
           </FieldRow>
 
           <FieldRow
-            enabled={enablePlanType}
-            onToggle={setEnablePlanType}
-            label={t('accounts.plan_type_label')}
-          >
-            <AccountPlanTypeInput
-              label={t('accounts.plan_type_label')}
-              value={planType}
-              disabled={!enablePlanType}
-              onChange={setPlanType}
-            />
-          </FieldRow>
-
-          <FieldRow
+            wide
             enabled={enablePriorityOffset}
             onToggle={handlePriorityOffsetToggle}
             label={t('accounts.priority_offset')}
@@ -547,14 +521,6 @@ export function BulkEditAccountModal({
               isSelected={status === 'active'}
               label={t('accounts.dispatch_enabled')}
               onChange={(on) => { setEnableDispatchState(true); setStatus(on ? 'active' : 'disabled'); }}
-            />
-          </div>
-          <div className={styles.switchCell} data-edited={(enableSchedulingOptions && enablePlanTypeLock) || undefined}>
-            <NativeSwitch
-              isDisabled={!enableSchedulingOptions}
-              isSelected={planTypeLocked}
-              label={t('accounts.plan_type_locked')}
-              onChange={(on) => { setEnablePlanTypeLock(true); setPlanTypeLocked(on); }}
             />
           </div>
           <div className={styles.switchCell} data-edited={(enableSchedulingOptions && enablePoolMode) || undefined}>

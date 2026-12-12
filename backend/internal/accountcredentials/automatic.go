@@ -1,15 +1,14 @@
-// Package accountcredentials owns automatic credential persistence. Manual account
-// edits intentionally bypass this path so administrators can change a locked plan.
+// Package accountcredentials owns automatic credential persistence.
 package accountcredentials
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
 
 	"entgo.io/ent/dialect/sql"
-	"entgo.io/ent/dialect/sql/sqljson"
 
 	"github.com/DevilGenius/airgate-core/ent"
 	entaccount "github.com/DevilGenius/airgate-core/ent/account"
@@ -17,16 +16,8 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/accountscope"
 )
 
-const PlanTypeLockedKey = "plan_type_locked"
-
-func PlanTypeLocked(extra map[string]any) bool {
-	locked, _ := extra[PlanTypeLockedKey].(bool)
-	return locked
-}
-
-// UpdateAutomatic merges an automatic patch against the latest stored account.
-// The optimistic write guard retries if an administrator changes the plan or its
-// lock while the refresh is in flight, without holding a lock during network I/O.
+// UpdateAutomatic merges a provider patch against the latest stored account.
+// A concurrent edit forces a fresh read before the patch is applied again.
 func UpdateAutomatic(ctx context.Context, db *ent.Client, id int, patch map[string]string) (*ent.Account, error) {
 	for attempt := 0; attempt < 5; attempt++ {
 		current, err := accountscope.QueryByID(db, id).Only(ctx)
@@ -50,9 +41,6 @@ func UpdateAutomatic(ctx context.Context, db *ent.Client, id int, patch map[stri
 				}
 				continue
 			}
-			if key == "plan_type" && PlanTypeLocked(current.Extra) {
-				continue
-			}
 			credentials[key] = value
 		}
 		credentials = accountidentity.SyncCredentials(credentials, email)
@@ -60,22 +48,19 @@ func UpdateAutomatic(ctx context.Context, db *ent.Client, id int, patch map[stri
 		if emailEqual && maps.Equal(credentials, current.Credentials) {
 			return current, nil
 		}
+		previous, err := json.Marshal(current.Credentials)
+		if err != nil {
+			return nil, err
+		}
 		builder := accountscope.UpdateOneID(db, id).
 			Where(func(selector *sql.Selector) {
-				if plan, ok := current.Credentials["plan_type"]; ok {
-					selector.Where(sqljson.ValueEQ(entaccount.FieldCredentials, plan, sqljson.Path("plan_type")))
-				} else {
-					selector.Where(sql.Not(sqljson.HasKey(entaccount.FieldCredentials, sqljson.Path("plan_type"))))
-				}
-				if locked, ok := current.Extra[PlanTypeLockedKey]; ok && locked != nil {
-					selector.Where(sqljson.ValueEQ(entaccount.FieldExtra, locked, sqljson.Path(PlanTypeLockedKey)))
-				} else {
-					selector.Where(sql.Or(
-						sql.Not(sqljson.HasKey(entaccount.FieldExtra, sqljson.Path(PlanTypeLockedKey))),
-						sqljson.ValueIsNull(entaccount.FieldExtra, sqljson.Path(PlanTypeLockedKey)),
-					))
-				}
+				selector.Where(sql.EQ(entaccount.FieldCredentials, json.RawMessage(previous)))
 			}).SetCredentials(credentials)
+		if current.Email == nil {
+			builder.Where(entaccount.EmailIsNil())
+		} else {
+			builder.Where(entaccount.EmailEQ(*current.Email))
+		}
 		if email == nil {
 			builder.ClearEmail()
 		} else {

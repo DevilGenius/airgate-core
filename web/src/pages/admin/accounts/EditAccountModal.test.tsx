@@ -1,5 +1,4 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditAccountModal } from './EditAccountModal';
 import { BulkEditAccountModal } from './BulkEditAccountModal';
@@ -186,28 +185,22 @@ describe('EditAccountModal model policy', () => {
     vi.clearAllMocks();
   });
 
-  it('edits a locked plan manually without a dispatch control or state patch', () => {
+  it('omits provider plan metadata when editing account settings', () => {
     const onSubmit = renderModal(account({
       credentials: { api_key: 'secret', plan_type: 'plus' },
-      extra: { plan_type_locked: true, keep: 'value' },
+      extra: { plan_type: 'plus', plan_type_locked: true, keep: 'value' },
       state: 'disabled',
     }));
     expect(screen.queryByText('accounts.enable_dispatch')).not.toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'accounts.plan_type_locked' })).toBeChecked();
-    fireEvent.change(screen.getByRole('combobox', { name: 'accounts.plan_type' }), { target: { value: ' team ' } });
+    expect(screen.queryByText('accounts.plan_type_locked')).not.toBeInTheDocument();
+    expect(screen.queryByText('accounts.plan_type')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: '池模式' }));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      plan_type: 'team', upstream_is_pool: true, extra: { plan_type_locked: true, keep: 'value' },
+      upstream_is_pool: true, extra: { keep: 'value' }, credentials: { api_key: 'secret' },
     }));
     expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('state');
-  });
-
-  it('can clear plan_type explicitly', () => {
-    const onSubmit = renderModal(account({ credentials: { api_key: 'secret', plan_type: 'plus' } }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'accounts.plan_type' }), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ plan_type: '' }));
+    expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('plan_type');
   });
 
   it('shows the existing account model policy', () => {
@@ -222,18 +215,12 @@ describe('EditAccountModal model policy', () => {
     expect(screen.getByLabelText('accounts.model_denylist')).toHaveValue('gpt-5.4-nano');
   });
 
-  it('offers upstream plan presets and allows editing a selected preset', async () => {
-    const user = userEvent.setup();
-    const onSubmit = renderModal(account());
-    const input = screen.getByRole('combobox', { name: 'accounts.plan_type' });
-    await user.click(screen.getByRole('button', { name: 'accounts.plan_type' }));
-    expect((await screen.findAllByRole('option')).map((option) => option.textContent))
-      .toEqual(['free', 'plus', 'pro', 'team', 'self_serve_business_prolite', 'prolite', 'k12', 'enterprise']);
-    await user.click(screen.getByRole('option', { name: 'self_serve_business_prolite' }));
-    expect(input).toHaveValue('self_serve_business_prolite');
-    fireEvent.change(input, { target: { value: 'custom-team-plan' } });
+  it.each(['', 'custom-team-plan', 'plus'])('does not send an OAuth plan (%s) back through credentials', (plan) => {
+    const credentials = { access_token: 'sample', plan_type: plan };
+    const onSubmit = renderModal(account({ type: 'oauth', credentials }));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ plan_type: 'custom-team-plan' }));
+    expect(onSubmit.mock.calls[0]?.[0].credentials).toEqual({ access_token: 'sample' });
+    expect(credentials.plan_type).toBe(plan);
   });
 
   it('submits an OAuth account model policy', () => {
@@ -301,7 +288,7 @@ describe('EditAccountModal model policy', () => {
   });
 });
 
-describe('BulkEditAccountModal plan controls', () => {
+describe('BulkEditAccountModal scheduling controls', () => {
   it('does not submit changes when only the scheduling group is enabled', () => {
     const onSubmit = vi.fn();
     render(<BulkEditAccountModal open count={2} loading={false} onClose={() => {}} onSubmit={onSubmit} />);
@@ -318,7 +305,6 @@ describe('BulkEditAccountModal plan controls', () => {
   it.each([
     ['accounts.message_lock', { extra: { msg_lock_enabled: true } }],
     ['accounts.upstream_is_pool', { upstream_is_pool: true }],
-    ['accounts.plan_type_locked', { extra: { plan_type_locked: true } }],
   ])('preserves mixed account states when editing only %s', (switchName, expectedPatch) => {
     const initial = getBulkEditInitialValues([
       account({ id: 1, state: 'active' }),
@@ -329,7 +315,6 @@ describe('BulkEditAccountModal plan controls', () => {
     render(<BulkEditAccountModal open count={2} loading={false}
       initialDispatchEnabled={initial.dispatchEnabled}
       initialPoolMode={initial.poolMode}
-      initialPlanTypeLocked={initial.planTypeLocked}
       initialMessageLockEnabled={initial.messageLockEnabled}
       onClose={() => {}} onSubmit={onSubmit} />);
     fireEvent.click(screen.getByRole('checkbox', { name: 'accounts.dispatch_toggle' }));
@@ -350,22 +335,21 @@ describe('BulkEditAccountModal plan controls', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ state: 'active' });
   });
 
-  it('uses four switches and patches only explicitly edited fields', () => {
+  it('has no plan editor or lock and only patches edited fields', () => {
     const onSubmit = vi.fn();
-    render(<BulkEditAccountModal open count={2} loading={false} initialPlanType="plus" initialPlanTypeLocked initialPoolMode onClose={() => {}} onSubmit={onSubmit} />);
-    expect(screen.getAllByRole('switch')).toHaveLength(4);
+    render(<BulkEditAccountModal open count={2} loading={false} initialPoolMode onClose={() => {}} onSubmit={onSubmit} />);
+    expect(screen.getAllByRole('switch')).toHaveLength(3);
+    expect(screen.queryByText('accounts.plan_type_label')).not.toBeInTheDocument();
+    expect(screen.queryByText('accounts.plan_type_locked')).not.toBeInTheDocument();
     expect(screen.queryByText('accounts.rate_multiplier')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'accounts.plan_type_label' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'accounts.plan_type_label' }), { target: { value: ' pro ' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'accounts.dispatch_toggle' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'accounts.plan_type_locked' }));
     fireEvent.click(screen.getByRole('switch', { name: 'accounts.upstream_is_pool' }));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    expect(onSubmit).toHaveBeenCalledWith({ plan_type: 'pro', upstream_is_pool: false, extra: { plan_type_locked: false } });
+    expect(onSubmit).toHaveBeenCalledWith({ upstream_is_pool: false });
   });
 
-  it('disables all four switches until scheduling options are enabled', () => {
+  it('disables all switches until scheduling options are enabled', () => {
     const onSubmit = vi.fn();
     render(<BulkEditAccountModal open count={2} loading={false} onClose={() => {}} onSubmit={onSubmit} />);
     for (const control of screen.getAllByRole('switch')) expect(control).toBeDisabled();

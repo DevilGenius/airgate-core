@@ -95,7 +95,8 @@ export function SchemaCredentialsForm({
   const { t } = useTranslation();
   const accountTypes = getSchemaAccountTypes(schema);
   const selectedType = getSchemaSelectedAccountType(schema, accountType);
-  const visibleFields = getSchemaVisibleFields(schema, accountType);
+  const visibleFields = getSchemaVisibleFields(schema, accountType)
+    .filter((field) => mode !== 'edit' || field.key !== 'plan_type');
 
   return (
     <div

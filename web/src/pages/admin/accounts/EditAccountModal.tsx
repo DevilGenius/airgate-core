@@ -29,7 +29,6 @@ import {
 import { SchemaCredentialsForm } from './CredentialForm';
 import { CommonModal } from '../../../shared/components/CommonModal';
 import { NativeCheckbox } from '../../../shared/components/NativeCheckbox';
-import { AccountPlanTypeInput } from './AccountPlanTypeInput';
 import { ProxyBindingFields, resolveProxyBinding } from './ProxyBindingFields';
 import {
   MAX_RATE_MULTIPLIER,
@@ -73,7 +72,6 @@ export function EditAccountModal({
   const { t } = useTranslation();
   const { platformName: pName } = usePlatforms();
   const initialAccountType = account.type || detectCredentialAccountType(account.credentials);
-  const [planType, setPlanType] = useState(account.credentials.plan_type ?? '');
   const [accountType, setAccountType] = useState(initialAccountType);
   const [form, setForm] = useState<UpdateAccountReq>({
     name: account.name,
@@ -190,6 +188,11 @@ export function EditAccountModal({
     }
 
     const identity = syncAccountIdentity(merged, form.email);
+    // Subscription metadata belongs to the provider, not the edit form.
+    delete identity.credentials.plan_type;
+    const extra = { ...form.extra };
+    delete extra.plan_type;
+    delete extra.plan_type_locked;
 
     const proxyAssignmentPatch: Pick<UpdateAccountReq, 'proxy_assignment' | 'proxy_slot'> = {};
     if (proxyBinding.assignment) {
@@ -201,7 +204,6 @@ export function EditAccountModal({
       ...form,
       ...proxyAssignmentPatch,
       email: identity.email,
-      ...(planType !== (account.credentials.plan_type ?? '') ? { plan_type: planType.trim() } : {}),
       priority,
       rate_multiplier: rateMultiplier,
       model_downgrade_threshold: modelDowngradeThresholdValue,
@@ -209,7 +211,7 @@ export function EditAccountModal({
       type: accountType || undefined,
       credentials: identity.credentials,
       model_policy: buildModelPolicy(modelAllowlistInput, modelDenylistInput),
-      extra: form.extra,
+      extra,
       group_ids: groupIds,
     });
   };
@@ -397,13 +399,6 @@ export function EditAccountModal({
                       )}
                     </HeroTextField>
 
-                    <AccountPlanTypeInput
-                      showLabel
-                      label={t('accounts.plan_type')}
-                      value={planType}
-                      onChange={setPlanType}
-                    />
-
                     <HeroTextField fullWidth>
                       <Label>{t('accounts.rate_multiplier')}</Label>
                       <Input
@@ -431,12 +426,6 @@ export function EditAccountModal({
 
                   <div className="flex flex-wrap items-center gap-4 pb-2">
                     <NativeCheckbox isSelected={form.extra?.routing_verified === true} onChange={checked=>setForm({...form,extra:{...form.extra,routing_verified:checked}})}>已核验原模型及推理权限（路由）</NativeCheckbox>
-                    <NativeCheckbox
-                      isSelected={form.extra?.plan_type_locked === true}
-                      onChange={(checked) => setForm({ ...form, extra: { ...form.extra, plan_type_locked: checked } })}
-                    >
-                      {t('accounts.plan_type_locked')}
-                    </NativeCheckbox>
                     <NativeCheckbox
                       isSelected={form.upstream_is_pool ?? false}
                       onChange={(checked) => setForm({ ...form, upstream_is_pool: checked })}

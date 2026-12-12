@@ -60,6 +60,7 @@ const schema: CredentialSchemaResp = {
       fields: [
         { edit_disabled: true, key: 'client_secret', label: 'Client Secret', placeholder: '', required: false, type: 'password' },
         { key: 'refresh_token', label: 'Refresh Token', placeholder: '', required: false, type: 'textarea' },
+        { key: 'plan_type', label: 'Plan', placeholder: '', required: false, type: 'text' },
       ],
       key: 'oauth',
       label: 'OAuth',
@@ -138,7 +139,7 @@ describe('SchemaCredentialsForm', () => {
     render(
       <SchemaCredentialsForm
         accountType="oauth"
-        credentials={{ client_secret: 'secret', refresh_token: 'refresh' }}
+        credentials={{ client_secret: 'secret', refresh_token: 'refresh', plan_type: 'plus' }}
         mode="edit"
         schema={schema}
         onAccountTypeChange={() => {}}
@@ -147,6 +148,8 @@ describe('SchemaCredentialsForm', () => {
     );
 
     expect(screen.queryByDisplayValue('secret')).toBeNull();
+    expect(screen.queryByDisplayValue('plus')).toBeNull();
+    expect(screen.queryByText('Plan')).toBeNull();
     expect(screen.getByDisplayValue('refresh')).toBeTruthy();
   });
 });

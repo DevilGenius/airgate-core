@@ -1663,8 +1663,6 @@ export default function AccountsPageContent() {
           initialPriority={bulkEditSelection.initialValues.priority}
           initialPriorityMax={bulkEditSelection.initialValues.priorityMax}
           initialPriorityMin={bulkEditSelection.initialValues.priorityMin}
-          initialPlanType={bulkEditSelection.initialValues.planType}
-          initialPlanTypeLocked={bulkEditSelection.initialValues.planTypeLocked}
           initialPoolMode={bulkEditSelection.initialValues.poolMode}
           initialMessageLockEnabled={bulkEditSelection.initialValues.messageLockEnabled}
           initialDispatchEnabled={bulkEditSelection.initialValues.dispatchEnabled}

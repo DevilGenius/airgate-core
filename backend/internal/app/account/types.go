@@ -172,7 +172,6 @@ type UpdateInput struct {
 	ClearCognitionTest bool
 	// CognitionDegraded atomically patches only extra.cognition_degraded (internal test result).
 	CognitionDegraded       *bool
-	PlanType                *string
 	AutomaticCredentials    bool
 	Name                    *string
 	Email                   *string
@@ -208,7 +207,6 @@ type ToggleResult struct {
 // 所有可选字段使用指针/HasXxx 标记：未设置表示「不修改」。
 // GroupIDs 采用整体替换语义：HasGroupIDs=true 时会用新列表覆盖账号原有分组。
 type BulkUpdateInput struct {
-	PlanType                *string
 	UpstreamIsPool          *bool
 	IDs                     []int
 	State                   *string

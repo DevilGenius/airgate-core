@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-func TestManualPlanTypeUpdateWhileLocked(t *testing.T) {
-	for _, plan := range []string{" team ", ""} {
+func TestManualCredentialReplacementCannotModifyPlan(t *testing.T) {
+	for _, plan := range []string{"team", ""} {
 		var captured UpdateInput
 		service := NewService(stubRepository{
 			findByID: func(context.Context, int, LoadOptions) (Account, error) {
@@ -18,21 +18,17 @@ func TestManualPlanTypeUpdateWhileLocked(t *testing.T) {
 				return Account{ID: 1, Credentials: input.Credentials}, nil
 			},
 		}, nil, nil, nil)
-		if _, err := service.Update(t.Context(), 1, UpdateInput{PlanType: &plan}); err != nil {
+		if _, err := service.Update(t.Context(), 1, UpdateInput{Credentials: map[string]string{"access_token": "new", "plan_type": plan}}); err != nil {
 			t.Fatal(err)
 		}
-		want := "team"
-		if plan == "" {
-			want = ""
-		}
-		if captured.AutomaticCredentials || captured.Credentials["plan_type"] != want || captured.Credentials["access_token"] != "secret" || captured.HasExtra {
+		if captured.AutomaticCredentials || captured.Credentials["plan_type"] != "plus" || captured.Credentials["access_token"] != "new" || captured.HasExtra {
 			t.Fatalf("manual patch: %+v", captured)
 		}
 	}
 }
 
-func TestBulkPlanTypePreservesEachCredentialAndExtra(t *testing.T) {
-	plan, pool := "prolite", false
+func TestBulkUpdatePreservesCredentialsAndExtra(t *testing.T) {
+	pool := false
 	patches := map[int]UpdateInput{}
 	service := NewService(stubRepository{
 		findByID: func(_ context.Context, id int, _ LoadOptions) (Account, error) {
@@ -44,12 +40,12 @@ func TestBulkPlanTypePreservesEachCredentialAndExtra(t *testing.T) {
 		},
 		listAll: func(context.Context, ListFilter) ([]Account, error) { return nil, nil },
 	}, nil, nil, nil)
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{IDs: []int{1, 2}, PlanType: &plan, UpstreamIsPool: &pool, Extra: map[string]any{"plan_type_locked": false}, HasExtra: true})
-	if result.Success != 2 {
+	result := service.BulkUpdate(t.Context(), BulkUpdateInput{IDs: []int{1, 2}, UpstreamIsPool: &pool, Extra: map[string]any{"msg_lock_enabled": true}, HasExtra: true})
+	if result.Success != 2 || len(patches) != 2 {
 		t.Fatalf("bulk update: %+v", result)
 	}
 	for id, patch := range patches {
-		if patch.Credentials["plan_type"] != plan || patch.Credentials["access_token"] != fmt.Sprint(id) || patch.Extra["keep"] != id || patch.Extra["plan_type_locked"] != false || patch.UpstreamIsPool == nil || *patch.UpstreamIsPool {
+		if patch.Credentials != nil || patch.Extra["keep"] != id || patch.Extra["plan_type_locked"] != nil || patch.Extra["msg_lock_enabled"] != true || patch.UpstreamIsPool == nil || *patch.UpstreamIsPool {
 			t.Fatalf("patch %d: %+v", id, patch)
 		}
 	}

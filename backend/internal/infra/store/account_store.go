@@ -713,45 +713,7 @@ func (s *AccountStore) Update(ctx context.Context, id int, input appaccount.Upda
 		}
 		return mapAccount(updated), nil
 	}
-	if input.HasEmail || input.Credentials != nil {
-		var (
-			resolvedEmail       *string
-			resolvedCredentials map[string]string
-			identityErr         error
-		)
-		if input.HasEmail && input.Credentials != nil {
-			resolvedEmail, resolvedCredentials, identityErr = accountidentity.ResolveUpdate(
-				nil,
-				nil,
-				input.Email,
-				true,
-				input.Credentials,
-			)
-		} else {
-			current, queryErr := accountscope.QueryByID(s.db, id).
-				Select(entaccount.FieldEmail, entaccount.FieldCredentials).
-				Only(ctx)
-			if queryErr != nil {
-				if ent.IsNotFound(queryErr) {
-					return appaccount.Account{}, appaccount.ErrAccountNotFound
-				}
-				return appaccount.Account{}, queryErr
-			}
-			resolvedEmail, resolvedCredentials, identityErr = accountidentity.ResolveUpdate(
-				current.Email,
-				current.Credentials,
-				input.Email,
-				input.HasEmail,
-				input.Credentials,
-			)
-		}
-		if identityErr != nil {
-			return appaccount.Account{}, mapAccountIdentityError(identityErr)
-		}
-		input.Email = resolvedEmail
-		input.HasEmail = true
-		input.Credentials = resolvedCredentials
-	}
+	updatingIdentity := input.HasEmail || input.Credentials != nil
 
 	tx, err := s.db.Tx(ctx)
 	if err != nil {
@@ -769,16 +731,20 @@ func (s *AccountStore) Update(ctx context.Context, id int, input appaccount.Upda
 	}
 
 	var current *ent.Account
-	if input.HasProxyID || input.HasGroupIDs {
+	if updatingIdentity || input.HasProxyID || input.HasGroupIDs {
 		query := accountscope.QueryByID(tx.Client(), id)
+		if !input.HasProxyID && !input.HasGroupIDs {
+			query.Select(entaccount.FieldEmail, entaccount.FieldCredentials)
+		}
 		if input.HasProxyID {
 			query.WithProxy()
 		}
 		if input.HasGroupIDs {
 			query.WithGroups(func(groups *ent.GroupQuery) { groups.Select(entgroup.FieldID) })
-			if s.db.Driver().Dialect() == dialect.Postgres {
-				query.Unique(false).Where(func(selector *sql.Selector) { selector.For(sql.LockNoKeyUpdate) })
-			}
+		}
+		// Read the latest provider plan under the same lock as the replacement.
+		if (updatingIdentity || input.HasGroupIDs) && s.db.Driver().Dialect() == dialect.Postgres {
+			query.Unique(false).Where(func(selector *sql.Selector) { selector.For(sql.LockNoKeyUpdate) })
 		}
 		var queryErr error
 		current, queryErr = query.Only(ctx)
@@ -790,6 +756,15 @@ func (s *AccountStore) Update(ctx context.Context, id int, input appaccount.Upda
 		}
 	}
 
+	if updatingIdentity {
+		input.Email, input.Credentials, err = accountidentity.ResolveUpdate(
+			current.Email, current.Credentials, input.Email, input.HasEmail, input.Credentials,
+		)
+		if err != nil {
+			return appaccount.Account{}, mapAccountIdentityError(err)
+		}
+		input.HasEmail = true
+	}
 	builder := accountscope.UpdateOneID(tx.Client(), id)
 
 	if input.Name != nil {

@@ -8,8 +8,6 @@ export type BulkEditInitialValues = {
   priority?: number;
   priorityMax?: number;
   priorityMin?: number;
-  planType?: string;
-  planTypeLocked?: boolean;
   poolMode?: boolean;
   messageLockEnabled?: boolean;
   dispatchEnabled?: boolean;
@@ -88,8 +86,6 @@ export function getBulkEditInitialValues(rows: AccountResp[], selectedIds: numbe
     priority: getCommonNumber((account) => account.priority),
     priorityMax: hasCompletePriorityRange ? Math.max(...priorities) : undefined,
     priorityMin: hasCompletePriorityRange ? Math.min(...priorities) : undefined,
-    planType: getCommonValue((account) => account.credentials.plan_type ?? ''),
-    planTypeLocked: getCommonValue((account) => account.extra?.plan_type_locked === true),
     poolMode: getCommonValue((account) => account.upstream_is_pool),
     messageLockEnabled: getCommonValue((account) => getAccountMessageLockEnabled(account.extra)),
     dispatchEnabled: getCommonValue((account) => account.state !== 'disabled'),

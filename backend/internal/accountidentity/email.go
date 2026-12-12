@@ -107,6 +107,17 @@ func ResolveUpdate(
 		return nil, nil, err
 	}
 
+	// Manual credential replacement must not add, clear or overwrite the
+	// plan reported by the provider. SyncCredentials returns a private copy.
+	manualCredentials := func(email *string) map[string]string {
+		credentials := nonNilCredentials(SyncCredentials(requestedCredentials, email))
+		if plan, ok := currentCredentials["plan_type"]; ok {
+			credentials["plan_type"] = plan
+		} else {
+			delete(credentials, "plan_type")
+		}
+		return credentials
+	}
 	if hasEmail {
 		topLevel, err := NormalizeOptional(requestedEmail)
 		if err != nil {
@@ -122,7 +133,7 @@ func ResolveUpdate(
 		if present && !equalOptional(topLevel, credentialEmail) {
 			return nil, nil, ErrEmailMismatch
 		}
-		return topLevel, nonNilCredentials(SyncCredentials(requestedCredentials, topLevel)), nil
+		return topLevel, manualCredentials(topLevel), nil
 	}
 
 	credentialEmail, present, err := CredentialEmail(requestedCredentials)
@@ -130,9 +141,9 @@ func ResolveUpdate(
 		return nil, nil, err
 	}
 	if present {
-		return credentialEmail, nonNilCredentials(SyncCredentials(requestedCredentials, credentialEmail)), nil
+		return credentialEmail, manualCredentials(credentialEmail), nil
 	}
-	return resolvedCurrent, nonNilCredentials(SyncCredentials(requestedCredentials, resolvedCurrent)), nil
+	return resolvedCurrent, manualCredentials(resolvedCurrent), nil
 }
 
 func equalOptional(left, right *string) bool {

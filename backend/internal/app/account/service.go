@@ -18,7 +18,6 @@ import (
 
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
-	"github.com/DevilGenius/airgate-core/internal/accountcredentials"
 	"github.com/DevilGenius/airgate-core/internal/accountpriority"
 	"github.com/DevilGenius/airgate-core/internal/accountweight"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
@@ -640,21 +639,10 @@ func (s *Service) Update(ctx context.Context, id int, input UpdateInput) (Accoun
 	if err := validateProxySlotAssignment(input.HasProxyID, input.ProxyID, input.ProxyAssignment, input.ProxySlot); err != nil {
 		return Account{}, err
 	}
-	if input.HasEmail || input.Credentials != nil || input.PlanType != nil {
+	if input.HasEmail || input.Credentials != nil {
 		current, err := s.repo.FindByID(ctx, id, LoadOptions{})
 		if err != nil {
 			return Account{}, err
-		}
-		if input.PlanType != nil {
-			if input.Credentials == nil {
-				input.Credentials = cloneStringMap(current.Credentials)
-			} else {
-				input.Credentials = cloneStringMap(input.Credentials)
-			}
-			if input.Credentials == nil {
-				input.Credentials = map[string]string{}
-			}
-			input.Credentials["plan_type"] = strings.TrimSpace(*input.PlanType)
 		}
 		input, err = normalizeAccountIdentityUpdate(current, input)
 		if err != nil {
@@ -900,7 +888,7 @@ func (s *Service) BulkUpdate(ctx context.Context, input BulkUpdateInput) BulkRes
 			ProxySlot:               input.ProxySlot,
 		}
 		var existing *Account
-		needsExisting := input.HasExtra || input.PlanType != nil || (input.PriorityOffset != nil && *input.PriorityOffset != 0)
+		needsExisting := input.HasExtra || (input.PriorityOffset != nil && *input.PriorityOffset != 0)
 		if needsExisting {
 			account, err := s.repo.FindByID(ctx, id, LoadOptions{})
 			if err != nil {
@@ -908,13 +896,6 @@ func (s *Service) BulkUpdate(ctx context.Context, input BulkUpdateInput) BulkRes
 				continue
 			}
 			existing = &account
-		}
-		if input.PlanType != nil {
-			patch.Credentials = cloneStringMap(existing.Credentials)
-			if patch.Credentials == nil {
-				patch.Credentials = map[string]string{}
-			}
-			patch.Credentials["plan_type"] = strings.TrimSpace(*input.PlanType)
 		}
 		if input.PriorityOffset != nil && *input.PriorityOffset != 0 {
 			nextPriority, ok := accountpriority.AddOffset(existing.Priority, *input.PriorityOffset)
@@ -977,7 +958,7 @@ func (s *Service) BulkUpdate(ctx context.Context, input BulkUpdateInput) BulkRes
 			s.usage.cacheAccountProfiles(ctx, accounts)
 		}
 	}
-	if result.Success > 0 && (input.State != nil || input.PlanType != nil || input.UpstreamIsPool != nil) {
+	if result.Success > 0 && (input.State != nil || input.UpstreamIsPool != nil) {
 		s.InvalidateUsageCache("")
 	}
 	return result
@@ -1142,11 +1123,14 @@ func mergeAnyMap(base, patch map[string]any) map[string]any {
 }
 
 func stripDeprecatedAccountExtra(extra map[string]any) map[string]any {
-	if _, exists := extra[deprecatedGroupPrioritiesExtraKey]; !exists {
+	_, oldPriorities := extra[deprecatedGroupPrioritiesExtraKey]
+	_, oldPlanLock := extra["plan_type_locked"]
+	if !oldPriorities && !oldPlanLock {
 		return extra
 	}
 	cleaned := maps.Clone(extra)
 	delete(cleaned, deprecatedGroupPrioritiesExtraKey)
+	delete(cleaned, "plan_type_locked")
 	return cleaned
 }
 
@@ -1804,9 +1788,6 @@ func (s *Service) refreshToken(ctx context.Context, item Account, probeUsage boo
 		credentials = map[string]string{}
 	}
 	for key, value := range result.Extra {
-		if key == "plan_type" && accountcredentials.PlanTypeLocked(item.Extra) {
-			continue
-		}
 		if shouldPersistTokenRefreshExtra(key, value) {
 			credentials[key] = value
 		}

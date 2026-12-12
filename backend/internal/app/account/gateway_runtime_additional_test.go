@@ -121,7 +121,7 @@ func (c accountGatewayCatalog) GetPluginByPlatform(platform string) *plugin.Plug
 	return c.instances[platform]
 }
 
-func TestTokenRefreshPreservesLockedPlan(t *testing.T) {
+func TestTokenRefreshUpdatesProviderPlan(t *testing.T) {
 	runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{
 		platform: "openai",
 		handle: func(context.Context, string, string, string, http.Header, []byte) (int, http.Header, []byte, error) {
@@ -141,7 +141,7 @@ func TestTokenRefreshPreservesLockedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.PlanType != "team" || captured.Credentials["plan_type"] != "team" || captured.Credentials["access_token"] != "new" || !captured.AutomaticCredentials {
+	if result.PlanType != "pro" || captured.Credentials["plan_type"] != "pro" || captured.Credentials["access_token"] != "new" || !captured.AutomaticCredentials {
 		t.Fatalf("result=%+v patch=%+v", result, captured)
 	}
 }

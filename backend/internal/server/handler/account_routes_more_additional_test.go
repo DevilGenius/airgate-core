@@ -30,19 +30,31 @@ func TestAccountPlanTypeUpdateRoutes(t *testing.T) {
 		SetExtra(map[string]any{"plan_type_locked": true, "keep": "value"}).SaveX(t.Context())
 	service := appaccount.NewService(store.NewAccountStore(db), nil, scheduler.NewConcurrencyManager(nil), nil)
 	h := NewAccountHandler(service, nil)
-	w := invokeHandlerForValidation(http.MethodPatch, "/accounts/1", `{"plan_type":" team "}`, gin.Params{{Key: "id", Value: fmt.Sprint(item.ID)}}, nil, h.UpdateAccount)
-	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
-	updated := db.Account.GetX(t.Context(), item.ID)
-	if updated.Credentials["plan_type"] != "team" || updated.Credentials["access_token"] != "secret" || updated.Extra["plan_type_locked"] != true {
-		t.Fatalf("single update: %+v", updated)
+	params := gin.Params{{Key: "id", Value: fmt.Sprint(item.ID)}}
+	for _, payload := range []string{`{"plan_type":"team"}`, `{"plan_type":null}`, `{"credentials":{"plan_type":""}}`, `{"extra":{"plan_type_locked":false}}`} {
+		w := invokeHandlerForValidation(http.MethodPatch, "/accounts/1", payload, params, nil, h.UpdateAccount)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("single %s: %d", payload, w.Code)
+		}
 	}
-	w = invokeHandlerForValidation(http.MethodPatch, "/accounts/bulk", fmt.Sprintf(`{"account_ids":[%d],"plan_type":"","upstream_is_pool":true,"extra":{"plan_type_locked":false}}`, item.ID), nil, nil, h.BulkUpdateAccounts)
+	for _, field := range []string{`"plan_type":""`, `"credentials":{"plan_type":"team"}`, `"extra":{"plan_type":"pro"}`, `"extra":{"plan_type_locked":true}`} {
+		w := invokeHandlerForValidation(http.MethodPatch, "/accounts/bulk", fmt.Sprintf(`{"account_ids":[%d],%s,"upstream_is_pool":true}`, item.ID, field), nil, nil, h.BulkUpdateAccounts)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("bulk %s: %d", field, w.Code)
+		}
+	}
+	if db.Account.GetX(t.Context(), item.ID).UpstreamIsPool {
+		t.Fatal("rejected patch partially applied")
+	}
+	w := invokeHandlerForValidation(http.MethodPatch, "/accounts/1", `{"credentials":{"access_token":"new"}}`, params, nil, h.UpdateAccount)
+	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
+	w = invokeHandlerForValidation(http.MethodPatch, "/accounts/bulk", fmt.Sprintf(`{"account_ids":[%d],"upstream_is_pool":true,"extra":{"msg_lock_enabled":true}}`, item.ID), nil, nil, h.BulkUpdateAccounts)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 	if !strings.Contains(w.Body.String(), `"success":1`) {
 		t.Fatal(w.Body.String())
 	}
-	updated = db.Account.GetX(t.Context(), item.ID)
-	if updated.Credentials["plan_type"] != "" || updated.Credentials["access_token"] != "secret" || updated.Extra["keep"] != "value" || updated.Extra["plan_type_locked"] != false || !updated.UpstreamIsPool {
+	updated := db.Account.GetX(t.Context(), item.ID)
+	if updated.Credentials["plan_type"] != "plus" || updated.Credentials["access_token"] != "new" || updated.Extra["keep"] != "value" || updated.Extra["plan_type_locked"] != nil || !updated.UpstreamIsPool {
 		t.Fatalf("bulk update: %+v", updated)
 	}
 }
