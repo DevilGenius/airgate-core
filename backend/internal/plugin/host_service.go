@@ -39,6 +39,7 @@ import (
 //   - 不要求插件持有 admin_api_key——broker 子进程隧道天然互信，但仍然要做
 //     capability 级权限隔离。
 type HostService struct {
+	Generate    HostGenerator
 	db          *ent.Client
 	manager     *Manager
 	scheduler   *scheduler.Scheduler
@@ -230,7 +231,7 @@ func (h *HostService) invoke(
 		if err := decodeHostPayload(payload, &req); err != nil {
 			return nil, err
 		}
-		return h.forward(ctx, req)
+		return h.generate(ctx, pluginID, req, nil)
 	case hostMethodPlatformsList:
 		return h.listPlatforms(ctx)
 	case hostMethodModelsList:
@@ -319,7 +320,6 @@ func (h *HostService) invokeStream(
 	first *pb.HostStreamFrame,
 	stream pb.CoreInvokeService_InvokeStreamServer,
 ) error {
-	_ = pluginID
 	switch first.Method {
 	case hostMethodGatewayForward:
 		var req hostForwardRequest
@@ -327,7 +327,8 @@ func (h *HostService) invokeStream(
 			return err
 		}
 		req.Stream = true
-		return h.forwardStream(ctx, req, stream)
+		_, err := h.generate(ctx, pluginID, req, stream)
+		return err
 	default:
 		return status.Errorf(codes.Unimplemented, "unknown host stream method: %s", first.Method)
 	}
@@ -379,7 +380,10 @@ type hostForwardRequest struct {
 }
 
 type hostListModelsRequest struct {
-	Platform string `json:"platform"`
+	UserID    int64  `json:"user_id"`
+	GroupID   int64  `json:"group_id"`
+	Platform  string `json:"platform"`
+	Operation string `json:"operation"`
 }
 
 type hostGetUserInfoRequest struct {
@@ -473,8 +477,8 @@ func (h *HostService) selectAccount(ctx context.Context, req hostSelectAccountRe
 
 	model := req.Model
 	if model == "" {
-		if models := h.manager.GetModels(g.Platform); len(models) > 0 {
-			model = models[0].ID
+		if models := h.manager.routingRuntime.ProbeModels(g.Platform, req.GroupID); len(models) > 0 {
+			model = models[0]
 		}
 	}
 
@@ -485,7 +489,7 @@ func (h *HostService) selectAccount(ctx context.Context, req hostSelectAccountRe
 
 	plans := dispatchresolver.ResolveDispatchPlans(
 		g.Platform,
-		g.DispatchResolver,
+		nil,
 		hostForwardMethodFromString(req.Method),
 		req.Path,
 		model,
@@ -537,8 +541,8 @@ func (h *HostService) probeForward(ctx context.Context, req hostProbeForwardRequ
 
 	model := req.Model
 	if model == "" {
-		if models := h.manager.GetModels(g.Platform); len(models) > 0 {
-			model = pickProbeModel(models)
+		if models := h.manager.routingRuntime.ProbeModels(g.Platform, req.GroupID); len(models) > 0 {
+			model = models[0]
 		}
 	}
 	if model == "" {
@@ -548,7 +552,7 @@ func (h *HostService) probeForward(ctx context.Context, req hostProbeForwardRequ
 
 	plans := dispatchresolver.ResolveDispatchPlans(
 		g.Platform,
-		g.DispatchResolver,
+		nil,
 		http.MethodPost,
 		"",
 		model,
@@ -742,7 +746,7 @@ func (h *HostService) forward(ctx context.Context, req hostForwardRequest) (map[
 			}
 			route.DispatchPlans = plans
 		}
-		clientModel := h.resolveHostModel(route.Platform, req.Model)
+		clientModel := req.Model
 		if clientModel == "" {
 			slog.Warn("host_forward_no_model",
 				sdk.LogFieldPlatform, route.Platform, sdk.LogFieldGroupID, route.GroupID)
@@ -956,7 +960,7 @@ func (h *HostService) forwardStream(ctx context.Context, req hostForwardRequest,
 			}
 			route.DispatchPlans = plans
 		}
-		clientModel := h.resolveHostModel(route.Platform, req.Model)
+		clientModel := req.Model
 		if clientModel == "" {
 			slog.Warn("host_forward_stream_no_model",
 				sdk.LogFieldPlatform, route.Platform, sdk.LogFieldGroupID, route.GroupID)
@@ -1336,22 +1340,39 @@ func (h *HostService) listPlatforms(_ context.Context) (map[string]interface{}, 
 	return map[string]interface{}{"platforms": platforms}, nil
 }
 
-// listModels 列出指定平台的模型列表。
+// Only expose public aliases from live, authorized group bindings. Neither
+// plugin discovery nor account diagnostics are a user-facing model catalog.
 func (h *HostService) listModels(_ context.Context, req hostListModelsRequest) (map[string]interface{}, error) {
-	if req.Platform == "" {
-		return nil, status.Error(codes.InvalidArgument, "platform 不能为空")
+	if req.UserID <= 0 || req.GroupID < 0 {
+		return nil, status.Error(codes.InvalidArgument, "invalid catalog principal")
 	}
-	models := h.manager.GetModels(req.Platform)
+	if !routegraph.User(int(req.UserID)).Active() {
+		return nil, status.Error(codes.PermissionDenied, "inactive catalog principal")
+	}
+	if h.manager == nil {
+		return nil, status.Error(codes.Unavailable, "catalog unavailable")
+	}
+	models, err := h.manager.routingRuntime.RequestModels(func(id int64) bool {
+		if req.GroupID != 0 && req.GroupID != id {
+			return false
+		}
+		group := routegraph.Group(int(id))
+		if group == nil {
+			return false
+		}
+		_, allowed := group.AllowedUsers[int(req.UserID)]
+		return !group.IsExclusive || allowed
+	}, req.Platform, req.Operation)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "catalog unavailable")
+	}
 	items := make([]map[string]interface{}, 0, len(models))
-	for _, m := range models {
-		items = append(items, map[string]interface{}{
-			"id":                m.ID,
-			"name":              m.Name,
-			"context_window":    int64(m.ContextWindow),
-			"max_output_tokens": int64(m.MaxOutputTokens),
-			"capabilities":      m.Capabilities,
-			"metadata":          m.Metadata,
-		})
+	for _, name := range models {
+		item := map[string]interface{}{"id": name, "name": name}
+		if req.Operation != "" {
+			item["capabilities"] = []string{req.Operation}
+		}
+		items = append(items, item)
 	}
 	return map[string]interface{}{"models": items}, nil
 }
@@ -1494,11 +1515,11 @@ func (h *HostService) hostForwardRoutes(ctx context.Context, req hostForwardRequ
 		}
 		clientModel := req.Model
 		if clientModel == "" {
-			clientModel = h.resolveHostModel(g.Platform, "")
+			return nil, "", status.Error(codes.InvalidArgument, "model required")
 		}
 		plans := dispatchresolver.ResolveDispatchPlans(
 			g.Platform,
-			g.DispatchResolver,
+			nil,
 			hostForwardMethod(req),
 			req.Path,
 			clientModel,
@@ -1535,15 +1556,12 @@ func (h *HostService) hostForwardRoutes(ctx context.Context, req hostForwardRequ
 	}
 
 	platform := protoHeadersToHTTPHost(req.Headers).Get("X-Airgate-Platform")
-	if platform == "" && req.Model != "" {
-		platform = h.manager.FindPlatformByModel(req.Model)
-	}
 	if platform == "" {
 		return nil, "", status.Error(codes.InvalidArgument, "platform 不能为空")
 	}
 	clientModel := req.Model
 	if clientModel == "" {
-		clientModel = h.resolveHostModel(platform, "")
+		return nil, "", status.Error(codes.InvalidArgument, "model required")
 	}
 	u := routegraph.User(int(req.UserID))
 	if u == nil {
@@ -1580,17 +1598,6 @@ func (h *HostService) hostForwardRoutes(ctx context.Context, req hostForwardRequ
 
 func hostForwardReasoningEffort(req hostForwardRequest) string {
 	return parseBody(hostForwardBody(req.Body), protoHeadersToHTTPHost(req.Headers).Get("Content-Type")).ReasoningEffort
-}
-
-func (h *HostService) resolveHostModel(platform, model string) string {
-	if model != "" {
-		return model
-	}
-	models := h.manager.GetModels(platform)
-	if len(models) == 0 {
-		return ""
-	}
-	return models[0].ID
 }
 
 func (h *HostService) pickHostAccount(ctx context.Context, plans []sdk.DispatchPlan, platform string, groupID int, sessionID string, excludeIDs ...int) (*ent.Account, sdk.DispatchPlan, error) {
@@ -1665,14 +1672,7 @@ func hostForwardHeaders(req hostForwardRequest, route routing.Candidate) http.He
 	for operation, enabled := range route.GroupOperationPolicies {
 		headers.Set("X-Airgate-Operation-"+canonicalHeaderToken(operation), strconv.FormatBool(enabled))
 	}
-	for plugin, kv := range route.GroupPluginSettings {
-		for k, v := range kv {
-			if v == "" {
-				continue
-			}
-			headers.Set("X-Airgate-Plugin-"+canonicalHeaderToken(plugin)+"-"+canonicalHeaderToken(k), v)
-		}
-	}
+	setPluginHeaders(headers, route.GroupPluginSettings)
 	return headers
 }
 
@@ -1745,7 +1745,7 @@ func hostResolvedModelPlans(route routing.Candidate, req hostForwardRequest, tar
 	}
 	plans := dispatchresolver.ResolveDispatchPlans(
 		route.Platform,
-		group.DispatchResolver,
+		nil,
 		hostForwardMethod(req),
 		req.Path,
 		targetClientModel,
@@ -2035,5 +2035,5 @@ func hostFallbackTarget(route routing.Candidate, req hostForwardRequest, plan sd
 	if group == nil {
 		return "", false
 	}
-	return dispatchresolver.FallbackTarget(route.Platform, group.DispatchResolver, hostForwardMethod(req), req.Path, plan, outcome)
+	return dispatchresolver.FallbackTarget(route.Platform, nil, hostForwardMethod(req), req.Path, plan, outcome)
 }

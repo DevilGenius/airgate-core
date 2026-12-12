@@ -1,61 +1,45 @@
-package attempt
+package attempt_test
 
 import (
-	"database/sql"
+	"encoding/json"
 	"errors"
 	"math/big"
-	"os"
 	"testing"
+	"time"
 
+	"github.com/DevilGenius/airgate-core/internal/attempt"
+	"github.com/DevilGenius/airgate-core/internal/billing"
+	catalogstore "github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
+	"github.com/DevilGenius/airgate-core/internal/infra/store/ledger"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/DevilGenius/airgate-core/internal/testdb/postgres"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/google/uuid"
 )
 
 // Separate from the routing publication fixture: this exercises PostgreSQL row
 // locks, the existing usage schema, CTE rollups and exact decimal debits.
 func TestPostgresRoutingUsage(t *testing.T) {
-	dsn := os.Getenv("AIRGATE_USAGE_EPHEMERAL_DSN")
-	if dsn == "" {
-		t.Skip("requires an empty disposable airgate_usage_test database")
-	}
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var empty bool
-	if err = db.QueryRow(`SELECT current_database()='airgate_usage_test' AND NOT EXISTS (SELECT FROM pg_tables WHERE schemaname='public')`).Scan(&empty); err != nil || !empty {
-		t.Fatal("requires an empty disposable database", err)
-	}
-	_, err = db.Exec(`CREATE TABLE users(id bigint PRIMARY KEY,status text,balance numeric(20,8));
-CREATE TABLE api_keys(id bigint PRIMARY KEY,user_api_keys bigint,status text,quota_usd numeric,used_quota numeric(20,8),used_quota_actual numeric(20,8),expires_at timestamptz);
-CREATE TABLE accounts(id bigint PRIMARY KEY,deleted_at timestamptz,last_used_at timestamptz);
-INSERT INTO users VALUES(1,'active',10); INSERT INTO api_keys VALUES(3,1,'active',0,0,0,NULL); INSERT INTO accounts(id) VALUES(656);
-CREATE TABLE routing_execution_requests(request_id text PRIMARY KEY,bundle_id bigint,identity jsonb,state text DEFAULT 'started',completion_digest text,settlement jsonb,failure text,created_at timestamptz DEFAULT now(),completed_at timestamptz);
-CREATE TABLE routing_execution_attempts(attempt_id text PRIMARY KEY,request_id text,bundle_id bigint,target_key text,identity jsonb,state text DEFAULT 'started',outcome jsonb,base_cost jsonb,completion_digest text,failure text,created_at timestamptz DEFAULT now(),completed_at timestamptz);
-CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NOT NULL,platform text,model text,input_tokens bigint,output_tokens bigint,cached_input_tokens bigint,cache_creation_tokens bigint,reasoning_output_tokens bigint,
- input_price numeric(20,8),output_price numeric(20,8),cached_input_price numeric(20,8),cache_creation_price numeric(20,8),input_cost numeric(20,8),output_cost numeric(20,8),cached_input_cost numeric(20,8),cache_creation_cost numeric(20,8),total_cost numeric(20,8),actual_cost numeric(20,8),billed_cost numeric(20,8),account_cost numeric(20,8),
- rate_multiplier float8,sell_rate float8,account_rate_multiplier float8,service_tier text,stream boolean,duration_ms bigint,first_event_ms bigint,first_token_ms bigint,ws_dial_ms bigint,user_agent text,ip_address text,endpoint text,reasoning_effort text,usage_metadata jsonb,user_id_snapshot bigint,user_email_snapshot text,created_at timestamptz,user_usage_logs bigint,api_key_usage_logs bigint,account_usage_logs bigint,group_usage_logs bigint);`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range []string{"20260701012000_usage_hourly_rollups.sql", "20260825090000_usage_api_key_hourly_rollups.sql"} {
-		data, err := os.ReadFile("../bootstrap/migrations/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = db.Exec(string(data)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err = db.Exec(`ALTER TABLE usage_hourly_rollups ADD COLUMN first_event_requests bigint NOT NULL DEFAULT 0, ADD COLUMN first_event_ms bigint NOT NULL DEFAULT 0`); err != nil {
-		t.Fatal(err)
-	}
+	db, client := postgres.Open(t, "AIRGATE_USAGE_EPHEMERAL_DSN", "airgate_usage_test", nil)
 	ctx := t.Context()
-	j := SQLJournal{DB: db, LogContext: UsageContext{Endpoint: "/v1/responses", Stream: true, Effort: "high"}}
+	// Deliberately use different IDs for every principal to catch FK mixups.
+	if _, err := db.Exec(`SELECT setval(pg_get_serial_sequence('groups','id'),19,false),
+ setval(pg_get_serial_sequence('api_keys','id'),3,false),setval(pg_get_serial_sequence('accounts','id'),656,false),
+ setval(pg_get_serial_sequence('routing_bundles','id'),4,false)`); err != nil {
+		t.Fatal(err)
+	}
+	user := client.User.Create().SetEmail("owner@test.invalid").SetPasswordHash("hash").SetBalance(10).SaveX(ctx)
+	client.User.Create().SetEmail("other@test.invalid").SetPasswordHash("hash").SaveX(ctx)
+	group := client.Group.Create().SetName("private").SetPlatform("openai").SetIsExclusive(true).SaveX(ctx)
+	client.Group.Create().SetName("other").SetPlatform("openai").SaveX(ctx)
+	client.Account.Create().SetName("primary").SetPlatform("openai").SetType("apikey").AddGroups(group).SaveX(ctx)
+	client.APIKey.Create().SetName("test").SetKeyHash("hash").SetUser(user).SetGroup(group).SaveX(ctx)
+	store := ledger.New(db)
+	j := attempt.DurableJournal{Store: store, LogContext: attempt.UsageContext{Endpoint: "/v1/responses", Stream: true, Effort: "high"}}
+	review := billing.Reconciliation{Store: store}
 	scheme := metering.Scheme{ID: "openai.api.tokens", Version: 1, Dimensions: metering.TokenDimensions(), Attributes: map[string]metering.Attribute{"service_tier": {Values: []string{"priority", "default"}, Default: new("default")}}, Observations: []string{"reasoning_tokens"}}
 	const upstream = "qwen3.8-flash-next"
 	sale := routingbundle.Price{Currency: "USD", Scheme: scheme.ID, Version: 1}
@@ -69,11 +53,25 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	if err != nil {
 		t.Fatal(err)
 	}
-	shot, err := routingbundle.Compile(routingbundle.Catalog{ID: 4,
+	catalog := routingbundle.Catalog{
 		Models:   []routingbundle.Model{{Key: "gpt-6.2-sol", Enabled: true, Pricing: sale}, {Key: upstream, Enabled: true, Pricing: base}},
 		Targets:  []routingbundle.Target{{Key: "line-1", Enabled: true, Model: upstream, Platform: "openai", ExecutionTemplate: "api_key", UpstreamModel: upstream}},
 		Requests: []routingbundle.RequestModel{{Key: "gpt-6.2-sol", Models: []string{upstream}}},
-	}, discovery)
+	}
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := catalogstore.New(db)
+	catalog.ID, err = repo.CreateDraft(ctx, nil, raw, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := routingbundle.Publisher{Store: repo, Validation: discovery}
+	if _, err = pub.PublishDraft(ctx, repo, catalog.ID, 1, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	shot, err := routingbundle.Compile(catalog, discovery)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +84,7 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := RequestRecord{BundleID: 4, GroupID: 19, UserID: 1, APIKeyID: 3, RequestedModel: plan.RequestedModel, ChargePriceKey: plan.ChargePriceKey(), SellRate: "0", Policy: plan.Policy}
+	root := billing.RequestRecord{BundleID: 4, GroupID: 19, UserID: 1, APIKeyID: 3, RequestedModel: plan.RequestedModel, ChargePriceKey: plan.ChargePriceKey(), SellRate: "0", Policy: plan.Policy}
 	cost := &priced
 	begin := func(id string, u *metering.Measurement, c *routingbundle.BaseCost) []string {
 		t.Helper()
@@ -94,7 +92,7 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 		if err := j.BeginRequest(ctx, root); err != nil {
 			t.Fatal(err)
 		}
-		a := AttemptRecord{RequestID: id, AttemptID: id + "-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+		a := attempt.AttemptRecord{RequestID: id, AttemptID: id + "-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 		if err := j.Begin(ctx, a); err != nil {
 			t.Fatal(err)
 		}
@@ -102,6 +100,11 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 			t.Fatal(err)
 		}
 		return []string{a.AttemptID}
+	}
+	stale := root
+	stale.RequestID, stale.GroupID = "stale-group", 20
+	if err := j.BeginRequest(ctx, stale); !errors.Is(err, attempt.ErrJournalConflict) {
+		t.Fatal("key authorized an unrelated group", err)
 	}
 	ids := begin("charged", usage, cost)
 	results := make(chan error, 8)
@@ -122,7 +125,8 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	}
 	assert(`SELECT count(*)=1 AND min(input_tokens)=2645 AND min(output_tokens)=89 AND min(reasoning_output_tokens)=50 AND min(input_price)=2 AND min(input_cost)=0.00529 AND min(actual_cost)=0.00618 AND min(billed_cost)=0 AND min(account_cost)=0.002734 FROM usage_logs`)
 	assert(`SELECT base_cost->'charge'->>'price_key'='model:gpt-6.2-sol' AND base_cost->'actual'->>'price_key'='model:qwen3.8-flash-next' FROM routing_execution_attempts WHERE request_id='charged'`)
-	assert(`SELECT balance=9.99382 FROM users`)
+	assert(`SELECT balance=9.99382 FROM users WHERE id=1`)
+	assert(`SELECT usage_metadata->>'routing.bundle_version_id'='4' AND usage_metadata->>'routing.target_key'='line-1' AND usage_metadata->>'routing.charge_price_key'='model:gpt-6.2-sol' AND usage_metadata->>'routing.actual_price_key'='model:qwen3.8-flash-next' AND usage_metadata->>'routing.protocol'='responses' FROM usage_logs WHERE billing_event_id='routing:charged'`)
 	assert(`SELECT used_quota=0 AND used_quota_actual=0.00618 FROM api_keys`)
 	assert(`SELECT model='qwen3.8-flash-next' AND account_usage_logs=656 AND stream AND endpoint='/v1/responses' AND usage_metadata->>'routing.billing_state'='settled' FROM usage_logs`)
 	assert(`SELECT last_used_at IS NOT NULL FROM accounts`)
@@ -142,12 +146,12 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	if err := j.FinishRequest(ctx, root, ids, true, nil); err == nil {
 		t.Fatal("missing owner mismatch error")
 	}
-	assert(`SELECT balance=9.99382 FROM users`)
+	assert(`SELECT balance=9.99382 FROM users WHERE id=1`)
 	assert(`SELECT state='pending_reconciliation' FROM routing_execution_requests WHERE request_id='owner-changed'`)
 	assert(`SELECT count(*)=4 AND sum(actual_cost)=0.00618 FROM usage_logs`)
 	assert(`SELECT sum(requests)=4 AND sum(actual_cost)=0.00618 FROM usage_hourly_rollups`)
 	assert(`SELECT sum(requests)=4 AND sum(actual_cost)=0.00618 FROM usage_api_key_hourly_rollups`)
-	if err := j.FinishRequest(ctx, root, nil, false, nil); !errors.Is(err, ErrJournalConflict) {
+	if err := j.FinishRequest(ctx, root, nil, false, nil); !errors.Is(err, attempt.ErrJournalConflict) {
 		t.Fatal("conflicting finalize accepted", err)
 	}
 	if _, err = db.Exec(`UPDATE api_keys SET user_api_keys=1`); err != nil {
@@ -175,21 +179,21 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	assert(`SELECT input_tokens=1000 AND output_tokens=50 AND service_tier='default' AND total_cost=0.0025 AND actual_cost=0.006 AND billed_cost=0.003 AND usage_metadata->>'routing.billing_state'='provisional' FROM usage_logs WHERE billing_event_id='routing:partial'`)
 	for _, tc := range []struct{ base, debit, billed string }{{"0.0025", "0.00000000", "0.00000000"}, {"0.0015", "-0.00200000", "-0.00100000"}, {"0.0035", "0.00200000", "0.00100000"}, {"0.0025000025", "0.00000001", "0.00000000"}} {
 		base, _ := new(big.Rat).SetString(tc.base)
-		adj, err := j.PreviewAdjustment(ctx, root.RequestID, root.BundleID, base)
+		adj, err := review.PreviewAdjustment(ctx, root.RequestID, root.BundleID, base)
 		if err != nil || adj.UserDebit != tc.debit || adj.KeyBilled != tc.billed {
 			t.Fatal(tc, adj, err)
 		}
 	}
-	if _, err = j.PreviewAdjustment(ctx, root.RequestID, root.BundleID+1, partialCost.Charge.Amount); err == nil {
+	if _, err = review.PreviewAdjustment(ctx, root.RequestID, root.BundleID+1, partialCost.Charge.Amount); err == nil {
 		t.Fatal("wrong bundle accepted")
 	}
-	assert(`SELECT balance=9.98782 FROM users`)
+	assert(`SELECT balance=9.98782 FROM users WHERE id=1`)
 	ids = begin("fee-only", nil, nil)
 	if err = j.FinishRequest(ctx, root, ids, true, pricing.ErrIncompleteUsage); err != nil {
 		t.Fatal(err)
 	}
 	assert(`SELECT actual_cost=0.001 AND billed_cost=0.0005 AND usage_metadata->>'routing.billing_state'='provisional' FROM usage_logs WHERE billing_event_id='routing:fee-only'`)
-	assert(`SELECT balance=9.98682 FROM users`)
+	assert(`SELECT balance=9.98682 FROM users WHERE id=1`)
 	assert(`SELECT used_quota=0.0035 AND used_quota_actual=0.01318 FROM api_keys`)
 	assert(`SELECT count(*)=6 AND sum(actual_cost)=0.01318 FROM usage_logs`)
 	assert(`SELECT sum(requests)=6 AND sum(actual_cost)=0.01318 FROM usage_hourly_rollups`)
@@ -201,7 +205,7 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	if err := j.BeginRequest(ctx, root); err != nil {
 		t.Fatal(err)
 	}
-	a := AttemptRecord{RequestID: root.RequestID, AttemptID: "repair-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+	a := attempt.AttemptRecord{RequestID: root.RequestID, AttemptID: "repair-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 	if err := j.Begin(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +223,7 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 		t.Fatal(err)
 	}
 	assert(`SELECT actual_cost=0.01336 AND billed_cost=0.00668 AND input_tokens=2645 AND usage_metadata->>'routing.billing_state'='provisional' FROM usage_logs WHERE billing_event_id='routing:repair'`)
-	assert(`SELECT balance=9.97346 FROM users`)
+	assert(`SELECT balance=9.97346 FROM users WHERE id=1`)
 	wrong := *cost
 	wrong.Charge = cost.Actual
 	ids = begin("wrong-price", usage, &wrong)
@@ -227,5 +231,100 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 		t.Fatal(err)
 	}
 	assert(`SELECT state='pending_reconciliation' AND settlement IS NULL FROM routing_execution_requests WHERE request_id='wrong-price'`)
-	assert(`SELECT balance=9.97346 FROM users`)
+	assert(`SELECT balance=9.97346 FROM users WHERE id=1`)
+
+	root.HostPlugin, root.APIKeyID, root.SellRate, root.RequestID = "client", 0, "1", "host"
+	if err := j.BeginRequest(ctx, root); !errors.Is(err, attempt.ErrJournalConflict) {
+		t.Fatal("exclusive group admitted without grant", err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_allowed_groups VALUES (1,19)`); err != nil {
+		t.Fatal(err)
+	}
+	ids = begin("host", usage, cost)
+	for range 2 {
+		if err := j.FinishRequest(ctx, root, ids, true, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assert(`SELECT balance=9.96010 FROM users WHERE id=1`)
+	assert(`SELECT used_quota=0.01018 AND used_quota_actual=0.02654 FROM api_keys`)
+	assert(`SELECT count(*)=1 FROM usage_logs WHERE api_key_usage_logs IS NULL AND billing_event_id='routing:host' AND actual_cost=0.01336 AND usage_metadata->>'routing.host_plugin'='client'`)
+
+	correction := billing.Correction{Actor: "admin:1", OperationID: uuid.NewString(), Reason: "verified final usage", Base: "0.0015", Expected: billing.Adjustment{UserDebit: "-0.00200000", KeyBilled: "-0.00100000"}}
+	wrongDelta := correction
+	wrongDelta.Expected.KeyBilled = "0.00000000"
+	if _, err := review.ConfirmAdjustment(ctx, "partial", 4, wrongDelta); !errors.Is(err, billing.ErrAdjustmentConflict) {
+		t.Fatal("accepted stale preview", err)
+	}
+	if _, err := db.Exec(`UPDATE api_keys SET user_api_keys=2`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := review.ConfirmAdjustment(ctx, "partial", 4, correction); !errors.Is(err, billing.ErrAdjustmentConflict) {
+		t.Fatal("changed owner", err)
+	}
+	assert(`SELECT count(*)=0 FROM routing_adjustments`)
+	assert(`SELECT balance=9.96010 FROM users WHERE id=1`)
+	assert(`SELECT actual_cost=0.006 AND usage_metadata->>'routing.billing_state'='provisional' FROM usage_logs WHERE billing_event_id='routing:partial'`)
+	if _, err := db.Exec(`UPDATE api_keys SET user_api_keys=1`); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		go func() { _, err := review.ConfirmAdjustment(ctx, "partial", 4, correction); results <- err }()
+	}
+	for range 8 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	assert(`SELECT balance=9.96210 FROM users WHERE id=1`)
+	assert(`SELECT used_quota=0.00918 AND used_quota_actual=0.02454 FROM api_keys`)
+	assert(`SELECT state='settled' AND settlement->>'user_debit'='0.00400000' AND original_settlement->>'user_debit'='0.00600000' AND user_delta=-0.002 AND key_delta=-0.001 FROM routing_execution_requests JOIN routing_adjustments USING(request_id) WHERE request_id='partial'`)
+	assert(`SELECT sum(requests)=9 AND sum(actual_cost)=0.03790 FROM usage_hourly_rollups`)
+	assert(`SELECT sum(requests)=9 AND sum(actual_cost)=0.03790 AND sum(billed_cost)=0.02254 FROM usage_api_key_hourly_rollups`)
+	pending, err := j.Pending(ctx, time.Now().Add(time.Minute), 100)
+	if err != nil || len(pending) == 0 {
+		t.Fatal(pending, err)
+	}
+	for _, p := range pending {
+		if p.Record.RequestID == "partial" {
+			t.Fatal("corrected attempt still pending")
+		}
+	}
+	other := correction
+	other.Expected = billing.Adjustment{UserDebit: "0.00300000", KeyBilled: "0.00150000"}
+	if _, err := review.ConfirmAdjustment(ctx, "fee-only", 4, other); !errors.Is(err, billing.ErrAdjustmentConflict) {
+		t.Fatal("operation reused on another request", err)
+	}
+	assert(`SELECT count(*)=1 FROM routing_adjustments`)
+	if _, err := db.Exec(`DELETE FROM routing_adjustments WHERE request_id='partial'`); err == nil {
+		t.Fatal("deleted audit")
+	}
+	other.OperationID = uuid.NewString()
+	if _, err := review.ConfirmAdjustment(ctx, "fee-only", 4, other); err != nil {
+		t.Fatal(err)
+	}
+	assert(`SELECT count(*)=2 FROM routing_adjustments`)
+	assert(`SELECT balance=9.95910 FROM users WHERE id=1`)
+	assert(`SELECT used_quota=0.01068 AND used_quota_actual=0.02754 FROM api_keys`)
+	assert(`SELECT sum(requests)=9 AND sum(actual_cost)=0.04090 AND sum(billed_cost)=0.02404 FROM usage_api_key_hourly_rollups`)
+	correction.OperationID = uuid.NewString()
+	if _, err := review.ConfirmAdjustment(ctx, "partial", 4, correction); !errors.Is(err, billing.ErrAdjustmentConflict) {
+		t.Fatal("duplicate correction", err)
+	}
+	// The independent Ent recorder must use the same exact decimal updates
+	// and projections. This increment would disappear in a float8 quota.
+	if _, err = db.Exec(`UPDATE api_keys SET used_quota=100000000000,used_quota_actual=100000000000 WHERE id=3`); err != nil {
+		t.Fatal(err)
+	}
+	recorder := billing.NewRecorder(client, 1)
+	item := billing.UsageRecord{BillingEventID: "batch-precision", UserID: 1, APIKeyID: 3, GroupID: 19, AccountID: 656, Platform: "openai", Model: "small", ActualCost: 0.00000001, BilledCost: 0.00000002, FirstEventMs: 7, FirstTokenMs: 13}
+	for range 2 {
+		if _, err := recorder.RecordSync(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assert(`SELECT balance=9.95909999 FROM users WHERE id=1`)
+	assert(`SELECT used_quota=100000000000.00000002 AND used_quota_actual=100000000000.00000001 FROM api_keys WHERE id=3`)
+	assert(`SELECT requests=1 AND first_event_ms=7 AND first_token_ms=13 AND actual_cost=0.00000001 FROM usage_hourly_rollups WHERE model='small'`)
+	assert(`SELECT requests=1 AND actual_cost=0.00000001 AND billed_cost=0.00000002 FROM usage_api_key_hourly_rollups WHERE model='small'`)
 }

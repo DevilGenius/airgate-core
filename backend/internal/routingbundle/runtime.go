@@ -63,7 +63,11 @@ type Runtime struct {
 
 func (r *Runtime) Block(reason string) { r.root.Store(&runtimeRoot{blocked: reason}) }
 
-func (r *Runtime) validated(version int64) bool {
+// Validated checks the exact version observed under the binding transaction lock.
+func (r *Runtime) Validated(version int64) bool {
+	if r == nil {
+		return false
+	}
 	root := r.root.Load()
 	if root == nil || root.blocked != "" {
 		return false

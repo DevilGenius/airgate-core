@@ -59,7 +59,6 @@ func TestHostStreamBillsConfirmedOutcomeAfterClientCancellation(t *testing.T) {
 			defer cleanup()
 			manager := NewManager(t.TempDir(), "debug", "", nil)
 			manager.instances["gateway-openai"] = &PluginInstance{Name: "gateway-openai", Type: "gateway", Platform: "openai", Gateway: client}
-			manager.modelCache = map[string][]sdk.ModelInfo{"openai": {{ID: "gpt-4.1", Name: "GPT-4.1"}}}
 			host := NewHostService(db, manager, scheduler.NewScheduler(db, nil), scheduler.NewConcurrencyManager(nil), billing.NewCalculator(), billing.NewRecorder(db, 1))
 			requestCtx, cancel := context.WithCancel(ctx)
 			defer cancel()

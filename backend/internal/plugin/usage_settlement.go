@@ -1,8 +1,7 @@
 package plugin
 
 import (
-	"log/slog"
-	"strconv"
+	"strings"
 
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
@@ -16,9 +15,8 @@ type usageSettlement struct {
 	Metadata map[string]string
 }
 
-// settleUsage is the single bridge between plugin pricing and Core accounting.
-// No provider names, transport modes, tier strings, image sizes or private
-// plugin settings participate in this calculation.
+// Diagnostics using Forward cannot supply overrides or impersonate the root
+// journal. Billable generation goes through attempt.Runner and DurableJournal.
 func settleUsage(calculator *billing.Calculator, usage *sdk.Usage, rates usageSettlementRates) usageSettlement {
 	snapshot := usageSnapshotFromSDK(usage)
 	input := billing.CalculateInput{
@@ -27,28 +25,9 @@ func settleUsage(calculator *billing.Calculator, usage *sdk.Usage, rates usageSe
 		BillingRate: rates.Billing, SellRate: rates.Sell, AccountRate: rates.Account,
 	}
 	metadata := usageMetadataFromSDK(usage, snapshot)
-	// Settlement audit keys are reconstructed from the typed contract only.
-	for _, key := range []string{"billing.contract", "billing.charge_override", "billing.charge_addon", "billing.api_key_base_cost"} {
-		delete(metadata, key)
-	}
-	if usage != nil && usage.Billing != nil {
-		if err := usage.Billing.Validate(); err != nil {
-			// Invalid optional quotes cannot turn a valid measured charge into zero.
-			slog.Warn("invalid_plugin_billing_adjustments", "error", err)
-		} else {
-			input.BillingCostOverride = usage.Billing.ChargeOverride
-			input.BillingCostAddon = usage.Billing.ChargeAddon
-			input.APIKeyBaseCostOverride = usage.Billing.APIKeyBaseCost
-			metadata["billing.contract"] = "1"
-			for key, value := range map[string]*float64{
-				"billing.charge_override":   input.BillingCostOverride,
-				"billing.charge_addon":      input.BillingCostAddon,
-				"billing.api_key_base_cost": input.APIKeyBaseCostOverride,
-			} {
-				if value != nil {
-					metadata[key] = strconv.FormatFloat(*value, 'g', -1, 64)
-				}
-			}
+	for key := range metadata {
+		if strings.HasPrefix(key, "billing.") || strings.HasPrefix(key, "routing.") || strings.HasPrefix(key, "api_key.billing_") {
+			delete(metadata, key)
 		}
 	}
 	return usageSettlement{Usage: snapshot, Costs: calculator.Calculate(input), Metadata: metadata}

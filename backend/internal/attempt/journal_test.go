@@ -22,17 +22,17 @@ func TestAttemptJournalPreservesExactCostsAndExcludesContinuation(t *testing.T) 
 	r, result, cost := journalFixture()
 	result.Continuation = &execution.Continuation{Payload: []byte("sensitive-state")}
 	c, err := prepareCompletion(r, result, cost, nil)
-	if err != nil || c.state != "priced" {
+	if err != nil || c.State != "priced" {
 		t.Fatal(c, err)
 	}
-	if !strings.Contains(string(c.cost), `"denominator":"3"`) || !strings.Contains(string(c.cost), `"denominator":"7"`) {
-		t.Fatal("precision lost", string(c.cost))
+	if !strings.Contains(string(c.Cost), `"denominator":"3"`) || !strings.Contains(string(c.Cost), `"denominator":"7"`) {
+		t.Fatal("precision lost", string(c.Cost))
 	}
-	if strings.Contains(string(c.outcome), "Continuation") || strings.Contains(string(c.outcome), "sensitive-state") {
+	if strings.Contains(string(c.Outcome), "Continuation") || strings.Contains(string(c.Outcome), "sensitive-state") {
 		t.Fatal("opaque state persisted")
 	}
 	copy, err := prepareCompletion(r, result, cost, nil)
-	if err != nil || copy.digest != c.digest {
+	if err != nil || copy.Digest != c.Digest {
 		t.Fatal("completion digest unstable")
 	}
 }
@@ -48,7 +48,7 @@ func TestAttemptJournalUnknownConsumptionIsNotFree(t *testing.T) {
 		if evidence == execution.NotSent || evidence == execution.Rejected {
 			want = "not_executed"
 		}
-		if c.state != want || c.cost != nil {
+		if c.State != want || c.Cost != nil {
 			t.Fatal(evidence, c)
 		}
 	}
@@ -68,7 +68,7 @@ func TestAttemptJournalRejectsCrossIdentityCost(t *testing.T) {
 	cost.Charge.Provisional = true
 	cost.Actual.Provisional = true
 	c, err := prepareCompletion(r, result, cost, nil)
-	if err != nil || c.state != "pending_reconciliation" || !strings.Contains(string(c.cost), `"provisional":true`) {
+	if err != nil || c.State != "pending_reconciliation" || !strings.Contains(string(c.Cost), `"provisional":true`) {
 		t.Fatal(c, err)
 	}
 }

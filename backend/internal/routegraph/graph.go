@@ -3,9 +3,7 @@ package routegraph
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,10 +14,8 @@ import (
 	entgroup "github.com/DevilGenius/airgate-core/ent/group"
 	entuser "github.com/DevilGenius/airgate-core/ent/user"
 	"github.com/DevilGenius/airgate-core/internal/accountscope"
-	"github.com/DevilGenius/airgate-core/internal/dispatchresolver"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 	"github.com/DevilGenius/airgate-core/internal/plantype"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 type Snapshot struct {
@@ -31,29 +27,22 @@ type Snapshot struct {
 }
 
 type GroupNode struct {
-	ID                       int
-	Name                     string
-	Platform                 string
-	RateMultiplier           float64
-	IsExclusive              bool
-	AllowedUsers             map[int]struct{}
-	ModelRouting             map[string][]int64
-	ModelPolicy              modelpolicy.Policy
-	AccountTypeModelPolicies map[string]modelpolicy.Policy
-	DispatchDSL              sdk.DispatchDSL
-	DispatchResolver         *dispatchresolver.CompiledResolver
-	OperationPolicies        map[string]bool
-	PluginSettings           map[string]map[string]string
-	ServiceTier              string
-	SortWeight               int
-	UpdatedAt                time.Time
-	Accounts                 []*AccountNode
+	ID                int
+	Name              string
+	Platform          string
+	RateMultiplier    float64
+	IsExclusive       bool
+	AllowedUsers      map[int]struct{}
+	OperationPolicies map[string]bool
+	PluginSettings    map[string]map[string]string
+	ServiceTier       string
+	SortWeight        int
+	UpdatedAt         time.Time
+	Accounts          []*AccountNode
 
 	accountRefs         []*ent.Account
 	credentialByID      map[int]*AccountNode
 	credentials         map[[2]string]*credentialPool
-	modelPolicy         modelpolicy.Compiled
-	accountTypePolicies []compiledAccountTypePolicy
 	hasModelConstraints bool
 }
 
@@ -89,11 +78,6 @@ func (g *GroupNode) CredentialAccount(id int, platform, accountType, model strin
 		return nil
 	}
 	return a
-}
-
-type compiledAccountTypePolicy struct {
-	key    string
-	policy modelpolicy.Compiled
 }
 
 var knownAccountCategories = map[string]struct{}{
@@ -483,36 +467,9 @@ func (g *GroupNode) AccountsForModel(model string) []*ent.Account {
 	if !g.hasModelConstraints {
 		return g.accountRefs
 	}
-	if !g.modelPolicy.Allows(model) {
-		return nil
-	}
-
-	var allowedIDs map[int64]struct{}
-	if len(g.ModelRouting) > 0 {
-		ids := matchModelRouting(g.ModelRouting, model)
-		if len(ids) == 0 {
-			return nil
-		}
-		allowedIDs = make(map[int64]struct{}, len(ids))
-		for _, id := range ids {
-			allowedIDs[id] = struct{}{}
-		}
-	}
-
 	out := make([]*ent.Account, 0, len(g.Accounts))
 	for _, node := range g.Accounts {
-		if node == nil || node.Account == nil {
-			continue
-		}
-		if allowedIDs != nil {
-			if _, ok := allowedIDs[int64(node.Account.ID)]; !ok {
-				continue
-			}
-		}
-		if !g.accountTypeAllows(node, model) {
-			continue
-		}
-		if !node.modelPolicy.Allows(model) {
+		if node == nil || node.Account == nil || node.Account.DeletedAt != nil || !node.modelPolicy.Allows(model) {
 			continue
 		}
 		out = append(out, node.Account)
@@ -528,55 +485,13 @@ func (g *GroupNode) HasAccountForModel(model string) bool {
 	if !g.hasModelConstraints {
 		return len(g.accountRefs) > 0
 	}
-	if !g.modelPolicy.Allows(model) {
-		return false
-	}
-
-	var allowedIDs map[int64]struct{}
-	if len(g.ModelRouting) > 0 {
-		ids := matchModelRouting(g.ModelRouting, model)
-		if len(ids) == 0 {
-			return false
-		}
-		allowedIDs = make(map[int64]struct{}, len(ids))
-		for _, id := range ids {
-			allowedIDs[id] = struct{}{}
-		}
-	}
-
 	for _, node := range g.Accounts {
-		if node == nil || node.Account == nil {
-			continue
-		}
-		if allowedIDs != nil {
-			if _, ok := allowedIDs[int64(node.Account.ID)]; !ok {
-				continue
-			}
-		}
-		if !g.accountTypeAllows(node, model) {
-			continue
-		}
-		if !node.modelPolicy.Allows(model) {
+		if node == nil || node.Account == nil || node.Account.DeletedAt != nil || !node.modelPolicy.Allows(model) {
 			continue
 		}
 		return true
 	}
 	return false
-}
-
-func (g *GroupNode) accountTypeAllows(account *AccountNode, model string) bool {
-	if len(g.accountTypePolicies) == 0 {
-		return true
-	}
-	for _, policy := range g.accountTypePolicies {
-		if !account.matchesCategory(policy.key) {
-			continue
-		}
-		if !policy.policy.Allows(model) {
-			return false
-		}
-	}
-	return true
 }
 
 func (a *AccountNode) matchesCategory(key string) bool {
@@ -643,25 +558,18 @@ func cloneSnapshot(base *Snapshot) *Snapshot {
 
 func buildGroupNode(group *ent.Group) *GroupNode {
 	node := &GroupNode{
-		ID:                       group.ID,
-		Name:                     group.Name,
-		Platform:                 group.Platform,
-		RateMultiplier:           group.RateMultiplier,
-		IsExclusive:              group.IsExclusive,
-		AllowedUsers:             make(map[int]struct{}, len(group.Edges.AllowedUsers)),
-		ModelRouting:             cloneModelRouting(group.ModelRouting),
-		ModelPolicy:              modelpolicy.Clone(group.ModelPolicy),
-		AccountTypeModelPolicies: modelpolicy.CloneMap(group.AccountTypeModelPolicies),
-		DispatchDSL:              cloneDispatchDSL(group.DispatchDsl),
-		OperationPolicies:        cloneOperationPolicies(group.OperationPolicies),
-		PluginSettings:           clonePluginSettings(group.PluginSettings),
-		ServiceTier:              group.ServiceTier,
-		SortWeight:               group.SortWeight,
-		UpdatedAt:                group.UpdatedAt,
+		ID:                group.ID,
+		Name:              group.Name,
+		Platform:          group.Platform,
+		RateMultiplier:    group.RateMultiplier,
+		IsExclusive:       group.IsExclusive,
+		AllowedUsers:      make(map[int]struct{}, len(group.Edges.AllowedUsers)),
+		OperationPolicies: cloneOperationPolicies(group.OperationPolicies),
+		PluginSettings:    clonePluginSettings(group.PluginSettings),
+		ServiceTier:       group.ServiceTier,
+		SortWeight:        group.SortWeight,
+		UpdatedAt:         group.UpdatedAt,
 	}
-	node.modelPolicy = modelpolicy.Compile(node.ModelPolicy)
-	node.accountTypePolicies = compileAccountTypePolicies(node.AccountTypeModelPolicies)
-	node.DispatchResolver = dispatchresolver.CompileCached(groupDispatchResolverCacheKey(group.ID, group.UpdatedAt), node.DispatchDSL)
 	for _, allowed := range group.Edges.AllowedUsers {
 		node.AllowedUsers[allowed.ID] = struct{}{}
 	}
@@ -709,48 +617,25 @@ func buildAPIKeyNode(key *ent.APIKey) *APIKeyNode {
 	}
 }
 
-func compileAccountTypePolicies(input map[string]modelpolicy.Policy) []compiledAccountTypePolicy {
-	if len(input) == 0 {
-		return nil
-	}
-	policies := make([]compiledAccountTypePolicy, 0, len(input))
-	for key, policy := range input {
-		compiled := modelpolicy.Compile(policy)
-		if !compiled.Restricts() {
-			continue
-		}
-		policies = append(policies, compiledAccountTypePolicy{
-			key:    key,
-			policy: compiled,
-		})
-	}
-	sort.Slice(policies, func(i, j int) bool {
-		return policies[i].key < policies[j].key
-	})
-	return policies
-}
-
 func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 	next := *group
 	next.credentialByID = make(map[int]*AccountNode, len(accounts))
 	next.credentials = make(map[[2]string]*credentialPool)
 	next.Accounts = make([]*AccountNode, 0, len(accounts))
 	next.accountRefs = make([]*ent.Account, 0, len(accounts))
-	next.hasModelConstraints = len(next.ModelRouting) > 0 ||
-		next.modelPolicy.Restricts() ||
-		len(next.accountTypePolicies) > 0
+	next.hasModelConstraints = false
 	for _, account := range accounts {
 		if account == nil || account.Account == nil {
 			next.Accounts = append(next.Accounts, account)
+			continue
+		}
+		if account.Account.DeletedAt != nil {
 			continue
 		}
 		next.Accounts = append(next.Accounts, account)
 		next.accountRefs = append(next.accountRefs, account.Account)
 		scope := [2]string{account.Account.Platform, account.Account.Type}
 		next.credentialByID[account.Account.ID] = account
-		if account.Account.DeletedAt != nil {
-			continue
-		}
 		pool := next.credentials[scope]
 		if pool == nil {
 			pool = &credentialPool{}
@@ -1042,50 +927,6 @@ func cloneGroupRates(input map[int64]float64) map[int64]float64 {
 	return cloned
 }
 
-func cloneModelRouting(input map[string][]int64) map[string][]int64 {
-	if input == nil {
-		return nil
-	}
-	cloned := make(map[string][]int64, len(input))
-	for key, value := range input {
-		cloned[key] = append([]int64(nil), value...)
-	}
-	return cloned
-}
-
-func cloneDispatchDSL(input sdk.DispatchDSL) sdk.DispatchDSL {
-	if len(input.Rules) == 0 {
-		return sdk.DispatchDSL{}
-	}
-	cloned := sdk.DispatchDSL{Rules: make([]sdk.DispatchRule, 0, len(input.Rules))}
-	for _, rule := range input.Rules {
-		next := rule
-		if len(rule.Candidates) > 0 {
-			next.Candidates = append([]sdk.DispatchCandidate(nil), rule.Candidates...)
-		}
-		if len(rule.When.Methods) > 0 {
-			next.When.Methods = append([]string(nil), rule.When.Methods...)
-		}
-		if len(rule.When.Paths) > 0 {
-			next.When.Paths = append([]string(nil), rule.When.Paths...)
-		}
-		if len(rule.When.PathPrefixes) > 0 {
-			next.When.PathPrefixes = append([]string(nil), rule.When.PathPrefixes...)
-		}
-		if len(rule.When.Models) > 0 {
-			next.When.Models = append([]string(nil), rule.When.Models...)
-		}
-		if len(rule.When.ModelPrefixes) > 0 {
-			next.When.ModelPrefixes = append([]string(nil), rule.When.ModelPrefixes...)
-		}
-		if len(rule.When.ModelSuffixes) > 0 {
-			next.When.ModelSuffixes = append([]string(nil), rule.When.ModelSuffixes...)
-		}
-		cloned.Rules = append(cloned.Rules, next)
-	}
-	return cloned
-}
-
 func cloneOperationPolicies(input map[string]bool) map[string]bool {
 	if input == nil {
 		return nil
@@ -1113,20 +954,4 @@ func clonePluginSettings(input map[string]map[string]string) map[string]map[stri
 		cloned[plugin] = next
 	}
 	return cloned
-}
-
-func matchModelRouting(routing map[string][]int64, model string) []int64 {
-	if ids, ok := routing[model]; ok {
-		return ids
-	}
-	for pattern, ids := range routing {
-		if matched, _ := filepath.Match(pattern, model); matched {
-			return ids
-		}
-	}
-	return nil
-}
-
-func groupDispatchResolverCacheKey(groupID int, updatedAt time.Time) string {
-	return "group:" + strconv.Itoa(groupID) + ":" + strconv.FormatInt(updatedAt.UnixNano(), 10)
 }

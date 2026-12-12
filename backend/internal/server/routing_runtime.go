@@ -24,6 +24,7 @@ func (s *Server) initRoutingRuntime() {
 		},
 	}
 	if s.pluginMgr != nil {
+		s.pluginMgr.SetRoutingRuntime(s.routingRuntime)
 		s.routingPublisher.ExecutionChanges = s.pluginMgr.ExecutionChanges()
 	}
 }

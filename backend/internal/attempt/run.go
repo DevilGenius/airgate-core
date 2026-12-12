@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
@@ -47,8 +48,8 @@ type AttemptRecord struct {
 // exact Core costs or an explicit reconciliation state, idempotently by AttemptID.
 // A failed write stops execution: another attempt must not hide unrecorded cost.
 type Journal interface {
-	BeginRequest(context.Context, RequestRecord) error
-	FinishRequest(context.Context, RequestRecord, []string, bool, error) error
+	BeginRequest(context.Context, billing.RequestRecord) error
+	FinishRequest(context.Context, billing.RequestRecord, []string, bool, error) error
 	Begin(context.Context, AttemptRecord) error
 	Finish(context.Context, AttemptRecord, execution.Result, *routingbundle.BaseCost, error) error
 }
@@ -61,6 +62,7 @@ type Runner struct {
 }
 
 type RunRequest struct {
+	HostPlugin  string
 	UserID      int64
 	APIKeyID    int64
 	SellRate    string
@@ -92,7 +94,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	}
 	ctx, policyCancel := context.WithDeadline(ctx, req.Deadline)
 	defer policyCancel()
-	root := RequestRecord{RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, RuntimeDigest: plan.RuntimeDigest, ChargePriceKey: plan.ChargePriceKey(), Policy: plan.Policy, SellRate: req.SellRate}
+	root := billing.RequestRecord{HostPlugin: req.HostPlugin, RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, RuntimeDigest: plan.RuntimeDigest, ChargePriceKey: plan.ChargePriceKey(), Policy: plan.Policy, SellRate: req.SellRate}
 	if err := r.Journal.BeginRequest(ctx, root); err != nil {
 		return result, err
 	}

@@ -1,7 +1,12 @@
 package handler
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
+
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 
 	appgroup "github.com/DevilGenius/airgate-core/internal/app/group"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
@@ -123,10 +128,23 @@ func (h *GroupHandler) GetGroup(c *gin.Context) {
 	response.Success(c, toGroupRespFromDomain(item))
 }
 
+// Reject stale group routing fields rather than silently saving only part of a rule.
+func bindGroupJSON(c *gin.Context, req any) error {
+	d := json.NewDecoder(c.Request.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(req); err != nil {
+		return err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return errors.New("trailing group payload")
+	}
+	return binding.Validator.ValidateStruct(req)
+}
+
 // CreateGroup 创建分组。
 func (h *GroupHandler) CreateGroup(c *gin.Context) {
 	var req dto.CreateGroupReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindGroupJSON(c, &req); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -145,10 +163,6 @@ func (h *GroupHandler) CreateGroup(c *gin.Context) {
 		StatusVisible:            statusVisible,
 		SubscriptionType:         req.SubscriptionType,
 		Quotas:                   req.Quotas,
-		ModelRouting:             req.ModelRouting,
-		ModelPolicy:              req.ModelPolicy,
-		AccountTypeModelPolicies: req.AccountTypeModelPolicies,
-		DispatchDSL:              req.DispatchDSL,
 		OperationPolicies:        req.OperationPolicies,
 		PluginSettings:           req.PluginSettings,
 		ServiceTier:              req.ServiceTier,
@@ -175,27 +189,23 @@ func (h *GroupHandler) UpdateGroup(c *gin.Context) {
 	}
 
 	var req dto.UpdateGroupReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindGroupJSON(c, &req); err != nil {
 		response.BindError(c, err)
 		return
 	}
 
 	item, err := h.service.Update(c.Request.Context(), id, appgroup.UpdateInput{
-		Name:                     req.Name,
-		RateMultiplier:           req.RateMultiplier.PtrOrDefault(1),
-		IsExclusive:              req.IsExclusive,
-		StatusVisible:            req.StatusVisible,
-		SubscriptionType:         req.SubscriptionType,
-		Quotas:                   req.Quotas,
-		ModelRouting:             req.ModelRouting,
-		ModelPolicy:              req.ModelPolicy,
-		AccountTypeModelPolicies: req.AccountTypeModelPolicies,
-		DispatchDSL:              req.DispatchDSL,
-		OperationPolicies:        req.OperationPolicies,
-		PluginSettings:           req.PluginSettings,
-		ServiceTier:              req.ServiceTier,
-		Note:                     req.Note,
-		SortWeight:               req.SortWeight,
+		Name:              req.Name,
+		RateMultiplier:    req.RateMultiplier.PtrOrDefault(1),
+		IsExclusive:       req.IsExclusive,
+		StatusVisible:     req.StatusVisible,
+		SubscriptionType:  req.SubscriptionType,
+		Quotas:            req.Quotas,
+		OperationPolicies: req.OperationPolicies,
+		PluginSettings:    req.PluginSettings,
+		ServiceTier:       req.ServiceTier,
+		Note:              req.Note,
+		SortWeight:        req.SortWeight,
 	})
 	if err != nil {
 		httpCode, message := h.handleError("更新分组失败", "更新失败", err)

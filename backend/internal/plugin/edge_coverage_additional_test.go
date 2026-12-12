@@ -362,7 +362,6 @@ func TestForwarderForwardSuccessRuntime(t *testing.T) {
 		Gateway:  client,
 	}
 	manager.routeCache["gateway-openai"] = []sdk.RouteDefinition{{Path: "/v1"}}
-	manager.modelCache = map[string][]sdk.ModelInfo{"openai": {{ID: "gpt-4.1", Name: "GPT-4.1"}}}
 
 	forwarder := NewForwarder(
 		db,
@@ -472,7 +471,6 @@ func TestHostServiceForwardStreamRuntime(t *testing.T) {
 		Platform: "openai",
 		Gateway:  client,
 	}
-	manager.modelCache = map[string][]sdk.ModelInfo{"openai": {{ID: "gpt-4.1", Name: "GPT-4.1"}}}
 	host := NewHostService(
 		db,
 		manager,

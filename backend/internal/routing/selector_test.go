@@ -6,6 +6,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/ent"
 	"github.com/DevilGenius/airgate-core/ent/migrate"
+	"github.com/DevilGenius/airgate-core/internal/dispatchresolver"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/testdb"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
@@ -141,24 +142,23 @@ func TestListEligibleGroupsFiltersOperationDisabledGroups(t *testing.T) {
 		}},
 	}
 
+	dispatchresolver.RegisterPlatformDSL("openai", imageDispatchDSL)
+	t.Cleanup(func() { dispatchresolver.UnregisterPlatformDSL("openai") })
 	db.Group.Create().
 		SetName("image disabled").
 		SetPlatform("openai").
 		SetRateMultiplier(0.1).
-		SetDispatchDsl(imageDispatchDSL).
 		SaveX(ctx)
 	imageEnabled := db.Group.Create().
 		SetName("image enabled").
 		SetPlatform("openai").
 		SetRateMultiplier(0.2).
 		SetOperationPolicies(map[string]bool{"images.generate": true}).
-		SetDispatchDsl(imageDispatchDSL).
 		SaveX(ctx)
 	db.Group.Create().
 		SetName("chat only implicit").
 		SetPlatform("openai").
 		SetRateMultiplier(0.3).
-		SetDispatchDsl(imageDispatchDSL).
 		SaveX(ctx)
 	openaiGroups := db.Group.Query().AllX(ctx)
 	groupIDs := make([]int, 0, len(openaiGroups))

@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
 	"github.com/DevilGenius/airgate-core/ent"
@@ -49,25 +50,18 @@ func (m *Manager) GetAccountTypes(platform string) []sdk.AccountType {
 	return cloneAccountTypes(m.accountTypeCache[platform])
 }
 
-// GetModels 获取指定平台的模型列表。
-func (m *Manager) GetModels(platform string) []sdk.ModelInfo {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return cloneModels(m.modelCache[platform])
-}
+// SetRoutingRuntime runs during server construction, before loading plugins.
+func (m *Manager) SetRoutingRuntime(runtime *routingbundle.Runtime) { m.routingRuntime = runtime }
 
-// FindPlatformByModel 根据模型 ID 反查所属平台。
-func (m *Manager) FindPlatformByModel(modelID string) string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for platform, models := range m.modelCache {
-		for _, mi := range models {
-			if mi.ID == modelID {
-				return platform
-			}
-		}
+// GetModels is used by the account administration service for probe choices.
+// Public request catalogs must use the authorized group view instead.
+func (m *Manager) GetModels(platform string) []sdk.ModelInfo {
+	ids := m.routingRuntime.ProbeModels(platform, 0)
+	models := make([]sdk.ModelInfo, len(ids))
+	for i, id := range ids {
+		models[i] = sdk.ModelInfo{ID: id, Name: id}
 	}
-	return ""
+	return models
 }
 
 // GetRoutes 获取指定插件的路由声明。
@@ -395,10 +389,6 @@ func (m *Manager) unregisterAliasesLocked(canonical string, aliases ...string) {
 		}
 		delete(m.aliases, alias)
 	}
-}
-
-func cloneModels(input []sdk.ModelInfo) []sdk.ModelInfo {
-	return append([]sdk.ModelInfo(nil), input...)
 }
 
 func cloneRoutes(input []sdk.RouteDefinition) []sdk.RouteDefinition {

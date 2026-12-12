@@ -42,28 +42,17 @@ func TestAccountsForModelAppliesModelPolicies(t *testing.T) {
 		Type:     "apikey",
 		Extra:    map[string]interface{}{},
 	}
-	group := &ent.Group{
-		ID:          10,
-		Platform:    "openai",
-		ModelPolicy: modelpolicy.Policy{Deny: []string{"blocked-*"}},
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{
-			"plus": {Deny: []string{"gpt-5*"}},
-			"pro":  {Allow: []string{"gpt-5*"}},
-		},
-	}
+	group := &ent.Group{ID: 10, Platform: "openai"}
 	group.Edges.Accounts = []*ent.Account{plus, pro, apiKey, professional}
 	restore := SetSnapshotForTesting([]*ent.Group{group})
 	defer restore()
 
 	node := Group(group.ID)
-	if got := accountIDs(node.AccountsForModel("blocked-model")); len(got) != 0 {
-		t.Fatalf("blocked model accounts = %v, want none", got)
+	if got := accountIDs(node.AccountsForModel("gpt-5.1")); !sameIDs(got, []int{1, 2, 3, 4}) {
+		t.Fatalf("unexpected account restriction: %v", got)
 	}
-	if got := accountIDs(node.AccountsForModel("gpt-5.1")); !sameIDs(got, []int{2, 3, 4}) {
-		t.Fatalf("gpt-5 accounts = %v, want [2 3 4]", got)
-	}
-	if got := accountIDs(node.AccountsForModel("gpt-4o")); !sameIDs(got, []int{3}) {
-		t.Fatalf("gpt-4o accounts = %v, want [3]", got)
+	if got := accountIDs(node.AccountsForModel("gpt-4o")); !sameIDs(got, []int{2, 3, 4}) {
+		t.Fatalf("account denial not applied: %v", got)
 	}
 }
 
@@ -90,19 +79,15 @@ func TestAccountsForModelOAuthDefaultAndTeamPolicies(t *testing.T) {
 		Credentials: map[string]string{"plan_type": "team"},
 	}
 	apiKey := &ent.Account{ID: 3, Platform: "openai", Type: "apikey"}
-	group := &ent.Group{
-		ID:       11,
-		Platform: "openai",
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{
-			"oauth": {Deny: []string{"default-blocked"}},
-			"team":  {Deny: []string{"team-blocked"}},
-		},
+	defaultOAuth.ModelPolicy = modelpolicy.Policy{Deny: []string{"default-blocked"}}
+	for _, account := range []*ent.Account{k12OAuth, proLiteOAuth, teamOAuth} {
+		account.ModelPolicy = modelpolicy.Policy{Allow: []string{"default-blocked", "team-allowed"}}
 	}
+	group := &ent.Group{ID: 11, Platform: "openai"}
 	group.Edges.Accounts = []*ent.Account{defaultOAuth, k12OAuth, proLiteOAuth, teamOAuth, apiKey}
 	allowGroup := &ent.Group{
-		ID:                       12,
-		Platform:                 "openai",
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{"team": {Allow: []string{"team-allowed"}}},
+		ID:       12,
+		Platform: "openai",
 	}
 	allowGroup.Edges.Accounts = []*ent.Account{k12OAuth, proLiteOAuth, teamOAuth, apiKey}
 	restore := SetSnapshotForTesting([]*ent.Group{group, allowGroup})
@@ -450,14 +435,10 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 	one := &ent.Account{ID: 1, Platform: "openai", Type: "apikey", Extra: map[string]interface{}{}}
 	two := &ent.Account{ID: 2, Platform: "openai", Type: "oauth", Credentials: map[string]string{"plan_type": "Pro"}, Extra: map[string]interface{}{}}
 	three := &ent.Account{ID: 3, Platform: "openai", Type: "oauth", Credentials: map[string]string{"plan_type": "Free"}, Extra: map[string]interface{}{}}
-	group := &ent.Group{
-		ID:           99,
-		Platform:     "openai",
-		ModelRouting: map[string][]int64{"gpt-5": {1}, "o3-*": {2}},
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{
-			"free": {Deny: []string{"*"}},
-		},
-	}
+	one.ModelPolicy = modelpolicy.Policy{Allow: []string{"gpt-5"}}
+	two.ModelPolicy = modelpolicy.Policy{Allow: []string{"o3-*"}}
+	three.ModelPolicy = modelpolicy.Policy{Deny: []string{"*"}}
+	group := &ent.Group{ID: 99, Platform: "openai"}
 	group.Edges.Accounts = []*ent.Account{one, two, three}
 	restore := SetSnapshotForTesting([]*ent.Group{group})
 	defer restore()
@@ -466,7 +447,7 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 	if got := accountIDs(node.AccountsForModel("gpt-5")); !sameIDs(got, []int{1}) {
 		t.Fatalf("exact routed accounts = %v, want [1]", got)
 	}
-	if got := node.AccountsForModel("unknown"); got != nil {
+	if got := node.AccountsForModel("unknown"); len(got) != 0 {
 		t.Fatalf("unmatched routed accounts = %+v, want nil", got)
 	}
 	if !node.HasAccountForModel("o3-mini") {
@@ -479,10 +460,7 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 	if nilGroup.AccountsForModel("gpt-5") != nil || nilGroup.HasAccountForModel("gpt-5") {
 		t.Fatal("nil group should not return accounts")
 	}
-	routedWithNilNodes := withAccountNodes(&GroupNode{
-		ModelRouting: map[string][]int64{"gpt-5": {20}},
-		modelPolicy:  modelpolicy.Compile(modelpolicy.Policy{}),
-	}, []*AccountNode{nil, {}, {Account: &ent.Account{ID: 20}}})
+	routedWithNilNodes := withAccountNodes(&GroupNode{}, []*AccountNode{nil, {}, {Account: &ent.Account{ID: 20}}})
 	if got := accountIDs(routedWithNilNodes.AccountsForModel("gpt-5")); !sameIDs(got, []int{20}) {
 		t.Fatalf("routed accounts with nil nodes = %v, want [20]", got)
 	}
@@ -491,13 +469,6 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 	if !unrestricted.HasAccountForModel("anything") {
 		t.Fatal("unrestricted group should have account")
 	}
-	restricted := withAccountNodes(&GroupNode{
-		ModelPolicy: modelpolicy.Policy{Deny: []string{"blocked"}},
-		modelPolicy: modelpolicy.Compile(modelpolicy.Policy{Deny: []string{"blocked"}}),
-	}, []*AccountNode{{Account: &ent.Account{ID: 11}}})
-	if restricted.HasAccountForModel("blocked") {
-		t.Fatal("group-level denied model should not be available")
-	}
 	nodeDenied := withAccountNodes(&GroupNode{}, []*AccountNode{
 		nil,
 		{},
@@ -505,17 +476,6 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 	})
 	if nodeDenied.HasAccountForModel("denied") {
 		t.Fatal("account-level denied model should not be available")
-	}
-	typeDenied := withAccountNodes(&GroupNode{
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{"free": {Deny: []string{"*"}}},
-		accountTypePolicies:      compileAccountTypePolicies(map[string]modelpolicy.Policy{"free": {Deny: []string{"*"}}}),
-	}, []*AccountNode{{Account: &ent.Account{ID: 13}, categoryKeys: []string{"free"}}})
-	if typeDenied.HasAccountForModel("anything") {
-		t.Fatal("account-type denied model should not be available")
-	}
-	noPolicyGroup := &GroupNode{}
-	if !noPolicyGroup.accountTypeAllows(&AccountNode{}, "anything") {
-		t.Fatal("group without account type policies should allow")
 	}
 	var nilAccountNode *AccountNode
 	if nilAccountNode.matchesCategory("pro") || (&AccountNode{}).matchesCategory("pro") {
@@ -625,9 +585,6 @@ func TestSnapshotAndNodeHelpers(t *testing.T) {
 		t.Fatalf("RemoveUser left user=%+v key=%+v", User(50), APIKey(60))
 	}
 
-	if policies := compileAccountTypePolicies(map[string]modelpolicy.Policy{"open": {}}); len(policies) != 0 {
-		t.Fatalf("non-restrictive policies = %+v, want nil", policies)
-	}
 	groupWithNil := withAccountNodes(&GroupNode{}, []*AccountNode{nil, {}, {Account: &ent.Account{ID: 70}}})
 	if len(groupWithNil.accountRefs) != 1 || groupWithNil.accountRefs[0].ID != 70 {
 		t.Fatalf("withAccountNodes refs = %+v", groupWithNil.accountRefs)
@@ -693,40 +650,6 @@ func TestCloneAndCategoryHelpers(t *testing.T) {
 	if groupRates[1] != 2 || cloneGroupRates(nil) != nil {
 		t.Fatalf("cloneGroupRates source=%+v clone=%+v", groupRates, groupRatesClone)
 	}
-	routing := map[string][]int64{"gpt": {1, 2}}
-	routingClone := cloneModelRouting(routing)
-	routingClone["gpt"][0] = 99
-	if routing["gpt"][0] != 1 || cloneModelRouting(nil) != nil {
-		t.Fatalf("cloneModelRouting source=%+v clone=%+v", routing, routingClone)
-	}
-	if got := matchModelRouting(map[string][]int64{"gpt-5": {1}, "o3-*": {2}}, "o3-mini"); !sameInt64s(got, []int64{2}) {
-		t.Fatalf("matchModelRouting glob = %v", got)
-	}
-	if got := matchModelRouting(map[string][]int64{"gpt-5": {1}}, "none"); got != nil {
-		t.Fatalf("matchModelRouting missing = %v", got)
-	}
-
-	dsl := sdk.DispatchDSL{Rules: []sdk.DispatchRule{{
-		ID:         "r1",
-		Candidates: []sdk.DispatchCandidate{{Scheduling: "gpt", Wire: "wire"}},
-		When: sdk.DispatchWhen{
-			Methods:       []string{"POST"},
-			Paths:         []string{"/v1"},
-			PathPrefixes:  []string{"/v1/"},
-			Models:        []string{"gpt"},
-			ModelPrefixes: []string{"gpt-"},
-			ModelSuffixes: []string{"-mini"},
-		},
-	}}}
-	dslClone := cloneDispatchDSL(dsl)
-	dslClone.Rules[0].Candidates[0].Scheduling = "mutated"
-	dslClone.Rules[0].When.Paths[0] = "/mutated"
-	if dsl.Rules[0].Candidates[0].Scheduling != "gpt" || dsl.Rules[0].When.Paths[0] != "/v1" {
-		t.Fatalf("cloneDispatchDSL mutated source: %+v", dsl)
-	}
-	if got := cloneDispatchDSL(sdk.DispatchDSL{}); len(got.Rules) != 0 {
-		t.Fatalf("empty dispatch clone = %+v", got)
-	}
 
 	ops := map[string]bool{"images.generate": true}
 	opsClone := cloneOperationPolicies(ops)
@@ -752,18 +675,6 @@ func accountIDs(accounts []*ent.Account) []int {
 }
 
 func sameIDs(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func sameInt64s(a, b []int64) bool {
 	if len(a) != len(b) {
 		return false
 	}

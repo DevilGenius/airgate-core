@@ -1,0 +1,105 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	pb "github.com/DevilGenius/airgate-sdk/protocol/proto"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// HostGeneration carries the invoking plugin identity from its broker handle,
+// never from the payload. A logged-in client is not an API key owner.
+type HostGeneration struct {
+	Plugin           string
+	UserID, GroupID  int64
+	TaskID, APIKeyID int64
+	Operation        string
+	Path, Model      string
+	Body             []byte
+	Stream           bool
+}
+
+type HostGenerator func(context.Context, HostGeneration, func(http.Header, []byte) error) (int, string)
+
+func (h *HostService) generate(ctx context.Context, pluginID string, req hostForwardRequest, stream pb.CoreInvokeService_InvokeStreamServer) (map[string]any, error) {
+	if pluginID == "" || req.UserID <= 0 || req.GroupID < 0 || req.APIKeyID < 0 || req.TaskID < 0 || req.TaskID == 0 && req.APIKeyID != 0 || req.UpstreamTaskID != "" || req.Method != http.MethodPost || req.Stream != (stream != nil) || req.Model == "" || req.Path == "" {
+		return nil, status.Error(codes.InvalidArgument, "invalid generation envelope")
+	}
+	body := hostForwardBody(req.Body)
+	if len(body) == 0 || len(body) > 16<<20 {
+		return nil, status.Error(codes.InvalidArgument, "invalid generation payload size")
+	}
+	if h.Generate == nil {
+		return nil, status.Error(codes.Unavailable, "generation unavailable")
+	}
+	operation := "generate"
+	if req.TaskID != 0 {
+		if h.db == nil || req.Stream {
+			return nil, status.Error(codes.InvalidArgument, "invalid task generation")
+		}
+		job, err := h.db.Task.Get(ctx, int(req.TaskID))
+		if err != nil || job.PluginID != pluginID || job.UserID != int(req.UserID) || job.Status != "processing" || job.TaskType == "" {
+			return nil, status.Error(codes.PermissionDenied, "inactive or unauthorized task")
+		}
+		var identity struct {
+			Model string `json:"client_model"`
+			Group int64  `json:"group_id"`
+			Key   int64  `json:"api_key_id"`
+		}
+		data, err := json.Marshal(job.Input)
+		if err != nil || json.Unmarshal(data, &identity) != nil || identity.Model != req.Model || identity.Group != req.GroupID || identity.Key != req.APIKeyID {
+			return nil, status.Error(codes.PermissionDenied, "task identity mismatch")
+		}
+		operation = job.TaskType
+	}
+	var reply map[string]any
+	var sent bool
+	var sendErr error
+	code, message := h.Generate(ctx, HostGeneration{Plugin: pluginID, Operation: operation, TaskID: req.TaskID, APIKeyID: req.APIKeyID, UserID: req.UserID, GroupID: req.GroupID, Path: req.Path, Model: req.Model, Body: body, Stream: req.Stream}, func(headers http.Header, data []byte) error {
+		if sendErr != nil {
+			return sendErr
+		}
+		payload := map[string]any{}
+		if !sent {
+			payload["status_code"] = http.StatusOK
+			payload["headers"] = httpHeadersToProtoHost(headers)
+		}
+		if stream == nil {
+			if sent {
+				return status.Error(codes.Internal, "duplicate generation document")
+			}
+			payload["body"] = string(data)
+			reply = payload
+		} else {
+			payload["data"] = string(data)
+			sendErr = stream.Send(&pb.HostStreamFrame{Event: "chunk", Status: "ok", Payload: mustHostPayload(payload)})
+		}
+		sent = true
+		return sendErr
+	})
+	if sendErr != nil {
+		return nil, sendErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	if code != 0 || !sent {
+		kind := codes.Unavailable
+		switch code {
+		case 400, 404, 405, 413:
+			kind = codes.InvalidArgument
+		case 403:
+			kind = codes.PermissionDenied
+		case 402, 429:
+			kind = codes.ResourceExhausted
+		}
+		return nil, status.Error(kind, message)
+	}
+	if stream != nil {
+		return nil, stream.Send(&pb.HostStreamFrame{Event: "done", Status: "ok", Done: true, Payload: []byte("{}")})
+	}
+	return reply, nil
+}

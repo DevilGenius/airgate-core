@@ -57,7 +57,8 @@ func TestNativeFailureDistinguishesLimitsFromCapacity(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		writeNativeFailure(c, tc.result, attempt.ErrNoCandidate, nil)
+		code, message := classifyNativeFailure(tc.result, attempt.ErrNoCandidate, nil)
+		nativeHTTPError(c, code, message)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
 			t.Fatal(w.Code, w.Body.String())
 		}

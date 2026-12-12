@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
 	"github.com/gin-gonic/gin"
 )
 
@@ -46,7 +46,7 @@ func TestRoutingCompileAndPreviewRoutesAreRegistered(t *testing.T) {
 }
 
 func TestRoutingPublicationRejectsInvalidOperationAndRemovesOldRoutes(t *testing.T) {
-	s := &Server{routingCatalog: &routingbundle.Repository{}}
+	s := &Server{routingCatalog: catalog.New(nil)}
 	s.initRoutingRuntime()
 	r := gin.New()
 	s.registerRoutingCatalogRoutes(r.Group("/admin"))
@@ -67,7 +67,7 @@ func TestRoutingPublicationRejectsInvalidOperationAndRemovesOldRoutes(t *testing
 }
 
 func TestRoutingBindingRejectsDuplicateGroupsAndRemovesGroupCentricRoute(t *testing.T) {
-	s := &Server{routingCatalog: &routingbundle.Repository{}}
+	s := &Server{routingCatalog: catalog.New(nil)}
 	router := gin.New()
 	s.registerRoutingCatalogRoutes(router.Group("/admin"))
 	for _, test := range []struct {
@@ -90,7 +90,7 @@ func TestRoutingBindingRejectsDuplicateGroupsAndRemovesGroupCentricRoute(t *test
 }
 
 func TestRoutingPrioritiesRejectInvalidBatchesAndRemoveSingleAccountRoute(t *testing.T) {
-	s := &Server{routingCatalog: &routingbundle.Repository{}}
+	s := &Server{routingCatalog: catalog.New(nil)}
 	router := gin.New()
 	s.registerRoutingCatalogRoutes(router.Group("/admin"))
 	for _, test := range []struct {

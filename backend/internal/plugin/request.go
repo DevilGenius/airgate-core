@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -110,7 +111,7 @@ func (f *Forwarder) parseRequest(c *gin.Context) (*forwardState, bool) {
 	method := requestTransportMethod(c.Request)
 	dispatchPlans := dispatchresolver.ResolveDispatchPlans(
 		requestedPlatform,
-		keyInfo.GroupDispatchResolver,
+		nil,
 		method,
 		path,
 		parsed.Model,
@@ -749,16 +750,26 @@ func buildHeaders(source http.Header, keyInfo *auth.APIKeyInfo) http.Header {
 	for operation, enabled := range keyInfo.GroupOperationPolicies {
 		headers.Set("X-Airgate-Operation-"+canonicalHeaderToken(operation), strconv.FormatBool(enabled))
 	}
-	// 分组级插件开关：X-Airgate-Plugin-{plugin}-{key} 约定。
-	for plugin, kv := range keyInfo.GroupPluginSettings {
+	setPluginHeaders(headers, keyInfo.GroupPluginSettings)
+	return headers
+}
+
+// Settings are transport controls only. Check the final canonicalized header
+// so casing, field delimiters and plugin namespace cannot bypass the boundary.
+func setPluginHeaders(headers http.Header, settings map[string]map[string]string) {
+	for plugin, kv := range settings {
 		for k, v := range kv {
-			if v == "" {
+			name := "X-Airgate-Plugin-" + canonicalHeaderToken(plugin) + "-" + canonicalHeaderToken(k)
+			if v == "" || strings.ContainsAny(name, "\r\n") || strings.ContainsAny(v, "\r\n") {
 				continue
 			}
-			headers.Set("X-Airgate-Plugin-"+canonicalHeaderToken(plugin)+"-"+canonicalHeaderToken(k), v)
+			switches := strings.Split(strings.ToLower(name), "-")
+			if slices.Contains(switches, "price") || slices.Contains(switches, "billing") || slices.Contains(switches, "cost") {
+				continue
+			}
+			headers.Set(name, v)
 		}
 	}
-	return headers
 }
 
 func stripClientControlledAirgateHeaders(headers http.Header) {

@@ -9,7 +9,6 @@ import {
   Label,
   Modal,
   Spinner,
-  TextArea,
   TextField as HeroTextField,
   useOverlayState,
 } from '@heroui/react';
@@ -20,7 +19,6 @@ import { queryKeys } from '../../../shared/queryKeys';
 import { NativeCheckbox } from '../../../shared/components/NativeCheckbox';
 import { NativeSwitch } from '../../../shared/components/NativeSwitch';
 import { SimpleSelect } from '../../../shared/components/SimpleSelect';
-import { usePlatforms, type OAuthPlanFilterOption } from '../../../shared/hooks/usePlatforms';
 import {
   MAX_RATE_MULTIPLIER,
   MIN_POSITIVE_RATE_MULTIPLIER,
@@ -29,7 +27,7 @@ import {
   isValidRateMultiplierValue,
   parseRateMultiplier,
 } from '../../../shared/utils/rateMultiplier';
-import type { GroupOverviewResp, GroupResp, CreateGroupReq, UpdateGroupReq, ModelPolicy } from '../../../shared/types';
+import type { GroupOverviewResp, GroupResp, CreateGroupReq, UpdateGroupReq } from '../../../shared/types';
 
 function parseQuotas(quotas?: Record<string, unknown>): { daily: string; weekly: string; monthly: string } {
   return {
@@ -47,65 +45,19 @@ function buildQuotas(q: { daily: string; weekly: string; monthly: string }): Rec
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-type ImagePrices = {
-  oneK: string;
-  twoK: string;
-  fourK: string;
-};
-
 type OpenAIOperations = {
   imagesApi: boolean;
   responsesImageGeneration: boolean;
 };
-
-type AccountTypePolicyInputs = Record<string, { allow: string; deny: string }>;
-
-const ACCOUNT_TYPE_POLICY_OPTIONS = [
-  { key: 'apikey', label: 'API Key' },
-  { key: 'oauth', label: 'OAuth Unknown' },
-];
-
-const IMAGE_PRICE_FIELDS: Array<{ key: keyof ImagePrices; setting: string; label: string }> = [
-  { key: 'oneK', setting: 'image_price_1k', label: '1K' },
-  { key: 'twoK', setting: 'image_price_2k', label: '2K' },
-  { key: 'fourK', setting: 'image_price_4k', label: '4K' },
-];
-
-function parseImagePrices(settings?: Record<string, Record<string, string>>): ImagePrices {
-  const openai = settings?.openai ?? {};
-  return {
-    oneK: openai.image_price_1k ?? '',
-    twoK: openai.image_price_2k ?? '',
-    fourK: openai.image_price_4k ?? '',
-  };
-}
 
 function clonePluginSettings(
   settings?: Record<string, Record<string, string>>,
 ): Record<string, Record<string, string>> {
   const result: Record<string, Record<string, string>> = {};
   for (const [plugin, values] of Object.entries(settings ?? {})) {
-    result[plugin] = { ...values };
+    result[plugin] = Object.fromEntries(Object.entries(values).filter(([key]) => !/(^|[_.-])(price|billing|cost)([_.-]|$)/i.test(key)));
   }
   return result;
-}
-
-function buildOpenAISettings(
-  current: Record<string, string> | undefined,
-  prices: ImagePrices,
-): Record<string, string> {
-  const settings: Record<string, string> = { ...(current ?? {}) };
-
-  for (const field of IMAGE_PRICE_FIELDS) {
-    delete settings[field.setting];
-    const raw = prices[field.key].trim();
-    if (raw === '') continue;
-    const value = Number(raw);
-    if (Number.isFinite(value) && value >= 0) {
-      settings[field.setting] = raw;
-    }
-  }
-  return settings;
 }
 
 function parseOpenAIOperations(policies?: Record<string, boolean>): OpenAIOperations {
@@ -136,61 +88,6 @@ function buildOperationPolicies(
   }
 
   return policies;
-}
-
-function modelPatternsToInput(patterns?: string[]): string {
-  return (patterns ?? []).join('\n');
-}
-
-function inputToModelPatterns(value: string): string[] | undefined {
-  const patterns = value
-    .split(/\r?\n|,/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-  return patterns.length > 0 ? patterns : undefined;
-}
-
-function parseAccountTypePolicyInputs(
-  policies?: Record<string, ModelPolicy>,
-): AccountTypePolicyInputs {
-  const inputs: AccountTypePolicyInputs = {};
-  for (const [key, policy] of Object.entries(policies ?? {})) {
-    inputs[key] = {
-      allow: modelPatternsToInput(policy.allow),
-      deny: modelPatternsToInput(policy.deny),
-    };
-  }
-  return inputs;
-}
-
-function buildAccountTypeModelPolicies(
-  inputs: AccountTypePolicyInputs,
-): Record<string, ModelPolicy> {
-  const policies: Record<string, ModelPolicy> = {};
-  for (const [key, value] of Object.entries(inputs)) {
-    const allow = inputToModelPatterns(value.allow);
-    const deny = inputToModelPatterns(value.deny);
-    if (!allow && !deny) continue;
-    policies[key] = {
-      ...(allow ? { allow } : {}),
-      ...(deny ? { deny } : {}),
-    };
-  }
-  return policies;
-}
-
-function accountTypePolicyOptions(inputs: AccountTypePolicyInputs, platform: string, plans: OAuthPlanFilterOption[]) {
-  const defaults = [
-    ...plans.filter((plan) => plan.platform === platform && !plan.id.endsWith(':unknown'))
-      .map((plan) => ({ key: plan.id.slice(('oauth_plan:' + platform + ':').length), label: plan.planLabel })),
-    ...ACCOUNT_TYPE_POLICY_OPTIONS,
-  ];
-  const known = new Set(defaults.map((item) => item.key));
-  const custom = Object.keys(inputs)
-    .filter((key) => !known.has(key))
-    .sort()
-    .map((key) => ({ key, label: key }));
-  return [...defaults, ...custom];
 }
 
 export function GroupFormModal({
@@ -224,14 +121,9 @@ export function GroupFormModal({
     subscription_type: group?.subscription_type ?? 'standard' as const,
   });
   const [basispointsEnabled, setBasispointsEnabled] = useState(group?.plugin_settings?.openai?.basispoints === 'true');
-  const [basispointsStandardKeyBilling, setBasispointsStandardKeyBilling] = useState(group?.plugin_settings?.openai?.basispoints_standard_key_billing === 'true');
   const [quotas, setQuotas] = useState(parseQuotas(group?.quotas as Record<string, unknown> | undefined));
   const [claudeCodeOnly, setClaudeCodeOnly] = useState(group?.plugin_settings?.claude?.claude_code_only === 'true');
   const [openaiOperations, setOpenAIOperations] = useState<OpenAIOperations>(() => parseOpenAIOperations(group?.operation_policies));
-  const [imagePrices, setImagePrices] = useState<ImagePrices>(() => parseImagePrices(group?.plugin_settings));
-  const [accountTypePolicyInputs, setAccountTypePolicyInputs] = useState<AccountTypePolicyInputs>(() =>
-    parseAccountTypePolicyInputs(group?.account_type_model_policies),
-  );
   const [copyFromGroupIds, setCopyFromGroupIds] = useState<number[]>([]);
 
   const { data: copySourceData } = useQuery({
@@ -272,9 +164,6 @@ export function GroupFormModal({
   const rateMultiplierValue = parseRateMultiplier(form.rate_multiplier);
   const rateMultiplierEmpty = isEmptyRateMultiplierInput(form.rate_multiplier);
   const rateMultiplierValid = rateMultiplierEmpty || isValidRateMultiplierValue(rateMultiplierValue);
-  const imagePricingEnabled = openaiOperations.imagesApi || openaiOperations.responsesImageGeneration;
-  const { oauthPlanFilters } = usePlatforms();
-  const typePolicyOptions = accountTypePolicyOptions(accountTypePolicyInputs, form.platform, oauthPlanFilters);
 
   const handleSubmit = () => {
     if (!isEdit && (!form.name || !form.platform)) return;
@@ -289,21 +178,19 @@ export function GroupFormModal({
       };
     }
     if (form.platform === 'openai') {
-      pluginSettings.openai = buildOpenAISettings(pluginSettings.openai, imagePrices);
-      pluginSettings.openai.basispoints = String(basispointsEnabled);
-      pluginSettings.openai.basispoints_standard_key_billing = String(basispointsStandardKeyBilling);
+      pluginSettings.openai = { ...pluginSettings.openai, basispoints: String(basispointsEnabled) };
     }
     const operationPolicies = form.platform === 'openai'
       ? buildOperationPolicies(group?.operation_policies, openaiOperations)
       : group?.operation_policies;
-    const accountTypeModelPolicies = buildAccountTypeModelPolicies(accountTypePolicyInputs);
+    const { platform, ...values } = form;
 
     onSubmit({
-      ...form,
+      ...values,
+      ...(!isEdit ? { platform } : {}),
       note: form.note,
       rate_multiplier: rateMultiplier,
       operation_policies: operationPolicies,
-      account_type_model_policies: accountTypeModelPolicies,
       plugin_settings: Object.keys(pluginSettings).length > 0 ? pluginSettings : undefined,
       quotas: form.subscription_type === 'subscription' ? buildQuotas(quotas) : undefined,
       subscription_type: form.subscription_type as 'standard' | 'subscription',
@@ -492,18 +379,6 @@ export function GroupFormModal({
             </NativeCheckbox>
             <NativeCheckbox
               contentStyle={{ alignItems: 'flex-start' }}
-              ariaLabel={t('groups.openai_basispoints_standard_key_billing')}
-              isSelected={basispointsStandardKeyBilling}
-              onChange={setBasispointsStandardKeyBilling}
-              isDisabled={!basispointsEnabled}
-            >
-              <span>
-                <span className="block text-sm text-text">{t('groups.openai_basispoints_standard_key_billing')}</span>
-                <span className="mt-1 block text-[11px] text-text-tertiary">{t('groups.openai_basispoints_standard_key_billing_hint')}</span>
-              </span>
-            </NativeCheckbox>
-            <NativeCheckbox
-              contentStyle={{ alignItems: 'flex-start' }}
               isSelected={openaiOperations.imagesApi}
               onChange={(selected) => setOpenAIOperations((current) => ({
                 ...current,
@@ -549,100 +424,6 @@ export function GroupFormModal({
           />
         ) : null}
 
-        {form.platform === 'openai' ? (
-          <div className="space-y-3">
-            <div className={imagePricingEnabled ? undefined : 'opacity-60'}>
-              <p
-                className={`mb-1.5 text-xs font-medium uppercaser ${
-                  imagePricingEnabled ? 'text-text-secondary' : 'text-text-tertiary'
-                }`}
-              >
-                {t('groups.image_pricing')}
-              </p>
-              <div className="grid grid-cols-3 gap-3">
-                {IMAGE_PRICE_FIELDS.map((field) => (
-                  <HeroTextField key={field.key} fullWidth isDisabled={!imagePricingEnabled}>
-                    <Label>{field.label}</Label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.000001"
-                      disabled={!imagePricingEnabled}
-                      value={imagePrices[field.key]}
-                      onChange={(e) =>
-                        setImagePrices((current) => ({ ...current, [field.key]: e.target.value }))
-                      }
-                      placeholder={t('groups.image_price_fallback')}
-                    />
-                  </HeroTextField>
-                ))}
-              </div>
-            </div>
-
-          </div>
-        ) : null}
-
-            <div>
-              <p className="mb-1.5 text-sm font-medium text-text">
-                {t('groups.account_type_model_policies')}
-              </p>
-              <p className="mb-2 text-[11px] text-text-tertiary">
-                {t('groups.account_type_model_policies_hint')}
-              </p>
-              <div className="space-y-3">
-                {typePolicyOptions.map((option) => {
-                  const value = accountTypePolicyInputs[option.key] ?? { allow: '', deny: '' };
-                  return (
-                    <div key={option.key}>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <HeroTextField fullWidth>
-                          <Label className="text-xs font-medium text-text-secondary">
-                            {t('groups.model_allowlist')}({option.label})
-                          </Label>
-                          <TextArea
-                            aria-label={`${t('groups.model_allowlist')}(${option.label})`}
-                            className="ag-model-policy-textarea"
-                            rows={3}
-                            value={value.allow}
-                            onChange={(e) =>
-                              setAccountTypePolicyInputs((current) => ({
-                                ...current,
-                                [option.key]: {
-                                  ...(current[option.key] ?? { allow: '', deny: '' }),
-                                  allow: e.target.value,
-                                },
-                              }))
-                            }
-                            placeholder={t('groups.model_policy_placeholder')}
-                          />
-                        </HeroTextField>
-                        <HeroTextField fullWidth>
-                          <Label className="text-xs font-medium text-text-secondary">
-                            {t('groups.model_denylist')}({option.label})
-                          </Label>
-                          <TextArea
-                            aria-label={`${t('groups.model_denylist')}(${option.label})`}
-                            className="ag-model-policy-textarea"
-                            rows={3}
-                            value={value.deny}
-                            onChange={(e) =>
-                              setAccountTypePolicyInputs((current) => ({
-                                ...current,
-                                [option.key]: {
-                                  ...(current[option.key] ?? { allow: '', deny: '' }),
-                                  deny: e.target.value,
-                                },
-                              }))
-                            }
-                            placeholder={t('groups.model_policy_placeholder')}
-                          />
-                        </HeroTextField>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
         {form.subscription_type === 'subscription' ? (
           <div>
             <p className="mb-1.5 text-xs font-medium uppercaser text-text-secondary">

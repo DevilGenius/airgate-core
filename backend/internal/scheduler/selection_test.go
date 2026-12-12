@@ -931,13 +931,12 @@ func newSelectionTestScheduler(windowCostSched Schedulability) *Scheduler {
 	}
 }
 
-func seedSelectionTestGroup(t *testing.T, groupID int, platform string, accounts []*ent.Account, routing map[string][]int64) {
+func seedSelectionTestGroup(t *testing.T, groupID int, platform string, accounts []*ent.Account, _ map[string][]int64) {
 	t.Helper()
 	group := &ent.Group{
-		ID:           groupID,
-		Name:         "selection test group",
-		Platform:     platform,
-		ModelRouting: routing,
+		ID:       groupID,
+		Name:     "selection test group",
+		Platform: platform,
 	}
 	group.Edges.Accounts = accounts
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{group})

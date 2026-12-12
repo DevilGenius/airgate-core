@@ -22,15 +22,23 @@ type usageSummary struct {
 	accountCost    big.Rat
 }
 
-func newUsageSummary(root RequestRecord, meta UsageContext, started time.Time) *usageSummary {
+func newUsageSummary(root billing.RequestRecord, meta UsageContext, started time.Time) *usageSummary {
 	rate, _ := strconv.ParseFloat(root.Policy.ChargeMultiplier, 64)
 	sell, _ := strconv.ParseFloat(root.SellRate, 64)
-	return &usageSummary{record: billing.UsageRecord{
+	summary := &usageSummary{record: billing.UsageRecord{
 		BillingEventID: "routing:" + root.RequestID, UserID: int(root.UserID), APIKeyID: int(root.APIKeyID), GroupID: int(root.GroupID),
 		UserEmail: meta.UserEmail, Endpoint: meta.Endpoint, ReasoningEffort: meta.Effort, UserAgent: meta.UserAgent, IPAddress: meta.IPAddress, Stream: meta.Stream,
 		RateMultiplier: rate, SellRate: sell, AccountRateMultiplier: 1, OccurredAt: started,
-		UsageMetadata: map[string]string{"routing.request_id": root.RequestID, "routing.requested_model": root.RequestedModel},
+		UsageMetadata: map[string]string{
+			"routing.request_id": root.RequestID, "routing.requested_model": root.RequestedModel,
+			"routing.bundle_version_id": strconv.FormatInt(root.BundleID, 10), "routing.runtime_digest": root.RuntimeDigest,
+			"routing.charge_price_key": root.ChargePriceKey,
+		},
 	}, dimensionCosts: make(map[string]*big.Rat)}
+	if root.HostPlugin != "" {
+		summary.record.UsageMetadata["routing.host_plugin"] = root.HostPlugin
+	}
+	return summary
 }
 
 func (s *usageSummary) identify(a AttemptRecord) {
@@ -44,7 +52,9 @@ func (s *usageSummary) identify(a AttemptRecord) {
 		r.ReasoningEffort = a.Effort
 	}
 	r.AccountID, _ = strconv.Atoi(a.AccountID)
+	r.UsageMetadata["routing.target_key"] = a.TargetKey
 	r.UsageMetadata["routing.execution_model"] = a.ExecutionModel
+	r.UsageMetadata["routing.protocol"] = string(a.Interface.Protocol)
 }
 
 // Aggregate the delivered chain. Costs come from the original rate cards,
@@ -98,11 +108,11 @@ func (s *usageSummary) addCost(c recordedCost, actual *big.Rat) {
 }
 
 func (s *usageSummary) priced(base *big.Rat, debit, billed string) (billing.RoutingAmounts, error) {
-	total, err := ledgerAmount(base)
+	total, err := billing.LedgerAmount(base)
 	if err != nil {
 		return billing.RoutingAmounts{}, err
 	}
-	account, err := ledgerAmount(&s.accountCost)
+	account, err := billing.LedgerAmount(&s.accountCost)
 	if err != nil {
 		return billing.RoutingAmounts{}, err
 	}

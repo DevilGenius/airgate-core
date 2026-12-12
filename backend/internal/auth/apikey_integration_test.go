@@ -10,10 +10,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/ent"
 	entuser "github.com/DevilGenius/airgate-core/ent/user"
-	"github.com/DevilGenius/airgate-core/internal/dispatchresolver"
-	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/testdb"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 func TestValidateAPIKeyIncludesUserEmail(t *testing.T) {
@@ -269,36 +266,6 @@ func TestValidateAPIKeyRejectsMissingUserEdge(t *testing.T) {
 
 	if _, err := ValidateAPIKey(t.Context(), nil, "sk-edge-missing"); !errors.Is(err, ErrInvalidAPIKey) {
 		t.Fatalf("missing user edge error = %v, want %v", err, ErrInvalidAPIKey)
-	}
-}
-
-func TestHydrateAPIKeyInfoUsesRouteGraph(t *testing.T) {
-	hydrateAPIKeyInfo(nil)
-
-	existing := &dispatchresolver.CompiledResolver{}
-	alreadyHydrated := &APIKeyInfo{GroupDispatchResolver: existing}
-	hydrateAPIKeyInfo(alreadyHydrated)
-	if alreadyHydrated.GroupDispatchResolver != existing {
-		t.Fatal("already hydrated resolver should not be replaced")
-	}
-
-	group := &ent.Group{
-		ID:        123,
-		Name:      "RouteGraph",
-		Platform:  "openai",
-		UpdatedAt: time.Now(),
-		DispatchDsl: sdk.DispatchDSL{Rules: []sdk.DispatchRule{{
-			ID:         "models",
-			Candidates: []sdk.DispatchCandidate{{Scheduling: "${model}"}},
-		}}},
-	}
-	restore := routegraph.SetSnapshotForTesting([]*ent.Group{group})
-	t.Cleanup(restore)
-
-	info := &APIKeyInfo{GroupID: group.ID}
-	hydrateAPIKeyInfo(info)
-	if info.GroupDispatchResolver == nil {
-		t.Fatal("expected resolver from routegraph snapshot")
 	}
 }
 

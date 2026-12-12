@@ -316,13 +316,7 @@ func TestRecoverContinuationAffinityMissingAllowsModelBudgetFullContext(t *testi
 	t.Parallel()
 
 	largeText := strings.Repeat("x", 2<<20)
-	manager := &Manager{
-		modelCache: map[string][]sdk.ModelInfo{
-			"openai": {
-				{ID: "gpt-large", ContextWindow: 1000000},
-			},
-		},
-	}
+	manager := &Manager{}
 	state := &forwardState{
 		body:               []byte(`{"model":"gpt-large","previous_response_id":"resp_old","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"` + largeText + `"}]}]}`),
 		model:              "gpt-large",
@@ -921,7 +915,7 @@ func TestApplyModelRerouteRebuildsDispatchPlan(t *testing.T) {
 			Wire:       "internal-long-wire",
 		}},
 	}}}
-	group := &ent.Group{ID: 7, Platform: "openai", DispatchDsl: longContextDSL}
+	group := &ent.Group{ID: 7, Platform: "openai"}
 	group.Edges.Accounts = []*ent.Account{{
 		ID:          100,
 		Name:        "long-context",
@@ -938,9 +932,8 @@ func TestApplyModelRerouteRebuildsDispatchPlan(t *testing.T) {
 		requestPath:       "/v1/responses",
 		requestedPlatform: "openai",
 		keyInfo: &auth.APIKeyInfo{
-			GroupID:               7,
-			GroupPlatform:         "openai",
-			GroupDispatchResolver: dispatchresolver.Compile(longContextDSL),
+			GroupID:       7,
+			GroupPlatform: "openai",
 		},
 		dispatch: newDispatchChain([]sdk.DispatchPlan{{
 			ClientModel:     "gpt-short",
@@ -960,7 +953,8 @@ func TestApplyModelRerouteRebuildsDispatchPlan(t *testing.T) {
 		rules := append([]sdk.DispatchRule{{When: sdk.DispatchWhen{Models: []string{"gpt-short", "gpt-long"}}, ContextWindowFallback: target, Candidates: []sdk.DispatchCandidate{{Scheduling: "${model}"}}}}, longContextDSL.Rules...)
 		// Keep the long target's explicit pool mapping before the short fallback rule.
 		rules = append(append([]sdk.DispatchRule(nil), longContextDSL.Rules...), rules[0])
-		state.keyInfo.GroupDispatchResolver = dispatchresolver.Compile(sdk.DispatchDSL{Rules: rules})
+		dispatchresolver.RegisterPlatformDSL("openai", sdk.DispatchDSL{Rules: rules})
+		t.Cleanup(func() { dispatchresolver.UnregisterPlatformDSL("openai") })
 	}
 	setFallback("gpt-unavailable")
 	invalidExecution := forwardExecution{outcome: sdk.ForwardOutcome{
@@ -1039,7 +1033,9 @@ func TestHostModelReroutePlansRequireDifferentAvailableModel(t *testing.T) {
 			Wire:       "internal-long-wire",
 		}},
 	}}}
-	group := &ent.Group{ID: 43, Platform: "openai", DispatchDsl: longContextDSL}
+	dispatchresolver.RegisterPlatformDSL("openai", longContextDSL)
+	t.Cleanup(func() { dispatchresolver.UnregisterPlatformDSL("openai") })
+	group := &ent.Group{ID: 43, Platform: "openai"}
 	group.Edges.Accounts = []*ent.Account{{
 		ID:          101,
 		Name:        "long-context",

@@ -15,6 +15,7 @@ import (
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
 	"github.com/DevilGenius/airgate-core/ent"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 )
 
 // PluginInstance 运行中的插件实例。
@@ -170,7 +171,7 @@ type Manager struct {
 	aliases        map[string]string
 	devPaths       map[string]string
 
-	modelCache        map[string][]sdk.ModelInfo
+	routingRuntime    *routingbundle.Runtime
 	routeCache        map[string][]sdk.RouteDefinition
 	credCache         map[string][]sdk.CredentialField
 	accountTypeCache  map[string][]sdk.AccountType
@@ -246,7 +247,6 @@ func NewManager(pluginDir, logLevel, coreDSN string, db *ent.Client) *Manager {
 		executionChanges:      make(chan struct{}, 1),
 		aliases:               make(map[string]string),
 		devPaths:              make(map[string]string),
-		modelCache:            make(map[string][]sdk.ModelInfo),
 		routeCache:            make(map[string][]sdk.RouteDefinition),
 		credCache:             make(map[string][]sdk.CredentialField),
 		accountTypeCache:      make(map[string][]sdk.AccountType),

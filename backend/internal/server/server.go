@@ -26,6 +26,8 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/config"
 	"github.com/DevilGenius/airgate-core/internal/httpguard"
 	"github.com/DevilGenius/airgate-core/internal/infra/store"
+	"github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
+	"github.com/DevilGenius/airgate-core/internal/infra/store/ledger"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
@@ -63,7 +65,9 @@ type Server struct {
 	handlers        *bootstrap.HTTPHandlers
 	// Optional in-process predicate; set before serving. Must be concurrency-safe and nonblocking.
 	UpstreamFilter   func(attempt.UpstreamFacts) bool
-	routingCatalog   *routingbundle.Repository
+	routingCatalog   *catalog.Repository
+	executionJournal attempt.DurableJournal
+	reconciliation   billing.Reconciliation
 	routingRuntime   *routingbundle.Runtime
 	routingPublisher *routingbundle.Publisher
 
@@ -136,7 +140,7 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 	runtimeSampler.SetRuntimeCacheStatsReader(pluginMgr)
 	// HostService 通过 hashicorp/go-plugin GRPCBroker 暴露给所有插件子进程，
 	// 替代旧的 admin HTTP API + admin_api_key 模式。必须在加载任何插件之前注入。
-	pluginMgr.SetHostService(plugin.NewHostService(db, pluginMgr, sched, concurrency, calculator, recorder))
+	host := plugin.NewHostService(db, pluginMgr, sched, concurrency, calculator, recorder)
 	forwarder := plugin.NewForwarder(db, pluginMgr, sched, concurrency, calculator, recorder)
 	runtimeSampler.SetCapacityQueueStatsReader(forwarder)
 	forwarder.SetMonitorRecorder(monitorService)
@@ -186,9 +190,14 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 	}
 
 	if sqlDB != nil {
-		s.routingCatalog = &routingbundle.Repository{DB: sqlDB}
+		s.routingCatalog = catalog.New(sqlDB)
+		journalStore := ledger.New(sqlDB)
+		s.executionJournal = attempt.DurableJournal{Store: journalStore, Recorder: recorder}
+		s.reconciliation = billing.Reconciliation{Store: journalStore, Recorder: recorder}
 		s.initRoutingRuntime()
 	}
+	host.Generate = s.generateForHost
+	pluginMgr.SetHostService(host)
 	s.handlers = bootstrap.NewHTTPHandlers(bootstrap.HTTPDependencies{
 		Config:      cfg,
 		DB:          db,
@@ -328,6 +337,11 @@ func (s *Server) StartPlugins(ctx context.Context) {
 				if err := s.routingPublisher.Reconcile(pluginCtx); err != nil && pluginCtx.Err() == nil {
 					slog.Warn("routing_runtime_unready", "error", err)
 				}
+				catalogChanges := make(chan struct{}, 1)
+				s.routingPublisher.CatalogChanges = catalogChanges
+				safego.Go("routing_catalog_listener", func() {
+					catalog.ListenChanges(pluginCtx, s.cfg.Database.DSN(), catalogChanges)
+				})
 				safego.Go("routing_active_reconciliation", func() {
 					s.routingPublisher.Watch(pluginCtx, 30*time.Second, func(err error) {
 						if pluginCtx.Err() == nil && !errors.Is(err, routingbundle.ErrNotReady) {

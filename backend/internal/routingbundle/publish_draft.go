@@ -2,30 +2,41 @@ package routingbundle
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 )
 
+// DraftStore executes prepare against the normalized candidate while the
+// revision is locked. The publisher installs the snapshot only after commit.
+type DraftStore interface {
+	Draft(context.Context, int64) (Draft, error)
+	PriorPublication(context.Context, string) (PublishResult, bool, error)
+	CommitPublication(context.Context, Publication, func(Catalog) (StoredArtifact, error)) (int64, error)
+}
+
+type Publication struct {
+	BundleID, Revision int64
+	OperationID        string
+	Replacement        *Replacement
+}
+
 // PublishDraft has no intermediate durable state. Failed validation, CAS or
 // readiness checks roll back the entire normalized candidate to its draft.
-func (p *Publisher) PublishDraft(ctx context.Context, r *Repository, id, revision int64, operationID string) (PublishResult, error) {
+func (p *Publisher) PublishDraft(ctx context.Context, r DraftStore, id, revision int64, operationID string) (PublishResult, error) {
 	if _, err := uuid.Parse(operationID); err != nil {
 		return PublishResult{}, &DraftError{errors.New("invalid operation_id")}
 	}
-	var priorID, priorEvent int64
-	err := r.DB.QueryRowContext(ctx, `SELECT bundle_id,event_id FROM public.routing_outbox WHERE operation_id=$1::uuid AND event_kind='published'`, operationID).Scan(&priorID, &priorEvent)
-	if err == nil {
-		if priorID != id {
+	prior, found, err := r.PriorPublication(ctx, operationID)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	if found {
+		if prior.BundleID != id {
 			return PublishResult{}, &DraftError{errors.New("operation_id reused for another bundle")}
 		}
-		return PublishResult{BundleID: id, EventID: priorEvent}, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return PublishResult{}, err
+		return prior, nil
 	}
 	d, err := r.Draft(ctx, id)
 	if err != nil {
@@ -51,7 +62,7 @@ type Replacement struct {
 
 // ReplacePublished advances a stable configuration without rebinding groups or
 // changing any target referenced by the attempt journal.
-func (p *Publisher) ReplacePublished(ctx context.Context, r *Repository, id int64, change Replacement) (PublishResult, error) {
+func (p *Publisher) ReplacePublished(ctx context.Context, r DraftStore, id int64, change Replacement) (PublishResult, error) {
 	if id <= 0 || change.Revision <= 0 || change.Actor == "" || len(change.Payload) > 16<<20 {
 		return PublishResult{}, &DraftError{errors.New("invalid replacement identity, revision, actor or size")}
 	}
@@ -73,7 +84,7 @@ func (p *Publisher) ReplacePublished(ctx context.Context, r *Repository, id int6
 	return p.publish(ctx, r, source, change.Revision, uuid.NewString(), &change)
 }
 
-func (p *Publisher) publish(ctx context.Context, r *Repository, source Catalog, revision int64, operationID string, change *Replacement) (PublishResult, error) {
+func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, revision int64, operationID string, change *Replacement) (PublishResult, error) {
 	validation, executors, err := p.discover(ctx, source)
 	if err != nil {
 		return PublishResult{}, err
@@ -82,52 +93,30 @@ func (p *Publisher) publish(ctx context.Context, r *Repository, source Catalog, 
 		p.Runtime.writer.Lock()
 		defer p.Runtime.writer.Unlock()
 	}
-	tx, err := r.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	defer tx.Rollback()
-	id := source.ID
-	var replaceID *int64
-	if change != nil {
-		replaceID = &source.ID
-		if err := tx.QueryRowContext(ctx, `SELECT public.routing_stage_replacement($1,$2,$3::jsonb,$4,$5)`, source.ID, revision, string(change.Payload), change.Title, change.Actor).Scan(&id); err != nil {
-			return PublishResult{}, err
+	var snapshot *Snapshot
+	publication := Publication{BundleID: source.ID, Revision: revision, OperationID: operationID, Replacement: change}
+	eventID, err := r.CommitPublication(ctx, publication, func(normalized Catalog) (StoredArtifact, error) {
+		candidate, artifact, err := compileArtifact(normalized, validation)
+		if err != nil {
+			return StoredArtifact{}, &DraftError{err}
 		}
-		revision++
-	}
-	if err := materialize(ctx, tx, id, revision); err != nil {
-		return PublishResult{}, err
-	}
-	normalized, err := readCatalog(tx.QueryRowContext(ctx, sourceQuery, id))
+		hash, data, err := digest(artifact)
+		if err != nil {
+			return StoredArtifact{}, err
+		}
+		_, requirements, err := digest(artifact.Requirements)
+		if err != nil {
+			return StoredArtifact{}, err
+		}
+		candidate.digest = hash
+		candidate.executors = executors
+		snapshot = candidate
+		return StoredArtifact{Compiler: artifact.Compiler, SourceDigest: artifact.SourceDigest, ArtifactDigest: hash, Requirements: requirements, Artifact: data}, nil
+	})
 	if err != nil {
 		return PublishResult{}, err
-	}
-	snapshot, artifact, err := compileArtifact(normalized, validation)
-	if err != nil {
-		return PublishResult{}, &DraftError{err}
-	}
-	hash, data, err := digest(artifact)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	_, requirements, err := digest(artifact.Requirements)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_artifact($1,$2,$3,$4,$5::jsonb,$6::jsonb)`, id, artifact.Compiler, artifact.SourceDigest, hash, string(requirements), string(data)); err != nil {
-		return PublishResult{}, err
-	}
-	var eventID int64
-	if err := tx.QueryRowContext(ctx, `SELECT public.routing_publish_bundle($1,$2::uuid,$3)`, id, operationID, replaceID).Scan(&eventID); err != nil {
-		return PublishResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return PublishResult{}, fmt.Errorf("publication outcome uncertain; query bundle and operation: %w", err)
 	}
 	if p.Runtime != nil {
-		snapshot.digest = hash
-		snapshot.executors = executors
 		p.Runtime.swapPublished(source.ID, snapshot)
 	}
 	return PublishResult{BundleID: source.ID, EventID: eventID}, nil

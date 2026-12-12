@@ -73,16 +73,6 @@ func TestHostInvokeDispatchesLocalMethods(t *testing.T) {
 				Type:        "extension",
 			},
 		},
-		modelCache: map[string][]sdk.ModelInfo{
-			"openai": {{
-				ID:              "gpt-4.1",
-				Name:            "GPT-4.1",
-				ContextWindow:   128000,
-				MaxOutputTokens: 8192,
-				Capabilities:    []string{"chat"},
-				Metadata:        map[string]string{"tier": "flagship"},
-			}},
-		},
 		frontendPageCache: map[string][]sdk.FrontendPage{},
 		devPaths:          map[string]string{},
 	}
@@ -94,10 +84,8 @@ func TestHostInvokeDispatchesLocalMethods(t *testing.T) {
 	if got := len(platforms["platforms"].([]interface{})); got != 1 {
 		t.Fatalf("platform count = %d, want 1", got)
 	}
-	models := invokeHostJSON(t, handle, hostMethodModelsList, map[string]interface{}{"platform": "openai"}, "")
-	modelItems := models["models"].([]interface{})
-	if len(modelItems) != 1 || modelItems[0].(map[string]interface{})["id"] != "gpt-4.1" {
-		t.Fatalf("models payload = %+v", models)
+	if _, err := handle.Invoke(ctx, &pb.HostInvokeRequest{Method: hostMethodModelsList, Payload: mustHostInvokePayload(t, map[string]interface{}{"platform": "openai", "user_id": user.ID})}); status.Code(err) != codes.Unavailable {
+		t.Fatalf("expected no catalog without runtime: %v", err)
 	}
 	groups := invokeHostJSON(t, handle, hostMethodGroupsList, nil, "")
 	groupItems := groups["groups"].([]interface{})
@@ -228,17 +216,6 @@ func TestHostInvokeValidationErrors(t *testing.T) {
 }
 
 func TestHostServicePureForwardHelpers(t *testing.T) {
-	mgr := &Manager{modelCache: map[string][]sdk.ModelInfo{"openai": {{ID: "gpt-4.1"}}}}
-	host := &HostService{manager: mgr}
-	if got := host.resolveHostModel("openai", "explicit"); got != "explicit" {
-		t.Fatalf("resolveHostModel explicit = %q", got)
-	}
-	if got := host.resolveHostModel("openai", ""); got != "gpt-4.1" {
-		t.Fatalf("resolveHostModel fallback = %q", got)
-	}
-	if got := host.resolveHostModel("missing", ""); got != "" {
-		t.Fatalf("resolveHostModel missing = %q", got)
-	}
 	if got := hostForwardMethodFromString(""); got != http.MethodPost {
 		t.Fatalf("hostForwardMethodFromString empty = %q", got)
 	}

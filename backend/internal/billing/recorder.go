@@ -16,7 +16,6 @@ import (
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
-	"github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/DevilGenius/airgate-core/ent"
@@ -24,6 +23,7 @@ import (
 	entapikey "github.com/DevilGenius/airgate-core/ent/apikey"
 	"github.com/DevilGenius/airgate-core/ent/usagelog"
 	"github.com/DevilGenius/airgate-core/internal/infra/accountcache"
+	"github.com/DevilGenius/airgate-core/internal/infra/store/usage"
 	"github.com/DevilGenius/airgate-core/internal/pkg/ratevalue"
 	"github.com/DevilGenius/airgate-core/internal/pkg/usagemodel"
 	"github.com/DevilGenius/airgate-core/internal/safego"
@@ -327,9 +327,6 @@ func (r *Recorder) recordSyncDatabase(ctx context.Context, record UsageRecord) (
 		if err := upsertUsageHourlyRollups(ctx, tx, inserted); err != nil {
 			return 0, fmt.Errorf("更新 UsageLog 聚合失败: %w", err)
 		}
-		if err := upsertUsageAPIKeyHourlyRollups(ctx, tx, inserted); err != nil {
-			return 0, fmt.Errorf("更新 API Key UsageLog 聚合失败: %w", err)
-		}
 		if err := updateAccountLastUsedAt(ctx, tx, inserted); err != nil {
 			return 0, fmt.Errorf("更新账号最近访问时间失败: %w", err)
 		}
@@ -558,9 +555,6 @@ func (r *Recorder) batchInsert(ctx context.Context, batch []UsageRecord) error {
 
 	if err := upsertUsageHourlyRollups(ctx, tx, inserted); err != nil {
 		return fmt.Errorf("更新 UsageLog 聚合失败: %w", err)
-	}
-	if err := upsertUsageAPIKeyHourlyRollups(ctx, tx, inserted); err != nil {
-		return fmt.Errorf("更新 API Key UsageLog 聚合失败: %w", err)
 	}
 	if err := updateAccountLastUsedAt(ctx, tx, inserted); err != nil {
 		return fmt.Errorf("更新账号最近访问时间失败: %w", err)
@@ -813,7 +807,7 @@ func updateAccountLastUsedAt(ctx context.Context, tx *ent.Tx, inserted []inserte
 	}
 	sort.Ints(accountIDs)
 	if recorderInsertDialect(tx) == dialect.Postgres {
-		return updateAccountTimesBatch(ctx, tx, accountIDs, latestByAccount)
+		return usage.TouchAccounts(ctx, tx.Driver(), accountIDs, latestByAccount)
 	}
 	for _, accountID := range accountIDs {
 		usedAt := latestByAccount[accountID]
@@ -831,231 +825,18 @@ func updateAccountLastUsedAt(ctx context.Context, tx *ent.Tx, inserted []inserte
 	return nil
 }
 
-type usageHourlyRollupBatchField struct {
-	name  string
-	cast  string
-	value any
-}
-
 func upsertUsageHourlyRollups(ctx context.Context, tx *ent.Tx, inserted []insertedUsageLog) error {
 	if len(inserted) == 0 || recorderInsertDialect(tx) != dialect.Postgres {
 		return nil
 	}
 
-	var args []any
-	valueRows := make([]string, 0, len(inserted))
-	for _, item := range inserted {
-		var valueRow string
-		args, valueRow = appendUsageHourlyRollupBatchRow(args, item)
-		valueRows = append(valueRows, valueRow)
+	ids := make([]int64, len(inserted))
+	images := make([]bool, len(inserted))
+	for i, item := range inserted {
+		ids[i] = int64(item.ID)
+		images[i] = usagemodel.IsImageGen(item.Record.Model)
 	}
-
-	query := `WITH batch (
-` + usageHourlyRollupBatchColumnList() + `
-) AS (VALUES ` + strings.Join(valueRows, ",") + `)` + usageHourlyUpsert
-	return execRollup(ctx, tx, query, args)
-}
-
-const usageHourlyUpsert = `
-INSERT INTO public.usage_hourly_rollups (
-	bucket_start,
-	user_id,
-	user_email,
-	model,
-	requests,
-	input_tokens,
-	output_tokens,
-	cached_input_tokens,
-	cache_creation_tokens,
-	actual_cost,
-	total_cost,
-	image_requests,
-	non_image_requests,
-	non_image_duration_ms,
-	first_event_requests,
-	first_event_ms,
-	first_token_requests,
-	first_token_ms,
-	image_duration_ms,
-	updated_at
-)
-SELECT
-	date_trunc('hour', created_at, 'UTC'),
-	user_id,
-	COALESCE(MAX(NULLIF(user_email, '')), ''),
-	model,
-	COUNT(*)::bigint,
-	COALESCE(SUM(input_tokens), 0)::bigint,
-	COALESCE(SUM(output_tokens), 0)::bigint,
-	COALESCE(SUM(cached_input_tokens), 0)::bigint,
-	COALESCE(SUM(cache_creation_tokens), 0)::bigint,
-	COALESCE(SUM(actual_cost), 0),
-	COALESCE(SUM(total_cost), 0),
-	COALESCE(SUM(CASE WHEN is_image THEN 1 ELSE 0 END), 0)::bigint,
-	COALESCE(SUM(CASE WHEN NOT is_image THEN 1 ELSE 0 END), 0)::bigint,
-	COALESCE(SUM(CASE WHEN NOT is_image THEN duration_ms ELSE 0 END), 0)::bigint,
-	COALESCE(SUM(CASE WHEN NOT is_image AND first_event_ms > 0 THEN 1 ELSE 0 END), 0)::bigint,
-	COALESCE(SUM(CASE WHEN NOT is_image AND first_event_ms > 0 THEN first_event_ms ELSE 0 END), 0)::bigint,
-	COALESCE(SUM(CASE WHEN NOT is_image AND first_token_ms > 0 THEN 1 ELSE 0 END), 0)::bigint,
-	COALESCE(SUM(CASE WHEN NOT is_image AND first_token_ms > 0 THEN first_token_ms ELSE 0 END), 0)::bigint,
-	COALESCE(SUM(CASE WHEN is_image THEN duration_ms ELSE 0 END), 0)::bigint,
-	now()
-FROM batch
-GROUP BY 1, user_id, model
-ORDER BY 1, user_id, model
-ON CONFLICT (bucket_start, user_id, model) DO UPDATE SET
-	user_email = CASE
-		WHEN EXCLUDED.user_email <> '' THEN EXCLUDED.user_email
-		ELSE public.usage_hourly_rollups.user_email
-	END,
-	requests = public.usage_hourly_rollups.requests + EXCLUDED.requests,
-	input_tokens = public.usage_hourly_rollups.input_tokens + EXCLUDED.input_tokens,
-	output_tokens = public.usage_hourly_rollups.output_tokens + EXCLUDED.output_tokens,
-	cached_input_tokens = public.usage_hourly_rollups.cached_input_tokens + EXCLUDED.cached_input_tokens,
-	cache_creation_tokens = public.usage_hourly_rollups.cache_creation_tokens + EXCLUDED.cache_creation_tokens,
-	actual_cost = public.usage_hourly_rollups.actual_cost + EXCLUDED.actual_cost,
-	total_cost = public.usage_hourly_rollups.total_cost + EXCLUDED.total_cost,
-	image_requests = public.usage_hourly_rollups.image_requests + EXCLUDED.image_requests,
-	non_image_requests = public.usage_hourly_rollups.non_image_requests + EXCLUDED.non_image_requests,
-	non_image_duration_ms = public.usage_hourly_rollups.non_image_duration_ms + EXCLUDED.non_image_duration_ms,
-	first_event_requests = public.usage_hourly_rollups.first_event_requests + EXCLUDED.first_event_requests,
-	first_event_ms = public.usage_hourly_rollups.first_event_ms + EXCLUDED.first_event_ms,
-	first_token_requests = public.usage_hourly_rollups.first_token_requests + EXCLUDED.first_token_requests,
-	first_token_ms = public.usage_hourly_rollups.first_token_ms + EXCLUDED.first_token_ms,
-	image_duration_ms = public.usage_hourly_rollups.image_duration_ms + EXCLUDED.image_duration_ms,
-	updated_at = now()`
-
-func execRollup(ctx context.Context, tx *ent.Tx, query string, args []any) error {
-	var result entsql.Result
-	if err := tx.Driver().Exec(ctx, query, args, &result); err != nil {
-		if isUsageHourlyRollupMissing(err) {
-			return nil
-		}
-		return err
-	}
-	return nil
-}
-
-func isUsageHourlyRollupMissing(err error) bool {
-	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && pqErr.Code == "42P01"
-}
-
-// upsertUsageAPIKeyHourlyRollups 为管理员使用记录汇总维护 API Key 小时粒度数据。
-// 它与 usage_logs 写入处于同一事务，避免汇总与明细长期分叉。
-func upsertUsageAPIKeyHourlyRollups(ctx context.Context, tx *ent.Tx, inserted []insertedUsageLog) error {
-	if len(inserted) == 0 || recorderInsertDialect(tx) != dialect.Postgres {
-		return nil
-	}
-	var args []any
-	rows := make([]string, 0, len(inserted))
-	for _, item := range inserted {
-		fields := []usageHourlyRollupBatchField{
-			{name: "created_at", cast: "timestamptz", value: item.CreatedAt},
-			{name: "api_key_id", cast: "integer", value: rollupID(item.Record.APIKeyID)},
-			{name: "user_id", cast: "integer", value: rollupID(item.Record.UserID)},
-			{name: "group_id", cast: "integer", value: rollupID(item.Record.GroupID)},
-			{name: "account_id", cast: "integer", value: rollupID(item.Record.AccountID)},
-			{name: "platform", cast: "text", value: item.Record.Platform},
-			{name: "model", cast: "text", value: item.Record.Model},
-			{name: "input_tokens", cast: "bigint", value: item.Record.InputTokens},
-			{name: "output_tokens", cast: "bigint", value: item.Record.OutputTokens},
-			{name: "cached_input_tokens", cast: "bigint", value: item.Record.CachedInputTokens},
-			{name: "cache_creation_tokens", cast: "bigint", value: item.Record.CacheCreationTokens},
-			{name: "total_cost", cast: "numeric", value: item.Record.TotalCost},
-			{name: "actual_cost", cast: "numeric", value: item.Record.ActualCost},
-			{name: "billed_cost", cast: "numeric", value: item.Record.BilledCost},
-		}
-		placeholders := make([]string, 0, len(fields))
-		for _, field := range fields {
-			args = append(args, field.value)
-			placeholders = append(placeholders, fmt.Sprintf("$%d::%s", len(args), field.cast))
-		}
-		rows = append(rows, "("+strings.Join(placeholders, ",")+")")
-	}
-	query := `WITH batch (
-	created_at, api_key_id, user_id, group_id, account_id, platform, model,
-	input_tokens, output_tokens, cached_input_tokens, cache_creation_tokens,
-	total_cost, actual_cost, billed_cost
-) AS (VALUES ` + strings.Join(rows, ",") + `)` + usageKeyHourlyUpsert
-	return execRollup(ctx, tx, query, args)
-}
-
-const usageKeyHourlyUpsert = `
-INSERT INTO public.usage_api_key_hourly_rollups (
-	bucket_start, api_key_id, user_id, group_id, account_id, platform, model,
-	requests, input_tokens, output_tokens, cached_input_tokens, cache_creation_tokens,
-	total_cost, actual_cost, billed_cost, updated_at
-)
-SELECT
-	date_trunc('hour', created_at, 'UTC'), api_key_id, user_id, group_id, account_id, platform, model,
-	COUNT(*)::bigint,
-	COALESCE(SUM(input_tokens), 0)::bigint,
-	COALESCE(SUM(output_tokens), 0)::bigint,
-	COALESCE(SUM(cached_input_tokens), 0)::bigint,
-	COALESCE(SUM(cache_creation_tokens), 0)::bigint,
-	COALESCE(SUM(total_cost), 0),
-	COALESCE(SUM(actual_cost), 0),
-	COALESCE(SUM(billed_cost), 0),
-	now()
-FROM batch
-GROUP BY 1, api_key_id, user_id, group_id, account_id, platform, model
-ORDER BY 1, api_key_id, user_id, group_id, account_id, platform, model
-ON CONFLICT (bucket_start, api_key_id, user_id, group_id, account_id, platform, model) DO UPDATE SET
-	requests = public.usage_api_key_hourly_rollups.requests + EXCLUDED.requests,
-	input_tokens = public.usage_api_key_hourly_rollups.input_tokens + EXCLUDED.input_tokens,
-	output_tokens = public.usage_api_key_hourly_rollups.output_tokens + EXCLUDED.output_tokens,
-	cached_input_tokens = public.usage_api_key_hourly_rollups.cached_input_tokens + EXCLUDED.cached_input_tokens,
-	cache_creation_tokens = public.usage_api_key_hourly_rollups.cache_creation_tokens + EXCLUDED.cache_creation_tokens,
-	total_cost = public.usage_api_key_hourly_rollups.total_cost + EXCLUDED.total_cost,
-	actual_cost = public.usage_api_key_hourly_rollups.actual_cost + EXCLUDED.actual_cost,
-	billed_cost = public.usage_api_key_hourly_rollups.billed_cost + EXCLUDED.billed_cost,
-	updated_at = now()`
-
-func rollupID(value int) int {
-	if value < 0 {
-		return 0
-	}
-	return value
-}
-
-func appendUsageHourlyRollupBatchRow(args []any, item insertedUsageLog) ([]any, string) {
-	fields := usageHourlyRollupBatchFields(item)
-	placeholders := make([]string, 0, len(fields))
-	for _, field := range fields {
-		args = append(args, field.value)
-		placeholders = append(placeholders, fmt.Sprintf("$%d::%s", len(args), field.cast))
-	}
-	return args, "(" + strings.Join(placeholders, ",") + ")"
-}
-
-func usageHourlyRollupBatchColumnList() string {
-	fields := usageHourlyRollupBatchFields(insertedUsageLog{})
-	columns := make([]string, 0, len(fields))
-	for _, field := range fields {
-		columns = append(columns, "\t"+field.name)
-	}
-	return strings.Join(columns, ",\n")
-}
-
-func usageHourlyRollupBatchFields(item insertedUsageLog) []usageHourlyRollupBatchField {
-	rec := item.Record
-	return []usageHourlyRollupBatchField{
-		{name: "created_at", cast: "timestamptz", value: item.CreatedAt},
-		{name: "user_id", cast: "integer", value: rec.UserID},
-		{name: "user_email", cast: "text", value: rec.UserEmail},
-		{name: "model", cast: "text", value: rec.Model},
-		{name: "input_tokens", cast: "bigint", value: rec.InputTokens},
-		{name: "output_tokens", cast: "bigint", value: rec.OutputTokens},
-		{name: "cached_input_tokens", cast: "bigint", value: rec.CachedInputTokens},
-		{name: "cache_creation_tokens", cast: "bigint", value: rec.CacheCreationTokens},
-		{name: "actual_cost", cast: "numeric", value: rec.ActualCost},
-		{name: "total_cost", cast: "numeric", value: rec.TotalCost},
-		{name: "duration_ms", cast: "bigint", value: rec.DurationMs},
-		{name: "first_event_ms", cast: "bigint", value: rec.FirstEventMs},
-		{name: "first_token_ms", cast: "bigint", value: rec.FirstTokenMs},
-		{name: "is_image", cast: "boolean", value: usagemodel.IsImageGen(rec.Model)},
-	}
+	return usage.Rollup(ctx, tx.Driver(), ids, images)
 }
 
 func validateUsageRecordForInsert(rec UsageRecord) error {
@@ -1174,12 +955,12 @@ func (r *Recorder) updateAccountStatsCache(ctx context.Context, batch []UsageRec
 }
 
 func (r *Recorder) scheduleAPIKeyBalanceAlertCheck(batch []UsageRecord) {
+	r.scheduleKeyAlerts(apiKeyBalanceAlertCandidateIDs(batch))
+}
+
+func (r *Recorder) scheduleKeyAlerts(keyIDs []int) {
 	callback := r.apiKeyBalanceAlertCallback()
-	if callback == nil {
-		return
-	}
-	keyIDs := apiKeyBalanceAlertCandidateIDs(batch)
-	if len(keyIDs) == 0 {
+	if callback == nil || len(keyIDs) == 0 {
 		return
 	}
 	recorderGo("api_key_balance_alert_check", func() {
@@ -1264,6 +1045,9 @@ func (r *Recorder) checkAPIKeyBalanceAlerts(ctx context.Context, keyIDs []int, c
 }
 
 func applyUsageCharges(ctx context.Context, tx *ent.Tx, batch []UsageRecord) error {
+	if recorderInsertDialect(tx) == dialect.Postgres {
+		return applyUsageChargesBatch(ctx, tx, batch)
+	}
 	// 在同一事务中扣费 —— 三个独立累加器：
 	// - User.balance：按 actual_cost 扣减。
 	// - APIKey.used_quota：按 billed_cost 累加。
@@ -1284,9 +1068,6 @@ func applyUsageCharges(ctx context.Context, tx *ent.Tx, batch []UsageRecord) err
 		}
 	}
 
-	if recorderInsertDialect(tx) == dialect.Postgres {
-		return applyUsageChargesBatch(ctx, tx, userActualCosts, keyBilledCosts, keyActualCosts)
-	}
 	for _, userID := range sortedBillingIDs(userActualCosts) {
 		cost := userActualCosts[userID]
 		if err := tx.User.UpdateOneID(userID).

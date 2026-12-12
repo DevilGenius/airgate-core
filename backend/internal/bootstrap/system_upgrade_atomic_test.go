@@ -26,8 +26,11 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 		if _, err := atomicUpgradeStatements(upgrade.SQL); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 8 {
-			t.Fatal("expected six configuration/control tables plus two journals")
+		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 9 {
+			t.Fatal("expected six configuration/control tables, two journals and one adjustment ledger")
+		}
+		if !strings.Contains(upgrade.SQL, "CREATE TABLE public.routing_adjustments") || !strings.Contains(upgrade.SQL, "CREATE TRIGGER routing_adjustment_immutable") {
+			t.Fatal("missing append-only adjustment ledger")
 		}
 		if !strings.Contains(upgrade.SQL, "CREATE TABLE public.routing_execution_attempts") || !strings.Contains(upgrade.SQL, "CREATE FUNCTION public.routing_publish_bundle") {
 			t.Fatal("merged migration incomplete")

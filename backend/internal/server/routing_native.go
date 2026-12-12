@@ -74,97 +74,124 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 		nativeHTTPError(c, 413, "request body exceeds limit")
 		return
 	}
+	code, message := s.executeNative(c.Request.Context(), nativeCall{info: info, snapshot: snapshot, iface: iface, path: c.Request.URL.Path, headers: c.Request.Header, ip: c.ClientIP(), writer: c.Writer}, body)
+	if code != 0 {
+		nativeHTTPError(c, code, message)
+	}
+}
+
+// HTTP and Host share the same parser, admission, single-attempt runner and
+// success barrier. Only the authenticated principal and output transport vary.
+type nativeWriter interface {
+	http.ResponseWriter
+	http.Flusher
+	Written() bool
+}
+
+type nativeCall struct {
+	requestID                       string
+	info                            *auth.APIKeyInfo
+	snapshot                        *routingbundle.Snapshot
+	iface                           protocol.Interface
+	path, ip, plugin, expectedModel string
+	expectedStream                  *bool
+	headers                         http.Header
+	writer                          nativeWriter
+}
+
+func (s *Server) executeNative(ctx context.Context, call nativeCall, body []byte) (int, string) {
+	info, snapshot, iface := call.info, call.snapshot, call.iface
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil {
-		nativeHTTPError(c, 400, "invalid JSON request")
-		return
+		return 400, "invalid JSON request"
 	}
-	body, err = generation.Normalize(iface.Protocol, body, fields)
+	body, err := generation.Normalize(iface.Protocol, body, fields)
 	if err != nil {
-		nativeHTTPError(c, 400, err.Error())
-		return
+		return 400, err.Error()
 	}
 	model, stream, requirements, err := generation.Inspect(fields)
 	if err != nil {
-		nativeHTTPError(c, 400, err.Error())
-		return
+		return 400, err.Error()
+	}
+	if call.expectedModel != "" && model != call.expectedModel || call.expectedStream != nil && stream != *call.expectedStream {
+		return 400, "model or stream envelope mismatch"
 	}
 	effort, err := nativeEffort(fields, iface.Protocol)
 	if err != nil {
-		nativeHTTPError(c, 400, err.Error())
-		return
+		return 400, err.Error()
 	}
-	route := routingbundle.Request{Model: model, Protocol: iface.Protocol, Operation: iface.Operation, Method: c.Request.Method, Path: c.Request.URL.Path, Effort: effort}
+	route := routingbundle.Request{Model: model, Protocol: iface.Protocol, Operation: iface.Operation, Method: http.MethodPost, Path: call.path, Effort: effort}
 	plan, err := snapshot.Resolve(route)
 	if err != nil {
-		nativeHTTPError(c, 403, "request denied by routing bundle")
-		return
+		return 403, "request denied by routing bundle"
 	}
 	if info.UserBalance <= 0 {
-		nativeHTTPError(c, 402, "insufficient balance")
-		return
+		return 402, "insufficient balance"
 	}
 	if s.scheduler == nil || s.concurrency == nil || !s.concurrency.Distributed() {
-		nativeHTTPError(c, 503, "distributed admission unavailable")
-		return
+		return 503, "distributed admission unavailable"
 	}
-	ctx := c.Request.Context()
-	allowed, err := s.scheduler.AllowAPIKeyRPM(ctx, info.KeyID, info.KeyMaxRPM, info.KeyMaxNonResponsesRPM, iface.Protocol != "responses")
-	if err != nil || !allowed {
-		nativeHTTPError(c, 429, "request rate admission unavailable")
-		return
+	if info.KeyID > 0 {
+		allowed, err := s.scheduler.AllowAPIKeyRPM(ctx, info.KeyID, info.KeyMaxRPM, info.KeyMaxNonResponsesRPM, iface.Protocol != "responses")
+		if err != nil || !allowed {
+			return 429, "request rate admission unavailable"
+		}
 	}
-	id := rand.Text()
-	ctx, release, err := s.acquireNativeRoot(ctx, info, id)
+	// A task replay must use the original journal key, but never share a
+	// concurrency slot with another dispatch of that task.
+	leaseID := rand.Text()
+	id := call.requestID
+	if id == "" {
+		id = leaseID
+	}
+	ctx, release, err := s.acquireNativeRoot(ctx, info, leaseID)
 	if err != nil {
-		nativeHTTPError(c, 429, "request concurrency limit reached")
-		return
+		return 429, "request concurrency limit reached"
 	}
 	defer release()
 	headers := map[string]string{}
 	for _, name := range []string{"anthropic-version", "anthropic-beta", "openai-beta"} {
-		if value := c.GetHeader(name); value != "" {
+		if value := call.headers.Get(name); value != "" {
 			headers[name] = value
 		}
 	}
 	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
 	runner := attempt.Runner{Resolver: resolver, Observe: resolver.Observe,
 		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
-		Journal: &attempt.SQLJournal{DB: s.routingCatalog.DB, Recorder: s.recorder, LogContext: attempt.UsageContext{
-			UserEmail: info.UserEmail, Stream: stream, Endpoint: c.Request.URL.Path, Effort: effort,
-			UserAgent: c.Request.UserAgent(), IPAddress: c.ClientIP(),
-		}}}
-	c.Header("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
-	c.Header("X-Request-ID", id)
-	sink := &nativeHTTPSink{writer: c.Writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
-	result, err := runner.Run(ctx, plan, attempt.RunRequest{RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink)
+		Journal: s.executionJournal.WithUsage(attempt.UsageContext{
+			UserEmail: info.UserEmail, Stream: stream, Endpoint: call.path, Effort: effort,
+			UserAgent: call.headers.Get("User-Agent"), IPAddress: call.ip,
+		})}
+	call.writer.Header().Set("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
+	call.writer.Header().Set("X-Request-ID", id)
+	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
+	result, err := runner.Run(ctx, plan, attempt.RunRequest{HostPlugin: call.plugin, RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink)
 	if errors.Is(err, attempt.ErrPendingSettlement) {
 		slog.WarnContext(ctx, "native_usage_pending_reconciliation", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "requested_model", model, "error", err)
 	} else if err != nil {
 		slog.ErrorContext(ctx, "native_execution_failed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "requested_model", model, "output_limit_set", requirements.MaxOutputTokens != nil, "error", err)
-		writeNativeFailure(c, result, err, resolver.BridgeError)
+		return classifyNativeFailure(result, err, resolver.BridgeError)
 	} else {
 		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model)
 	}
+	return 0, ""
 }
 
-func writeNativeFailure(c *gin.Context, result execution.Result, err, bridgeErr error) {
+func classifyNativeFailure(result execution.Result, err, bridgeErr error) (int, string) {
 	if errors.Is(err, attempt.ErrNoCandidate) {
 		switch {
 		case attempt.UnsupportedParameter(result):
-			nativeHTTPError(c, http.StatusBadRequest, result.Failure.Message)
+			return http.StatusBadRequest, result.Failure.Message
 		case bridgeErr != nil && result.Failure == nil:
-			nativeHTTPError(c, http.StatusBadRequest, bridgeErr.Error())
+			return http.StatusBadRequest, bridgeErr.Error()
 		default:
-			nativeHTTPError(c, http.StatusServiceUnavailable, "no eligible upstream credential for this route")
+			return http.StatusServiceUnavailable, "no eligible upstream credential for this route"
 		}
-		return
 	}
 	if result.Failure != nil && result.Failure.Class == execution.InvalidRequest && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
-		nativeHTTPError(c, http.StatusBadRequest, result.Failure.Message)
-		return
+		return http.StatusBadRequest, result.Failure.Message
 	}
-	nativeHTTPError(c, http.StatusBadGateway, "native execution failed; inspect request diagnostics")
+	return http.StatusBadGateway, "native execution failed; inspect request diagnostics"
 }
 
 func nativeEffort(fields map[string]json.RawMessage, id protocol.ID) (string, error) {
@@ -186,12 +213,16 @@ func (s *Server) acquireNativeRoot(ctx context.Context, info *auth.APIKeyInfo, i
 	release := func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		s.concurrency.ReleaseAPIKeySlot(cleanup, info.KeyID, id)
+		if info.KeyID > 0 {
+			s.concurrency.ReleaseAPIKeySlot(cleanup, info.KeyID, id)
+		}
 		s.concurrency.ReleaseUserSlot(cleanup, info.UserID, id)
 	}
-	if err := s.concurrency.AcquireAPIKeySlot(ctx, info.KeyID, id, info.KeyMaxConcurrency, ttl); err != nil {
-		release()
-		return ctx, nil, err
+	if info.KeyID > 0 {
+		if err := s.concurrency.AcquireAPIKeySlot(ctx, info.KeyID, id, info.KeyMaxConcurrency, ttl); err != nil {
+			release()
+			return ctx, nil, err
+		}
 	}
 	lease, stop := scheduler.MaintainLease(ctx, ttl, func(ctx context.Context) (bool, error) {
 		if info.UserMaxConcurrency > 0 {
@@ -211,7 +242,7 @@ func (s *Server) acquireNativeRoot(ctx context.Context, info *auth.APIKeyInfo, i
 type nativeHTTPSink struct {
 	resolver *attempt.NativeResolver
 	bridge   *generation.Response
-	writer   gin.ResponseWriter
+	writer   nativeWriter
 	stream   bool
 	model    string
 	pending  []byte

@@ -8,8 +8,6 @@ import (
 
 	entaccount "github.com/DevilGenius/airgate-core/ent/account"
 	appgroup "github.com/DevilGenius/airgate-core/internal/app/group"
-	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 func TestGroupStoreListFindAndListAvailable(t *testing.T) {
@@ -129,22 +127,6 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 	}
 
 	rate := 2.5
-	createDSL := sdk.DispatchDSL{Rules: []sdk.DispatchRule{{
-		ID:             "rule-1",
-		Operation:      "chat",
-		Model:          sdk.DispatchModel{StripSuffix: "-mini"},
-		TimeoutProfile: "long",
-		Gate:           sdk.DispatchGate{RequiredOperation: "paid"},
-		Candidates:     []sdk.DispatchCandidate{{Scheduling: "gpt-5-mini", Wire: "gpt-5"}},
-		When: sdk.DispatchWhen{
-			Methods:       []string{"POST"},
-			Paths:         []string{"/v1/chat/completions"},
-			PathPrefixes:  []string{"/v1/"},
-			Models:        []string{"gpt-5"},
-			ModelPrefixes: []string{"gpt-"},
-			ModelSuffixes: []string{"-mini"},
-		},
-	}}}
 	created, err := NewGroupStore(db).Create(ctx, appgroup.CreateInput{
 		Name:                     "Created",
 		Platform:                 "openai",
@@ -153,10 +135,6 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 		StatusVisible:            true,
 		SubscriptionType:         "subscription",
 		Quotas:                   map[string]any{"daily": float64(100)},
-		ModelRouting:             map[string][]int64{"gpt-5": {int64(sourceAccount.ID)}},
-		ModelPolicy:              modelpolicy.Policy{Allow: []string{"gpt-5*"}},
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{"oauth": {Deny: []string{"gpt-4*"}}},
-		DispatchDSL:              createDSL,
 		OperationPolicies:        map[string]bool{"images.generate": true},
 		PluginSettings:           map[string]map[string]string{"openai": {"images": "true"}},
 		ServiceTier:              "premium",
@@ -170,7 +148,7 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 	if created.RateMultiplier != rate || !created.IsExclusive || created.SubscriptionType != "subscription" {
 		t.Fatalf("created group missing scalar fields: %+v", created)
 	}
-	if created.Quotas["daily"] != float64(100) || created.ModelRouting["gpt-5"][0] != int64(sourceAccount.ID) {
+	if created.Quotas["daily"] != float64(100) {
 		t.Fatalf("created group missing config fields: %+v", created)
 	}
 	if related, err := sourceAccount.QueryGroups().IDs(ctx); err != nil || len(related) != 2 {
@@ -193,27 +171,21 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 	isExclusive := false
 	statusVisible := false
 	subscriptionType := "standard"
-	modelPolicy := modelpolicy.Policy{Deny: []string{"o3*"}}
-	dispatchDSL := sdk.DispatchDSL{Rules: []sdk.DispatchRule{{ID: "rule-2", Operation: "responses"}}}
 	serviceTier := "standard"
 	note := "updated note"
 	sortWeight := 9
 	updated, err := NewGroupStore(db).Update(ctx, created.ID, appgroup.UpdateInput{
-		Name:                     &name,
-		RateMultiplier:           &newRate,
-		IsExclusive:              &isExclusive,
-		StatusVisible:            &statusVisible,
-		SubscriptionType:         &subscriptionType,
-		Quotas:                   map[string]any{"monthly": float64(500)},
-		ModelRouting:             map[string][]int64{"o3": {int64(sourceAccount.ID)}},
-		ModelPolicy:              &modelPolicy,
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{"apikey": {Allow: []string{"o3"}}},
-		DispatchDSL:              &dispatchDSL,
-		OperationPolicies:        map[string]bool{"images.edit": true},
-		PluginSettings:           map[string]map[string]string{"claude": {"code": "true"}},
-		ServiceTier:              &serviceTier,
-		Note:                     &note,
-		SortWeight:               &sortWeight,
+		Name:              &name,
+		RateMultiplier:    &newRate,
+		IsExclusive:       &isExclusive,
+		StatusVisible:     &statusVisible,
+		SubscriptionType:  &subscriptionType,
+		Quotas:            map[string]any{"monthly": float64(500)},
+		OperationPolicies: map[string]bool{"images.edit": true},
+		PluginSettings:    map[string]map[string]string{"claude": {"code": "true"}},
+		ServiceTier:       &serviceTier,
+		Note:              &note,
+		SortWeight:        &sortWeight,
 	})
 	if err != nil {
 		t.Fatalf("Update returned error: %v", err)
@@ -222,7 +194,7 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 		updated.Note != note || updated.SortWeight != sortWeight {
 		t.Fatalf("updated group missing scalar fields: %+v", updated)
 	}
-	if updated.Quotas["monthly"] != float64(500) || updated.ModelRouting["o3"][0] != int64(sourceAccount.ID) {
+	if updated.Quotas["monthly"] != float64(500) {
 		t.Fatalf("updated group missing config fields: %+v", updated)
 	}
 	if _, err := NewGroupStore(db).Update(ctx, 999999, appgroup.UpdateInput{Name: &name}); !errors.Is(err, appgroup.ErrGroupNotFound) {
@@ -241,27 +213,23 @@ func TestGroupStoreCreateWithoutCopyPersistsConfig(t *testing.T) {
 	ctx := context.Background()
 	rate := 1.75
 	created, err := NewGroupStore(db).Create(ctx, appgroup.CreateInput{
-		Name:                     "No Copy",
-		Platform:                 "openai",
-		RateMultiplier:           &rate,
-		StatusVisible:            true,
-		SubscriptionType:         "standard",
-		Quotas:                   map[string]any{"daily": float64(50)},
-		ModelRouting:             map[string][]int64{"gpt-5": {1, 2}},
-		ModelPolicy:              modelpolicy.Policy{Allow: []string{"gpt-5"}},
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{"apikey": {Deny: []string{"o3"}}},
-		DispatchDSL:              sdk.DispatchDSL{Rules: []sdk.DispatchRule{{ID: "fast", Operation: "chat"}}},
-		OperationPolicies:        map[string]bool{"responses.create": true},
-		PluginSettings:           map[string]map[string]string{"openai": {"mode": "fast"}},
-		ServiceTier:              "standard",
-		Note:                     "note",
-		SortWeight:               7,
+		Name:              "No Copy",
+		Platform:          "openai",
+		RateMultiplier:    &rate,
+		StatusVisible:     true,
+		SubscriptionType:  "standard",
+		Quotas:            map[string]any{"daily": float64(50)},
+		OperationPolicies: map[string]bool{"responses.create": true},
+		PluginSettings:    map[string]map[string]string{"openai": {"mode": "fast"}},
+		ServiceTier:       "standard",
+		Note:              "note",
+		SortWeight:        7,
 	})
 	if err != nil {
 		t.Fatalf("Create returned error: %v", err)
 	}
 	if created.Name != "No Copy" || created.RateMultiplier != rate || created.Quotas["daily"] != float64(50) ||
-		created.ModelRouting["gpt-5"][1] != int64(2) || created.PluginSettings["openai"]["mode"] != "fast" {
+		created.PluginSettings["openai"]["mode"] != "fast" {
 		t.Fatalf("created group = %+v", created)
 	}
 
@@ -419,13 +387,10 @@ func TestGroupStoreStatsForGroupsAggregatesAccountsAndUsage(t *testing.T) {
 }
 
 func TestGroupStoreCloneHelpers(t *testing.T) {
-	if appgroupCloneQuotas(nil) != nil || appgroupCloneModelRouting(nil) != nil ||
-		appgroupCloneAccountTypeModelPolicies(nil) != nil || appgroupCloneOperationPolicies(nil) != nil ||
+	if appgroupCloneQuotas(nil) != nil ||
+		appgroupCloneOperationPolicies(nil) != nil ||
 		appgroupClonePluginSettings(nil) != nil {
 		t.Fatal("nil clone helpers must return nil")
-	}
-	if got := appgroupCloneDispatchDSL(sdk.DispatchDSL{}); len(got.Rules) != 0 {
-		t.Fatalf("empty dispatch DSL clone = %+v", got)
 	}
 	if got := groupRateMultiplierOrDefault(nil); got != 1 {
 		t.Fatalf("default rate multiplier = %v, want 1", got)
@@ -436,36 +401,6 @@ func TestGroupStoreCloneHelpers(t *testing.T) {
 	quotasClone["daily"] = float64(20)
 	if quotas["daily"] != float64(10) {
 		t.Fatalf("quotas clone mutated source: %+v", quotas)
-	}
-
-	routing := map[string][]int64{"gpt": {1, 2}}
-	routingClone := appgroupCloneModelRouting(routing)
-	routingClone["gpt"][0] = 99
-	if routing["gpt"][0] != 1 {
-		t.Fatalf("model routing clone mutated source: %+v", routing)
-	}
-
-	policies := map[string]modelpolicy.Policy{"oauth": {Allow: []string{"gpt*"}}}
-	policyClone := appgroupCloneAccountTypeModelPolicies(policies)
-	policyClone["oauth"].Allow[0] = "mutated"
-	if policies["oauth"].Allow[0] != "gpt*" {
-		t.Fatalf("policy clone mutated source: %+v", policies)
-	}
-
-	dsl := sdk.DispatchDSL{Rules: []sdk.DispatchRule{{
-		ID:         "rule",
-		Candidates: []sdk.DispatchCandidate{{Scheduling: "gpt", Wire: "gpt-wire"}},
-		When: sdk.DispatchWhen{
-			Methods: []string{"POST"},
-			Paths:   []string{"/v1"},
-			Models:  []string{"gpt"},
-		},
-	}}}
-	dslClone := appgroupCloneDispatchDSL(dsl)
-	dslClone.Rules[0].Candidates[0].Scheduling = "mutated"
-	dslClone.Rules[0].When.Methods[0] = "GET"
-	if dsl.Rules[0].Candidates[0].Scheduling != "gpt" || dsl.Rules[0].When.Methods[0] != "POST" {
-		t.Fatalf("dispatch clone mutated source: %+v", dsl)
 	}
 
 	ops := map[string]bool{"images.generate": true}

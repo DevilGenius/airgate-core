@@ -22,6 +22,7 @@ type PublicationStore interface {
 
 type Publisher struct {
 	ExecutionChanges   <-chan struct{}
+	CatalogChanges     <-chan struct{}
 	RefreshCredentials func(context.Context) error
 	Store              PublicationStore
 	Validation         Validation
@@ -201,16 +202,12 @@ func (p *Publisher) Watch(ctx context.Context, interval time.Duration, onError f
 			return
 		case <-p.ExecutionChanges:
 			full = true
+		case <-p.CatalogChanges:
+			// Reload the authoritative database view, never notification data.
 		case <-ticker.C:
 		}
 		if err := p.reconcile(ctx, full); err != nil && onError != nil {
 			onError(err)
 		}
 	}
-}
-
-func (r *Repository) Artifact(ctx context.Context, id int64) (StoredArtifact, error) {
-	var a StoredArtifact
-	err := r.DB.QueryRowContext(ctx, `SELECT compiler_version,source_digest,artifact_digest,contract_requirements,compiled_artifact FROM public.routing_bundles WHERE id=$1 AND state='published' AND deleted_at IS NULL`, id).Scan(&a.Compiler, &a.SourceDigest, &a.ArtifactDigest, &a.Requirements, &a.Artifact)
-	return a, err
 }

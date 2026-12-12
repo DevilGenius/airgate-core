@@ -7,12 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/gin-gonic/gin"
 )
 
 func TestRoutingIngressIsAttachedButEmptyRuntimeRemainsUnready(t *testing.T) {
-	s := &Server{routingCatalog: &routingbundle.Repository{}}
+	s := &Server{routingCatalog: catalog.New(nil)}
 	s.initRoutingRuntime()
 	if _, err := s.routingRuntime.CaptureGroup(1, 0); err == nil {
 		t.Fatal("empty runtime ready")

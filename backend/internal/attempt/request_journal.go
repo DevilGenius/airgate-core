@@ -3,12 +3,10 @@ package attempt
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math/big"
-	"regexp"
 	"time"
 
 	"github.com/DevilGenius/airgate-core/internal/billing"
@@ -16,78 +14,41 @@ import (
 	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
-// RequestRecord is Core-owned immutable settlement context. SellRate comes
-// from authenticated key configuration, never from the incoming request body.
-type RequestRecord struct {
-	RequestID                           string
-	BundleID, GroupID, UserID, APIKeyID int64
-	RequestedModel                      string
-	RuntimeDigest                       string
-	ChargePriceKey                      string
-	Policy                              routingbundle.Policy
-	SellRate                            string
-}
-
 // ErrPendingSettlement means a successful generation has a durable usage log
 // but its amount still needs reconciliation. It is not a generation failure.
 var ErrPendingSettlement = errors.New("usage recorded pending reconciliation")
 
-var settlementDecimal = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]{1,12})?$`)
-
-func requestIdentity(record RequestRecord) ([]byte, error) {
-	if record.RequestID == "" || record.BundleID <= 0 || record.GroupID <= 0 || record.UserID <= 0 || record.APIKeyID <= 0 || record.RequestedModel == "" || record.ChargePriceKey == "" || len(record.SellRate) > 32 || !settlementDecimal.MatchString(record.SellRate) {
-		return nil, errors.New("invalid root settlement identity")
-	}
-	rate, ok := new(big.Rat).SetString(record.SellRate)
-	if !ok || rate.Cmp(big.NewRat(100, 1)) > 0 {
-		return nil, errors.New("invalid key sell rate")
-	}
-	if _, err := record.Policy.Charge(new(big.Rat)); err != nil {
-		return nil, err
-	}
-	return json.Marshal(record)
+type RecordedAttempt struct {
+	ID, State               string
+	Identity, Outcome, Cost json.RawMessage
 }
 
-func (j *SQLJournal) BeginRequest(ctx context.Context, record RequestRecord) error {
-	if j == nil || j.DB == nil {
+type RequestHistory struct {
+	Started    time.Time
+	DurationMS int64
+	Attempts   []RecordedAttempt
+}
+
+// A request may have usage without a debit (unpriced), or no usage at all
+// (not executed). A provisional settlement is a real posting, not a preview.
+type Posting struct {
+	State, Failure string
+	Usage          *billing.UsageRecord
+	Amounts        billing.RoutingAmounts
+	Settlement     *billing.Settlement
+}
+
+type ProjectRequest func(RequestHistory) (Posting, error)
+
+func (j *DurableJournal) BeginRequest(ctx context.Context, r billing.RequestRecord) error {
+	if j == nil || j.Store == nil {
 		return errors.New("request journal unavailable")
 	}
-	identity, err := requestIdentity(record)
+	identity, err := r.Identity()
 	if err != nil {
 		return err
 	}
-	// Admission authenticates limits; this ownership guard prevents attaching
-	// costs to another user's key. Duplicate root IDs never authorize a resend.
-	result, err := j.DB.ExecContext(ctx, `INSERT INTO public.routing_execution_requests(request_id,bundle_id,identity)
-SELECT $1,$2,$3::jsonb FROM public.api_keys k JOIN public.users u ON u.id=k.user_api_keys
-WHERE k.id=$4 AND u.id=$5 AND k.status='active' AND u.status='active'
-AND u.balance > 0 AND (k.quota_usd <= 0 OR k.used_quota < k.quota_usd)
-AND (k.expires_at IS NULL OR k.expires_at > now())
-ON CONFLICT(request_id) DO NOTHING`, record.RequestID, record.BundleID, string(identity), record.APIKeyID, record.UserID)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return ErrJournalConflict
-	}
-	return nil
-}
-
-type requestSettlement struct {
-	// Debit and Billed are the amounts already posted, even while provisional.
-	// Reconciliation compares rounded final ledger amounts against these values.
-	Provisional       bool              `json:"provisional,omitempty"`
-	Delivered         []string          `json:"delivered_attempts"`
-	Currency          string            `json:"currency"`
-	Debit             string            `json:"user_debit"`
-	Billed            string            `json:"key_billed"`
-	Actual            map[string]string `json:"actual_costs"`
-	ChargeNumerator   string            `json:"charge_numerator"`
-	ChargeDenominator string            `json:"charge_denominator"`
+	return j.Store.StartRequest(ctx, r, identity)
 }
 
 func decodeExactCost(c exactCost) (*big.Rat, error) {
@@ -105,24 +66,11 @@ func decodeExactCost(c exactCost) (*big.Rat, error) {
 	return new(big.Rat).SetFrac(n, d), nil
 }
 
-// Rounded once at root settlement, matching the existing USD decimal(20,8)
-// ledger. Intermediate rates, per-attempt costs and sums remain exact.
-func ledgerAmount(value *big.Rat) (string, error) {
-	if value == nil || value.Sign() < 0 || value.Cmp(new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(12), nil))) >= 0 {
-		return "", errors.New("settlement outside ledger range")
-	}
-	text := value.FloatString(8)
-	if text == "1000000000000.00000000" {
-		return "", errors.New("rounded settlement outside ledger range")
-	}
-	return text, nil
-}
-
-func (j *SQLJournal) FinishRequest(ctx context.Context, record RequestRecord, delivered []string, completed bool, cause error) error {
-	if j == nil || j.DB == nil {
+func (j *DurableJournal) FinishRequest(ctx context.Context, record billing.RequestRecord, delivered []string, completed bool, cause error) error {
+	if j == nil || j.Store == nil {
 		return errors.New("request journal unavailable")
 	}
-	identity, err := requestIdentity(record)
+	identity, err := record.Identity()
 	if err != nil {
 		return err
 	}
@@ -144,102 +92,63 @@ func (j *SQLJournal) FinishRequest(ctx context.Context, record RequestRecord, de
 	hash := sha256.Sum256(intent)
 	digest := hex.EncodeToString(hash[:])
 	finish := func(pendingOnly bool) error {
-		return j.finishRequest(ctx, record, identity, delivered, completed, digest, failure, pendingOnly)
-	}
-	err = finish(false)
-	if err == nil || !completed || errors.Is(err, ErrJournalConflict) || ctx.Err() != nil {
+		usage, err := j.Store.Settle(ctx, record, identity, digest, func(history RequestHistory) (Posting, error) {
+			return projectRequest(record, j.LogContext, history, delivered, completed, failure, pendingOnly)
+		})
+		if err == nil && usage != nil {
+			j.Recorder.RoutingUsageCommitted(ctx, *usage)
+		}
 		return err
 	}
 	// Retry only the idempotent ledger transaction, never the upstream send.
 	// A lost COMMIT reply is resolved by the locked root and the same digest.
-	err = finish(false)
-	if err == nil || errors.Is(err, ErrJournalConflict) || ctx.Err() != nil {
-		return err
+	for range 2 {
+		err = finish(false)
+		if err == nil || !completed || errors.Is(err, ErrJournalConflict) || ctx.Err() != nil {
+			return err
+		}
 	}
-	// On a persistent debit failure preserve the observed usage with no debit.
-	// Keep the original error visible to the operator.
+	// Preserve observed usage without charging if the debit persistently fails.
 	if fallbackErr := finish(true); fallbackErr != nil {
 		return errors.Join(err, fallbackErr)
 	}
 	return errors.Join(ErrPendingSettlement, err)
 }
 
-func (j *SQLJournal) finishRequest(ctx context.Context, record RequestRecord, identity []byte, delivered []string, completed bool, digest, failure string, pendingOnly bool) error {
-	tx, err := j.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var state string
-	var previous sql.NullString
-	var same bool
-	var started time.Time
-	var durationMS int64
-	err = tx.QueryRowContext(ctx, `SELECT state,completion_digest,identity=$2::jsonb,created_at,GREATEST(0,EXTRACT(EPOCH FROM clock_timestamp()-created_at)*1000)::bigint FROM public.routing_execution_requests WHERE request_id=$1 FOR UPDATE`, record.RequestID, string(identity)).Scan(&state, &previous, &same, &started, &durationMS)
-	if err != nil {
-		return err
-	}
-	if !same {
-		return ErrJournalConflict
-	}
-	if state != "started" {
-		if previous.String != digest {
-			return ErrJournalConflict
-		}
-		return tx.Commit()
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT attempt_id,state,identity,outcome,base_cost FROM public.routing_execution_attempts WHERE request_id=$1 ORDER BY created_at,attempt_id FOR UPDATE`, record.RequestID)
-	if err != nil {
-		return err
-	}
+// projectRequest is deterministic and database-independent. Only the selected
+// delivery contributes to the sale; all known attempts contribute actual cost.
+func projectRequest(record billing.RequestRecord, meta UsageContext, history RequestHistory, delivered []string, completed bool, failure string, pendingOnly bool) (Posting, error) {
 	wanted := make(map[string]bool, len(delivered))
 	for _, id := range delivered {
 		if id == "" || wanted[id] {
-			rows.Close()
-			return errors.New("duplicate delivered attempt")
+			return Posting{}, errors.New("duplicate delivered attempt")
 		}
 		wanted[id] = true
 	}
-	chain := SettlementChain{}
-	summary := newUsageSummary(record, j.LogContext, started)
-	summary.record.DurationMs = durationMS
-	var amounts billing.RoutingAmounts
-	var logUsage bool
-	count, selected, notExecuted := 0, 0, 0
-	uncertain, lastCompleted, provisional := false, false, false
-	var selectedCosts []struct {
-		id   string
-		cost routingbundle.BaseCost
-	}
-	for rows.Next() {
-		var id, attemptState string
-		var rawIdentity, rawOutcome, rawCost []byte
-		if err := rows.Scan(&id, &attemptState, &rawIdentity, &rawOutcome, &rawCost); err != nil {
-			rows.Close()
-			return err
-		}
-		count++
+	var chain SettlementChain
+	summary := newUsageSummary(record, meta, history.Started)
+	summary.record.DurationMs = history.DurationMS
+	selected, notExecuted := 0, 0
+	var logUsage, uncertain, lastCompleted, provisional bool
+	selectedCosts := make(map[string]routingbundle.BaseCost, len(delivered))
+	for _, row := range history.Attempts {
+		id := row.ID
 		var a AttemptRecord
-		if err := json.Unmarshal(rawIdentity, &a); err != nil {
-			rows.Close()
-			return err
+		if err := json.Unmarshal(row.Identity, &a); err != nil {
+			return Posting{}, err
 		}
 		if a.BundleID != record.BundleID || a.RequestedModel != record.RequestedModel || a.RequestID != record.RequestID || a.AttemptID != id {
-			rows.Close()
-			return ErrJournalConflict
+			return Posting{}, ErrJournalConflict
 		}
-		if attemptState == "not_executed" {
+		if row.State == "not_executed" {
 			notExecuted++
-			if wanted[id] {
-				uncertain = true
-			}
+			uncertain = uncertain || wanted[id]
 			continue
 		}
 		var outcome recordedOutcome
-		if len(rawOutcome) > 0 {
-			if err := json.Unmarshal(rawOutcome, &outcome); err != nil {
-				rows.Close()
-				return err
+		if len(row.Outcome) > 0 {
+			if err := json.Unmarshal(row.Outcome, &outcome); err != nil {
+				return Posting{}, err
 			}
 		}
 		success := outcome.Status == execution.Completed && outcome.Evidence == execution.Executed
@@ -247,8 +156,10 @@ func (j *SQLJournal) finishRequest(ctx context.Context, record RequestRecord, id
 			summary.observe(outcome.Usage)
 		}
 		last := len(delivered) > 0 && id == delivered[len(delivered)-1]
-		if success || (last && completed && attemptState == "started") {
-			summary.identify(a)
+		if success || (last && completed && row.State == "started") {
+			if last || !logUsage {
+				summary.identify(a)
+			}
 			logUsage = true
 		}
 		if wanted[id] {
@@ -259,30 +170,26 @@ func (j *SQLJournal) finishRequest(ctx context.Context, record RequestRecord, id
 			if last {
 				lastCompleted = success
 			}
-			provisional = provisional || attemptState == "pending_reconciliation"
-		} else if attemptState == "pending_reconciliation" && outcome.Evidence != execution.Executed {
+			provisional = provisional || row.State == "pending_reconciliation"
+		} else if row.State == "pending_reconciliation" && outcome.Evidence != execution.Executed {
 			uncertain = true
 		}
-		// Unknown execution is not permission to debit. A confirmed execution
-		// without counters, however, must not erase metered continuations.
-		if attemptState == "pending_reconciliation" && len(rawCost) == 0 {
+		// Unknown execution cannot authorize a debit. Missing counters on a
+		// confirmed execution must not erase metered continuations.
+		if row.State == "pending_reconciliation" && len(row.Cost) == 0 {
 			continue
 		}
-		if attemptState != "priced" && attemptState != "pending_reconciliation" {
+		if row.State != "priced" && row.State != "pending_reconciliation" {
 			uncertain = true
 			continue
 		}
 		var c recordedCost
-		if err := json.Unmarshal(rawCost, &c); err != nil {
-			rows.Close()
-			return err
+		if err := json.Unmarshal(row.Cost, &c); err != nil {
+			return Posting{}, err
 		}
-		if c.Provisional != (attemptState == "pending_reconciliation") {
-			rows.Close()
-			return ErrJournalConflict
+		if c.Provisional != (row.State == "pending_reconciliation") {
+			return Posting{}, ErrJournalConflict
 		}
-		// Even a valid target price must never replace the card pinned at
-		// admission. Keep the usage for reconciliation on an identity mismatch.
 		if c.Charge.PriceKey != record.ChargePriceKey || c.Charge.Currency != "USD" {
 			uncertain = true
 			failure = "attempt charge price differs from request price"
@@ -290,133 +197,92 @@ func (j *SQLJournal) finishRequest(ctx context.Context, record RequestRecord, id
 		}
 		actual, err := decodeExactCost(c.Actual)
 		if err != nil {
-			rows.Close()
-			return err
+			return Posting{}, err
 		}
 		charge, err := decodeExactCost(c.Charge)
 		if err != nil {
-			rows.Close()
-			return err
+			return Posting{}, err
 		}
 		cost := routingbundle.BaseCost{}
 		cost.Actual.PriceKey, cost.Actual.Currency, cost.Actual.Amount = c.Actual.PriceKey, c.Actual.Currency, actual
 		cost.Charge.PriceKey, cost.Charge.Currency, cost.Charge.Amount = c.Charge.PriceKey, c.Charge.Currency, charge
 		if wanted[id] {
+			if last {
+				summary.record.UsageMetadata["routing.actual_price_key"] = c.Actual.PriceKey
+			}
 			summary.addCost(c, actual)
-			selectedCosts = append(selectedCosts, struct {
-				id   string
-				cost routingbundle.BaseCost
-			}{id, cost})
-		} else {
+			selectedCosts[id] = cost
+		} else if err := chain.Add(id, cost); err != nil {
+			return Posting{}, err
+		}
+	}
+	chain.Replaced()
+	for _, id := range delivered {
+		if cost, ok := selectedCosts[id]; ok {
 			if err := chain.Add(id, cost); err != nil {
-				rows.Close()
-				return err
+				return Posting{}, err
 			}
 		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	chain.Replaced()
-	for _, item := range selectedCosts {
-		if err := chain.Add(item.id, item.cost); err != nil {
-			return err
-		}
-	}
-	state = "pending_reconciliation"
-	var settlementJSON any
-	if count == notExecuted && !completed {
-		state = "not_executed"
+	post := Posting{State: "pending_reconciliation", Failure: failure}
+	if len(history.Attempts) == notExecuted && !completed {
+		post.State = "not_executed"
 	}
 	if completed && !logUsage {
-		return ErrJournalConflict
+		return Posting{}, ErrJournalConflict
 	}
 	if pendingOnly {
-		failure = "root settlement failed; reconciliation required"
+		post.Failure = "root settlement failed; reconciliation required"
 	}
-	// The fixed fee applies once even if no billable counters arrived. An
-	// entirely unknown amount is pending, not a settled zero-dollar charge.
-	canPost := !pendingOnly && completed && !uncertain && len(delivered) > 0 && selected == len(delivered) && lastCompleted
+	if !pendingOnly && completed && !uncertain && selected == len(delivered) && lastCompleted {
+		settlement, err := priceDelivery(record, chain, delivered, provisional)
+		if err != nil {
+			return Posting{}, err
+		}
+		if settlement != nil {
+			post.Settlement = settlement
+			post.Amounts, err = summary.priced(chain.charge, settlement.Debit, settlement.Billed)
+			if err != nil {
+				return Posting{}, err
+			}
+			if !provisional {
+				post.State = "settled"
+			}
+		}
+	}
+	if logUsage {
+		state := post.State
+		if post.Settlement != nil && provisional {
+			state = "provisional"
+		}
+		summary.record.UsageMetadata["routing.billing_state"] = state
+		post.Usage = &summary.record
+	}
+	return post, nil
+}
+
+func priceDelivery(record billing.RequestRecord, chain SettlementChain, delivered []string, provisional bool) (*billing.Settlement, error) {
+	// No known counters: a confirmed delivery may still incur the fixed fee.
+	// An unknown amount with no fee is not a settled zero-dollar charge.
 	var totals SettlementTotals
-	if canPost {
-		if len(selectedCosts) > 0 {
-			totals, err = chain.Delivered(record.Policy)
-		} else {
-			// Only a confirmed delivery can reach this fee-only path.
-			totals.Currency = "USD"
-			totals.Charge, err = record.Policy.Charge(chain.charge)
-			canPost = err == nil && totals.Charge.Sign() > 0
-		}
-		if err != nil {
-			return err
+	var err error
+	if len(chain.ids) > 0 {
+		totals, err = chain.Delivered(record.Policy)
+	} else {
+		totals.Currency = "USD"
+		totals.Actual = chain.actual
+		totals.Charge, err = record.Policy.Charge(chain.charge)
+		if err == nil && totals.Charge.Sign() == 0 {
+			return nil, nil
 		}
 	}
-	if canPost {
-		if totals.Currency != "USD" {
-			return errors.New("USD ledger cannot settle another currency")
-		}
-		debit, billed, err := ledgerCharges(totals.Charge, record.SellRate)
-		if err != nil {
-			return err
-		}
-		payload := requestSettlement{Provisional: provisional, Delivered: append([]string(nil), delivered...), Currency: "USD", Debit: debit, Billed: billed, Actual: map[string]string{}, ChargeNumerator: totals.Charge.Num().String(), ChargeDenominator: totals.Charge.Denom().String()}
-		for currency, value := range totals.Actual {
-			payload.Actual[currency] = value.RatString()
-		}
-		data, err := json.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		settlementJSON = string(data)
-		amounts, err = summary.priced(chain.charge, debit, billed)
-		if err != nil {
-			return err
-		}
-		if !provisional {
-			state = "settled"
-		}
-	}
-	// Reconciliation status is independent of whether we posted a debit.
-	// Keep the same lock order as the standard recorder.
-	if logUsage {
-		billingState := state
-		if provisional && settlementJSON != nil {
-			billingState = "provisional"
-		}
-		summary.record.UsageMetadata["routing.billing_state"] = billingState
-		if err := billing.AppendRoutingUsage(ctx, tx, summary.record, amounts); err != nil {
-			return err
-		}
-	}
-	if settlementJSON != nil {
-		debit, billed := amounts.Debit, amounts.Billed
-		// Always lock/debit user before key across concurrent root settlements.
-		result, err := tx.ExecContext(ctx, `UPDATE public.users SET balance=balance-$2::numeric WHERE id=$1`, record.UserID, debit)
-		if err != nil {
-			return err
-		}
-		if n, err := result.RowsAffected(); err != nil || n != 1 {
-			return errors.New("settlement user missing")
-		}
-		result, err = tx.ExecContext(ctx, `UPDATE public.api_keys SET used_quota=used_quota+$2::numeric,used_quota_actual=used_quota_actual+$3::numeric WHERE id=$1 AND user_api_keys=$4`, record.APIKeyID, billed, debit, record.UserID)
-		if err != nil {
-			return err
-		}
-		if n, err := result.RowsAffected(); err != nil || n != 1 {
-			return errors.New("settlement key owner changed")
-		}
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE public.routing_execution_requests SET state=$2,settlement=$3::jsonb,completion_digest=$4,failure=NULLIF($5,''),completed_at=now() WHERE request_id=$1`, record.RequestID, state, settlementJSON, digest, failure)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
+	s := billing.Settlement{Provisional: provisional, Delivered: delivered, Currency: totals.Currency, Actual: map[string]string{}}
+	for currency, value := range totals.Actual {
+		s.Actual[currency] = value.RatString()
 	}
-	if logUsage {
-		j.Recorder.RoutingUsageCommitted(ctx, summary.record)
-	}
-	return nil
+	s, err = s.Price(totals.Charge, record.SellRate)
+	return &s, err
 }

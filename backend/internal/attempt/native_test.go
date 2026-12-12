@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DevilGenius/airgate-core/ent"
+	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
@@ -156,7 +157,7 @@ func TestCandidateEffortNeverLeaksAcrossRetries(t *testing.T) {
 	if len(r.prepared) != 3 {
 		t.Fatal("expected one retained body per protocol")
 	}
-	summary := newUsageSummary(RequestRecord{}, UsageContext{Effort: "xhigh"}, time.Time{})
+	summary := newUsageSummary(billing.RequestRecord{}, UsageContext{Effort: "xhigh"}, time.Time{})
 	summary.identify(AttemptRecord{Effort: "high"})
 	if summary.record.ReasoningEffort != "high" || summary.record.UsageMetadata["routing.requested_effort"] != "xhigh" {
 		t.Fatal(summary.record)

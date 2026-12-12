@@ -102,7 +102,6 @@ func TestHostServiceSchedulerProbeAndForwardRuntime(t *testing.T) {
 		Platform: "openai",
 		Gateway:  client,
 	}
-	manager.modelCache = map[string][]sdk.ModelInfo{"openai": {{ID: "gpt-4.1", Name: "GPT-4.1"}}}
 
 	host := NewHostService(
 		db,
@@ -142,7 +141,7 @@ func TestHostServiceSchedulerProbeAndForwardRuntime(t *testing.T) {
 	if err != nil || missingGroup["success"] != false || missingGroup["error_kind"] != "group_not_found" {
 		t.Fatalf("probe missing group = %+v, %v", missingGroup, err)
 	}
-	probe, err := host.probeForward(ctx, hostProbeForwardRequest{GroupID: int64(group.ID)})
+	probe, err := host.probeForward(ctx, hostProbeForwardRequest{GroupID: int64(group.ID), Model: "gpt-4.1"})
 	if err != nil || probe["success"] != true || int(probe["account_id"].(int64)) != account.ID {
 		t.Fatalf("probe success = %+v, %v", probe, err)
 	}

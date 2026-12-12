@@ -36,12 +36,10 @@ func TestForwardUsageBillingWithoutKeyOrGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	addon := 0.25
 	usage := &sdk.Usage{
 		Model: "actual-model", InputTokens: 100, OutputTokens: 20,
 		InputPrice: 2, OutputPrice: 4, InputCost: 1, OutputCost: 0.5,
 		FirstEventMs: 12, FirstTokenMs: 18,
-		Billing: &sdk.BillingAdjustments{ChargeAddon: &addon},
 	}
 	id, err := biller.Record(ctx, billing.UsageRecord{
 		UserID: user.ID, UserEmail: email, AccountID: account.ID, Platform: "openai",
@@ -60,14 +58,14 @@ func TestForwardUsageBillingWithoutKeyOrGroup(t *testing.T) {
 	if log.Model != "actual-model" || log.InputTokens != 100 || log.OutputTokens != 20 || log.InputPrice != 2 || log.OutputPrice != 4 || log.FirstEventMs != 12 || log.FirstTokenMs != 18 {
 		t.Fatalf("lost usage fields: %+v", log)
 	}
-	if log.ActualCost != 1.75 || log.BilledCost != 1.75 || log.AccountCost != 0.75 || log.RateMultiplier != 1 || log.SellRate != 1 || log.UserEmailSnapshot != email {
+	if log.ActualCost != 1.5 || log.BilledCost != 1.5 || log.AccountCost != 0.75 || log.RateMultiplier != 1 || log.SellRate != 1 || log.UserEmailSnapshot != email {
 		t.Fatalf("incorrect settlement: %+v", log)
 	}
 	updated, err := db.User.Get(ctx, user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(updated.Balance-8.25) > 1e-9 {
+	if math.Abs(updated.Balance-8.5) > 1e-9 {
 		t.Fatalf("balance=%v", updated.Balance)
 	}
 

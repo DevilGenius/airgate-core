@@ -363,10 +363,6 @@ export interface GroupResp {
   status_visible: boolean;
   subscription_type: 'standard' | 'subscription';
   quotas?: Record<string, unknown>;
-  model_routing?: Record<string, number[]>;
-  model_policy?: ModelPolicy;
-  account_type_model_policies?: Record<string, ModelPolicy>;
-  dispatch_dsl?: { rules?: unknown[] };
   operation_policies?: Record<string, boolean>;
   plugin_settings?: Record<string, Record<string, string>>;
   service_tier?: 'fast' | 'flex';
@@ -397,10 +393,6 @@ export interface CreateGroupReq {
   status_visible?: boolean;
   subscription_type: 'standard' | 'subscription';
   quotas?: Record<string, unknown>;
-  model_routing?: Record<string, number[]>;
-  model_policy?: ModelPolicy;
-  account_type_model_policies?: Record<string, ModelPolicy>;
-  dispatch_dsl?: { rules?: unknown[] };
   operation_policies?: Record<string, boolean>;
   plugin_settings?: Record<string, Record<string, string>>;
   service_tier?: 'fast' | 'flex';
@@ -423,10 +415,6 @@ export interface UpdateGroupReq {
   status_visible?: boolean;
   subscription_type?: 'standard' | 'subscription';
   quotas?: Record<string, unknown>;
-  model_routing?: Record<string, number[]>;
-  model_policy?: ModelPolicy | null;
-  account_type_model_policies?: Record<string, ModelPolicy>;
-  dispatch_dsl?: { rules?: unknown[] };
   operation_policies?: Record<string, boolean>;
   plugin_settings?: Record<string, Record<string, string>>;
   service_tier?: 'fast' | 'flex';

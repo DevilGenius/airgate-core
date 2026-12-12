@@ -5,9 +5,6 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 func TestListNormalizesPagination(t *testing.T) {
@@ -43,27 +40,21 @@ func TestCreateClonesMutableFields(t *testing.T) {
 	}, stubConcurrencyReader{})
 
 	quotas := map[string]any{"day": float64(100)}
-	routing := map[string][]int64{"gpt-*": {1, 2}}
 
 	_, err := service.Create(t.Context(), CreateInput{
 		Name:             "默认分组",
 		Platform:         "openai",
 		SubscriptionType: "standard",
 		Quotas:           quotas,
-		ModelRouting:     routing,
 	})
 	if err != nil {
 		t.Fatalf("Create() returned error: %v", err)
 	}
 
 	quotas["day"] = float64(200)
-	routing["gpt-*"][0] = 99
 
 	if captured.Quotas["day"] != float64(100) {
 		t.Fatalf("captured quotas mutated to %v, want 100", captured.Quotas["day"])
-	}
-	if captured.ModelRouting["gpt-*"][0] != 1 {
-		t.Fatalf("captured model routing mutated to %v, want 1", captured.ModelRouting["gpt-*"][0])
 	}
 	if captured.RateMultiplier == nil || *captured.RateMultiplier != 1 {
 		t.Fatalf("captured RateMultiplier = %v, want default 1", captured.RateMultiplier)
@@ -139,79 +130,6 @@ func TestCreateRejectsInvalidRateMultiplier(t *testing.T) {
 	})
 	if !errors.Is(err, ErrInvalidRateMultiplier) {
 		t.Fatalf("Create() error = %v, want ErrInvalidRateMultiplier", err)
-	}
-}
-
-func TestCreateRejectsInvalidModelPolicy(t *testing.T) {
-	service := NewService(groupStubRepository{
-		create: func(_ context.Context, input CreateInput) (Group, error) {
-			t.Fatalf("repo.Create should not be called for invalid policy: %+v", input)
-			return Group{}, nil
-		},
-	}, stubConcurrencyReader{})
-
-	_, err := service.Create(t.Context(), CreateInput{
-		Name:             "默认分组",
-		Platform:         "openai",
-		SubscriptionType: "standard",
-		ModelPolicy:      modelpolicy.Policy{Allow: []string{"gpt-["}},
-	})
-	if !errors.Is(err, ErrInvalidModelPolicy) {
-		t.Fatalf("Create() error = %v, want ErrInvalidModelPolicy", err)
-	}
-}
-
-func TestCreateRejectsInvalidAccountTypeModelPolicy(t *testing.T) {
-	service := NewService(groupStubRepository{
-		create: func(_ context.Context, input CreateInput) (Group, error) {
-			t.Fatalf("repo.Create should not be called for invalid account type policy: %+v", input)
-			return Group{}, nil
-		},
-	}, stubConcurrencyReader{})
-
-	_, err := service.Create(t.Context(), CreateInput{
-		Name:             "默认分组",
-		Platform:         "openai",
-		SubscriptionType: "standard",
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{
-			"plus": {Deny: []string{"o3-["}},
-		},
-	})
-	if !errors.Is(err, ErrInvalidModelPolicy) {
-		t.Fatalf("Create() error = %v, want ErrInvalidModelPolicy", err)
-	}
-}
-
-func TestUpdateRejectsInvalidModelPolicy(t *testing.T) {
-	service := NewService(groupStubRepository{
-		update: func(_ context.Context, _ int, input UpdateInput) (Group, error) {
-			t.Fatalf("repo.Update should not be called for invalid policy: %+v", input)
-			return Group{}, nil
-		},
-	}, stubConcurrencyReader{})
-
-	policy := modelpolicy.Policy{Allow: []string{"gpt-["}}
-	_, err := service.Update(t.Context(), 1, UpdateInput{ModelPolicy: &policy})
-	if !errors.Is(err, ErrInvalidModelPolicy) {
-		t.Fatalf("Update() error = %v, want ErrInvalidModelPolicy", err)
-	}
-}
-
-func TestUpdateRejectsInvalidAccountTypeModelPolicy(t *testing.T) {
-	service := NewService(groupStubRepository{
-		update: func(_ context.Context, _ int, input UpdateInput) (Group, error) {
-			t.Fatalf("repo.Update should not be called for invalid policy: %+v", input)
-			return Group{}, nil
-		},
-	}, stubConcurrencyReader{})
-
-	_, err := service.Update(t.Context(), 1, UpdateInput{
-		AccountTypeModelPolicies: map[string]modelpolicy.Policy{
-			"plus": {Deny: []string{"o3-["}},
-		},
-	})
-	if !errors.Is(err, ErrInvalidModelPolicy) {
-		t.Fatalf("Update() error = %v, want ErrInvalidModelPolicy", err)
 	}
 }
 
@@ -362,7 +280,7 @@ func TestRepositoryErrorsPropagate(t *testing.T) {
 	}
 }
 
-func TestUpdateClonesDispatchAndPluginSettings(t *testing.T) {
+func TestUpdateClonesPluginSettings(t *testing.T) {
 	var captured UpdateInput
 	service := NewService(groupStubRepository{
 		update: func(_ context.Context, _ int, input UpdateInput) (Group, error) {
@@ -372,44 +290,18 @@ func TestUpdateClonesDispatchAndPluginSettings(t *testing.T) {
 	}, stubConcurrencyReader{})
 
 	rate := 1.25
-	policy := modelpolicy.Policy{Allow: []string{"gpt-*"}}
-	dsl := sdk.DispatchDSL{Rules: []sdk.DispatchRule{{
-		ID: "chat",
-		When: sdk.DispatchWhen{
-			Methods:       []string{"POST"},
-			Paths:         []string{"/v1/chat/completions"},
-			PathPrefixes:  []string{"/v1/"},
-			Models:        []string{"gpt-4.1"},
-			ModelPrefixes: []string{"gpt-"},
-			ModelSuffixes: []string{"-mini"},
-		},
-		Candidates: []sdk.DispatchCandidate{{Scheduling: "gpt-4.1", Wire: "gpt-4.1-wire"}},
-	}}}
 	pluginSettings := map[string]map[string]string{"openai": {"image_enabled": "true"}}
-	modelRouting := map[string][]int64{"gpt-*": {1, 2}}
 
 	if _, err := service.Update(t.Context(), 1, UpdateInput{
 		RateMultiplier: &rate,
-		ModelPolicy:    &policy,
-		DispatchDSL:    &dsl,
-		ModelRouting:   modelRouting,
 		PluginSettings: pluginSettings,
 	}); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
-	dsl.Rules[0].When.Methods[0] = "GET"
-	dsl.Rules[0].Candidates[0].Scheduling = "mutated"
 	pluginSettings["openai"]["image_enabled"] = "false"
-	modelRouting["gpt-*"][0] = 99
-	if captured.DispatchDSL == nil || captured.DispatchDSL.Rules[0].When.Methods[0] != "POST" || captured.DispatchDSL.Rules[0].Candidates[0].Scheduling != "gpt-4.1" {
-		t.Fatalf("DispatchDSL was not cloned: %+v", captured.DispatchDSL)
-	}
 	if captured.PluginSettings["openai"]["image_enabled"] != "true" {
 		t.Fatalf("PluginSettings was not cloned: %+v", captured.PluginSettings)
-	}
-	if captured.ModelRouting["gpt-*"][0] != 1 {
-		t.Fatalf("ModelRouting was not cloned: %+v", captured.ModelRouting)
 	}
 }
 

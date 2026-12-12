@@ -44,9 +44,6 @@ func TestManagerCatalogClonesAliasesAndMeta(t *testing.T) {
 		devPaths: map[string]string{
 			"gateway-openai": srcPath,
 		},
-		modelCache: map[string][]sdk.ModelInfo{
-			"openai": {{ID: "gpt-4.1", Name: "GPT-4.1"}},
-		},
 		routeCache: map[string][]sdk.RouteDefinition{
 			"gateway-openai": {{Method: http.MethodPost, Path: "/v1/chat/completions"}},
 		},
@@ -77,9 +74,6 @@ func TestManagerCatalogClonesAliasesAndMeta(t *testing.T) {
 	}
 	if got := mgr.GetPluginByPlatform("openai"); got == nil || got.Name != "gateway-openai" {
 		t.Fatalf("GetPluginByPlatform() = %+v", got)
-	}
-	if got := mgr.FindPlatformByModel("gpt-4.1"); got != "openai" {
-		t.Fatalf("FindPlatformByModel() = %q, want openai", got)
 	}
 	if got := mgr.MatchPluginByRoute(http.MethodPost, "/v1/chat/completions"); got == nil || got.Name != "gateway-openai" {
 		t.Fatalf("MatchPluginByRoute() = %+v", got)

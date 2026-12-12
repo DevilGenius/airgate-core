@@ -166,7 +166,6 @@ type preparedPlugin struct {
 	detachPreparation func() bool
 	instance          *PluginInstance
 	info              sdk.PluginInfo
-	models            []sdk.ModelInfo
 	routes            []sdk.RouteDefinition
 }
 type lifecycleClient interface {
@@ -399,7 +398,7 @@ func (m *Manager) preparePlugin(ctx context.Context, op *pluginUpdate, requested
 		return nil, fmt.Errorf("候选插件健康检查失败: %w", err)
 	}
 	if inst.Gateway != nil {
-		inst.Platform, p.models, p.routes, err = inst.Gateway.Catalog(ctx)
+		inst.Platform, p.routes, err = inst.Gateway.Catalog(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -473,7 +472,7 @@ func (m *Manager) publishPlugin(ctx context.Context, op *pluginUpdate, p *prepar
 	m.registerAliasesLocked(inst.Name, inst.SourceName)
 	m.frontendPageCache[inst.Name] = cloneFrontendPages(p.info.FrontendPages)
 	if inst.Gateway != nil {
-		m.modelCache[inst.Platform], m.routeCache[inst.Name] = cloneModels(p.models), cloneRoutes(p.routes)
+		m.routeCache[inst.Name] = cloneRoutes(p.routes)
 		m.accountTypeCache[inst.Platform] = cloneAccountTypes(p.info.AccountTypes)
 		delete(m.credCache, inst.Platform)
 		if len(p.info.AccountTypes) > 0 {
@@ -585,7 +584,6 @@ func (m *Manager) stopPlugin(name string, parents ...context.Context) {
 	}
 	idle := inst.beginDrain()
 	delete(m.instances, name)
-	delete(m.modelCache, inst.Platform)
 	delete(m.routeCache, name)
 	delete(m.credCache, inst.Platform)
 	delete(m.accountTypeCache, inst.Platform)

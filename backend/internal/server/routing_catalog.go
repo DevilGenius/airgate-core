@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
+	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
@@ -71,7 +72,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			response.BindError(c, err)
 			return
 		}
-		items, err := s.routingCatalog.ChangeBindings(c.Request.Context(), id, req.Changes, routingActor(c), s.routingRuntime)
+		items, err := s.routingCatalog.ChangeBindings(c.Request.Context(), id, req.Changes, routingActor(c), s.routingRuntime.Validated)
 		if err != nil {
 			routingCatalogError(c, err)
 			return
@@ -138,6 +139,8 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		}
 		response.Success(c, gin.H{"snapshot_loaded": loaded})
 	})
+	routes.POST("/requests/:request_id/adjustment/preview", s.routingAdjustment(false))
+	routes.POST("/requests/:request_id/adjustment/confirm", s.routingAdjustment(true))
 	routes.GET("/attempts/pending", func(c *gin.Context) {
 		limit := 100
 		if raw := c.Query("limit"); raw != "" {
@@ -157,8 +160,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			}
 			before = value
 		}
-		journal := attempt.SQLJournal{DB: s.routingCatalog.DB}
-		pending, err := journal.Pending(c.Request.Context(), before, limit)
+		pending, err := s.executionJournal.Pending(c.Request.Context(), before, limit)
 		if err != nil {
 			routingCatalogError(c, err)
 			return
@@ -453,6 +455,10 @@ func routingID(c *gin.Context) (int64, bool) {
 }
 
 func routingCatalogError(c *gin.Context, err error) {
+	if errors.Is(err, attempt.ErrJournalConflict) || errors.Is(err, billing.ErrAdjustmentConflict) {
+		response.Error(c, 409, 409, "settlement identity or expected delta changed")
+		return
+	}
 	var draftErr *routingbundle.DraftError
 	if errors.As(err, &draftErr) {
 		response.BadRequest(c, draftErr.Error())

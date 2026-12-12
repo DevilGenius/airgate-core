@@ -2,6 +2,7 @@ package schema
 
 import (
 	"entgo.io/ent"
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 )
@@ -19,10 +20,12 @@ func (APIKey) Fields() []ent.Field {
 		field.String("key_encrypted").Optional().Sensitive(),
 		field.JSON("ip_whitelist", []string{}).Optional(),
 		field.JSON("ip_blacklist", []string{}).Optional(),
-		field.Float("quota_usd").Default(0),
+		field.Float("quota_usd").Default(0).SchemaType(map[string]string{dialect.Postgres: "decimal(20,8)"}),
 		field.Float("used_quota").Default(0).
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,8)"}).
 			Comment("账面已用：累加 billed_cost（含 sell_rate markup）。end customer 看到的就是这个数字。"),
 		field.Float("used_quota_actual").Default(0).
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,8)"}).
 			Comment("真实成本已用：累加 actual_cost。reseller 用于成本核算/利润计算，end customer 不可见。"),
 		field.Float("sell_rate").Default(1).Min(0).Max(100).
 			Comment("销售倍率：0 表示客户侧免费，1 表示不加价；billed_cost = actual_cost × sell_rate，不影响余额扣费"),

@@ -132,20 +132,9 @@ func TestGithubReleaseAPIURLs(t *testing.T) {
 	}
 }
 
-func TestGetModelsReturnsClone(t *testing.T) {
-	mgr := &Manager{
-		modelCache: map[string][]sdk.ModelInfo{
-			"openai": {
-				{ID: "gpt-4.1", Name: "GPT-4.1"},
-			},
-		},
-	}
-
-	models := mgr.GetModels("openai")
-	models[0].Name = "mutated"
-
-	if got := mgr.modelCache["openai"][0].Name; got != "GPT-4.1" {
-		t.Fatalf("expected cached model to remain unchanged, got %q", got)
+func TestNoStaticModelsWithoutRoutingRuntime(t *testing.T) {
+	if got := (&Manager{}).GetModels("openai"); len(got) != 0 {
+		t.Fatal(got)
 	}
 }
 

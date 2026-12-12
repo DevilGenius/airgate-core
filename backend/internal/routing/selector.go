@@ -38,7 +38,7 @@ func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform
 	for _, g := range groups {
 		plans := dispatchresolver.ResolveDispatchPlans(
 			platform,
-			g.DispatchResolver,
+			nil,
 			input.Method,
 			input.Path,
 			input.ClientModel,

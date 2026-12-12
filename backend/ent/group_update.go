@@ -18,8 +18,6 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/usagelog"
 	"github.com/DevilGenius/airgate-core/ent/user"
 	"github.com/DevilGenius/airgate-core/ent/usersubscription"
-	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 // GroupUpdate is the builder for updating Group entities.
@@ -135,70 +133,6 @@ func (gu *GroupUpdate) SetQuotas(m map[string]interface{}) *GroupUpdate {
 // ClearQuotas clears the value of the "quotas" field.
 func (gu *GroupUpdate) ClearQuotas() *GroupUpdate {
 	gu.mutation.ClearQuotas()
-	return gu
-}
-
-// SetModelRouting sets the "model_routing" field.
-func (gu *GroupUpdate) SetModelRouting(m map[string][]int64) *GroupUpdate {
-	gu.mutation.SetModelRouting(m)
-	return gu
-}
-
-// ClearModelRouting clears the value of the "model_routing" field.
-func (gu *GroupUpdate) ClearModelRouting() *GroupUpdate {
-	gu.mutation.ClearModelRouting()
-	return gu
-}
-
-// SetModelPolicy sets the "model_policy" field.
-func (gu *GroupUpdate) SetModelPolicy(m modelpolicy.Policy) *GroupUpdate {
-	gu.mutation.SetModelPolicy(m)
-	return gu
-}
-
-// SetNillableModelPolicy sets the "model_policy" field if the given value is not nil.
-func (gu *GroupUpdate) SetNillableModelPolicy(m *modelpolicy.Policy) *GroupUpdate {
-	if m != nil {
-		gu.SetModelPolicy(*m)
-	}
-	return gu
-}
-
-// ClearModelPolicy clears the value of the "model_policy" field.
-func (gu *GroupUpdate) ClearModelPolicy() *GroupUpdate {
-	gu.mutation.ClearModelPolicy()
-	return gu
-}
-
-// SetAccountTypeModelPolicies sets the "account_type_model_policies" field.
-func (gu *GroupUpdate) SetAccountTypeModelPolicies(m map[string]modelpolicy.Policy) *GroupUpdate {
-	gu.mutation.SetAccountTypeModelPolicies(m)
-	return gu
-}
-
-// ClearAccountTypeModelPolicies clears the value of the "account_type_model_policies" field.
-func (gu *GroupUpdate) ClearAccountTypeModelPolicies() *GroupUpdate {
-	gu.mutation.ClearAccountTypeModelPolicies()
-	return gu
-}
-
-// SetDispatchDsl sets the "dispatch_dsl" field.
-func (gu *GroupUpdate) SetDispatchDsl(sd sdk.DispatchDSL) *GroupUpdate {
-	gu.mutation.SetDispatchDsl(sd)
-	return gu
-}
-
-// SetNillableDispatchDsl sets the "dispatch_dsl" field if the given value is not nil.
-func (gu *GroupUpdate) SetNillableDispatchDsl(sd *sdk.DispatchDSL) *GroupUpdate {
-	if sd != nil {
-		gu.SetDispatchDsl(*sd)
-	}
-	return gu
-}
-
-// ClearDispatchDsl clears the value of the "dispatch_dsl" field.
-func (gu *GroupUpdate) ClearDispatchDsl() *GroupUpdate {
-	gu.mutation.ClearDispatchDsl()
 	return gu
 }
 
@@ -565,30 +499,6 @@ func (gu *GroupUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	}
 	if gu.mutation.QuotasCleared() {
 		_spec.ClearField(group.FieldQuotas, field.TypeJSON)
-	}
-	if value, ok := gu.mutation.ModelRouting(); ok {
-		_spec.SetField(group.FieldModelRouting, field.TypeJSON, value)
-	}
-	if gu.mutation.ModelRoutingCleared() {
-		_spec.ClearField(group.FieldModelRouting, field.TypeJSON)
-	}
-	if value, ok := gu.mutation.ModelPolicy(); ok {
-		_spec.SetField(group.FieldModelPolicy, field.TypeJSON, value)
-	}
-	if gu.mutation.ModelPolicyCleared() {
-		_spec.ClearField(group.FieldModelPolicy, field.TypeJSON)
-	}
-	if value, ok := gu.mutation.AccountTypeModelPolicies(); ok {
-		_spec.SetField(group.FieldAccountTypeModelPolicies, field.TypeJSON, value)
-	}
-	if gu.mutation.AccountTypeModelPoliciesCleared() {
-		_spec.ClearField(group.FieldAccountTypeModelPolicies, field.TypeJSON)
-	}
-	if value, ok := gu.mutation.DispatchDsl(); ok {
-		_spec.SetField(group.FieldDispatchDsl, field.TypeJSON, value)
-	}
-	if gu.mutation.DispatchDslCleared() {
-		_spec.ClearField(group.FieldDispatchDsl, field.TypeJSON)
 	}
 	if value, ok := gu.mutation.OperationPolicies(); ok {
 		_spec.SetField(group.FieldOperationPolicies, field.TypeJSON, value)
@@ -962,70 +872,6 @@ func (guo *GroupUpdateOne) SetQuotas(m map[string]interface{}) *GroupUpdateOne {
 // ClearQuotas clears the value of the "quotas" field.
 func (guo *GroupUpdateOne) ClearQuotas() *GroupUpdateOne {
 	guo.mutation.ClearQuotas()
-	return guo
-}
-
-// SetModelRouting sets the "model_routing" field.
-func (guo *GroupUpdateOne) SetModelRouting(m map[string][]int64) *GroupUpdateOne {
-	guo.mutation.SetModelRouting(m)
-	return guo
-}
-
-// ClearModelRouting clears the value of the "model_routing" field.
-func (guo *GroupUpdateOne) ClearModelRouting() *GroupUpdateOne {
-	guo.mutation.ClearModelRouting()
-	return guo
-}
-
-// SetModelPolicy sets the "model_policy" field.
-func (guo *GroupUpdateOne) SetModelPolicy(m modelpolicy.Policy) *GroupUpdateOne {
-	guo.mutation.SetModelPolicy(m)
-	return guo
-}
-
-// SetNillableModelPolicy sets the "model_policy" field if the given value is not nil.
-func (guo *GroupUpdateOne) SetNillableModelPolicy(m *modelpolicy.Policy) *GroupUpdateOne {
-	if m != nil {
-		guo.SetModelPolicy(*m)
-	}
-	return guo
-}
-
-// ClearModelPolicy clears the value of the "model_policy" field.
-func (guo *GroupUpdateOne) ClearModelPolicy() *GroupUpdateOne {
-	guo.mutation.ClearModelPolicy()
-	return guo
-}
-
-// SetAccountTypeModelPolicies sets the "account_type_model_policies" field.
-func (guo *GroupUpdateOne) SetAccountTypeModelPolicies(m map[string]modelpolicy.Policy) *GroupUpdateOne {
-	guo.mutation.SetAccountTypeModelPolicies(m)
-	return guo
-}
-
-// ClearAccountTypeModelPolicies clears the value of the "account_type_model_policies" field.
-func (guo *GroupUpdateOne) ClearAccountTypeModelPolicies() *GroupUpdateOne {
-	guo.mutation.ClearAccountTypeModelPolicies()
-	return guo
-}
-
-// SetDispatchDsl sets the "dispatch_dsl" field.
-func (guo *GroupUpdateOne) SetDispatchDsl(sd sdk.DispatchDSL) *GroupUpdateOne {
-	guo.mutation.SetDispatchDsl(sd)
-	return guo
-}
-
-// SetNillableDispatchDsl sets the "dispatch_dsl" field if the given value is not nil.
-func (guo *GroupUpdateOne) SetNillableDispatchDsl(sd *sdk.DispatchDSL) *GroupUpdateOne {
-	if sd != nil {
-		guo.SetDispatchDsl(*sd)
-	}
-	return guo
-}
-
-// ClearDispatchDsl clears the value of the "dispatch_dsl" field.
-func (guo *GroupUpdateOne) ClearDispatchDsl() *GroupUpdateOne {
-	guo.mutation.ClearDispatchDsl()
 	return guo
 }
 
@@ -1422,30 +1268,6 @@ func (guo *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error
 	}
 	if guo.mutation.QuotasCleared() {
 		_spec.ClearField(group.FieldQuotas, field.TypeJSON)
-	}
-	if value, ok := guo.mutation.ModelRouting(); ok {
-		_spec.SetField(group.FieldModelRouting, field.TypeJSON, value)
-	}
-	if guo.mutation.ModelRoutingCleared() {
-		_spec.ClearField(group.FieldModelRouting, field.TypeJSON)
-	}
-	if value, ok := guo.mutation.ModelPolicy(); ok {
-		_spec.SetField(group.FieldModelPolicy, field.TypeJSON, value)
-	}
-	if guo.mutation.ModelPolicyCleared() {
-		_spec.ClearField(group.FieldModelPolicy, field.TypeJSON)
-	}
-	if value, ok := guo.mutation.AccountTypeModelPolicies(); ok {
-		_spec.SetField(group.FieldAccountTypeModelPolicies, field.TypeJSON, value)
-	}
-	if guo.mutation.AccountTypeModelPoliciesCleared() {
-		_spec.ClearField(group.FieldAccountTypeModelPolicies, field.TypeJSON)
-	}
-	if value, ok := guo.mutation.DispatchDsl(); ok {
-		_spec.SetField(group.FieldDispatchDsl, field.TypeJSON, value)
-	}
-	if guo.mutation.DispatchDslCleared() {
-		_spec.ClearField(group.FieldDispatchDsl, field.TypeJSON)
 	}
 	if value, ok := guo.mutation.OperationPolicies(); ok {
 		_spec.SetField(group.FieldOperationPolicies, field.TypeJSON, value)

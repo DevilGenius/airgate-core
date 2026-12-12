@@ -201,6 +201,5 @@ func cachedAPIKey(hash string) (*APIKeyInfo, error, bool) {
 		return nil, entry.err, true
 	}
 	copy := *entry.info
-	hydrateAPIKeyInfo(&copy)
 	return &copy, entry.err, true
 }

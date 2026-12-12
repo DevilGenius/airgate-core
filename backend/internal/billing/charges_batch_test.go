@@ -19,6 +19,11 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/config"
 )
 
+func execBillingUpdate(ctx context.Context, tx *ent.Tx, query string, args []any) error {
+	var result entsql.Result
+	return tx.Driver().Exec(ctx, query, args, &result)
+}
+
 func TestLocalBillingBatchLocksR06(t *testing.T) {
 	path := os.Getenv("AIRGATE_REVIEW_CONFIG")
 	if path == "" {
@@ -56,10 +61,10 @@ func TestLocalBillingBatchLocksR06(t *testing.T) {
 	}()
 	exec("CREATE TABLE " + quoted + ".accounts(id int PRIMARY KEY,last_used_at timestamptz,updated_at timestamptz,deleted_at timestamptz)")
 	exec("CREATE TABLE " + quoted + ".users(id int PRIMARY KEY,balance numeric(20,8),updated_at timestamptz)")
-	exec("CREATE TABLE " + quoted + ".api_keys(id int PRIMARY KEY,used_quota float8,used_quota_actual float8,updated_at timestamptz)")
+	exec("CREATE TABLE " + quoted + ".api_keys(id int PRIMARY KEY,user_api_keys int NOT NULL,used_quota numeric(20,8),used_quota_actual numeric(20,8),updated_at timestamptz)")
 	exec("INSERT INTO " + quoted + ".accounts(id) VALUES(1),(2)")
 	exec("INSERT INTO " + quoted + ".users(id,balance) VALUES(1,1000),(2,1000)")
-	exec("INSERT INTO " + quoted + ".api_keys(id,used_quota,used_quota_actual) VALUES(1,0,0),(2,0,0)")
+	exec("INSERT INTO " + quoted + ".api_keys(id,user_api_keys,used_quota,used_quota_actual) VALUES(1,1,0,0),(2,2,0,0)")
 	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

@@ -2,6 +2,12 @@
 -- atomic: true
 -- PostgreSQL 14+. Runs after Ent creates public.groups; no business data is seeded.
 BEGIN;
+-- A group selects a published bundle; it cannot amend the compiled plan.
+ALTER TABLE public.groups
+    DROP COLUMN IF EXISTS model_routing,
+    DROP COLUMN IF EXISTS dispatch_dsl,
+    DROP COLUMN IF EXISTS model_policy,
+    DROP COLUMN IF EXISTS account_type_model_policies;
 -- Routing objects share public with the existing application tables.
 
 
@@ -153,6 +159,30 @@ CREATE TABLE public.routing_outbox (
     CHECK ((event_kind='published' AND bundle_id IS NOT NULL AND group_id IS NULL AND source_digest IS NOT NULL AND artifact_digest IS NOT NULL) OR (event_kind='bound' AND group_id IS NOT NULL))
 );
 CREATE INDEX routing_outbox_pending_idx ON public.routing_outbox(event_id) WHERE delivered_at IS NULL;
+
+-- Notifications are invalidation hints, not authorization or a substitute for
+-- the durable outbox. Never expose credentials, group IDs or account details.
+CREATE FUNCTION public.routing_signal_change() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    PERFORM pg_notify('airgate_routing_changed', '');
+    RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.routing_signal_change() FROM PUBLIC;
+CREATE TRIGGER routing_release_notice AFTER INSERT ON public.routing_outbox
+    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
+CREATE TRIGGER routing_priority_notice AFTER INSERT OR UPDATE OR DELETE ON public.routing_group_account_priorities
+    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
+CREATE TRIGGER routing_membership_notice AFTER INSERT OR UPDATE OR DELETE ON public.account_groups
+    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
+-- Exclude last_used_at, probe timestamps and other per-request telemetry.
+CREATE TRIGGER routing_credential_notice AFTER UPDATE OF credentials, model_policy, state, state_until, priority, scheduling_weight, max_concurrency, platform, type, deleted_at, account_proxy, proxy_slot ON public.accounts
+    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
+CREATE TRIGGER routing_group_access_notice AFTER INSERT OR UPDATE OR DELETE ON public.user_allowed_groups
+    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
+CREATE TRIGGER routing_group_policy_notice AFTER UPDATE OF is_exclusive, sort_weight ON public.groups
+    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
 
 -- The same parent lock serializes child writes and sealing.
 CREATE FUNCTION public.routing_guard_bundle_content() RETURNS trigger
@@ -376,6 +406,30 @@ CREATE INDEX routing_execution_attempts_request_idx ON public.routing_execution_
 CREATE INDEX routing_execution_attempts_reconciliation_idx ON public.routing_execution_attempts(created_at)
     WHERE state IN ('started', 'pending_reconciliation');
 
+CREATE TABLE public.routing_adjustments (
+    operation_id uuid PRIMARY KEY,
+    request_id text NOT NULL UNIQUE REFERENCES public.routing_execution_requests(request_id),
+    actor text NOT NULL CHECK (length(btrim(actor)) BETWEEN 1 AND 128),
+    reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 1 AND 1024),
+    corrected_base numeric(24,12) NOT NULL CHECK (corrected_base >= 0),
+    user_delta numeric(20,8) NOT NULL,
+    key_delta numeric(20,8) NOT NULL,
+    original_settlement jsonb NOT NULL CHECK (original_settlement @> '{"provisional":true}'),
+    applied_at timestamptz NOT NULL DEFAULT now()
+);
+-- An operation and its original posting remain immutable even after the root
+-- has been finalized. The runtime role must not own or truncate this table.
+CREATE FUNCTION public.routing_guard_adjustment() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    RAISE EXCEPTION 'settlement audit is append-only';
+END;
+$$;
+CREATE TRIGGER routing_adjustment_immutable BEFORE UPDATE OR DELETE ON public.routing_adjustments
+    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_guard_adjustment();
+REVOKE ALL ON FUNCTION public.routing_guard_adjustment() FROM PUBLIC;
+REVOKE ALL ON TABLE public.routing_adjustments FROM PUBLIC;
+
 -- Grant only reviewed per-role privileges; never app ownership/TRUNCATE/DDL.
 REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_targets, public.routing_group_bindings, public.routing_group_account_priorities, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
 REVOKE ALL ON SEQUENCE public.routing_bundles_id_seq, public.routing_outbox_event_id_seq FROM PUBLIC;
@@ -394,6 +448,6 @@ COMMENT ON TABLE public.routing_targets IS 'Each execution target owns its platf
 COMMENT ON TABLE public.routing_outbox IS 'Transactional release log, idempotency record and at-least-once notification source.';
 COMMENT ON TABLE public.routing_execution_attempts IS 'Operational execution audit; priced records are not settled user charges.';
 COMMENT ON COLUMN public.routing_bundles.draft_payload IS 'Editable draft input, cleared atomically on publication.';
-COMMENT ON COLUMN public.routing_models.rates IS 'Structured rate array with decimal strings; validated and compiled by the SDK pricing scheme.';
+COMMENT ON COLUMN public.routing_models.rates IS 'Structured rate array with decimal strings; validated and compiled by Core pricing.';
 COMMENT ON COLUMN public.routing_targets.protocol IS 'auto selects only standard generation interfaces. Special protocols require an explicit target.';
 COMMIT;

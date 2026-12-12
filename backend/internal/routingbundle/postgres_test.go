@@ -1,4 +1,4 @@
-package routingbundle
+package routingbundle_test
 
 import (
 	"context"
@@ -7,39 +7,63 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
+	store "github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
+	rb "github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/DevilGenius/airgate-core/internal/testdb/postgres"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/google/uuid"
 )
 
 func TestPostgresPublicationAndGroupPriority(t *testing.T) {
-	dsn := os.Getenv("AIRGATE_ROUTING_EPHEMERAL_DSN")
-	if dsn == "" {
-		t.Skip("requires an empty disposable database named airgate_routing_test")
+	const env = "AIRGATE_ROUTING_EPHEMERAL_DSN"
+	db, client := postgres.Open(t, env, "airgate_routing_test", func(db *sql.DB) {
+		// Simulate pre-redesign Group columns on the real Ent schema.
+		if _, err := db.Exec(`ALTER TABLE groups ADD COLUMN dispatch_dsl jsonb, ADD COLUMN model_routing jsonb, ADD COLUMN model_policy jsonb, ADD COLUMN account_type_model_policies jsonb`); err != nil {
+			t.Fatal(err)
+		}
+	})
+	dsn := os.Getenv(env)
+	for _, name := range []string{"one", "two", "three", "four"} {
+		client.Group.Create().SetName(name).SetPlatform("openai").SaveX(t.Context())
 	}
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
+	if _, err := db.Exec(`SELECT setval(pg_get_serial_sequence('accounts','id'),10,false)`); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	var fresh bool
-	if err = db.QueryRow(`SELECT current_database()='airgate_routing_test' AND NOT EXISTS(SELECT FROM pg_tables WHERE schemaname='public')`).Scan(&fresh); err != nil || !fresh {
-		t.Fatal("requires an empty disposable database", err)
+	client.Account.Create().SetName("team").SetPlatform("openai").SetType("apikey").SetPriority(80).AddGroupIDs(1, 2).SaveX(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	changes := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() { defer close(done); store.ListenChanges(ctx, dsn, changes) }()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("listener did not close")
+		}
+	}()
+	awaitChange := func() {
+		t.Helper()
+		select {
+		case <-changes:
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing catalog notification")
+		}
 	}
-	if _, err = db.Exec(`CREATE TABLE groups(id bigint PRIMARY KEY); CREATE TABLE accounts(id bigint PRIMARY KEY,name text,platform text,type text,priority int,deleted_at timestamptz); CREATE TABLE account_groups(account_id bigint REFERENCES accounts, group_id bigint REFERENCES groups, PRIMARY KEY(account_id,group_id));INSERT INTO groups VALUES(1),(2),(3),(4); INSERT INTO accounts VALUES(10,'team','openai','apikey',80,NULL);INSERT INTO account_groups VALUES(10,1),(10,2)`); err != nil {
+	awaitChange()
+	var obsolete int
+	if err := db.QueryRow(`SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='groups' AND column_name IN ('dispatch_dsl','model_routing','model_policy','account_type_model_policies')`).Scan(&obsolete); err != nil || obsolete != 0 {
+		t.Fatal(obsolete, err)
+	}
+	if _, err := db.Exec(`UPDATE accounts SET model_policy='{}'::jsonb WHERE id=10`); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../bootstrap/migrations/20261031000000_routing_catalog.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(string(migration)); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	repo := &Repository{DB: db}
-	pub := Publisher{Store: repo, Runtime: &Runtime{}, Validation: testValidation{}}
-	source := fixture()
+	awaitChange()
+	repo := store.New(db)
+	pub := rb.Publisher{Store: repo, Runtime: &rb.Runtime{}, Validation: rb.FixtureValidation()}
+	source := rb.PublicationFixture()
 	source.ID = 0
 	raw, _ := json.Marshal(source)
 	id, err := repo.CreateDraft(ctx, nil, raw, "test")
@@ -49,8 +73,18 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if _, err = repo.LoadPublished(ctx, id); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("draft exposed as published: %v", err)
 	}
-	if _, err = pub.PublishDraft(ctx, repo, id, 1, uuid.NewString()); err != nil {
+	operation := uuid.NewString()
+	if _, err = pub.PublishDraft(ctx, repo, id, 2, operation); err == nil {
+		t.Fatal("published stale draft revision")
+	}
+	first, err := pub.PublishDraft(ctx, repo, id, 1, operation)
+	if err != nil {
 		t.Fatal(err)
+	}
+	awaitChange()
+	// Replaying the same operation after a lost reply must return the original event.
+	if again, err := pub.PublishDraft(ctx, repo, id, 1, operation); err != nil || again != first {
+		t.Fatal("publication was not idempotent", first, again, err)
 	}
 	if published, err := repo.LoadPublished(ctx, id); err != nil || published.ID != id {
 		t.Fatalf("published bundle unavailable: %v", err)
@@ -58,6 +92,9 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	unused, err := repo.CreateDraft(ctx, nil, raw, "test")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err = pub.PublishDraft(ctx, repo, unused, 1, operation); err == nil {
+		t.Fatal("reused operation on another bundle")
 	}
 	if _, err = pub.PublishDraft(ctx, repo, unused, 1, uuid.NewString()); err != nil {
 		t.Fatal(err)
@@ -73,7 +110,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	}
 	// A restart validates even unbound heads; a failing one remains editable
 	// but cannot receive a group. No new revision is created by validation.
-	pub.Validation = schemaValidation{schema: metering.Scheme{ID: "tokens", Version: 1, Dimensions: []string{"input", "output"}}}
+	pub.Validation = rb.FixtureWithSchema(metering.Scheme{ID: "tokens", Version: 1, Dimensions: []string{"input", "output"}})
 	if err := pub.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +122,10 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if rows[0].ValidationStatus != "failed" || rows[0].ValidationError == "" {
 		t.Fatal(rows)
 	}
-	if _, err := repo.ChangeBindings(ctx, id, []BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime); err == nil {
+	if _, err := repo.ChangeBindings(ctx, id, []rb.BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime.Validated); err == nil {
 		t.Fatal("bound a failed publication")
 	}
-	pub.Validation = testValidation{}
+	pub.Validation = rb.FixtureValidation()
 	if err := pub.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -96,12 +133,12 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if rows[0].ValidationStatus != "passed" || rows[0].ValidationError != "" {
 		t.Fatal(rows)
 	}
-	initial, err := repo.ChangeBindings(ctx, id, []BindingChange{{GroupID: 2, Action: "bind"}, {GroupID: 1, Action: "bind"}}, "test", pub.Runtime)
+	initial, err := repo.ChangeBindings(ctx, id, []rb.BindingChange{{GroupID: 2, Action: "bind"}, {GroupID: 1, Action: "bind"}}, "test", pub.Runtime.Validated)
 	if err != nil || len(initial) != 2 || initial[0].GroupID != 1 || initial[0].Revision != 1 || initial[1].BundleID != id {
 		t.Fatal(initial, err)
 	}
 	value := 0
-	if err = repo.SaveCredentialPriorities(ctx, 1, []CredentialPriorityChange{{AccountID: 10, Priority: &value}}); err != nil {
+	if err = repo.SaveCredentialPriorities(ctx, 1, []rb.CredentialPriorityChange{{AccountID: 10, Priority: &value}}); err != nil {
 		t.Fatal(err)
 	}
 	if err = pub.Reconcile(ctx); err != nil {
@@ -115,30 +152,31 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if err != nil || peer.EffectivePriority(10, 80) != 80 {
 		t.Fatal(err)
 	}
-	testPostgresReplacePublished(t, repo, &pub, id, raw)
+	testPostgresReplacePublished(t, db, repo, &pub, id, raw)
 	listed, err := repo.CredentialPriorities(ctx, 1)
 	if err != nil || len(listed) != 1 || listed[0].Override == nil || *listed[0].Override != 0 {
 		t.Fatal(listed, err)
 	}
-	if err = repo.SaveCredentialPriorities(ctx, 1, []CredentialPriorityChange{{AccountID: 10}, {AccountID: 999, Priority: &value}}); err == nil {
+	if err = repo.SaveCredentialPriorities(ctx, 1, []rb.CredentialPriorityChange{{AccountID: 10}, {AccountID: 999, Priority: &value}}); err == nil {
 		t.Fatal("accepted batch with a nonmember")
 	}
 	listed, err = repo.CredentialPriorities(ctx, 1)
 	if err != nil || len(listed) != 1 || listed[0].Override == nil || *listed[0].Override != 0 {
 		t.Fatal("rejected batch changed a saved override", listed, err)
 	}
-	if _, err = db.Exec(`INSERT INTO accounts VALUES(20,'backup','openai','oauth',70,NULL); INSERT INTO account_groups VALUES(20,1)`); err != nil {
+	if _, err = db.Exec(`SELECT setval(pg_get_serial_sequence('accounts','id'),20,false)`); err != nil {
 		t.Fatal(err)
 	}
+	client.Account.Create().SetName("backup").SetPlatform("openai").SetType("oauth").SetPriority(70).AddGroupIDs(1).SaveX(ctx)
 	fallback := -10
-	if err = repo.SaveCredentialPriorities(ctx, 1, []CredentialPriorityChange{{AccountID: 10}, {AccountID: 20, Priority: &fallback}}); err != nil {
+	if err = repo.SaveCredentialPriorities(ctx, 1, []rb.CredentialPriorityChange{{AccountID: 10}, {AccountID: 20, Priority: &fallback}}); err != nil {
 		t.Fatal(err)
 	}
 	listed, err = repo.CredentialPriorities(ctx, 1)
 	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Override != nil || listed[1].ID != 20 || listed[1].Override == nil || *listed[1].Override != fallback {
 		t.Fatal("batch did not clear and set priorities together", listed, err)
 	}
-	if err = repo.SaveCredentialPriorities(ctx, 1, []CredentialPriorityChange{{AccountID: 10, Priority: &value}}); err != nil {
+	if err = repo.SaveCredentialPriorities(ctx, 1, []rb.CredentialPriorityChange{{AccountID: 10, Priority: &value}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`DELETE FROM account_groups WHERE account_id=10 AND group_id=1; INSERT INTO account_groups VALUES(10,1)`); err != nil {
@@ -164,28 +202,28 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	}
 }
 
-func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher, id int64, raw json.RawMessage) {
+func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Repository, pub *rb.Publisher, id int64, raw json.RawMessage) {
 	t.Helper()
 	ctx := t.Context()
 	before, err := pub.Runtime.CaptureGroup(1, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := DecodeCatalog(raw)
+	catalog, err := rb.DecodeCatalog(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	catalog.Targets[0].Key = "replacement"
 	catalog.Targets[0].UpstreamModel = "new-upstream"
-	privatePrice := testPrice()
+	privatePrice := rb.PublicationFixture().Models[0].Pricing
 	privatePrice.Rates[0].Amount = "7"
 	catalog.Requests[0].Pricing = &privatePrice
-	catalog.Requests = append(catalog.Requests, RequestModel{Key: "alias", PriceModel: "a", Models: []string{"b"}})
+	catalog.Requests = append(catalog.Requests, rb.RequestModel{Key: "alias", PriceModel: "a", Models: []string{"b"}})
 	payload, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	change := Replacement{Revision: 1, Actor: "test", Title: "updated", Payload: payload}
+	change := rb.Replacement{Revision: 1, Actor: "test", Title: "updated", Payload: payload}
 	result, err := pub.ReplacePublished(ctx, repo, id, change)
 	if err != nil || result.BundleID != id {
 		t.Fatal(result, err)
@@ -198,19 +236,19 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 	if err != nil || second.ID() != first.ID() || second.EffectivePriority(10, 80) != 80 {
 		t.Fatal("groups did not switch together", err)
 	}
-	for shot, want := range map[*Snapshot]string{before: "upstream-b", first: "new-upstream", second: "new-upstream"} {
-		plan, err := shot.Resolve(Request{Model: "a"})
+	for shot, want := range map[*rb.Snapshot]string{before: "upstream-b", first: "new-upstream", second: "new-upstream"} {
+		plan, err := shot.Resolve(rb.Request{Model: "a"})
 		if err != nil || plan.Candidates[0].UpstreamModel != want {
 			t.Fatal("wrong execution version", err)
 		}
 	}
 	for _, tc := range []struct {
-		snapshot             *Snapshot
+		snapshot             *rb.Snapshot
 		request, key, amount string
 	}{
 		{before, "a", "model:a", "1"}, {first, "a", "request:a", "7"}, {second, "alias", "model:a", "1"},
 	} {
-		plan, err := tc.snapshot.Resolve(Request{Model: tc.request})
+		plan, err := tc.snapshot.Resolve(rb.Request{Model: tc.request})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,10 +258,10 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 		}
 	}
 	// Even an attempt starting after the swap can reference the original target.
-	if _, err := repo.DB.Exec(`INSERT INTO routing_execution_requests(request_id,bundle_id,identity) VALUES('old-request',$1,'{}')`, id); err != nil {
+	if _, err := db.Exec(`INSERT INTO routing_execution_requests(request_id,bundle_id,identity) VALUES('old-request',$1,'{}')`, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.DB.Exec(`INSERT INTO routing_execution_attempts(attempt_id,request_id,bundle_id,target_key,identity) VALUES('old-attempt','old-request',$1,'primary','{}')`, id); err != nil {
+	if _, err := db.Exec(`INSERT INTO routing_execution_attempts(attempt_id,request_id,bundle_id,target_key,identity) VALUES('old-attempt','old-request',$1,'primary','{}')`, id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pub.ReplacePublished(ctx, repo, id, change); err == nil {
@@ -255,20 +293,27 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 	if drafts, err := repo.Drafts(ctx, 50); err != nil || len(drafts) != 0 {
 		t.Fatal("save leaked drafts", drafts, err)
 	}
-	if _, err := repo.ChangeBindings(ctx, first.ID(), []BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime); err == nil {
+	if _, err := repo.ChangeBindings(ctx, first.ID(), []rb.BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime.Validated); err == nil {
 		t.Fatal("internal version is bindable")
 	}
 	if err := pub.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if shot, err := pub.Runtime.CaptureGroup(1, id); err != nil || shot.ID() != first.ID() || shot.plans["a"].ChargePriceKey() != "request:a" || shot.plans["alias"].ChargePriceKey() != "model:a" {
+	shot, err := pub.Runtime.CaptureGroup(1, id)
+	if err != nil || shot.ID() != first.ID() {
 		t.Fatal("reconciliation lost replacement", err)
+	}
+	for key, want := range map[string]string{"a": "request:a", "alias": "model:a"} {
+		plan, err := shot.Resolve(rb.Request{Model: key})
+		if err != nil || plan.ChargePriceKey() != want {
+			t.Fatal("reconciliation lost price", key, err)
+		}
 	}
 	change.Payload, change.Title = raw, "third"
 	// Separate publishers have independent locks, as on two application nodes.
-	other := &Publisher{Store: repo, Validation: testValidation{}, Runtime: &Runtime{}}
+	other := &rb.Publisher{Store: repo, Validation: rb.FixtureValidation(), Runtime: &rb.Runtime{}}
 	start, outcomes := make(chan struct{}), make(chan error, 2)
-	for _, node := range []*Publisher{pub, other} {
+	for _, node := range []*rb.Publisher{pub, other} {
 		go func() {
 			<-start
 			_, err := node.ReplacePublished(ctx, repo, id, change)
@@ -295,7 +340,7 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 	}
 }
 
-func testPostgresBatchBindings(t *testing.T, repo *Repository, pub *Publisher, first int64, raw json.RawMessage) {
+func testPostgresBatchBindings(t *testing.T, repo *store.Repository, pub *rb.Publisher, first int64, raw json.RawMessage) {
 	t.Helper()
 	ctx := t.Context()
 	second, err := repo.CreateDraft(ctx, nil, raw, "test")
@@ -308,18 +353,18 @@ func testPostgresBatchBindings(t *testing.T, repo *Repository, pub *Publisher, f
 	if err := pub.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 3, Action: "bind"}, {GroupID: 999, Action: "bind"}}, "test", pub.Runtime); err == nil {
+	if _, err = repo.ChangeBindings(ctx, second, []rb.BindingChange{{GroupID: 3, Action: "bind"}, {GroupID: 999, Action: "bind"}}, "test", pub.Runtime.Validated); err == nil {
 		t.Fatal("accepted batch containing a missing group")
 	}
-	moved, err := repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 1, Action: "bind"}, {GroupID: 3, Action: "bind"}}, "test", pub.Runtime)
+	moved, err := repo.ChangeBindings(ctx, second, []rb.BindingChange{{GroupID: 1, Action: "bind"}, {GroupID: 3, Action: "bind"}}, "test", pub.Runtime.Validated)
 	if err != nil || len(moved) != 2 || moved[0].BundleID != second || moved[0].Revision != 2 || moved[1].Revision != 1 {
 		t.Fatalf("batch did not move and add groups together: %+v %v", moved, err)
 	}
-	repeat, err := repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime)
+	repeat, err := repo.ChangeBindings(ctx, second, []rb.BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime.Validated)
 	if err != nil || len(repeat) != 1 || repeat[0].Revision != moved[0].Revision {
 		t.Fatalf("repeated bind changed revision: %+v %v", repeat, err)
 	}
-	unbound, err := repo.ChangeBindings(ctx, first, []BindingChange{{GroupID: 1, Action: "unbind"}, {GroupID: 2, Action: "unbind"}}, "test", pub.Runtime)
+	unbound, err := repo.ChangeBindings(ctx, first, []rb.BindingChange{{GroupID: 1, Action: "unbind"}, {GroupID: 2, Action: "unbind"}}, "test", pub.Runtime.Validated)
 	if err != nil || len(unbound) != 2 || unbound[0].BundleID != second || unbound[0].Revision != 2 || unbound[1].BundleID != 0 || unbound[1].Revision != 2 {
 		t.Fatalf("unbind did not preserve group already moved elsewhere: %+v %v", unbound, err)
 	}
@@ -328,7 +373,7 @@ func testPostgresBatchBindings(t *testing.T, repo *Repository, pub *Publisher, f
 	for _, bundleID := range []int64{first, second} {
 		go func() {
 			<-started
-			_, err := repo.ChangeBindings(ctx, bundleID, []BindingChange{{GroupID: 4, Action: "bind"}}, "test", pub.Runtime)
+			_, err := repo.ChangeBindings(ctx, bundleID, []rb.BindingChange{{GroupID: 4, Action: "bind"}}, "test", pub.Runtime.Validated)
 			results <- err
 		}()
 	}

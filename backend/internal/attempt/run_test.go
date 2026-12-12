@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -50,8 +51,8 @@ type runnerJournal struct {
 	err          error
 }
 
-func (j *runnerJournal) BeginRequest(context.Context, RequestRecord) error { return j.err }
-func (j *runnerJournal) FinishRequest(_ context.Context, _ RequestRecord, delivered []string, completed bool, _ error) error {
+func (j *runnerJournal) BeginRequest(context.Context, billing.RequestRecord) error { return j.err }
+func (j *runnerJournal) FinishRequest(_ context.Context, _ billing.RequestRecord, delivered []string, completed bool, _ error) error {
 	j.delivered = append([]string(nil), delivered...)
 	j.completed = completed
 	j.rootFinishes++
@@ -200,7 +201,7 @@ func (s *gatedSink) ReleaseSuccess() error {
 
 type failingFinishJournal struct{ *runnerJournal }
 
-func (j failingFinishJournal) FinishRequest(context.Context, RequestRecord, []string, bool, error) error {
+func (j failingFinishJournal) FinishRequest(context.Context, billing.RequestRecord, []string, bool, error) error {
 	return errors.New("commit failed")
 }
 

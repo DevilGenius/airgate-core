@@ -16,8 +16,6 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/usagelog"
 	"github.com/DevilGenius/airgate-core/ent/user"
 	"github.com/DevilGenius/airgate-core/ent/usersubscription"
-	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 // GroupCreate is the builder for creating a Group entity.
@@ -98,46 +96,6 @@ func (gc *GroupCreate) SetNillableSubscriptionType(gt *group.SubscriptionType) *
 // SetQuotas sets the "quotas" field.
 func (gc *GroupCreate) SetQuotas(m map[string]interface{}) *GroupCreate {
 	gc.mutation.SetQuotas(m)
-	return gc
-}
-
-// SetModelRouting sets the "model_routing" field.
-func (gc *GroupCreate) SetModelRouting(m map[string][]int64) *GroupCreate {
-	gc.mutation.SetModelRouting(m)
-	return gc
-}
-
-// SetModelPolicy sets the "model_policy" field.
-func (gc *GroupCreate) SetModelPolicy(m modelpolicy.Policy) *GroupCreate {
-	gc.mutation.SetModelPolicy(m)
-	return gc
-}
-
-// SetNillableModelPolicy sets the "model_policy" field if the given value is not nil.
-func (gc *GroupCreate) SetNillableModelPolicy(m *modelpolicy.Policy) *GroupCreate {
-	if m != nil {
-		gc.SetModelPolicy(*m)
-	}
-	return gc
-}
-
-// SetAccountTypeModelPolicies sets the "account_type_model_policies" field.
-func (gc *GroupCreate) SetAccountTypeModelPolicies(m map[string]modelpolicy.Policy) *GroupCreate {
-	gc.mutation.SetAccountTypeModelPolicies(m)
-	return gc
-}
-
-// SetDispatchDsl sets the "dispatch_dsl" field.
-func (gc *GroupCreate) SetDispatchDsl(sd sdk.DispatchDSL) *GroupCreate {
-	gc.mutation.SetDispatchDsl(sd)
-	return gc
-}
-
-// SetNillableDispatchDsl sets the "dispatch_dsl" field if the given value is not nil.
-func (gc *GroupCreate) SetNillableDispatchDsl(sd *sdk.DispatchDSL) *GroupCreate {
-	if sd != nil {
-		gc.SetDispatchDsl(*sd)
-	}
 	return gc
 }
 
@@ -479,22 +437,6 @@ func (gc *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := gc.mutation.Quotas(); ok {
 		_spec.SetField(group.FieldQuotas, field.TypeJSON, value)
 		_node.Quotas = value
-	}
-	if value, ok := gc.mutation.ModelRouting(); ok {
-		_spec.SetField(group.FieldModelRouting, field.TypeJSON, value)
-		_node.ModelRouting = value
-	}
-	if value, ok := gc.mutation.ModelPolicy(); ok {
-		_spec.SetField(group.FieldModelPolicy, field.TypeJSON, value)
-		_node.ModelPolicy = value
-	}
-	if value, ok := gc.mutation.AccountTypeModelPolicies(); ok {
-		_spec.SetField(group.FieldAccountTypeModelPolicies, field.TypeJSON, value)
-		_node.AccountTypeModelPolicies = value
-	}
-	if value, ok := gc.mutation.DispatchDsl(); ok {
-		_spec.SetField(group.FieldDispatchDsl, field.TypeJSON, value)
-		_node.DispatchDsl = value
 	}
 	if value, ok := gc.mutation.OperationPolicies(); ok {
 		_spec.SetField(group.FieldOperationPolicies, field.TypeJSON, value)

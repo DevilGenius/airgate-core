@@ -969,7 +969,7 @@ func (f *Forwarder) resolveModelReroute(
 	if c == nil || state == nil || state.keyInfo == nil || state.modelReroutes >= maxModelReroutes || execution.err != nil {
 		return "", nil, routing.Requirements{}, false
 	}
-	targetClientModel, ok := dispatchresolver.FallbackTarget(state.requestedPlatform, state.keyInfo.GroupDispatchResolver, requestTransportMethod(c.Request), state.requestPath, state.dispatchPlan, execution.outcome)
+	targetClientModel, ok := dispatchresolver.FallbackTarget(state.requestedPlatform, nil, requestTransportMethod(c.Request), state.requestPath, state.dispatchPlan, execution.outcome)
 	if !ok || (state.stream && c.Writer.Written()) {
 		return "", nil, routing.Requirements{}, false
 	}
@@ -986,7 +986,7 @@ func (f *Forwarder) resolveModelReroute(
 
 	plans := dispatchresolver.ResolveDispatchPlans(
 		state.requestedPlatform,
-		state.keyInfo.GroupDispatchResolver,
+		nil,
 		requestTransportMethod(c.Request),
 		state.requestPath,
 		targetClientModel,
