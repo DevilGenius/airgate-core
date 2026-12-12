@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -85,21 +84,17 @@ func (s *accountUsageService) GetAccountUsage(ctx context.Context, platform stri
 	}
 
 	s.enrichTodayStats(ctx, result)
-	missingRefreshKey := usageCacheAccountsRefreshKey(platform, missingAccounts)
-	pageRefreshAccounts := filterRefreshableUsageAccounts(accounts)
-	pageRefreshKey := usageCacheAccountsRefreshKey(platform, pageRefreshAccounts)
-	missingRefreshRunning := missingRefreshKey != "" && s.isUsageRefreshRunning(missingRefreshKey)
-	pageRefreshRunning := pageRefreshKey != "" && s.isUsageRefreshRunning(pageRefreshKey)
-	refreshAccounts := missingAccounts
 	if refresh {
-		refreshAccounts = pageRefreshAccounts
+		missingAccounts = filterRefreshableUsageAccounts(accounts)
 	}
-	refreshing := len(missingAccounts) > 0 || missingRefreshRunning || pageRefreshRunning
-	if len(refreshAccounts) > 0 && (refresh || !pageRefreshRunning) {
-		s.ensureUsageCacheRefreshForAccounts(platform, refreshAccounts)
-		refreshing = true
+	ids := s.reserveUsageProbes(accountIDsFromAccounts(missingAccounts), false)
+	if len(ids) == 0 {
+		return result, s.usageProbesRunning(accountIDs), nil
 	}
-	return result, refreshing, nil
+	safego.Go("account_usage_cache_refresh", func() {
+		s.runUsageCacheRefreshAccountIDsLoop(platform, ids)
+	})
+	return result, true, nil
 }
 
 // GetSingleAccountUsage 查询单个账号当前用量视图。
@@ -122,7 +117,7 @@ func (s *accountUsageService) GetSingleAccountUsage(ctx context.Context, id int,
 	}
 
 	if item.Type != "apikey" && (refresh || !hasCachedInfo) {
-		info, usageErrors, ok := s.fetchSingleAccountUsageDedup(ctx, item)
+		info, usageErrors, ok := s.fetchSingleAccountUsageDedup(ctx, item, refresh)
 
 		s.handleSingleAccountUsageErrors(ctx, item, usageErrors)
 		if ok {
@@ -269,7 +264,7 @@ func (s *accountUsageService) fetchUpstreamUsageForAccounts(ctx context.Context,
 // probe）只会真正打一次插件。
 // 调用方对 ctx 的语义：第一次入队的 goroutine 决定上游请求生命周期，30s 超时
 // 是给 plugin 端的硬上限。后到的并发请求复用其结果，自己的 ctx.Done 仍可早退。
-func (s *accountUsageService) fetchSingleAccountUsageDedup(ctx context.Context, item Account) (AccountUsageInfo, []accountUsageError, bool) {
+func (s *accountUsageService) fetchSingleAccountUsageDedup(ctx context.Context, item Account, force bool) (AccountUsageInfo, []accountUsageError, bool) {
 	type result struct {
 		info        AccountUsageInfo
 		usageErrors []accountUsageError
@@ -277,9 +272,15 @@ func (s *accountUsageService) fetchSingleAccountUsageDedup(ctx context.Context, 
 	}
 	key := "single:" + usageCachePlatformKey(item.Platform) + ":" + strconv.Itoa(item.ID)
 	v, _, _ := s.probeFlight.Do(key, func() (any, error) {
+		if len(s.reserveUsageProbes([]int{item.ID}, force)) == 0 {
+			return result{}, nil
+		}
+		success := false
+		defer func() { s.finishUsageProbe(item.ID, success) }()
 		queryCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		info, usageErrors, ok := s.fetchSingleAccountUsage(queryCtx, item)
+		success = ok && accountUsageInfoHasData(info)
 		return result{info: info, usageErrors: usageErrors, ok: ok}, nil
 	})
 	res, _ := v.(result)
@@ -310,10 +311,12 @@ func (s *accountUsageService) fetchSingleAccountUsage(ctx context.Context, item 
 
 	status, _, respBody, err := inst.HandleHTTPRequest(ctx, "POST", "usage/probe", "", nil, body)
 	if err == nil && status == http.StatusOK {
-		info, usageErrors, ok := parseSingleAccountUsagePluginResponse(item.ID, respBody)
-		if ok || len(usageErrors) > 0 {
-			return info, usageErrors, ok
-		}
+		return parseSingleAccountUsagePluginResponse(item.ID, respBody)
+	}
+	// Fall back only for plugins without a single-account endpoint. A failed
+	// probe must not immediately be sent again via the batch endpoint.
+	if err != nil || (status != http.StatusNotFound && status != http.StatusMethodNotAllowed && status != http.StatusNotImplemented) {
+		return AccountUsageInfo{}, nil, false
 	}
 
 	body, err = json.Marshal([]accountUsageRequest{req})
@@ -328,8 +331,15 @@ func (s *accountUsageService) fetchSingleAccountUsage(ctx context.Context, item 
 }
 
 func parseSingleAccountUsagePluginResponse(id int, body []byte) (AccountUsageInfo, []accountUsageError, bool) {
-	var accountsResp accountUsagePluginResponse
+	var accountsResp struct {
+		accountUsagePluginResponse
+		Error string `json:"error"`
+	}
 	if err := json.Unmarshal(body, &accountsResp); err == nil {
+		// OpenAI reports single-probe credential errors in the singular field.
+		if strings.HasPrefix(accountsResp.Error, "HTTP 401:") || strings.HasPrefix(accountsResp.Error, "HTTP 403:") {
+			accountsResp.Errors = append(accountsResp.Errors, accountUsageError{ID: id, Message: accountsResp.Error})
+		}
 		accountKey := strconv.Itoa(id)
 		if info, ok := accountsResp.Accounts[accountKey]; ok {
 			return normalizeAccountUsageInfo(info), accountsResp.Errors, true
@@ -593,23 +603,6 @@ func accountIDsFromAccounts(accounts []Account) []int {
 	return normalizeAccountIDs(ids)
 }
 
-func usageCacheAccountsRefreshKey(platform string, accounts []Account) string {
-	return usageCacheAccountIDsRefreshKey(platform, accountIDsFromAccounts(filterRefreshableUsageAccounts(accounts)))
-}
-
-func usageCacheAccountIDsRefreshKey(platform string, ids []int) string {
-	ids = normalizeAccountIDs(ids)
-	if len(ids) == 0 {
-		return ""
-	}
-	sort.Ints(ids)
-	parts := make([]string, 0, len(ids))
-	for _, id := range ids {
-		parts = append(parts, strconv.Itoa(id))
-	}
-	return usageCachePlatformKey(platform) + ":accounts:" + strings.Join(parts, ",")
-}
-
 func (s *accountUsageCache) getUsageInfoForAccount(ctx context.Context, accountID int) (AccountUsageInfo, bool) {
 	if s.rdb == nil {
 		info, _, ok := s.getUsageInfoMemoryCache(accountID)
@@ -797,44 +790,61 @@ func (s *accountUsageCache) deleteAllUsageCacheKeys() {
 	}
 }
 
-func (s *accountUsageService) ensureUsageCacheRefreshForAccounts(platform string, accounts []Account) {
-	s.startUsageCacheRefreshForAccountIDs(platform, accountIDsFromAccounts(filterRefreshableUsageAccounts(accounts)))
-}
-
-func (s *accountUsageService) isUsageRefreshRunning(cacheKey string) bool {
-	cacheKey = usageCachePlatformKey(cacheKey)
-	s.refreshMu.Lock()
-	_, running := s.refreshing[cacheKey]
-	s.refreshMu.Unlock()
-	return running
-}
-
-func (s *accountUsageService) startUsageCacheRefreshForAccountIDs(platform string, accountIDs []int) {
-	accountIDs = normalizeAccountIDs(accountIDs)
-	cacheKey := usageCacheAccountIDsRefreshKey(platform, accountIDs)
-	if cacheKey == "" {
-		return
+// Automatic reads (including toolbar auto-refresh) respect failed probes.
+// Only a user-requested single-account refresh may skip the retry delay.
+func (s *accountUsageService) reserveUsageProbes(ids []int, force bool) []int {
+	if len(ids) == 0 {
+		return nil
 	}
-
+	now := s.now()
 	s.refreshMu.Lock()
-	if _, running := s.refreshing[cacheKey]; running {
-		s.refreshMu.Unlock()
-		return
+	defer s.refreshMu.Unlock()
+	if !now.Before(s.nextProbeSweep) {
+		for id, until := range s.refreshing {
+			if !until.IsZero() && !now.Before(until) {
+				delete(s.refreshing, id)
+			}
+		}
+		s.nextProbeSweep = now.Add(usageProbeRetryDelay)
 	}
-	s.refreshing[cacheKey] = struct{}{}
-	s.refreshMu.Unlock()
-
-	ids := append([]int(nil), accountIDs...)
-	safego.Go("account_usage_cache_refresh", func() {
-		s.runUsageCacheRefreshAccountIDsLoop(platform, cacheKey, ids)
-	})
+	var ready []int
+	for _, id := range ids {
+		if until, exists := s.refreshing[id]; exists && (until.IsZero() || !force && now.Before(until)) {
+			continue
+		}
+		s.refreshing[id] = time.Time{}
+		ready = append(ready, id)
+	}
+	return ready
 }
 
-func (s *accountUsageService) runUsageCacheRefreshAccountIDsLoop(platform, cacheKey string, accountIDs []int) {
+func (s *accountUsageService) usageProbesRunning(ids []int) bool {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	for _, id := range ids {
+		if until, exists := s.refreshing[id]; exists && until.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *accountUsageService) finishUsageProbe(id int, success bool) {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	if success {
+		delete(s.refreshing, id)
+	} else {
+		s.refreshing[id] = s.now().Add(usageProbeRetryDelay)
+	}
+}
+
+func (s *accountUsageService) runUsageCacheRefreshAccountIDsLoop(platform string, accountIDs []int) {
+	var usage map[string]AccountUsageInfo
 	defer func() {
-		s.refreshMu.Lock()
-		delete(s.refreshing, cacheKey)
-		s.refreshMu.Unlock()
+		for _, id := range accountIDs {
+			s.finishUsageProbe(id, accountUsageInfoHasData(usage[strconv.Itoa(id)]))
+		}
 		if r := recover(); r != nil {
 			slog.Error("account_usage_cache_refresh_panic",
 				sdk.LogFieldPlatform, platform,
@@ -842,12 +852,11 @@ func (s *accountUsageService) runUsageCacheRefreshAccountIDsLoop(platform, cache
 		}
 	}()
 	fetchCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
 	accounts, err := s.repo.ListAll(fetchCtx, ListFilter{Platform: platform, IDs: accountIDs})
-	var usage map[string]AccountUsageInfo
 	if err == nil {
 		usage, err = s.fetchUpstreamUsageForAccounts(fetchCtx, accounts)
 	}
-	cancel()
 	if err == nil {
 		writeCtx, writeCancel := context.WithTimeout(context.Background(), usageCacheWriteTimeout)
 		s.cacheAccountProfiles(writeCtx, accounts)

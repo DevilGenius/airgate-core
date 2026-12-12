@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -303,6 +304,58 @@ func TestTokenRefreshGatewayErrorsAndWarnings(t *testing.T) {
 	}
 }
 
+func TestUsageProbeRetryDelayKeepsOriginalForbiddenHandling(t *testing.T) {
+	var calls atomic.Int32
+	runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{
+		platform: "openai",
+		handle: func(_ context.Context, _ string, path, _ string, _ http.Header, _ []byte) (int, http.Header, []byte, error) {
+			calls.Add(1)
+			if path == "usage/probe" {
+				return http.StatusOK, nil, []byte(`{"error":"HTTP 403: forbidden"}`), nil
+			}
+			return http.StatusOK, nil, []byte(`{"accounts":{},"errors":[{"id":7,"message":"HTTP 403: forbidden"}]}`), nil
+		},
+	})
+	defer runtime.cleanup()
+	item := Account{ID: 7, Platform: "openai", Type: "oauth", State: "active"}
+	writer := newStubStateWriter()
+	service := NewService(stubRepository{
+		listAll:  func(context.Context, ListFilter) ([]Account, error) { return []Account{item}, nil },
+		findByID: func(context.Context, int, LoadOptions) (Account, error) { return item, nil },
+	}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, writer)
+	now := time.Now()
+	service.now = func() time.Time { return now }
+	ids := []int{item.ID}
+	if _, running, err := service.GetAccountUsage(t.Context(), "openai", ids, false); err != nil || !running {
+		t.Fatal(running, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for service.usage.usageProbesRunning(ids) {
+		if time.Now().After(deadline) {
+			t.Fatal("probe did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if writer.degraded[item.ID] != "HTTP 403: forbidden" {
+		t.Fatal("probe did not preserve scheduler handling")
+	}
+	for i := range 10 {
+		if _, running, err := service.GetAccountUsage(t.Context(), "", ids, i%2 == 0); err != nil || running {
+			t.Fatal("cooldown should stop page polling", err)
+		}
+	}
+	if _, err := service.GetSingleAccountUsage(t.Context(), item.ID, false); err != nil || calls.Load() != 1 {
+		t.Fatal("automatic probe repeated", calls.Load(), err)
+	}
+	now = now.Add(usageProbeRetryDelay)
+	if _, err := service.GetSingleAccountUsage(t.Context(), item.ID, false); err != nil || calls.Load() != 2 {
+		t.Fatal("expected one retry after expiry", calls.Load(), err)
+	}
+	if _, err := service.GetSingleAccountUsage(t.Context(), item.ID, true); err != nil || calls.Load() != 3 {
+		t.Fatal("manual retry must send once", calls.Load(), err)
+	}
+}
+
 func TestUsageProbeThroughGatewayBatchAndFallback(t *testing.T) {
 	var seenBodies [][]byte
 	runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{
@@ -366,7 +419,7 @@ func TestUsageProbeThroughGatewayBatchAndFallback(t *testing.T) {
 		platform: "openai",
 		handle: func(_ context.Context, _ string, path, _ string, _ http.Header, _ []byte) (int, http.Header, []byte, error) {
 			if path == "usage/probe" {
-				return http.StatusBadGateway, nil, nil, nil
+				return http.StatusNotFound, nil, nil, nil
 			}
 			return http.StatusOK, nil, []byte(`{"accounts":{"4":{"credits":{"balance":8}}}}`), nil
 		},

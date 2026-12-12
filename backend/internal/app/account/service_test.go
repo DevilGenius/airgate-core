@@ -2141,8 +2141,16 @@ func TestUsageCacheMemoryHelpers(t *testing.T) {
 	if got := normalizeAccountIDs([]int{3, 0, 3, 2}); !sameIDs(got, []int{3, 2}) {
 		t.Fatalf("normalizeAccountIDs = %v", got)
 	}
-	if got := usageCacheAccountIDsRefreshKey(" openai ", []int{5, 2, 5}); got != "openai:accounts:2,5" {
-		t.Fatalf("usageCacheAccountIDsRefreshKey = %q", got)
+	if got := service.usage.reserveUsageProbes([]int{5, 2, 5}, false); !sameIDs(got, []int{5, 2}) {
+		t.Fatalf("reserved duplicate account: %v", got)
+	}
+	if got := service.usage.reserveUsageProbes([]int{2, 3}, false); !sameIDs(got, []int{3}) {
+		t.Fatalf("overlapping page started duplicate probe: %v", got)
+	}
+	service.usage.finishUsageProbe(2, false)
+	service.usage.finishUsageProbe(3, true)
+	if got := service.usage.reserveUsageProbes([]int{2, 3}, false); !sameIDs(got, []int{3}) {
+		t.Fatalf("failure cooldown should affect only account 2: %v", got)
 	}
 
 	info := AccountUsageInfo{Windows: []AccountUsageWindow{{Key: "5h", Label: "5h", ResetAt: now.Add(time.Hour).Format(time.RFC3339)}}}

@@ -16,6 +16,7 @@ const (
 	usageCacheMinimumTTL        = time.Second
 	usageAccountsProbeBatchSize = 10
 	usageCacheWriteTimeout      = 5 * time.Second
+	usageProbeRetryDelay        = 2 * time.Minute
 )
 
 type accountUsageRepository interface {
@@ -84,9 +85,12 @@ type accountUsageService struct {
 
 	*accountUsageCache
 
-	refreshMu   sync.Mutex
-	refreshing  map[string]struct{}
-	probeFlight singleflight.Group
+	// Key by account, not the page: different filters can overlap. Zero
+	// denotes an active probe; a nonzero time is the earliest automatic retry.
+	refreshMu      sync.Mutex
+	refreshing     map[int]time.Time
+	nextProbeSweep time.Time
+	probeFlight    singleflight.Group
 }
 
 func newAccountUsageService(
@@ -104,7 +108,7 @@ func newAccountUsageService(
 			entries: make(map[int]*usageCacheEntry),
 			now:     now,
 		},
-		refreshing: make(map[string]struct{}),
+		refreshing: make(map[int]time.Time),
 	}
 }
 
