@@ -39,7 +39,6 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	repo := &Repository{DB: db}
 	pub := Publisher{Store: repo, Runtime: &Runtime{}, Validation: testValidation{}}
 	source := fixture()
-	source.Targets[0].Endpoint = "https://relay.example/v1"
 	source.ID = 0
 	raw, _ := json.Marshal(source)
 	id, err := repo.CreateDraft(ctx, nil, raw, "test")
@@ -198,7 +197,7 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 		t.Fatal("failed save replaced snapshot", err)
 	}
 	item, current, err := repo.PublishedConfig(ctx, id)
-	if err != nil || item.Revision != 2 || item.Title != "updated" || current.ID != id || current.Targets[1].Key != "replacement" || current.Targets[1].Endpoint != "https://relay.example/v1" || current.Targets[1].Platform != "openai" || current.Targets[1].ExecutionTemplate != "api_key" {
+	if err != nil || item.Revision != 2 || item.Title != "updated" || current.ID != id || current.Targets[1].Key != "replacement" || current.Targets[1].Platform != "openai" || current.Targets[1].ExecutionTemplate != "api_key" {
 		t.Fatal(item, err)
 	}
 	rows, err := repo.Bundles(ctx, 0, 50)

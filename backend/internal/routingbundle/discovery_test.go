@@ -76,6 +76,8 @@ func TestTargetRejectsChannelsAndAccountSelectors(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"channel_key":"retired"}`,
+		`{"endpoint":"https://example.test"}`,
+		`{"base_url":"https://example.test"}`,
 		`{"endpoint_config":{"endpoint":"https://example.test"}}`,
 		`{"key":"c","execution_template":"oauth","account_selector":{"template":"oauth","account_ids":["1"]}}`,
 		`{"key":"c","allowed_protocols":["chat"]}`,
@@ -178,26 +180,6 @@ func TestCapabilityConfigurationRejectsUnknownFieldsAndDuplicateLimits(t *testin
 		m.Capabilities = []byte(raw)
 		if _, _, err := d.ModelInterfaces(c.Targets[0], m, "protocol-a"); err == nil {
 			t.Fatal("invalid capability config accepted", raw)
-		}
-	}
-}
-
-func TestEndpointConfigIsFrozenAndRejectsSecrets(t *testing.T) {
-	c, descriptions := discoveryFixture(t)
-	d, err := NewDiscovery(descriptions)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := c.Targets[0]
-	target.Endpoint = "https://upstream.example/v1"
-	profile, _, err := d.ResolveBinding(target, c.Models[0])
-	if err != nil || profile.Endpoint != "https://upstream.example/v1" {
-		t.Fatal(profile, err)
-	}
-	for _, raw := range []string{"https://user:secret@example.test", "https://example.test?token=secret", "https://example.test#secret", "wss://example.test", "not a URL"} {
-		target.Endpoint = raw
-		if _, _, err := d.ResolveBinding(target, c.Models[0]); err == nil {
-			t.Fatal("invalid endpoint accepted", raw)
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"sync"
 	"sync/atomic"
 
 	"github.com/DevilGenius/airgate-sdk/metering"
@@ -51,12 +52,17 @@ func (b GroupBinding) version() int64 {
 // Runtime captures a binding and immutable bundle together. Independent groups
 // can use different published versions; publication never changes a binding.
 type Runtime struct {
-	root atomic.Pointer[runtimeRoot]
+	// All publishers targeting this data plane must serialize the complete
+	// load/commit/install sequence. Readers only load root, never this mutex.
+	writer sync.Mutex
+	root   atomic.Pointer[runtimeRoot]
 }
 
 func (r *Runtime) Block(reason string) { r.root.Store(&runtimeRoot{blocked: reason}) }
 
 func (r *Runtime) Replace(bundles map[int64]*Snapshot, bindings []GroupBinding) error {
+	r.writer.Lock()
+	defer r.writer.Unlock()
 	return r.replace(bundles, bindings, nil)
 }
 
@@ -85,22 +91,27 @@ func (r *Runtime) replace(bundles map[int64]*Snapshot, bindings []GroupBinding, 
 	return nil
 }
 
-// swapPublished runs under Publisher.mu after commit. All bound groups switch
-// in one store; in-flight requests retain their old prices, targets and handles.
+// swapPublished runs under the runtime writer lock after commit. Rebuild from
+// the winning root on contention; never resurrect a blocked runtime. Readers
+// see all bound groups switch together and in-flight snapshots stay immutable.
 func (r *Runtime) swapPublished(id int64, next *Snapshot) {
-	current := r.root.Load()
-	if current == nil || current.blocked != "" {
-		return
-	}
-	groups := maps.Clone(current.groups)
-	for groupID, route := range groups {
-		if route.bundleID != id {
-			continue
+	for {
+		current := r.root.Load()
+		if current == nil || current.blocked != "" {
+			return
 		}
-		route.install(next)
-		groups[groupID] = route
+		groups := maps.Clone(current.groups)
+		for groupID, route := range groups {
+			if route.bundleID != id {
+				continue
+			}
+			route.install(next)
+			groups[groupID] = route
+		}
+		if r.root.CompareAndSwap(current, &runtimeRoot{groups: groups}) {
+			return
+		}
 	}
-	r.root.CompareAndSwap(current, &runtimeRoot{groups: groups})
 }
 
 func (r *Runtime) CaptureGroup(groupID, expectedBundle int64) (*Snapshot, error) {

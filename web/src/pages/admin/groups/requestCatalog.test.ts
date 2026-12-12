@@ -46,7 +46,7 @@ describe('request-model catalog', () => {
   it('accepts automatic routing and rejects retired protocol lists or invalid rates', () => {
     const catalog = { ...emptyCatalog(), requests: [{ key: 'a', contract: 'q' }], contracts: [{ key: 'q', min_success_rate: 0.95 }] };
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
-    for (const retired of [{ channel_key: 'c' }, { allowed_protocols: ['chat'] }, { endpoint_config: {} }])
+    for (const retired of [{ channel_key: 'c' }, { allowed_protocols: ['chat'] }, { endpoint_config: {} }, { endpoint: 'https://relay.example/v1' }, { base_url: 'https://relay.example/v1' }])
       expect(() => parseCatalog(formatRouting({ ...catalog, targets: [{ ...newTarget(), ...retired }] }))).toThrow();
     expect(() => parseCatalog(formatRouting({ ...catalog, contracts: [{ key: 'q', min_success_rate: 95 }] }))).toThrow();
   });

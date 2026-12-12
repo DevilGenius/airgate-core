@@ -100,14 +100,14 @@ export function parseCatalog(text: string): RoutingCatalog {
   }
   for (const target of catalog.targets) {
     for (const key of Object.keys(target))
-      if (!['key', 'enabled', 'model_key', 'platform', 'execution_template', 'endpoint', 'capability_overrides',
+      if (!['key', 'enabled', 'model_key', 'platform', 'execution_template', 'capability_overrides',
         'upstream_model', 'protocol', 'verified', 'max_effort', 'actual_pricing'].includes(key))
         throw Error(`线路字段 ${key} 无效；账号授权仅由分组管理`);
     if (typeof target.platform !== 'string' || typeof target.execution_template !== 'string' ||
       typeof target.model_key !== 'string' || typeof target.upstream_model !== 'string' || typeof target.enabled !== 'boolean' ||
       (target.verified !== undefined && typeof target.verified !== 'boolean') ||
       (target.capability_overrides !== undefined && !object(target.capability_overrides)) ||
-      !optionalStrings(target.endpoint, target.protocol, target.max_effort))
+      !optionalStrings(target.protocol, target.max_effort))
       throw Error(`线路 ${target.key} 的接入设置格式无效`);
     if (target.actual_pricing !== undefined && !isPricing(target.actual_pricing))
       throw Error(`线路 ${target.key} 的成本价格式无效`);

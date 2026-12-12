@@ -54,6 +54,72 @@ func (responsePaths) ResolveBinding(target Target, _ Model) (ExecutionProfile, m
 	return profile, testMeterScheme(), nil
 }
 
+func TestOptionalEffortCeilingsAndExplicitEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		model, target, ceiling string
+		strict                 bool
+	}{
+		{"", "", "", false},
+		{"high", "", "high", false},
+		{"", "high", "high", false},
+		{"high", "max", "high", true},
+		{"max", "high", "high", true},
+		{"medium", "high", "medium", false},
+		{"high", "medium", "medium", false},
+		{"none", "", "none", false},
+		{"", "none", "none", false},
+	} {
+		t.Run("model="+tc.model+"/line="+tc.target, func(t *testing.T) {
+			c := fixture()
+			c.Models[1].Profile.MaxEffort = tc.model
+			c.Targets[0].MaxEffort = tc.target
+			c.Contracts = []Contract{{Key: "strict", MinEffort: "high"}}
+			c.Requests = []RequestModel{{Key: "alias", Models: []string{"b"}}, {Key: "strict", Models: []string{"b"}, Contract: "strict"}}
+			s, err := Compile(c, responsePaths{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for path, id := range standardPaths {
+				req := Request{Model: "alias", Method: "POST", Path: path, Protocol: id, Operation: "generate"}
+				for _, effort := range efforts {
+					req.Effort = effort
+					plan, err := s.Resolve(req)
+					if tc.ceiling != "" && EffortLevel(effort) > EffortLevel(tc.ceiling) {
+						if err != ErrDenied {
+							t.Fatalf("%s: accepted %q above %q", path, effort, tc.ceiling)
+						}
+						continue
+					}
+					if err != nil || len(plan.Candidates) != 1 || plan.MinEffort != effort || plan.Candidates[0].Effort != effort || plan.Candidates[0].MaxEffort != tc.ceiling {
+						t.Fatalf("%s: effort %q, ceiling %q: %+v %v", path, effort, tc.ceiling, plan, err)
+					}
+				}
+				req.Model, req.Effort = "strict", ""
+				plan, err := s.Resolve(req)
+				if tc.strict && (err != nil || plan.MinEffort != "high") || !tc.strict && err != ErrDenied {
+					t.Fatalf("strict proof: %+v, %v", plan, err)
+				}
+			}
+		})
+	}
+}
+
+func TestUnboundedEffortStillRequiresProtocolSupport(t *testing.T) {
+	s, err := Compile(fixture(), responsePaths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Model: "a", Method: "POST", Path: "/v1/responses", Protocol: "responses", Operation: "generate", Effort: "high"}
+	plan, err := s.Resolve(req)
+	if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].TargetKey != "primary" {
+		t.Fatal("unsupported plugin was not filtered", plan, err)
+	}
+	req.Effort = "unknown"
+	if _, err := s.Resolve(req); err != ErrDenied {
+		t.Fatal("unknown effort accepted")
+	}
+}
+
 func TestRequestCatalogRoutesAcrossNativePlatformsWithoutLoweringEffort(t *testing.T) {
 	catalog := fixture()
 	for index := range catalog.Models {

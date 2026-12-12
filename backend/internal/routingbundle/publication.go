@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -25,7 +24,6 @@ type Publisher struct {
 	Validation         Validation
 	Discover           func(context.Context, Catalog) (Validation, map[string]execution.Executor, error)
 	Runtime            *Runtime
-	mu                 sync.Mutex
 }
 
 func (p *Publisher) discover(ctx context.Context, catalog Catalog) (Validation, map[string]execution.Executor, error) {
@@ -66,8 +64,8 @@ type PublishResult struct {
 // outbox notifications. Failure blocks NEW data-plane requests but does not
 // terminate management services or invalidate an already captured snapshot.
 func (p *Publisher) Reconcile(ctx context.Context) (err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.Runtime.writer.Lock()
+	defer p.Runtime.writer.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

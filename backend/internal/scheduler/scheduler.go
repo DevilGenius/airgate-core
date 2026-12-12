@@ -79,6 +79,7 @@ type Scheduler struct {
 	currentLoad      func(ctx context.Context, accountID int) int
 	stateCache       *accountStateCache
 	modelSuccessRate *ModelSuccessRateTracker
+	selectionKeys    selectionKeyCache
 }
 
 // SetMonitorRecorder injects the best-effort monitor event recorder.

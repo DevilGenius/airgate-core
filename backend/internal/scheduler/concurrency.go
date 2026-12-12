@@ -163,7 +163,7 @@ func concurrencyKey(accountID int) string {
 }
 
 func concurrencyCountKey(accountID int) string {
-	return fmt.Sprintf("ag:concurrency:account:%d:count", accountID)
+	return "ag:concurrency:account:" + strconv.Itoa(accountID) + ":count"
 }
 
 func accountConcurrencyWorkingIndexKey() string {

@@ -76,11 +76,11 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
             </Field>
           </div>
           <Collapsible title="能力与用量限制">
-            <p className={styles.hint}>模型路由接口使用系列、版本和标签筛选模型。推理上限还须在线路上登记。</p>
+            <p className={styles.hint}>接口要求最低推理档位时，模型和线路均需登记上限。</p>
             <div className={styles.formGrid}>
               <Field label="模型系列"><TextInput value={model.profile?.series ?? ''} disabled={disabled} onChange={(series) => update({ profile: { ...model.profile, series } })} /></Field>
               <Field label="模型版本"><TextInput value={model.profile?.edition ?? ''} disabled={disabled} onChange={(edition) => update({ profile: { ...model.profile, edition } })} /></Field>
-              <Field label="推理上限"><EffortInput value={model.profile?.max_effort} emptyLabel="未登记" disabled={disabled} onChange={(max_effort) => update({ profile: { ...model.profile, max_effort } })} /></Field>
+              <Field label="推理上限"><EffortInput value={model.profile?.max_effort} emptyLabel="不限制" disabled={disabled} onChange={(max_effort) => update({ profile: { ...model.profile, max_effort } })} /></Field>
               <Field label="能力标签"><TagsInput value={model.profile?.tags} disabled={disabled} onChange={(tags) => update({ profile: { ...model.profile, tags } })} /></Field>
               <Field label="上下文窗口"><NumberInput value={model.context_window} disabled={disabled} onChange={(context_window) => update({ context_window })} /></Field>
               <Field label="最大输出 tokens"><NumberInput value={model.max_output_tokens} disabled={disabled} onChange={(max_output_tokens) => update({ max_output_tokens })} /></Field>

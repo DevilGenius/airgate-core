@@ -39,7 +39,6 @@ type Target struct {
 	Model               string          `json:"model_key"`
 	Platform            string          `json:"platform"`
 	ExecutionTemplate   string          `json:"execution_template"`
-	Endpoint            string          `json:"endpoint,omitempty"`
 	CapabilityOverrides json.RawMessage `json:"capability_overrides,omitempty"`
 	UpstreamModel       string          `json:"upstream_model"`
 	Protocol            protocol.ID     `json:"protocol,omitempty"`
@@ -114,7 +113,6 @@ func (b Binding) AllowsCredential(extra map[string]any) bool {
 // plugin handshakes during routing. It contains no credentials or prices.
 type ExecutionProfile struct {
 	Signature   string
-	Endpoint    string
 	AccountType string
 	Endpoints   []execution.Endpoint
 }

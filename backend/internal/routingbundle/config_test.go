@@ -1,6 +1,9 @@
 package routingbundle
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
 
 func TestBundleHasOneDSLIndependentOfGroups(t *testing.T) {
 	c := fixture()
@@ -64,6 +67,51 @@ func TestPublishedSwapPreservesBoundGroupsAndInflightSnapshots(t *testing.T) {
 	third, err := r.CaptureGroup(3, 2)
 	if err != nil || third.EffectivePriority(10, 50) != 5 {
 		t.Fatal("failed group did not recover with its priority", err)
+	}
+}
+
+func TestConcurrentPublishedSwapsKeepAllGroupsAndPriorities(t *testing.T) {
+	const configs = 16
+	r := &Runtime{}
+	bundles := make(map[int64]*Snapshot)
+	var bindings []GroupBinding
+	for id := int64(1); id <= configs; id++ {
+		bundles[id] = &Snapshot{id: id}
+		bindings = append(bindings, GroupBinding{GroupID: id, BundleID: id, Revision: 1}, GroupBinding{GroupID: id + configs, BundleID: id, Revision: 1, Priorities: map[int]int{7: int(id)}})
+	}
+	if err := r.Replace(bundles, bindings); err != nil {
+		t.Fatal(err)
+	}
+	original := r.root.Load()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for id := int64(1); id <= configs; id++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			r.swapPublished(id, &Snapshot{id: id + 100})
+			root := r.root.Load()
+			for n := int64(1); n <= configs; n++ {
+				if root.groups[n].snapshot.ID() != root.groups[n+configs].snapshot.ID() {
+					t.Errorf("partial group switch for %d", n)
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	final := r.root.Load()
+	for id := int64(1); id <= configs; id++ {
+		first, second := final.groups[id].snapshot, final.groups[id+configs].snapshot
+		if first.ID() != id+100 || second.ID() != first.ID() || second.EffectivePriority(7, 0) != int(id) || original.groups[id].snapshot.ID() != id {
+			t.Fatalf("lost update or priority for config %d", id)
+		}
+	}
+	r.Block("offline")
+	r.swapPublished(1, &Snapshot{id: 200})
+	if r.root.Load().blocked != "offline" {
+		t.Fatal("publication resurrected a blocked runtime")
 	}
 }
 

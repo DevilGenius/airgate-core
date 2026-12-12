@@ -2,6 +2,7 @@ package routegraph
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -50,7 +51,7 @@ type GroupNode struct {
 
 	accountRefs         []*ent.Account
 	credentialByID      map[int]*AccountNode
-	credentials         map[[3]string][]*AccountNode
+	credentials         map[[2]string]*credentialPool
 	modelPolicy         modelpolicy.Compiled
 	accountTypePolicies []compiledAccountTypePolicy
 	hasModelConstraints bool
@@ -64,41 +65,18 @@ type AccountNode struct {
 	categoryKeys []string
 }
 
-// Never redirect an API key from one provider to another. The two built-in
-// API executors append /v1 if omitted. OAuth pools are platform/type scoped.
-func credentialScope(platform, kind, endpoint string) [3]string {
-	base := ""
-	if kind == "apikey" {
-		base = strings.TrimRight(endpoint, "/")
-		if platform == "openai" || platform == "claude" {
-			base = strings.TrimSuffix(base, "/v1")
-			if platform == "openai" && base == "https://api.openai.com" || platform == "claude" && base == "https://api.anthropic.com" {
-				base = ""
-			}
-		}
-	}
-	return [3]string{platform, kind, base}
-}
-
 // CredentialAccounts is the live authorization view for bundle routing. It
 // deliberately excludes obsolete group model rules and platform restrictions;
 // account-local restrictions and current membership still narrow access.
-// Returned accounts are immutable cache objects; callers must not mutate them.
-func (g *GroupNode) CredentialAccounts(platform, accountType, model, endpoint string) []*ent.Account {
+// Both the slice and its account objects belong to the immutable group snapshot.
+func (g *GroupNode) CredentialAccounts(platform, accountType, model string) []*ent.Account {
 	if g == nil {
 		return nil
 	}
-	pool := g.credentials[credentialScope(platform, accountType, endpoint)]
-	result := make([]*ent.Account, 0, len(pool))
-	for _, node := range pool {
-		if node.Account.DeletedAt == nil && node.modelPolicy.Allows(model) {
-			result = append(result, node.Account)
-		}
-	}
-	return result
+	return g.credentials[[2]string{platform, accountType}].forModel(model)
 }
 
-func (g *GroupNode) CredentialAccount(id int, platform, accountType, model, endpoint string) *ent.Account {
+func (g *GroupNode) CredentialAccount(id int, platform, accountType, model string) *ent.Account {
 	if g == nil {
 		return nil
 	}
@@ -107,7 +85,7 @@ func (g *GroupNode) CredentialAccount(id int, platform, accountType, model, endp
 		return nil
 	}
 	a := node.Account
-	if credentialScope(platform, accountType, endpoint) != credentialScope(a.Platform, a.Type, a.Credentials["base_url"]) {
+	if a.Platform != platform || a.Type != accountType {
 		return nil
 	}
 	return a
@@ -186,6 +164,7 @@ func (k *APIKeyNode) QuotaExhausted() bool {
 var (
 	snapshotValue atomic.Value // *Snapshot
 	updateMu      sync.Mutex
+	refreshGate   sync.RWMutex // optimistic reads in parallel; serialize only retries
 
 	queryRefreshUsers = func(ctx context.Context, db *ent.Client) ([]*ent.User, error) {
 		return db.User.Query().All(ctx)
@@ -203,10 +182,65 @@ func Current() *Snapshot {
 	return value.(*Snapshot)
 }
 
+// A writer lock at installation alone does not order database reads: an older
+// query can finish after a revocation. Build off-lock and retry if another
+// writer published since the read started, including updates from other paths.
+func refreshSnapshot(ctx context.Context, load func(*Snapshot) (*Snapshot, error)) error {
+	// Avoid a burst of overlapping refreshes repeatedly invalidating each
+	// other. A retry waits for first-pass readers to drain; normal requests
+	// and immediate revocations never take this gate.
+	gate := refreshGate.RLocker()
+	gate.Lock()
+	defer func() { gate.Unlock() }()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		base := Current()
+		next, err := load(base)
+		if err != nil {
+			return err
+		}
+		updateMu.Lock()
+		if err := ctx.Err(); err != nil {
+			updateMu.Unlock()
+			return err
+		}
+		if Current() != base {
+			updateMu.Unlock()
+			if gate != &refreshGate {
+				gate.Unlock()
+				gate = &refreshGate
+				gate.Lock()
+			}
+			continue
+		}
+		next.refreshedAt = time.Now()
+		snapshotValue.Store(next)
+		updateMu.Unlock()
+		return nil
+	}
+}
+
 func RefreshSync(ctx context.Context, db *ent.Client) error {
 	if db == nil {
 		return nil
 	}
+	return refreshSnapshot(ctx, func(_ *Snapshot) (*Snapshot, error) {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		next, err := loadSnapshot(ctx, tx.Client())
+		if err != nil {
+			return nil, err
+		}
+		return next, tx.Commit()
+	})
+}
+
+func loadSnapshot(ctx context.Context, db *ent.Client) (*Snapshot, error) {
 	groups, err := db.Group.Query().
 		WithAllowedUsers(func(q *ent.UserQuery) {
 			q.Select(entuser.FieldID)
@@ -217,17 +251,17 @@ func RefreshSync(ctx context.Context, db *ent.Client) error {
 		}).
 		All(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	users, err := queryRefreshUsers(ctx, db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	apiKeys, err := queryRefreshAPIKeys(ctx, db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	next := newEmptySnapshot()
@@ -241,41 +275,51 @@ func RefreshSync(ctx context.Context, db *ent.Client) error {
 	for _, key := range apiKeys {
 		next.apiKeysByID[key.ID] = buildAPIKeyNode(key)
 	}
-	updateMu.Lock()
 	for _, group := range groups {
 		putGroupNode(next, buildGroupNode(group))
 	}
+	return next, nil
+}
 
-	snapshotValue.Store(next)
-	updateMu.Unlock()
-	return nil
+// A not-found result is also an update and must pass the same version check.
+func refreshEntity[T any](ctx context.Context, read func(context.Context) (*T, error), apply func(*Snapshot, *T)) error {
+	return refreshSnapshot(ctx, func(base *Snapshot) (*Snapshot, error) {
+		item, err := read(ctx)
+		if err != nil {
+			if !ent.IsNotFound(err) {
+				return nil, err
+			}
+			item = nil
+		}
+		next := cloneSnapshot(base)
+		apply(next, item)
+		return next, nil
+	})
 }
 
 func RefreshGroup(ctx context.Context, db *ent.Client, groupID int) error {
 	if db == nil || groupID <= 0 {
 		return nil
 	}
-	group, err := db.Group.Query().
-		Where(entgroup.IDEQ(groupID)).
-		WithAllowedUsers(func(q *ent.UserQuery) {
-			q.Select(entuser.FieldID)
-		}).
-		WithAccounts(func(q *ent.AccountQuery) {
-			q.Where(accountscope.NotDeleted())
-			q.WithProxy()
-		}).
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			RemoveGroup(groupID)
-			return nil
-		}
-		return err
+	read := func(ctx context.Context) (*ent.Group, error) {
+		return db.Group.Query().
+			Where(entgroup.IDEQ(groupID)).
+			WithAllowedUsers(func(q *ent.UserQuery) {
+				q.Select(entuser.FieldID)
+			}).
+			WithAccounts(func(q *ent.AccountQuery) {
+				q.Where(accountscope.NotDeleted())
+				q.WithProxy()
+			}).
+			Only(ctx)
 	}
-	updateSnapshot(func(next *Snapshot) {
+	return refreshEntity(ctx, read, func(next *Snapshot, group *ent.Group) {
+		if group == nil {
+			removeGroupNode(next, groupID)
+			return
+		}
 		putGroupNode(next, buildGroupNode(group))
 	})
-	return nil
 }
 
 func RemoveGroup(groupID int) {
@@ -291,21 +335,16 @@ func RefreshAccount(ctx context.Context, db *ent.Client, accountID int) error {
 	if db == nil || accountID <= 0 {
 		return nil
 	}
-	account, err := accountscope.QueryByID(db, accountID).
-		WithGroups().
-		WithProxy().
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			RemoveAccount(accountID)
-			return nil
-		}
-		return err
+	read := func(ctx context.Context) (*ent.Account, error) {
+		return accountscope.QueryByID(db, accountID).WithGroups().WithProxy().Only(ctx)
 	}
-	updateSnapshot(func(next *Snapshot) {
+	return refreshEntity(ctx, read, func(next *Snapshot, account *ent.Account) {
+		if account == nil {
+			removeAccountNode(next, accountID)
+			return
+		}
 		putAccountNode(next, buildAccountNode(account))
 	})
-	return nil
 }
 
 func RemoveAccount(accountID int) {
@@ -321,66 +360,57 @@ func RefreshUser(ctx context.Context, db *ent.Client, userID int) error {
 	if db == nil || userID <= 0 {
 		return nil
 	}
-	user, err := db.User.Query().
-		Where(entuser.IDEQ(userID)).
-		WithAllowedGroups(func(q *ent.GroupQuery) {
-			q.Select(entgroup.FieldID)
-		}).
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			RemoveUser(userID)
-			return nil
+	read := func(ctx context.Context) (*ent.User, error) {
+		return db.User.Query().Where(entuser.IDEQ(userID)).
+			WithAllowedGroups(func(q *ent.GroupQuery) {
+				q.Select(entgroup.FieldID)
+			}).Only(ctx)
+	}
+	return refreshEntity(ctx, read, func(next *Snapshot, user *ent.User) {
+		if user == nil {
+			removeUserNode(next, userID)
+			return
 		}
-		return err
-	}
-	allowedGroupIDs := make(map[int]struct{}, len(user.Edges.AllowedGroups))
-	for _, group := range user.Edges.AllowedGroups {
-		allowedGroupIDs[group.ID] = struct{}{}
-	}
-	node := buildUserNode(user)
-	updateSnapshot(func(next *Snapshot) {
-		next.usersByID[user.ID] = node
+		allowedGroupIDs := make(map[int]struct{}, len(user.Edges.AllowedGroups))
+		for _, group := range user.Edges.AllowedGroups {
+			allowedGroupIDs[group.ID] = struct{}{}
+		}
+		next.usersByID[user.ID] = buildUserNode(user)
 		replaceAllowedUser(next, user.ID, allowedGroupIDs)
 	})
-	return nil
 }
 
 func RemoveUser(userID int) {
 	if userID <= 0 {
 		return
 	}
-	updateSnapshot(func(next *Snapshot) {
-		delete(next.usersByID, userID)
-		replaceAllowedUser(next, userID, nil)
-		for keyID, key := range next.apiKeysByID {
-			if key.UserID == userID {
-				delete(next.apiKeysByID, keyID)
-			}
+	updateSnapshot(func(next *Snapshot) { removeUserNode(next, userID) })
+}
+
+func removeUserNode(next *Snapshot, userID int) {
+	delete(next.usersByID, userID)
+	replaceAllowedUser(next, userID, nil)
+	for keyID, key := range next.apiKeysByID {
+		if key.UserID == userID {
+			delete(next.apiKeysByID, keyID)
 		}
-	})
+	}
 }
 
 func RefreshAPIKey(ctx context.Context, db *ent.Client, keyID int) error {
 	if db == nil || keyID <= 0 {
 		return nil
 	}
-	key, err := db.APIKey.Query().
-		Where(entapikey.IDEQ(keyID)).
-		WithUser().
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			RemoveAPIKey(keyID)
-			return nil
-		}
-		return err
+	read := func(ctx context.Context) (*ent.APIKey, error) {
+		return db.APIKey.Query().Where(entapikey.IDEQ(keyID)).WithUser().Only(ctx)
 	}
-	node := buildAPIKeyNode(key)
-	updateSnapshot(func(next *Snapshot) {
-		next.apiKeysByID[key.ID] = node
+	return refreshEntity(ctx, read, func(next *Snapshot, key *ent.APIKey) {
+		if key == nil {
+			delete(next.apiKeysByID, keyID)
+			return
+		}
+		next.apiKeysByID[key.ID] = buildAPIKeyNode(key)
 	})
-	return nil
 }
 
 func RemoveAPIKey(keyID int) {
@@ -703,7 +733,7 @@ func compileAccountTypePolicies(input map[string]modelpolicy.Policy) []compiledA
 func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 	next := *group
 	next.credentialByID = make(map[int]*AccountNode, len(accounts))
-	next.credentials = make(map[[3]string][]*AccountNode)
+	next.credentials = make(map[[2]string]*credentialPool)
 	next.Accounts = make([]*AccountNode, 0, len(accounts))
 	next.accountRefs = make([]*ent.Account, 0, len(accounts))
 	next.hasModelConstraints = len(next.ModelRouting) > 0 ||
@@ -716,12 +746,23 @@ func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 		}
 		next.Accounts = append(next.Accounts, account)
 		next.accountRefs = append(next.accountRefs, account.Account)
-		scope := credentialScope(account.Account.Platform, account.Account.Type, account.Account.Credentials["base_url"])
+		scope := [2]string{account.Account.Platform, account.Account.Type}
 		next.credentialByID[account.Account.ID] = account
-		next.credentials[scope] = append(next.credentials[scope], account)
+		if account.Account.DeletedAt != nil {
+			continue
+		}
+		pool := next.credentials[scope]
+		if pool == nil {
+			pool = &credentialPool{}
+			next.credentials[scope] = pool
+		}
+		pool.add(account)
 		if account.modelPolicy.Restricts() {
 			next.hasModelConstraints = true
 		}
+	}
+	for _, pool := range next.credentials {
+		pool.compile()
 	}
 	return &next
 }

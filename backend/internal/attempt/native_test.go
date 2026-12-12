@@ -28,7 +28,7 @@ func TestCredentialAccountIDsAreCanonicalAndBounded(t *testing.T) {
 
 func TestQualityFilterUsesOnlyValidSamplesAndCannotBypassCognition(t *testing.T) {
 	r := NativeResolver{GroupID: 7, Scheduler: scheduler.NewScheduler(nil, nil)}
-	b := routingbundle.Binding{UpstreamModel: "M", MinSuccessRate: 0.9, RequireCognitionPassed: true}
+	b := &routingbundle.Binding{UpstreamModel: "M", MinSuccessRate: 0.9, RequireCognitionPassed: true}
 	a := &ent.Account{ID: 1, Extra: map[string]any{"cognition_degraded": false}}
 	req := execution.Request{Model: "m", Account: execution.Account{ID: "1"}}
 	if !r.allows(b, a) {
@@ -82,21 +82,20 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 	catalog := routingbundle.Catalog{ID: 3, Models: []routingbundle.Model{{Key: model, Enabled: true, Pricing: price}}, Requests: []routingbundle.RequestModel{{Key: model, Models: []string{model}}}, Targets: []routingbundle.Target{
 		{Key: "codex", Platform: "openai", ExecutionTemplate: "oauth", Enabled: true, Model: model, UpstreamModel: model},
 		{Key: "api", Platform: "openai", ExecutionTemplate: "api_key", Enabled: true, Model: model, UpstreamModel: model},
-		{Key: "relay", Platform: "openai", ExecutionTemplate: "api_key", Enabled: true, Model: model, UpstreamModel: model, Endpoint: "https://relay.test/v1"},
-		{Key: "custom", Platform: "openai", ExecutionTemplate: "oauth", Enabled: true, Model: model, UpstreamModel: model, Endpoint: "https://example.test/responses"},
 	}}
 	snapshot, err := routingbundle.Compile(catalog, d)
 	if err != nil {
 		t.Fatal(err)
 	}
 	plan, err := snapshot.Resolve(routingbundle.Request{Method: "POST", Path: "/v1/responses", Model: model, Protocol: iface.Protocol, Operation: iface.Operation})
-	if err != nil || len(plan.Candidates) != 4 {
+	if err != nil || len(plan.Candidates) != 2 {
 		t.Fatal(err)
 	}
 	g := &ent.Group{ID: 19}
 	for i, kind := range []string{"oauth", "oauth", "oauth", "apikey"} {
 		g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: i + 1, Platform: "openai", Type: kind, State: "active", SchedulingWeight: 100})
 	}
+	g.Edges.Accounts[2].Credentials = map[string]string{"base_url": "https://oauth-relay.test"}
 	g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: 5, Platform: "openai", Type: "apikey", State: "active", SchedulingWeight: 100, Credentials: map[string]string{"base_url": "https://relay.test"}})
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{g})
 	defer restore()
@@ -106,24 +105,62 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 		t.Helper()
 		for i, b := range plan.Candidates {
 			accounts, _ := r.EligibleAccounts(routegraph.Group(19), b)
-			if len(accounts) == 1 && (b.TargetKey == "api" && accounts[0].ID != 4 || b.TargetKey == "relay" && accounts[0].ID != 5) {
-				t.Fatal("API endpoint pool crossed", b.TargetKey, accounts[0].ID)
+			if len(accounts) == 1 && b.TargetKey == "api" && accounts[0].ID != 4 {
+				t.Fatal("relay failure affected the wrong account", accounts[0].ID)
 			}
 			if len(accounts) != want[i] {
 				t.Fatalf("%s: got %d accounts, want %d", b.TargetKey, len(accounts), want[i])
 			}
 		}
 	}
-	check(3, 1, 1, 3)
-	req := execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "oauth", ID: "1"}}
-	r.Observe(req, execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: "endpoint_parameter"}})
-	check(0, 1, 1, 3)
+	check(3, 2)
+	failure := execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: "endpoint_parameter"}}
+	r.Observe(execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "oauth", ID: "1"}}, failure)
+	check(1, 2)
+	r.Observe(execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "apikey", ID: "5", Credentials: map[string]string{"base_url": "https://relay.test/v1/"}}}, failure)
+	check(1, 1)
 	r = NativeResolver{Interface: iface, Requirements: &protocol.Requirements{MaxOutputTokens: &limit}}
-	check(3, 1, 1, 3)
+	check(3, 2)
 	limit = 129
-	check(0, 0, 0, 0)
+	check(0, 0)
 	if r.BridgeError == nil {
 		t.Fatal("model ceiling reported as empty credential pool")
+	}
+}
+
+func TestMappedLocalModelAcceptsEffortWithoutRegisteredCeilings(t *testing.T) {
+	snap, req, r := localRoutingFixture(t, 1, false)
+	for _, effort := range []string{"none", "high", "xhigh"} {
+		req.Effort = effort
+		plan, err := snap.Resolve(req)
+		if err != nil || len(plan.Candidates) != 1 {
+			t.Fatalf("%q: %v", effort, err)
+		}
+		binding := plan.Candidates[0]
+		accounts, endpoint := r.EligibleAccounts(routegraph.Group(r.GroupID), binding)
+		if binding.UpstreamModel != "qwen3.8-flash-next" || binding.Effort != effort || endpoint.Protocol != "responses" || len(accounts) != 1 || accounts[0].ID != 656 {
+			t.Fatalf("lost local mapping for effort %q", effort)
+		}
+	}
+}
+
+func TestRoutingAuthorizationCacheNeverRetainsRequestFilters(t *testing.T) {
+	snap, req, r := localRoutingFixture(t, 3, false)
+	plan, err := snap.Resolve(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := routegraph.Group(r.GroupID)
+	binding := &plan.Candidates[0]
+	r.Filter = func(f UpstreamFacts) bool { return f.AccountID != 657 }
+	accounts, _ := r.eligibleAccounts(group, binding, map[int]bool{656: true})
+	if len(accounts) != 1 || accounts[0].ID != 658 {
+		t.Fatal("request-local exclusions lost", accounts)
+	}
+	r.Filter = nil
+	accounts, _ = r.eligibleAccounts(group, binding, nil)
+	if len(accounts) != 3 || accounts[0].ID != 656 || accounts[1].ID != 657 || accounts[2].ID != 658 {
+		t.Fatal("request-local filter corrupted the shared pool", accounts)
 	}
 }
 

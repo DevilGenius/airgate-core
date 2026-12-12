@@ -94,7 +94,7 @@ func familyCooldownActiveKey(accountID int) string {
 
 // familyCooldownReasonKey 保存账号和模型家族维度的冷却原因。
 func familyCooldownReasonKey(accountID int, family string) string {
-	return fmt.Sprintf("ag:cooldown:family:%d:reason:%s", accountID, family)
+	return "ag:cooldown:family:" + strconv.Itoa(accountID) + ":reason:" + family
 }
 
 // familyCooldownDurationKey 保存本次冷却窗口的总时长（毫秒），供后台 tooltip

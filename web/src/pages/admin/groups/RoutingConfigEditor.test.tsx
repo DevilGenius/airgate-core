@@ -212,11 +212,15 @@ describe('routing editor tabs', () => {
     fireEvent.change(key, { target: { value: 'coding-upstream' } });
     fireEvent.blur(key);
     expect(screen.queryByRole('tab', { name: '共享渠道' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '能力与用量限制' }));
+    expect(await screen.findByTitle('不限制')).toHaveTextContent('不限制');
     fireEvent.click(screen.getByRole('button', { name: '添加线路' }));
-    expect(screen.getByRole('textbox', { name: '上游模型名' })).toHaveValue('coding-upstream');
-    fireEvent.change(screen.getByRole('textbox', { name: /Base URL/ }), { target: { value: 'https://relay.example/v1' } });
-    fireEvent.click(screen.getByRole('button', { name: /OpenAI OAuth/ }));
+    expect(await screen.findByTitle('继承模型')).toHaveTextContent('继承模型');
+    expect(screen.getByRole('textbox', { name: '上游模型' })).toHaveValue('coding-upstream');
+    expect(screen.getByPlaceholderText('自动桥接')).toHaveAccessibleName('出站协议');
+    expect(screen.queryByText(/留空自动桥接/)).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: /Base URL/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /OpenAI OAuth/ }));
     fireEvent.click(screen.getByRole('button', { name: '添加请求别名' }));
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('coding-upstream');
     expect(screen.getByRole('button', { name: /首选实际模型$/ })).toHaveTextContent('coding-upstream');
@@ -228,7 +232,7 @@ describe('routing editor tabs', () => {
     expect(within(preview).queryByRole('button', { name: '预览候选' })).not.toBeInTheDocument();
     expect(await within(preview).findByText('无合格凭证')).toBeInTheDocument();
     expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.objectContaining({ targets: [
-      expect.objectContaining({ platform: 'openai', execution_template: 'api_key', endpoint: 'https://relay.example/v1' }),
+      expect.objectContaining({ platform: 'openai', execution_template: 'api_key' }),
       expect.objectContaining({ platform: 'openai', execution_template: 'oauth', upstream_model: 'coding-upstream' }),
     ] }), 1, 'coding-upstream', '/v1/responses', '', expect.any(AbortSignal));
   });

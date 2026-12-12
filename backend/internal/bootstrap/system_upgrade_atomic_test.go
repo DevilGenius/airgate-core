@@ -32,7 +32,7 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 		if !strings.Contains(upgrade.SQL, "CREATE TABLE public.routing_execution_attempts") || !strings.Contains(upgrade.SQL, "CREATE FUNCTION public.routing_publish_bundle") {
 			t.Fatal("merged migration incomplete")
 		}
-		for _, forbidden := range []string{"CREATE SCHEMA", "routing.", "ALL TABLES IN SCHEMA", "ALL SEQUENCES IN SCHEMA", "ALL FUNCTIONS IN SCHEMA", "routing_active", "routing_configs", "routing_group_routes", "config_key", "routing_channels", "channel_key", "endpoint_config"} {
+		for _, forbidden := range []string{"CREATE SCHEMA", "routing.", "ALL TABLES IN SCHEMA", "ALL SEQUENCES IN SCHEMA", "ALL FUNCTIONS IN SCHEMA", "routing_active", "routing_configs", "routing_group_routes", "config_key", "routing_channels", "channel_key", "endpoint text", "endpoint_config"} {
 			if strings.Contains(upgrade.SQL, forbidden) {
 				t.Fatalf("unexpected schema or broad privilege operation: %s", forbidden)
 			}

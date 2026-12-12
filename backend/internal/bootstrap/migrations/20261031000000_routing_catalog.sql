@@ -76,7 +76,6 @@ CREATE TABLE public.routing_targets (
     model_key text COLLATE "C" NOT NULL,
     platform text NOT NULL CHECK (platform <> '' AND platform = btrim(platform)),
     execution_template text NOT NULL CHECK (execution_template <> '' AND execution_template = btrim(execution_template)),
-    endpoint text NOT NULL DEFAULT '' CHECK (endpoint = btrim(endpoint)),
     capability_overrides jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(capability_overrides) = 'object'),
     upstream_model text NOT NULL CHECK (upstream_model <> '' AND upstream_model = btrim(upstream_model)),
     protocol text NOT NULL DEFAULT 'auto' CHECK (protocol <> '' AND protocol = btrim(protocol)),
@@ -397,5 +396,4 @@ COMMENT ON TABLE public.routing_execution_attempts IS 'Operational execution aud
 COMMENT ON COLUMN public.routing_bundles.draft_payload IS 'Editable draft input, cleared atomically on publication.';
 COMMENT ON COLUMN public.routing_models.rates IS 'Structured rate array with decimal strings; validated and compiled by the SDK pricing scheme.';
 COMMENT ON COLUMN public.routing_targets.protocol IS 'auto selects only standard generation interfaces. Special protocols require an explicit target.';
-COMMENT ON COLUMN public.routing_targets.endpoint IS 'API key pools match the credential base URL; secrets remain outside bundles.';
 COMMIT;

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"sort"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -140,10 +139,6 @@ func (d *Discovery) ResolveBinding(target Target, m Model) (ExecutionProfile, me
 		return ExecutionProfile{}, metering.Scheme{}, err
 	}
 	accountType := d.platforms[target.Platform].templates[template].AccountType
-	endpoint, err := targetEndpoint(target.Endpoint, accountType)
-	if err != nil {
-		return ExecutionProfile{}, metering.Scheme{}, err
-	}
 	first := endpoints[0]
 	for _, e := range endpoints[1:] {
 		if e.MeterScheme != first.MeterScheme || e.MeterVersion != first.MeterVersion {
@@ -155,26 +150,11 @@ func (d *Discovery) ResolveBinding(target Target, m Model) (ExecutionProfile, me
 		return ExecutionProfile{}, metering.Scheme{}, err
 	}
 	signature, _, err := digest(struct {
-		Endpoint    string               `json:"endpoint"`
 		Template    string               `json:"execution_template"`
 		AccountType string               `json:"account_type"`
 		Interfaces  []execution.Endpoint `json:"interfaces"`
-	}{endpoint, template, accountType, endpoints})
-	return ExecutionProfile{Signature: signature, Endpoint: endpoint, AccountType: accountType, Endpoints: endpoints}, schema, err
-}
-
-func targetEndpoint(endpoint, accountType string) (string, error) {
-	if endpoint == "" {
-		return "", nil
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "ws" && u.Scheme != "wss") {
-		return "", errors.New("invalid endpoint or embedded credentials")
-	}
-	if accountType == "apikey" && u.Scheme != "http" && u.Scheme != "https" {
-		return "", errors.New("API Key requires HTTP(S) base URL")
-	}
-	return u.String(), nil
+	}{template, accountType, endpoints})
+	return ExecutionProfile{Signature: signature, AccountType: accountType, Endpoints: endpoints}, schema, err
 }
 
 // ModelInterfaces applies fixed model limits and target restrictions on the

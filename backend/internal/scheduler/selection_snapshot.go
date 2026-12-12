@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/DevilGenius/airgate-core/ent"
 )
 
@@ -31,10 +33,7 @@ type batchSchedulabilityTracker interface {
 
 func (s *Scheduler) newSelectionSnapshot(ctx context.Context, candidates []*ent.Account, model string, now time.Time) *selectionSnapshot {
 	runtimeCandidates := runtimeConstraintCandidates(candidates, now)
-	snap := &selectionSnapshot{
-		loads:    make(map[int]int, len(runtimeCandidates)),
-		hasLoads: true,
-	}
+	snap := &selectionSnapshot{hasLoads: true}
 
 	familyLoaded := false
 	if s.currentLoad == nil && s.rdb != nil {
@@ -49,73 +48,56 @@ func (s *Scheduler) newSelectionSnapshot(ctx context.Context, candidates []*ent.
 	return snap
 }
 
-type selectionSnapshotRedisValueKind int
-
-const (
-	selectionSnapshotRedisLoad selectionSnapshotRedisValueKind = iota
-	selectionSnapshotRedisFamilyCooldown
-)
-
-type selectionSnapshotRedisValueRef struct {
-	kind      selectionSnapshotRedisValueKind
-	accountID int
-}
-
 func (s *Scheduler) loadRedisSelectionSnapshot(ctx context.Context, candidates []*ent.Account, model string, snap *selectionSnapshot) bool {
-	keys := make([]string, 0, len(candidates)*2)
-	refs := make([]selectionSnapshotRedisValueRef, 0, len(candidates)*2)
-
-	for _, accountID := range accountIDsFromCandidates(candidates) {
-		keys = append(keys, concurrencyCountKey(accountID))
-		refs = append(refs, selectionSnapshotRedisValueRef{
-			kind:      selectionSnapshotRedisLoad,
-			accountID: accountID,
-		})
-	}
-
-	familyLoaded := false
-	if _, ok := s.familyCooldown.(*FamilyCooldown); ok {
-		familyLoaded = true
-		snap.familyCooldown = make(map[int]bool, len(candidates))
-		snap.hasFamilyCooldown = true
-		for _, acc := range candidates {
-			if acc == nil || acc.ID <= 0 {
-				continue
-			}
-			family := ModelFamily(acc.Platform, model)
-			if family == "" {
-				continue
-			}
-			keys = append(keys, familyCooldownReasonKey(acc.ID, family))
-			refs = append(refs, selectionSnapshotRedisValueRef{
-				kind:      selectionSnapshotRedisFamilyCooldown,
-				accountID: acc.ID,
-			})
-		}
-	}
-
-	if len(keys) == 0 {
+	ids := accountIDsFromCandidates(candidates)
+	_, familyLoaded := s.familyCooldown.(*FamilyCooldown)
+	snap.hasFamilyCooldown = familyLoaded
+	if len(ids) == 0 {
 		return familyLoaded
+	}
+	var args []any
+	var cooldownIDs []int
+	if family := ModelFamily("", model); familyLoaded && family != "" {
+		args = s.selectionKeys.args(ids, family)
+		cooldownIDs = ids
+	} else {
+		// With no specific model the cooldown family depends on platform.
+		args = loadArgs(ids)
+		if familyLoaded {
+			for _, acc := range candidates {
+				if acc == nil || acc.ID <= 0 {
+					continue
+				}
+				if family := ModelFamily(acc.Platform, model); family != "" {
+					args = append(args, familyCooldownReasonKey(acc.ID, family))
+					cooldownIDs = append(cooldownIDs, acc.ID)
+				}
+			}
+		}
 	}
 	readCtx, cancel := context.WithTimeout(ctx, redisAdmissionTimeout)
 	defer cancel()
-	values, err := s.rdb.MGet(readCtx, keys...).Result()
-	if err != nil {
+	cmd := redis.NewSliceCmd(readCtx, args...)
+	if err := s.rdb.Process(readCtx, cmd); err != nil || cmd.Err() != nil {
 		snap.err = ErrSchedulingUnavailable
 		return familyLoaded
 	}
-	for index, value := range values {
-		if index >= len(refs) || value == nil {
+	for index, value := range cmd.Val() {
+		if value == nil {
 			continue
 		}
-		ref := refs[index]
-		switch ref.kind {
-		case selectionSnapshotRedisLoad:
+		if index < len(ids) {
 			if count, ok := redisIntValue(value); ok && count > 0 {
-				snap.loads[ref.accountID] = count
+				if snap.loads == nil {
+					snap.loads = make(map[int]int)
+				}
+				snap.loads[ids[index]] = count
 			}
-		case selectionSnapshotRedisFamilyCooldown:
-			snap.familyCooldown[ref.accountID] = true
+		} else if i := index - len(ids); i < len(cooldownIDs) {
+			if snap.familyCooldown == nil {
+				snap.familyCooldown = make(map[int]bool)
+			}
+			snap.familyCooldown[cooldownIDs[i]] = true
 		}
 	}
 	return familyLoaded
@@ -152,8 +134,26 @@ func (s *Scheduler) loadedSelectionSnapshot(ctx context.Context, candidates []*e
 	if snapshot.err != nil {
 		return snapshot
 	}
+	// Built-in optional limits are disabled by default. Do not build three
+	// batches for groups that do not configure any of them. Custom trackers
+	// may have policy outside Extra and must still run.
+	_, window := s.windowCost.(*WindowCostChecker)
+	_, rpm := s.rpm.(*RPMCounter)
+	_, session := s.session.(*SessionManager)
+	if window && rpm && session && !hasOptionalLimits(candidates) {
+		return snapshot
+	}
 	snapshot.loadSchedulability(ctx, s, s.deferredConstraintCandidates(ctx, candidates, model, now, snapshot))
 	return snapshot
+}
+
+func hasOptionalLimits(accounts []*ent.Account) bool {
+	for _, a := range accounts {
+		if a != nil && (a.Extra["max_rpm"] != nil || a.Extra["max_sessions"] != nil || a.Extra["max_window_cost"] != nil) {
+			return true
+		}
+	}
+	return false
 }
 
 func (snap *selectionSnapshot) loadSchedulability(ctx context.Context, s *Scheduler, candidates []*ent.Account) {
@@ -207,17 +207,19 @@ func runtimeConstraintCandidates(candidates []*ent.Account, now time.Time) []*en
 	if len(candidates) == 0 {
 		return nil
 	}
-	out := make([]*ent.Account, 0, len(candidates))
-	for _, acc := range candidates {
-		if acc == nil {
-			continue
+	for i, acc := range candidates {
+		if acc == nil || hardAffinitySchedulabilityWithTransientAvoidance(acc, now) == NotSchedulable {
+			out := make([]*ent.Account, i, len(candidates)-1)
+			copy(out, candidates[:i])
+			for _, other := range candidates[i+1:] {
+				if other != nil && hardAffinitySchedulabilityWithTransientAvoidance(other, now) != NotSchedulable {
+					out = append(out, other)
+				}
+			}
+			return out
 		}
-		if hardAffinitySchedulabilityWithTransientAvoidance(acc, now) == NotSchedulable {
-			continue
-		}
-		out = append(out, acc)
 	}
-	return out
+	return candidates
 }
 
 func (s *Scheduler) selectionCurrentLoads(ctx context.Context, candidates []*ent.Account) map[int]int {
@@ -240,10 +242,17 @@ func (s *Scheduler) selectionCurrentLoads(ctx context.Context, candidates []*ent
 
 func accountIDsFromCandidates(candidates []*ent.Account) []int {
 	ids := make([]int, 0, len(candidates))
+	ordered := true
 	for _, acc := range candidates {
 		if acc != nil && acc.ID > 0 {
+			if len(ids) > 0 && ids[len(ids)-1] >= acc.ID {
+				ordered = false
+			}
 			ids = append(ids, acc.ID)
 		}
+	}
+	if ordered {
+		return ids
 	}
 	return uniqueAccountIDs(ids)
 }

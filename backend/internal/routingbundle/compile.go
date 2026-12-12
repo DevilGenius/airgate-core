@@ -23,7 +23,16 @@ type ingressKey struct{ model, path string }
 
 var efforts = []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
-func EffortLevel(value string) int       { return slices.Index(efforts, value) }
+func EffortLevel(value string) int { return slices.Index(efforts, value) }
+
+// An absent ceiling imposes no limit. Explicit "none" is a real ceiling,
+// and an inherited ceiling is not evidence for a minimum-effort contract.
+func effortCeiling(model, target string) string {
+	if model == "" || target != "" && EffortLevel(target) < EffortLevel(model) {
+		return target
+	}
+	return model
+}
 func canonicalModel(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
 
 var standardPaths = map[string]protocol.ID{
@@ -87,7 +96,6 @@ func supportsRequest(c protocol.Capabilities, r protocol.Requirements) bool {
 }
 
 func (b Binding) AccountType() string { return b.profile.AccountType }
-func (b Binding) EndpointURL() string { return b.profile.Endpoint }
 
 func (s *Snapshot) indexBinding(plan Plan, binding Binding) error {
 	i := len(plan.Candidates) - 1
@@ -177,7 +185,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	models := map[string]Model{}
 	prices := map[string]*pricing.Plan{}
 	paths := map[string][]Binding{}
-	verifiedTargets := make(map[string]bool, len(catalog.Targets))
+	targets := make(map[string]*Target, len(catalog.Targets))
 	contracts := map[string]Contract{}
 	for _, model := range catalog.Models {
 		if !validKey(model.Key) || prices[model.Key] != nil || EffortLevel(model.Profile.MaxEffort) < 0 || !validSet(model.Profile.Tags) {
@@ -191,13 +199,14 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		prices[model.Key] = plan
 		snapshot.priceSchemas["model:"+model.Key] = plan.SchemaDigest()
 	}
-	for _, target := range catalog.Targets {
+	for i := range catalog.Targets {
+		target := catalog.Targets[i]
 		model, ok := models[target.Model]
-		_, duplicate := verifiedTargets[target.Key]
+		_, duplicate := targets[target.Key]
 		if !ok || target.Platform == "" || target.ExecutionTemplate == "" || target.Key == "" || target.UpstreamModel == "" || duplicate || EffortLevel(target.MaxEffort) < 0 {
 			return nil, fmt.Errorf("invalid target %q", target.Key)
 		}
-		verifiedTargets[target.Key] = target.Verified
+		targets[target.Key] = &catalog.Targets[i]
 		actual := prices[model.Key]
 		if target.ActualPricing != nil {
 			actual, err = price(target.Key, *target.ActualPricing)
@@ -228,7 +237,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		if !actual.Accepts(schema) || !prices[model.Key].Compatible(actual) {
 			return nil, fmt.Errorf("targets.%s: incompatible prices or meter scheme", target.Key)
 		}
-		ceiling := efforts[min(EffortLevel(model.Profile.MaxEffort), EffortLevel(target.MaxEffort))]
+		ceiling := effortCeiling(model.Profile.MaxEffort, target.MaxEffort)
 		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, ActualPrice: actual, ChargePrice: prices[model.Key]})
 	}
 	for _, contract := range catalog.Contracts {
@@ -275,7 +284,11 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				continue
 			}
 			for _, binding := range paths[key] {
-				if request.CredentialTypes != nil && !slices.Contains(request.CredentialTypes, binding.profile.AccountType) || contract.Verified && !verifiedTargets[binding.TargetKey] || EffortLevel(binding.MaxEffort) < EffortLevel(contract.MinEffort) {
+				// Contract.accepts already checked the model's declaration. Check
+				// the target's own declaration, not its inherited request ceiling.
+				target := targets[binding.TargetKey]
+				if request.CredentialTypes != nil && !slices.Contains(request.CredentialTypes, binding.profile.AccountType) ||
+					contract.Verified && !target.Verified || EffortLevel(target.MaxEffort) < EffortLevel(contract.MinEffort) {
 					continue
 				}
 				if ordered {
@@ -301,7 +314,8 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 
 func (s *Snapshot) Resolve(request Request) (Plan, error) {
 	plan, ok := s.plans[canonicalModel(request.Model)]
-	if !ok || !plan.Policy.Allows(request.Operation) || EffortLevel(request.Effort) < 0 {
+	requestedLevel := EffortLevel(request.Effort)
+	if !ok || !plan.Policy.Allows(request.Operation) || requestedLevel < 0 {
 		return Plan{}, ErrDenied
 	}
 	pool := plan.Candidates
@@ -315,8 +329,10 @@ func (s *Snapshot) Resolve(request Request) (Plan, error) {
 		indices = s.byIngress[ingressKey{plan.RequestedModel, request.Path}]
 		n = len(indices)
 	}
-	raised := EffortLevel(request.Effort) > EffortLevel(plan.MinEffort)
+	level := EffortLevel(plan.MinEffort)
+	raised := requestedLevel > level
 	if raised {
+		level = requestedLevel
 		plan.MinEffort = request.Effort
 	}
 	plan.Candidates = make([]Binding, 0, n)
@@ -326,7 +342,7 @@ func (s *Snapshot) Resolve(request Request) (Plan, error) {
 		}
 		binding := pool[i]
 		binding.Effort = plan.MinEffort
-		if EffortLevel(binding.MaxEffort) < EffortLevel(plan.MinEffort) {
+		if binding.MaxEffort != "" && EffortLevel(binding.MaxEffort) < level {
 			continue
 		}
 		if raised && request.Path != "" && !slices.ContainsFunc(binding.profile.Endpoints, func(endpoint execution.Endpoint) bool {

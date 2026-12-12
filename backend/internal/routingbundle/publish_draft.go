@@ -78,8 +78,10 @@ func (p *Publisher) publish(ctx context.Context, r *Repository, source Catalog, 
 	if err != nil {
 		return PublishResult{}, err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	if p.Runtime != nil {
+		p.Runtime.writer.Lock()
+		defer p.Runtime.writer.Unlock()
+	}
 	tx, err := r.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return PublishResult{}, err

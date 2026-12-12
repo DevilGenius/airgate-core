@@ -35,7 +35,6 @@ export interface RoutingTarget {
   model_key: string;
   platform: string;
   execution_template: string;
-  endpoint?: string;
   capability_overrides?: Record<string, unknown>;
   upstream_model: string;
   protocol?: string;

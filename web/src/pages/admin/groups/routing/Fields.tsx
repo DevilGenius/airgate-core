@@ -215,11 +215,12 @@ export function Select({ value, onChange, options, placeholder, disabled, ariaLa
   );
 }
 
-export function SuggestedInput({ value, onChange, options, disabled }: {
+export function SuggestedInput({ value, onChange, options, disabled, placeholder }: {
   value: string;
   onChange: (value: string) => void;
   options: SelectOption[];
   disabled?: boolean;
+  placeholder?: string;
 }) {
   const labelId = useContext(FieldLabelContext);
   return (
@@ -227,7 +228,7 @@ export function SuggestedInput({ value, onChange, options, disabled }: {
       inputValue={value} items={options} selectedKey={options.some((option) => option.value === value) ? value : null}
       onInputChange={onChange} onSelectionChange={(key) => { if (key != null && key !== value) onChange(String(key)); }}>
       <ComboBox.InputGroup>
-        <Input className={styles.dropdownInput} autoComplete="off" />
+        <Input className={styles.dropdownInput} autoComplete="off" placeholder={placeholder} />
         <ComboBox.Trigger aria-label="查看建议"><DropdownIndicator slot="combo-box-trigger-default-icon" /></ComboBox.Trigger>
       </ComboBox.InputGroup>
       <ComboBox.Popover className={styles.dropdownPopover} placement="bottom start" offset={4}>
