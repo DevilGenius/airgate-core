@@ -117,6 +117,8 @@ export interface RoutingDraftSummary {
   state: string;
   title: string;
   updated_at: string;
+  validation_status?: 'pending' | 'passed' | 'failed';
+  validation_error?: string;
 }
 
 const base = '/api/v1/admin/routing';

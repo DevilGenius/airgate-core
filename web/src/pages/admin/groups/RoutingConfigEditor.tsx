@@ -39,17 +39,18 @@ async function loadDocument(summary: RoutingDraftSummary): Promise<EditorDocumen
   return makeDocument(parseCatalog(formatRouting(catalog)), title, { id: summary.id, title, revision, state }, summary.id);
 }
 
+async function listPublished() {
+  const published: RoutingDraftSummary[] = [];
+  let before: number | undefined;
+  do {
+    const page = await routingApi.bundles(before);
+    published.push(...page.items);
+    before = page.next_before || undefined;
+  } while (before);
+  return published;
+}
+
 async function loadIndex() {
-  const listPublished = async () => {
-    const published: RoutingDraftSummary[] = [];
-    let before: number | undefined;
-    do {
-      const page = await routingApi.bundles(before);
-      published.push(...page.items);
-      before = page.next_before || undefined;
-    } while (before);
-    return published;
-  };
   const [drafts, bundles, bindings] = await Promise.all([routingApi.drafts(), listPublished(), routingApi.bindings()]);
   return { rows: routingConfigRows(drafts.items, bundles), bindings: bindings.items };
 }
@@ -71,6 +72,11 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const { catalog, title, text, row, dirty, baseBundleID } = document;
   const bindingBundle = row?.state === 'published' ? row : null;
   const published = !!bindingBundle;
+  const selected = bindingBundle && index.rows.find((item) => item.id === bindingBundle.id && item.revision === bindingBundle.revision);
+  const failed = selected?.validation_status === 'failed';
+  const pending = selected?.validation_status === 'pending';
+  const validationLabel = failed ? '未通过' : pending ? '待校验' : '已发布';
+  const hasPending = index.rows.some((item) => item.validation_status === 'pending');
   const needsGroups = view === 'overview';
   const boundGroups = published && row ? index.bindings.filter((item) => item.bundle_id === row.id).length : 0;
 
@@ -94,6 +100,38 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     })();
     return () => { active = false; };
   }, []);
+
+  // Refresh verdicts only. Never replace an open document, local edits or
+  // a newer revision with a background response from before a save.
+  useEffect(() => {
+    if (busy || !index.rows.some((item) => item.state === 'published')) return;
+    let active = true;
+    let checking = false;
+    const timer = window.setInterval(async () => {
+      if (window.document.hidden || lock.current || checking) return;
+      checking = true;
+      try {
+        const latest = new Map((await listPublished()).map((item) => [item.id, item]));
+        if (!active || lock.current) return;
+        setIndex((current) => {
+          let changed = false;
+          const rows = current.rows.map((item) => {
+            const next = latest.get(item.id);
+            if (!next || item.revision !== next.revision || item.state !== 'published' ||
+              (item.validation_status === next.validation_status && item.validation_error === next.validation_error)) return item;
+            changed = true;
+            return next;
+          });
+          return changed ? { ...current, rows } : current;
+        });
+      } catch {
+        // Preserve the last verdict while Core is restarting.
+      } finally {
+        checking = false;
+      }
+    }, hasPending ? 3000 : 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [busy, hasPending, index.rows]);
 
   useEffect(() => {
     if (!needsGroups || groupList) return;
@@ -260,7 +298,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   }
 
   const bundleDetails = row ? `#${row.id} · 修订 ${row.revision}` : baseBundleID ? `复制自配置 #${baseBundleID}` : '新配置';
-  const status = busy ? '处理中…' : published ? (dirty ? '保存后将同步更新所有已绑定分组' : '已发布')
+  const status = busy ? '处理中…' : published ? (dirty ? '保存后将同步更新所有已绑定分组' : validationLabel)
     : dirty ? '临时草稿 · 关闭后不保留' : row ? '草稿已保存到服务器' : '新配置尚未保存';
 
   return (
@@ -275,7 +313,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
           <div className={styles.footerActions}>
             <Button variant="ghost" isDisabled={busy} onPress={close}>关闭</Button>
             {published ? (
-              <Button variant="primary" isDisabled={busy || !dirty} onPress={() => void run(async () => {
+              <Button variant="primary" isDisabled={busy || (!dirty && !failed)} onPress={() => void run(async () => {
                 const saved = await persist();
                 setNotice(`配置 #${saved.id} 已更新，分组绑定保持不变。`);
                 await refresh();
@@ -303,8 +341,8 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
                   <InputGroup.Input className={styles.bundleNameInput} aria-label="配置名称" value={title}
                     placeholder="留空时自动命名" disabled={busy} onChange={(event) => edit({ title: event.target.value })} />
                   <InputGroup.Suffix className={styles.bundleNameStatus}>
-                    <span className={styles.bundleState} data-state={published ? 'published' : 'draft'}>
-                      {published ? (dirty ? '未保存' : '已发布') : dirty ? '临时草稿' : row ? '服务器草稿' : '草稿'}
+                    <span className={styles.bundleState} data-state={failed ? 'failed' : pending ? 'pending' : published ? 'published' : 'draft'}>
+                      {published ? (dirty && !failed ? '未保存' : validationLabel) : dirty ? '临时草稿' : row ? '服务器草稿' : '草稿'}
                     </span>
                   </InputGroup.Suffix>
                 </InputGroup>
@@ -322,6 +360,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
                   </span>
                 </div>
               </header>
+              {failed && !error && <p role="alert" className={styles.workspaceError}>已发布配置校验未通过：{selected?.validation_error || '请检查模型、价格和插件配置。'}</p>}
               {error && <p role="alert" className={styles.workspaceError}>{error}</p>}
               {notice && <p role="status" className={styles.workspaceNotice}>{notice}</p>}
               <RoutingWorkspace key={workspaceID} catalog={catalog} bindings={index.bindings} bundles={index.rows} bindingBundleID={bindingBundle?.id ?? null}

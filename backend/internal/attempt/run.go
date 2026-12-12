@@ -91,7 +91,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	}
 	ctx, policyCancel := context.WithDeadline(ctx, req.Deadline)
 	defer policyCancel()
-	root := RequestRecord{RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, ChargePriceKey: plan.ChargePriceKey(), Policy: plan.Policy, SellRate: req.SellRate}
+	root := RequestRecord{RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, RuntimeDigest: plan.RuntimeDigest, ChargePriceKey: plan.ChargePriceKey(), Policy: plan.Policy, SellRate: req.SellRate}
 	if err := r.Journal.BeginRequest(ctx, root); err != nil {
 		return result, err
 	}

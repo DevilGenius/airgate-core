@@ -23,8 +23,9 @@ func (s *Server) initRoutingRuntime() {
 			return s.pluginMgr.DiscoverExecution(ctx, catalogPlatforms(catalog))
 		},
 	}
-	// Publishing creates an immutable selectable bundle. Native generation
-	// captures the separately reconciled group binding once per root request.
+	if s.pluginMgr != nil {
+		s.routingPublisher.ExecutionChanges = s.pluginMgr.ExecutionChanges()
+	}
 }
 
 func catalogPlatforms(catalog routingbundle.Catalog) []string {

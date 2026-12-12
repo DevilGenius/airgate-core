@@ -103,7 +103,7 @@ func TestBothPricePlansHaveTotalCoverage(t *testing.T) {
 	}
 }
 
-func TestExecutorContractAndSchemaDriftBlockActivation(t *testing.T) {
+func TestCurrentMeteringContractRequiresFullPriceCoverage(t *testing.T) {
 	c, v := domainFixture()
 	wrong := testMeterScheme()
 	v.binding = &wrong
@@ -116,11 +116,14 @@ func TestExecutorContractAndSchemaDriftBlockActivation(t *testing.T) {
 	if err := prepareTestArtifact(p, store); err != nil {
 		t.Fatal(err)
 	}
-	// Same scheme ID/version, changed observation semantics: even when pricing
-	// remains complete, the stored artifact must not silently change contract.
+	// A new observation is valid. A new billable dimension without a rate is not.
 	v.schema.Observations = []string{"new_observation"}
+	if next, err := Verify(c, store.artifact, v); err != nil || next.digest == store.artifact.ArtifactDigest {
+		t.Fatal("observation change not compiled", err)
+	}
+	v.schema.Dimensions = append(v.schema.Dimensions, "output")
 	if _, err := Verify(c, store.artifact, v); err == nil {
-		t.Fatal("schema drift accepted")
+		t.Fatal("unpriced usage accepted")
 	}
 }
 

@@ -496,6 +496,9 @@ func (m *Manager) publishPlugin(ctx context.Context, op *pluginUpdate, p *prepar
 		m.retiring[inst.Name] = old
 	}
 	m.mu.Unlock()
+	if inst.Gateway != nil {
+		m.notifyExecutionChange()
+	}
 	if old != nil {
 		old.cancelBackground()
 		go m.retireGeneration(old, idle)
@@ -593,6 +596,9 @@ func (m *Manager) stopPlugin(name string, parents ...context.Context) {
 		routegraph.SetPlatformAccountPlans(inst.Platform, nil)
 	}
 	m.mu.Unlock()
+	if inst.Gateway != nil {
+		m.notifyExecutionChange()
+	}
 	if m.devWatcher != nil {
 		m.devWatcher.remove(name)
 	}

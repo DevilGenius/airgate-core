@@ -318,6 +318,16 @@ func (s *Server) StartPlugins(ctx context.Context) {
 		// 启动统一任务分发器
 		if pluginCtx.Err() == nil {
 			if s.routingPublisher != nil {
+				// Do not report plugin loading complete before the initial route
+				// validation. Coalesce the initial plugin activation events.
+				changes := s.routingPublisher.ExecutionChanges
+				select {
+				case <-changes:
+				default:
+				}
+				if err := s.routingPublisher.Reconcile(pluginCtx); err != nil && pluginCtx.Err() == nil {
+					slog.Warn("routing_runtime_unready", "error", err)
+				}
 				safego.Go("routing_active_reconciliation", func() {
 					s.routingPublisher.Watch(pluginCtx, 30*time.Second, func(err error) {
 						if pluginCtx.Err() == nil && !errors.Is(err, routingbundle.ErrNotReady) {

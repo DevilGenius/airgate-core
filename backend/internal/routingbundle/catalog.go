@@ -130,6 +130,7 @@ func cloneProfile(p ExecutionProfile) ExecutionProfile {
 func (b Binding) ExecutionProfile() ExecutionProfile { return cloneProfile(b.profile) }
 
 type Plan struct {
+	RuntimeDigest  string
 	chargePrice    *pricing.Plan
 	Policy         Policy
 	BundleID       int64
@@ -156,6 +157,7 @@ type Request struct {
 }
 
 type Snapshot struct {
+	digest       string // fingerprint of the validated runtime plan, not the publication receipt
 	nativeHTTP   map[string]protocol.Interface
 	executors    map[string]execution.Executor
 	priceSchemas map[string]string

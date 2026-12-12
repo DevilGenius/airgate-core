@@ -21,11 +21,15 @@ export function DraftsPanel({ rows, bindings, currentId, busy, onLoad, onRefresh
       {!rows.length && <p className={styles.empty}>{busy ? '正在加载…' : '暂无配置，点击下方新建。'}</p>}
       {rows.map((item) => {
         const editable = item.state === 'draft';
+        const failed = !editable && item.validation_status === 'failed';
+        const pending = !editable && item.validation_status === 'pending';
         const count = bindings.filter((binding) => binding.bundle_id === item.id).length;
-        return <article key={item.id} className={styles.sidebarItem} data-selected={item.id === currentId} data-state={editable ? 'draft' : count ? 'active' : 'published'}>
+        const state = editable ? 'draft' : failed ? 'failed' : pending ? 'pending' : count ? 'active' : 'published';
+        const label = editable ? '服务器草稿' : failed ? '未通过' : pending ? '待校验' : count ? '已发布 · 使用中' : '已发布';
+        return <article key={item.id} className={styles.sidebarItem} data-selected={item.id === currentId} data-state={state} title={failed ? item.validation_error : undefined}>
           <Button variant="ghost" className={styles.sidebarSelect} isDisabled={busy} aria-pressed={item.id === currentId} onPress={() => onLoad(item)}>
             <strong>{item.title || '未命名配置'}</strong>
-            <span>#{item.id} · {editable ? '服务器草稿' : count ? '已发布 · 使用中' : '已发布'}</span>
+            <span>#{item.id} · {label}</span>
             <span>修订 {item.revision}{count ? ` · ${count} 个分组` : ''}</span>
           </Button>
         </article>;

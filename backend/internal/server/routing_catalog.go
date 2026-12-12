@@ -70,7 +70,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			response.BindError(c, err)
 			return
 		}
-		items, err := s.routingCatalog.ChangeBindings(c.Request.Context(), id, req.Changes, routingActor(c))
+		items, err := s.routingCatalog.ChangeBindings(c.Request.Context(), id, req.Changes, routingActor(c), s.routingRuntime)
 		if err != nil {
 			routingCatalogError(c, err)
 			return
@@ -183,6 +183,9 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		if len(items) > 50 {
 			items = items[:50]
 			next = items[49].ID
+		}
+		if s.routingRuntime != nil {
+			s.routingRuntime.Annotate(items)
 		}
 		response.Success(c, gin.H{"items": items, "next_before": next})
 	})

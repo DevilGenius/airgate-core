@@ -14,7 +14,10 @@ import (
 var ErrNotReady = errors.New("routing data plane not ready")
 
 type runtimeRoot struct {
-	groups  map[int64]groupRoute
+	groups map[int64]groupRoute
+	// Keyed by immutable execution version, including unbound publications.
+	// Missing means not checked yet; an empty message means success.
+	checks  map[int64]string
 	blocked string
 }
 
@@ -60,21 +63,51 @@ type Runtime struct {
 
 func (r *Runtime) Block(reason string) { r.root.Store(&runtimeRoot{blocked: reason}) }
 
+func (r *Runtime) validated(version int64) bool {
+	root := r.root.Load()
+	if root == nil || root.blocked != "" {
+		return false
+	}
+	reason, checked := root.checks[version]
+	return checked && reason == ""
+}
+
+// Annotate reads one coherent validation result set for an admin page. Never
+// attach a prior revision's failure to a newly saved configuration.
+func (r *Runtime) Annotate(items []DraftSummary) {
+	root := r.root.Load()
+	for i := range items {
+		item := &items[i]
+		item.ValidationStatus, item.ValidationError = "pending", ""
+		if root == nil || root.blocked != "" {
+			continue
+		}
+		if reason, ok := root.checks[item.VersionID]; ok {
+			item.ValidationStatus = "passed"
+			if reason != "" {
+				item.ValidationStatus, item.ValidationError = "failed", reason
+			}
+		}
+	}
+}
+
 func (r *Runtime) Replace(bundles map[int64]*Snapshot, bindings []GroupBinding) error {
 	r.writer.Lock()
 	defer r.writer.Unlock()
 	return r.replace(bundles, bindings, nil)
 }
 
-func (r *Runtime) replace(bundles map[int64]*Snapshot, bindings []GroupBinding, failures map[int64]string) error {
-	root := &runtimeRoot{groups: make(map[int64]groupRoute, len(bindings))}
+func (r *Runtime) replace(bundles map[int64]*Snapshot, bindings []GroupBinding, checks map[int64]string) error {
+	root := &runtimeRoot{groups: make(map[int64]groupRoute, len(bindings)), checks: make(map[int64]string, len(checks))}
+	maps.Copy(root.checks, checks)
 	for id, s := range bundles {
-		if s == nil || id != s.id {
+		if s == nil || id != s.id || checks[id] != "" {
 			return errors.New("invalid bundle snapshot")
 		}
+		root.checks[id] = ""
 	}
 	for _, b := range bindings {
-		view, failure := bundles[b.version()], failures[b.version()]
+		view, failure := bundles[b.version()], checks[b.version()]
 		if b.GroupID <= 0 || b.Revision <= 0 || (view == nil && failure == "") {
 			return errors.New("invalid group binding")
 		}
@@ -108,7 +141,12 @@ func (r *Runtime) swapPublished(id int64, next *Snapshot) {
 			route.install(next)
 			groups[groupID] = route
 		}
-		if r.root.CompareAndSwap(current, &runtimeRoot{groups: groups}) {
+		checks := maps.Clone(current.checks)
+		if checks == nil {
+			checks = make(map[int64]string)
+		}
+		checks[next.ID()] = ""
+		if r.root.CompareAndSwap(current, &runtimeRoot{groups: groups, checks: checks}) {
 			return
 		}
 	}

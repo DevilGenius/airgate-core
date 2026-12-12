@@ -125,7 +125,8 @@ func (p *Publisher) publish(ctx context.Context, r *Repository, source Catalog, 
 	if err := tx.Commit(); err != nil {
 		return PublishResult{}, fmt.Errorf("publication outcome uncertain; query bundle and operation: %w", err)
 	}
-	if change != nil && p.Runtime != nil {
+	if p.Runtime != nil {
+		snapshot.digest = hash
 		snapshot.executors = executors
 		p.Runtime.swapPublished(source.ID, snapshot)
 	}

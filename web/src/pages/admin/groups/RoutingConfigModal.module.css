@@ -7,6 +7,7 @@
 .sidebarItem { --bundle-tone: var(--muted); border: 1px solid transparent; border-radius: 0.5rem; color: var(--bundle-tone); background: color-mix(in srgb, var(--bundle-tone) 5%, transparent); }
 .sidebarItem[data-state='published'] { --bundle-tone: var(--foreground); }
 .sidebarItem[data-state='active'] { --bundle-tone: var(--success); }
+.sidebarItem[data-state='failed'] { --bundle-tone: var(--danger); }
 .sidebarItem[data-selected='true'] { border-color: color-mix(in srgb, var(--bundle-tone) 65%, var(--border)); background: color-mix(in srgb, var(--bundle-tone) 12%, transparent); }
 .sidebarItem .sidebarSelect { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; width: 100%; height: auto; padding: 0.625rem; border-radius: 0.5rem; text-align: start; color: inherit; white-space: normal; overflow-wrap: anywhere; }
 .sidebarSelect:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
@@ -32,6 +33,7 @@
 .bundleControls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; gap: 0.375rem; font-size: 0.8125rem; }
 .bundleState { padding: 0.125rem 0.375rem; border-radius: 999px; color: var(--foreground); background: var(--surface-secondary); font-size: 0.8125rem; white-space: nowrap; }
 .bundleState[data-state='published'] { color: var(--success); background: color-mix(in srgb, var(--success) 10%, var(--surface)); }
+.bundleState[data-state='failed'] { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
 .bundleDetails { grid-column: span 2; min-width: 0; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
 .bundleLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bundleRemove { display: flex; min-width: 0; }

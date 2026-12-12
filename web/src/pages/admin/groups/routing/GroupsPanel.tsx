@@ -14,6 +14,8 @@ export function GroupsPanel({ bundleID, groups, bindings, bundles, platformName,
   onBind: (changes: RoutingBindingChange[]) => void;
 }) {
   const assigned = new Map(bindings.map(({ group_id, bundle_id }) => [group_id, bundle_id]));
+  const validation = bundles.find(({ id }) => id === bundleID)?.validation_status;
+  const canBind = validation !== 'failed' && validation !== 'pending';
   const titles = new Map(bundles.map(({ id, title }) => [id, title]));
   if (!groups.length) return null;
 
@@ -25,10 +27,11 @@ export function GroupsPanel({ bundleID, groups, bindings, bundles, platformName,
         const details = group.platform ? `${platformName(group.platform)} · #${group.id}` : `#${group.id}`;
         const bundleTitle = assignedID ? titles.get(assignedID) || '已发布配置' : '未绑定';
         const bundleLabel = assignedID ? `${bundleTitle} · #${assignedID}` : bundleTitle;
-        return <li key={group.id} className={styles.bindingCard} data-checked={checked} data-disabled={disabled || undefined}>
+        const locked = disabled || (!checked && !canBind);
+        return <li key={group.id} className={styles.bindingCard} data-checked={checked} data-disabled={locked || undefined}>
           <Checkbox className={styles.bindingCheck}
             aria-label={`${group.name} ${details}，${assignedID ? `已绑定 ${bundleLabel}` : bundleLabel}`}
-            isSelected={checked} isDisabled={disabled}
+            isSelected={checked} isDisabled={locked}
             onChange={(selected) => onBind([{ group_id: group.id, action: selected ? 'bind' : 'unbind' }])}>
             <Checkbox.Content className={styles.bindingCheckContent}>
               <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>

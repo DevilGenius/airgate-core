@@ -22,7 +22,7 @@ func discoveryFixture(t *testing.T) (Catalog, map[string]execution.Description) 
 	return c, map[string]execution.Description{"openai": d}
 }
 
-func TestDiscoveryCompilesAndRejectsCapabilityDrift(t *testing.T) {
+func TestDiscoveryRecompilesWithCurrentCapabilities(t *testing.T) {
 	c, descriptions := discoveryFixture(t)
 	d, err := NewDiscovery(descriptions)
 	if err != nil {
@@ -43,8 +43,9 @@ func TestDiscoveryCompilesAndRejectsCapabilityDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Verify(c, store.artifact, d2); err == nil {
-		t.Fatal("same-version endpoint capability drift accepted")
+	rebuilt, err := Verify(c, store.artifact, d2)
+	if err != nil || rebuilt.digest == store.artifact.ArtifactDigest || !rebuilt.plans["a"].Candidates[0].profile.Endpoints[0].CommittedContinuation {
+		t.Fatal("current capabilities were not recompiled", err)
 	}
 	if _, err := Verify(c, store.artifact, d); err != nil {
 		t.Fatal("caller mutation changed immutable discovery", err)

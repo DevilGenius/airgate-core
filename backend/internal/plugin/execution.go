@@ -13,6 +13,17 @@ import (
 
 var _ execution.Executor = (*PluginInstance)(nil)
 
+// ExecutionChanges is a coalescing wakeup for the routing reconciler. Never
+// run discovery under the manager lock or block plugin publication on it.
+func (m *Manager) ExecutionChanges() <-chan struct{} { return m.executionChanges }
+
+func (m *Manager) notifyExecutionChange() {
+	select {
+	case m.executionChanges <- struct{}{}:
+	default:
+	}
+}
+
 // ExecutionPlatforms lists loaded gateway platforms that can serve execution
 // contracts. Catalogs without active targets still need metering schemes
 // to validate their registered model prices.

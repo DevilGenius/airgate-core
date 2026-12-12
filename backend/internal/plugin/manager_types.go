@@ -149,6 +149,8 @@ type Manager struct {
 	// 实现是 mtime 轮询（不是 fsnotify），原因见 dev_watcher.go 顶部注释。
 	devWatcher *devWatcher
 
+	executionChanges chan struct{}
+
 	mu             sync.RWMutex
 	instances      map[string]*PluginInstance
 	loading        bool
@@ -241,6 +243,7 @@ func NewManager(pluginDir, logLevel, coreDSN string, db *ent.Client) *Manager {
 		coreDSN:               coreDSN,
 		db:                    db,
 		instances:             make(map[string]*PluginInstance),
+		executionChanges:      make(chan struct{}, 1),
 		aliases:               make(map[string]string),
 		devPaths:              make(map[string]string),
 		modelCache:            make(map[string][]sdk.ModelInfo),

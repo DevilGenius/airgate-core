@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/lib/pq"
@@ -129,7 +130,7 @@ type BindingChange struct {
 	Action  string `json:"action"`
 }
 
-func (r *Repository) ChangeBindings(ctx context.Context, bundleID int64, changes []BindingChange, actor string) ([]GroupBinding, error) {
+func (r *Repository) ChangeBindings(ctx context.Context, bundleID int64, changes []BindingChange, actor string, runtime *Runtime) ([]GroupBinding, error) {
 	if bundleID <= 0 || len(changes) == 0 || len(changes) > 4096 || strings.TrimSpace(actor) == "" {
 		return nil, &DraftError{errors.New("published bundle, actor and 1 to 4096 binding changes required")}
 	}
@@ -149,13 +150,6 @@ func (r *Repository) ChangeBindings(ctx context.Context, bundleID int64, changes
 		return nil, err
 	}
 	defer tx.Rollback()
-	var published bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM public.routing_bundles WHERE id=$1 AND active_version_id IS NOT NULL AND deleted_at IS NULL)`, bundleID).Scan(&published); err != nil {
-		return nil, err
-	}
-	if !published {
-		return nil, &DraftError{errors.New("only published bundles can be bound")}
-	}
 	var locked int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT id FROM public.groups WHERE id=ANY($1) ORDER BY id FOR UPDATE) AS locked`, pq.Array(ids)).Scan(&locked); err != nil {
 		return nil, err
@@ -166,6 +160,20 @@ func (r *Repository) ChangeBindings(ctx context.Context, bundleID int64, changes
 	items, err := applyBindingChanges(ctx, tx, ids, attach, bundleID, actor)
 	if err != nil {
 		return nil, err
+	}
+	// routing_bind_group holds a share lock on the head for changed binds.
+	// Read it after that lock, before committing either the binding or outbox.
+	// Unbinding must also work while the plugin or configuration is invalid.
+	var version int64
+	err = tx.QueryRowContext(ctx, `SELECT active_version_id FROM public.routing_bundles WHERE id=$1 AND active_version_id IS NOT NULL AND deleted_at IS NULL`, bundleID).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, &DraftError{errors.New("only published bundles can be bound")}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(attach, true) && (runtime == nil || !runtime.validated(version)) {
+		return nil, &DraftError{errors.New("当前配置尚未通过路由校验，无法绑定新分组")}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

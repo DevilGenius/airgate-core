@@ -22,6 +22,7 @@ type RequestRecord struct {
 	RequestID                           string
 	BundleID, GroupID, UserID, APIKeyID int64
 	RequestedModel                      string
+	RuntimeDigest                       string
 	ChargePriceKey                      string
 	Policy                              routingbundle.Policy
 	SellRate                            string

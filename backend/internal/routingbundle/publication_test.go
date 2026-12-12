@@ -90,6 +90,12 @@ func TestCanceledReconcileKeepsLoadedGroup(t *testing.T) {
 	}
 }
 
+func (m *memoryPublication) PublishedVersions(context.Context) ([]int64, error) {
+	if m.state != "published" {
+		return nil, nil
+	}
+	return []int64{m.catalog.ID}, nil
+}
 func (m *memoryPublication) Bindings(context.Context) ([]GroupBinding, error) { return m.bindings, nil }
 func (m *memoryPublication) LoadPublished(context.Context, int64) (Catalog, error) {
 	if m.state != "published" {

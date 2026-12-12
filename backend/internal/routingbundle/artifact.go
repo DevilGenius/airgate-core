@@ -91,10 +91,11 @@ func compileArtifact(c Catalog, validation Validation) (*Snapshot, Artifact, err
 	if err != nil {
 		return nil, Artifact{}, err
 	}
-	a := Artifact{Compiler: CompilerVersion, Requirements: Requirements{execution.ContractVersion}, BundleID: c.ID, SourceDigest: sourceDigest}
-	a.PriceSchemas = snapshot.priceSchemas
-	a.Plan = plansArtifact(snapshot.plans)
-	return snapshot, a, nil
+	return snapshot, snapshotArtifact(snapshot, sourceDigest), nil
+}
+
+func snapshotArtifact(snapshot *Snapshot, sourceDigest string) Artifact {
+	return Artifact{Compiler: CompilerVersion, Requirements: Requirements{execution.ContractVersion}, BundleID: snapshot.ID(), SourceDigest: sourceDigest, PriceSchemas: snapshot.priceSchemas, Plan: plansArtifact(snapshot.plans)}
 }
 
 type StoredArtifact struct {
@@ -105,37 +106,57 @@ type StoredArtifact struct {
 	Artifact       json.RawMessage
 }
 
-// Verify checks persisted hashes AND independently reproduces compiled plans.
-// A structurally valid JSON blob is not enough to activate a bundle. Only frozen
-// published sources are passed here, never editor drafts.
-func Verify(c Catalog, stored StoredArtifact, validation Validation) (*Snapshot, error) {
+// The stored artifact is the immutable publication receipt, not executable
+// input. Verify its checksum and link to the frozen source before discovery.
+// Only the current compiler and current plugin descriptions build live plans.
+func verifyPublication(c Catalog, stored StoredArtifact) error {
 	if stored.Compiler != CompilerVersion {
-		return nil, fmt.Errorf("unsupported compiler %q", stored.Compiler)
+		return fmt.Errorf("unsupported compiler %q", stored.Compiler)
 	}
 	var requirements Requirements
 	if err := decodeStrict(stored.Requirements, &requirements); err != nil {
-		return nil, err
+		return err
 	}
 	if requirements.ExecutionContract != execution.ContractVersion {
-		return nil, fmt.Errorf("unsupported execution contract %d", requirements.ExecutionContract)
+		return fmt.Errorf("unsupported execution contract %d", requirements.ExecutionContract)
 	}
 	actualDigest, _, err := digest(stored.Artifact)
 	if err != nil || actualDigest != stored.ArtifactDigest {
-		return nil, fmt.Errorf("compiled artifact checksum mismatch")
+		return fmt.Errorf("compiled artifact checksum mismatch")
 	}
-	s, expected, err := compileArtifact(c, validation)
+	var receipt struct {
+		Compiler     string       `json:"compiler"`
+		Requirements Requirements `json:"requirements"`
+		BundleID     int64        `json:"bundle_id"`
+		SourceDigest string       `json:"source_digest"`
+	}
+	if err := json.Unmarshal(stored.Artifact, &receipt); err != nil || receipt.BundleID != c.ID || receipt.SourceDigest != stored.SourceDigest || receipt.Compiler != stored.Compiler || receipt.Requirements != requirements {
+		return fmt.Errorf("published artifact identity mismatch")
+	}
+	hash, _, err := digest(c)
+	if err != nil || hash != stored.SourceDigest {
+		return fmt.Errorf("catalog checksum mismatch")
+	}
+	return nil
+}
+
+// Verify rebuilds a runtime snapshot without executing or translating the
+// historical plan. A change in the generated digest is not source corruption.
+func Verify(c Catalog, stored StoredArtifact, validation Validation) (*Snapshot, error) {
+	if err := verifyPublication(c, stored); err != nil {
+		return nil, err
+	}
+	return compileRuntime(c, stored.SourceDigest, validation)
+}
+
+func compileRuntime(c Catalog, sourceDigest string, validation Validation) (*Snapshot, error) {
+	s, err := Compile(c, validation)
 	if err != nil {
 		return nil, err
 	}
-	if expected.SourceDigest != stored.SourceDigest {
-		return nil, fmt.Errorf("catalog checksum mismatch")
-	}
-	expectedDigest, _, err := digest(expected)
+	s.digest, _, err = digest(snapshotArtifact(s, sourceDigest))
 	if err != nil {
 		return nil, err
-	}
-	if expectedDigest != stored.ArtifactDigest {
-		return nil, fmt.Errorf("compiled plans differ from validated catalog")
 	}
 	return s, nil
 }

@@ -80,12 +80,15 @@ func (r *Repository) Draft(ctx context.Context, id int64) (Draft, error) {
 }
 
 type DraftSummary struct {
-	ID           int64     `json:"id"`
-	BaseBundleID *int64    `json:"base_bundle_id"`
-	Revision     int64     `json:"revision"`
-	State        string    `json:"state"`
-	Title        string    `json:"title"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	VersionID        int64     `json:"-"`
+	ValidationStatus string    `json:"validation_status,omitempty"`
+	ValidationError  string    `json:"validation_error,omitempty"`
+	ID               int64     `json:"id"`
+	BaseBundleID     *int64    `json:"base_bundle_id"`
+	Revision         int64     `json:"revision"`
+	State            string    `json:"state"`
+	Title            string    `json:"title"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // Drafts lists editable drafts; published versions are listed separately.
@@ -111,12 +114,31 @@ func (r *Repository) Drafts(ctx context.Context, limit int) ([]DraftSummary, err
 	return drafts, rows.Err()
 }
 
+// PublishedVersions lists only current heads, never drafts or superseded
+// versions referenced by historical requests.
+func (r *Repository) PublishedVersions(ctx context.Context) ([]int64, error) {
+	rows, err := r.DB.QueryContext(ctx, `SELECT active_version_id FROM public.routing_bundles WHERE active_version_id IS NOT NULL AND deleted_at IS NULL ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // Bundles pages stable configuration IDs, not their private execution versions.
 func (r *Repository) Bundles(ctx context.Context, before int64, limit int) ([]DraftSummary, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := r.DB.QueryContext(ctx, `SELECT c.id,c.base_bundle_id,v.revision,v.state,v.title,v.updated_at
+	rows, err := r.DB.QueryContext(ctx, `SELECT c.id,c.base_bundle_id,v.revision,v.state,v.title,v.updated_at,v.id
         FROM public.routing_bundles c JOIN public.routing_bundles v ON v.id=c.active_version_id
         WHERE c.deleted_at IS NULL AND ($1::bigint=0 OR c.id<$1) ORDER BY c.id DESC LIMIT $2`, before, limit)
 	if err != nil {
@@ -126,7 +148,7 @@ func (r *Repository) Bundles(ctx context.Context, before int64, limit int) ([]Dr
 	items := make([]DraftSummary, 0, limit)
 	for rows.Next() {
 		var d DraftSummary
-		if err := rows.Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.UpdatedAt, &d.VersionID); err != nil {
 			return nil, err
 		}
 		items = append(items, d)

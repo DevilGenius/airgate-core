@@ -49,6 +49,26 @@ async function selectOption(user: ReturnType<typeof userEvent.setup>, trigger: H
 }
 
 describe('routing editor tabs', () => {
+  it('marks a failed publication red, keeps it editable and clears the error on recovery', async () => {
+    const item = publishedConfig(22, 'Mapped');
+    vi.mocked(routingApi.bundles)
+      .mockResolvedValueOnce({ items: [{ ...item, validation_status: 'failed', validation_error: 'missing price for output' }], next_before: 0 })
+      .mockResolvedValueOnce({ items: [{ ...item, validation_status: 'passed' }], next_before: 0 });
+    vi.mocked(routingApi.bindings).mockResolvedValueOnce({ items: [{ group_id: 1, bundle_id: 22, revision: 2 }] });
+    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ ...item, catalog: emptyCatalog() });
+    render(<RoutingConfigEditor onClose={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('missing price for output');
+    expect(screen.getByRole('button', { name: /Mapped.*#22 · 未通过/ }).closest('article')).toHaveAttribute('data-state', 'failed');
+    expect(screen.getByText('未通过', { selector: 'span' })).toHaveAttribute('data-state', 'failed');
+    expect(screen.queryByText(/已发布 · 使用中/)).not.toBeInTheDocument();
+    const title = screen.getByRole('textbox', { name: '配置名称' });
+    fireEvent.change(title, { target: { value: 'Local edit' } });
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(title).toHaveValue('Local edit');
+    expect(screen.getByRole('button', { name: '保存并生效' })).toBeEnabled();
+  });
+
   it('requires HeroUI confirmation before deleting a configuration', async () => {
     vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [{ id: 22, state: 'published', title: 'Delete me', revision: 1, base_bundle_id: null, updated_at: '' }], next_before: 0 });
     vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...publishedConfig(22, 'Delete me') });

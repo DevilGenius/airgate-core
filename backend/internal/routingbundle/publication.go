@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -13,12 +14,14 @@ import (
 
 // PublicationStore is intentionally independent of SQL and of HTTP handlers.
 type PublicationStore interface {
+	PublishedVersions(context.Context) ([]int64, error)
 	Bindings(context.Context) ([]GroupBinding, error)
 	LoadPublished(context.Context, int64) (Catalog, error)
 	Artifact(context.Context, int64) (StoredArtifact, error)
 }
 
 type Publisher struct {
+	ExecutionChanges   <-chan struct{}
 	RefreshCredentials func(context.Context) error
 	Store              PublicationStore
 	Validation         Validation
@@ -63,7 +66,11 @@ type PublishResult struct {
 // Reconcile is used at startup and after notifications; polling repairs lost
 // outbox notifications. Failure blocks NEW data-plane requests but does not
 // terminate management services or invalidate an already captured snapshot.
-func (p *Publisher) Reconcile(ctx context.Context) (err error) {
+func (p *Publisher) Reconcile(ctx context.Context) error {
+	return p.reconcile(ctx, true)
+}
+
+func (p *Publisher) reconcile(ctx context.Context, full bool) (err error) {
 	p.Runtime.writer.Lock()
 	defer p.Runtime.writer.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -85,22 +92,55 @@ func (p *Publisher) Reconcile(ctx context.Context) (err error) {
 	}
 	snapshots := make(map[int64]*Snapshot)
 	live := make([]GroupBinding, 0, len(bindings))
-	failures := make(map[int64]string)
+	versions, err := p.Store.PublishedVersions(ctx)
+	if err != nil {
+		return err
+	}
+	previous := p.Runtime.root.Load()
+	checks := make(map[int64]string, len(versions))
+	load := func(version int64, active bool) {
+		if _, seen := checks[version]; seen {
+			return
+		}
+		var prior string
+		var checked bool
+		if previous != nil {
+			prior, checked = previous.checks[version]
+		}
+		// Idle configurations retain only a verdict, not a resident plan.
+		// Every startup and gateway replacement forces a fresh check.
+		if !active && !full && checked && prior == "" {
+			checks[version] = ""
+			return
+		}
+		snapshot, loadErr := p.loadSnapshot(ctx, version)
+		if loadErr != nil {
+			checks[version] = loadErr.Error()
+			if ctx.Err() == nil && (!checked || prior != checks[version]) {
+				slog.WarnContext(ctx, "routing_validation_failed", "version_id", version, "error", loadErr)
+			}
+			return
+		}
+		checks[version] = ""
+		if prior != "" {
+			slog.InfoContext(ctx, "routing_validation_recovered", "version_id", version)
+		}
+		if active {
+			snapshots[version] = snapshot
+		}
+	}
 	for _, binding := range bindings {
 		if binding.BundleID == 0 {
 			continue
 		}
 		live = append(live, binding)
-		version := binding.version()
-		if snapshots[version] != nil || failures[version] != "" {
-			continue
+		load(binding.version(), true)
+	}
+	for _, version := range versions {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		snapshot, loadErr := p.loadSnapshot(ctx, version)
-		if loadErr != nil {
-			failures[version] = loadErr.Error()
-			continue
-		}
-		snapshots[version] = snapshot
+		load(version, false)
 	}
 	latest, err := p.Store.Bindings(ctx)
 	if err != nil {
@@ -121,12 +161,15 @@ func (p *Publisher) Reconcile(ctx context.Context) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return p.Runtime.replace(snapshots, live, failures)
+	return p.Runtime.replace(snapshots, live, checks)
 }
 func (p *Publisher) loadSnapshot(ctx context.Context, id int64) (*Snapshot, error) {
 	c, err := p.Store.LoadPublished(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if c.ID != id {
+		return nil, errors.New("published version identity mismatch")
 	}
 	stored, err := p.Store.Artifact(ctx, id)
 	if err != nil {
@@ -149,14 +192,19 @@ func (p *Publisher) Watch(ctx context.Context, interval time.Duration, onError f
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	// The initial scan runs synchronously after plugin loading. Events that
+	// arrived during the scan remain queued and force another validation.
 	for {
-		if err := p.Reconcile(ctx); err != nil && onError != nil {
-			onError(err)
-		}
+		var full bool
 		select {
 		case <-ctx.Done():
 			return
+		case <-p.ExecutionChanges:
+			full = true
 		case <-ticker.C:
+		}
+		if err := p.reconcile(ctx, full); err != nil && onError != nil {
+			onError(err)
 		}
 	}
 }

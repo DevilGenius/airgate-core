@@ -71,7 +71,32 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if _, err = repo.Artifact(ctx, unused); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("deleted bundle artifact exposed: %v", err)
 	}
-	initial, err := repo.ChangeBindings(ctx, id, []BindingChange{{GroupID: 2, Action: "bind"}, {GroupID: 1, Action: "bind"}}, "test")
+	// A restart validates even unbound heads; a failing one remains editable
+	// but cannot receive a group. No new revision is created by validation.
+	pub.Validation = schemaValidation{schema: metering.Scheme{ID: "tokens", Version: 1, Dimensions: []string{"input", "output"}}}
+	if err := pub.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := repo.Bundles(ctx, 0, 50)
+	if err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	pub.Runtime.Annotate(rows)
+	if rows[0].ValidationStatus != "failed" || rows[0].ValidationError == "" {
+		t.Fatal(rows)
+	}
+	if _, err := repo.ChangeBindings(ctx, id, []BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime); err == nil {
+		t.Fatal("bound a failed publication")
+	}
+	pub.Validation = testValidation{}
+	if err := pub.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pub.Runtime.Annotate(rows)
+	if rows[0].ValidationStatus != "passed" || rows[0].ValidationError != "" {
+		t.Fatal(rows)
+	}
+	initial, err := repo.ChangeBindings(ctx, id, []BindingChange{{GroupID: 2, Action: "bind"}, {GroupID: 1, Action: "bind"}}, "test", pub.Runtime)
 	if err != nil || len(initial) != 2 || initial[0].GroupID != 1 || initial[0].Revision != 1 || initial[1].BundleID != id {
 		t.Fatal(initial, err)
 	}
@@ -230,7 +255,7 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 	if drafts, err := repo.Drafts(ctx, 50); err != nil || len(drafts) != 0 {
 		t.Fatal("save leaked drafts", drafts, err)
 	}
-	if _, err := repo.ChangeBindings(ctx, first.ID(), []BindingChange{{GroupID: 1, Action: "bind"}}, "test"); err == nil {
+	if _, err := repo.ChangeBindings(ctx, first.ID(), []BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime); err == nil {
 		t.Fatal("internal version is bindable")
 	}
 	if err := pub.Reconcile(ctx); err != nil {
@@ -280,18 +305,21 @@ func testPostgresBatchBindings(t *testing.T, repo *Repository, pub *Publisher, f
 	if _, err = pub.PublishDraft(ctx, repo, second, 1, uuid.NewString()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 3, Action: "bind"}, {GroupID: 999, Action: "bind"}}, "test"); err == nil {
+	if err := pub.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 3, Action: "bind"}, {GroupID: 999, Action: "bind"}}, "test", pub.Runtime); err == nil {
 		t.Fatal("accepted batch containing a missing group")
 	}
-	moved, err := repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 1, Action: "bind"}, {GroupID: 3, Action: "bind"}}, "test")
+	moved, err := repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 1, Action: "bind"}, {GroupID: 3, Action: "bind"}}, "test", pub.Runtime)
 	if err != nil || len(moved) != 2 || moved[0].BundleID != second || moved[0].Revision != 2 || moved[1].Revision != 1 {
 		t.Fatalf("batch did not move and add groups together: %+v %v", moved, err)
 	}
-	repeat, err := repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 1, Action: "bind"}}, "test")
+	repeat, err := repo.ChangeBindings(ctx, second, []BindingChange{{GroupID: 1, Action: "bind"}}, "test", pub.Runtime)
 	if err != nil || len(repeat) != 1 || repeat[0].Revision != moved[0].Revision {
 		t.Fatalf("repeated bind changed revision: %+v %v", repeat, err)
 	}
-	unbound, err := repo.ChangeBindings(ctx, first, []BindingChange{{GroupID: 1, Action: "unbind"}, {GroupID: 2, Action: "unbind"}}, "test")
+	unbound, err := repo.ChangeBindings(ctx, first, []BindingChange{{GroupID: 1, Action: "unbind"}, {GroupID: 2, Action: "unbind"}}, "test", pub.Runtime)
 	if err != nil || len(unbound) != 2 || unbound[0].BundleID != second || unbound[0].Revision != 2 || unbound[1].BundleID != 0 || unbound[1].Revision != 2 {
 		t.Fatalf("unbind did not preserve group already moved elsewhere: %+v %v", unbound, err)
 	}
@@ -300,7 +328,7 @@ func testPostgresBatchBindings(t *testing.T, repo *Repository, pub *Publisher, f
 	for _, bundleID := range []int64{first, second} {
 		go func() {
 			<-started
-			_, err := repo.ChangeBindings(ctx, bundleID, []BindingChange{{GroupID: 4, Action: "bind"}}, "test")
+			_, err := repo.ChangeBindings(ctx, bundleID, []BindingChange{{GroupID: 4, Action: "bind"}}, "test", pub.Runtime)
 			results <- err
 		}()
 	}

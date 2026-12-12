@@ -382,6 +382,7 @@ func (s *Snapshot) Resolve(request Request) (Plan, error) {
 	if len(plan.Candidates) == 0 {
 		return Plan{}, ErrDenied
 	}
+	plan.RuntimeDigest = s.digest
 	plan.Policy = clonePolicy(plan.Policy)
 	return plan, nil
 }
