@@ -2,6 +2,7 @@ package group
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -48,7 +49,6 @@ type AccountCapacity struct {
 type Group struct {
 	ID                int
 	Name              string
-	Platform          string
 	RateMultiplier    float64
 	IsExclusive       bool
 	StatusVisible     bool
@@ -68,7 +68,6 @@ type ListFilter struct {
 	Page        int
 	PageSize    int
 	Keyword     string
-	Platform    string
 	ServiceTier string
 }
 
@@ -78,7 +77,6 @@ type AvailableFilter struct {
 	Page     int
 	PageSize int
 	Keyword  string
-	Platform string
 }
 
 // ListResult 描述分页结果。
@@ -92,7 +90,6 @@ type ListResult struct {
 // CreateInput 描述创建分组输入。
 type CreateInput struct {
 	Name              string
-	Platform          string
 	RateMultiplier    *float64
 	IsExclusive       bool
 	StatusVisible     bool
@@ -103,7 +100,7 @@ type CreateInput struct {
 	ServiceTier       string
 	Note              string
 	SortWeight        int
-	// CopyAccountsFromGroupIDs 指定在新分组创建后从这些分组复制账号绑定（同平台，自动去重）。
+	// CopyAccountsFromGroupIDs 指定在新分组创建后从这些分组复制账号绑定（自动去重）。
 	CopyAccountsFromGroupIDs []int
 }
 
@@ -170,7 +167,8 @@ func normalizeOperationPolicies(input map[string]bool) map[string]bool {
 	return out
 }
 
-func clonePluginSettings(input map[string]map[string]string) map[string]map[string]string {
+// NormalizePluginSettings copies group options without retired transport overrides.
+func NormalizePluginSettings(input map[string]map[string]string) map[string]map[string]string {
 	if input == nil {
 		return nil
 	}
@@ -178,9 +176,14 @@ func clonePluginSettings(input map[string]map[string]string) map[string]map[stri
 	for plugin, kv := range input {
 		inner := make(map[string]string, len(kv))
 		for k, v := range kv {
+			if strings.EqualFold(plugin, "openai") && strings.EqualFold(k, "basispoints") {
+				continue
+			}
 			inner[k] = v
 		}
-		cloned[plugin] = inner
+		if len(inner) > 0 {
+			cloned[plugin] = inner
+		}
 	}
 	return cloned
 }

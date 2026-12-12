@@ -56,7 +56,7 @@ func TestGroupAndProxyRoutesSuccessWithSQLite(t *testing.T) {
 
 	groupService := appgroup.NewService(store.NewGroupStore(db), scheduler.NewConcurrencyManager(nil))
 	groupHandler := NewGroupHandler(groupService, nil)
-	createGroup := `{"name":"Default","platform":"openai","subscription_type":"standard","status_visible":false,"rate_multiplier":1.2,"operation_policies":{"images.generate":true},"plugin_settings":{"openai":{"image_enabled":"true"}}}`
+	createGroup := `{"name":"Default","subscription_type":"standard","status_visible":false,"rate_multiplier":1.2,"operation_policies":{"images.generate":true},"plugin_settings":{"openai":{"image_enabled":"true"}}}`
 	w := invokeHandlerForValidation(http.MethodPost, "/groups", createGroup, nil, nil, groupHandler.CreateGroup)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 	groupID, err := db.Group.Query().OnlyID(context.Background())
@@ -64,7 +64,7 @@ func TestGroupAndProxyRoutesSuccessWithSQLite(t *testing.T) {
 		t.Fatalf("query group id: %v", err)
 	}
 
-	w = invokeHandlerForValidation(http.MethodGet, "/groups?page=1&page_size=10&platform=openai&service_tier=", "", nil, nil, groupHandler.ListGroups)
+	w = invokeHandlerForValidation(http.MethodGet, "/groups?page=1&page_size=10&service_tier=", "", nil, nil, groupHandler.ListGroups)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 	if !strings.Contains(w.Body.String(), `"total":1`) {
 		t.Fatalf("group list body = %s", w.Body.String())
@@ -73,7 +73,7 @@ func TestGroupAndProxyRoutesSuccessWithSQLite(t *testing.T) {
 		t.Fatalf("lightweight group list unexpectedly contains stats: %s", w.Body.String())
 	}
 
-	w = invokeHandlerForValidation(http.MethodGet, "/groups/overview?page=1&page_size=10&platform=openai&service_tier=", "", nil, nil, groupHandler.ListGroupOverview)
+	w = invokeHandlerForValidation(http.MethodGet, "/groups/overview?page=1&page_size=10&service_tier=", "", nil, nil, groupHandler.ListGroupOverview)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 	if !strings.Contains(w.Body.String(), `"account_total":0`) {
 		t.Fatalf("group overview body = %s", w.Body.String())
@@ -89,7 +89,7 @@ func TestGroupAndProxyRoutesSuccessWithSQLite(t *testing.T) {
 		t.Fatalf("group update body = %s", w.Body.String())
 	}
 
-	w = invokeHandlerForValidation(http.MethodGet, "/groups/available?page=1&page_size=10&platform=openai", "", nil, func(c *gin.Context) {
+	w = invokeHandlerForValidation(http.MethodGet, "/groups/available?page=1&page_size=10", "", nil, func(c *gin.Context) {
 		c.Set("user_id", 123)
 	}, groupHandler.ListAvailableGroups)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))

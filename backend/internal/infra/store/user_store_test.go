@@ -22,7 +22,6 @@ func TestUserStoreDeleteKeepsUsageAndBillingHistory(t *testing.T) {
 	user := createTestUser(t, db, "deleted-user@example.com")
 	group, err := db.Group.Create().
 		SetName("Test Group").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)

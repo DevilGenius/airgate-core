@@ -26,15 +26,16 @@ func TestExecutionProxyUpdateDoesNotMutateCapturedGroup(t *testing.T) {
 
 func TestCredentialAccountsSupportsMixedPlatformsAndLiveMembership(t *testing.T) {
 	a := &ent.Account{ID: 1, Platform: "claude", Type: "apikey", ModelPolicy: modelpolicy.Policy{Deny: []string{"blocked"}}}
-	g := &ent.Group{ID: 1, Platform: "openai", Edges: ent.GroupEdges{Accounts: []*ent.Account{a}}}
+	other := &ent.Account{ID: 2, Platform: "openai", Type: "apikey"}
+	g := &ent.Group{ID: 1, Edges: ent.GroupEdges{Accounts: []*ent.Account{a, other}}}
 	node := buildGroupNode(g)
-	if got := node.CredentialAccounts("claude", "apikey", "model"); len(got) != 1 {
+	if got := node.CredentialAccounts("claude", "apikey", "model"); len(got) != 1 || got[0] != a {
 		t.Fatal("mixed-platform account lost")
 	}
 	if len(node.CredentialAccounts("claude", "oauth", "model")) != 0 || len(node.CredentialAccounts("claude", "apikey", "blocked")) != 0 {
 		t.Fatal("credential scope widened")
 	}
-	s := &Snapshot{groupsByID: map[int]*GroupNode{1: node}, groupsByPlatform: map[string][]*GroupNode{"openai": {node}}}
+	s := &Snapshot{groupsByID: map[int]*GroupNode{1: node}}
 	a.Edges.Groups = []*ent.Group{{ID: 1}}
 	putAccountNode(s, buildAccountNode(a))
 	if len(s.groupsByID[1].CredentialAccounts("claude", "apikey", "model")) != 1 {
@@ -42,6 +43,9 @@ func TestCredentialAccountsSupportsMixedPlatformsAndLiveMembership(t *testing.T)
 	}
 	a.Edges.Groups = nil
 	putAccountNode(s, buildAccountNode(a))
+	if got := s.groupsByID[1].CredentialAccounts("openai", "apikey", "model"); len(got) != 1 || got[0] != other {
+		t.Fatal("revocation affected the other platform")
+	}
 	if len(s.groupsByID[1].CredentialAccounts("claude", "apikey", "model")) != 0 {
 		t.Fatal("revoked member remained authorized")
 	}
@@ -96,7 +100,7 @@ func TestCredentialPoolsAreGroupOwnedAndReflectAdditions(t *testing.T) {
 	if len(empty.CredentialAccounts("openai", "oauth", "m")) != 0 {
 		t.Fatal("empty group expanded to platform pool")
 	}
-	s := &Snapshot{groupsByID: map[int]*GroupNode{1: g1, 2: g2}, groupsByPlatform: map[string][]*GroupNode{}}
+	s := &Snapshot{groupsByID: map[int]*GroupNode{1: g1, 2: g2}}
 	b.Edges.Groups = []*ent.Group{{ID: 1}, {ID: 2}}
 	putAccountNode(s, buildAccountNode(b))
 	if len(s.groupsByID[1].CredentialAccounts("openai", "oauth", "m")) != 2 {

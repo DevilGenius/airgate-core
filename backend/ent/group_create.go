@@ -31,12 +31,6 @@ func (gc *GroupCreate) SetName(s string) *GroupCreate {
 	return gc
 }
 
-// SetPlatform sets the "platform" field.
-func (gc *GroupCreate) SetPlatform(s string) *GroupCreate {
-	gc.mutation.SetPlatform(s)
-	return gc
-}
-
 // SetRateMultiplier sets the "rate_multiplier" field.
 func (gc *GroupCreate) SetRateMultiplier(f float64) *GroupCreate {
 	gc.mutation.SetRateMultiplier(f)
@@ -339,14 +333,6 @@ func (gc *GroupCreate) check() error {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "Group.name": %w`, err)}
 		}
 	}
-	if _, ok := gc.mutation.Platform(); !ok {
-		return &ValidationError{Name: "platform", err: errors.New(`ent: missing required field "Group.platform"`)}
-	}
-	if v, ok := gc.mutation.Platform(); ok {
-		if err := group.PlatformValidator(v); err != nil {
-			return &ValidationError{Name: "platform", err: fmt.Errorf(`ent: validator failed for field "Group.platform": %w`, err)}
-		}
-	}
 	if _, ok := gc.mutation.RateMultiplier(); !ok {
 		return &ValidationError{Name: "rate_multiplier", err: errors.New(`ent: missing required field "Group.rate_multiplier"`)}
 	}
@@ -413,10 +399,6 @@ func (gc *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := gc.mutation.Name(); ok {
 		_spec.SetField(group.FieldName, field.TypeString, value)
 		_node.Name = value
-	}
-	if value, ok := gc.mutation.Platform(); ok {
-		_spec.SetField(group.FieldPlatform, field.TypeString, value)
-		_node.Platform = value
 	}
 	if value, ok := gc.mutation.RateMultiplier(); ok {
 		_spec.SetField(group.FieldRateMultiplier, field.TypeFloat64, value)

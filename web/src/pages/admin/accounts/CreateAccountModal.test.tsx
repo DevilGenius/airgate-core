@@ -120,7 +120,6 @@ const groups: GroupResp[] = [
     id: 3,
     is_exclusive: false,
     name: 'Default',
-    platform: 'openai',
     rate_multiplier: 1,
     sort_weight: 0,
     status_visible: true,
@@ -185,6 +184,8 @@ describe('CreateAccountModal', () => {
       />,
     );
 
+    await user.selectOptions(screen.getByLabelText('accounts.platform'), 'claude');
+    await user.click(screen.getByText('Default'));
     await user.selectOptions(screen.getByLabelText('accounts.platform'), 'openai');
     await waitFor(() => expect(screen.getByPlaceholderText('sk-...')).toBeTruthy());
     expect(container.querySelector('input[name="email"]')).toBeNull();
@@ -203,8 +204,6 @@ describe('CreateAccountModal', () => {
     const numberInputs = container.querySelectorAll<HTMLInputElement>('input[type="number"]');
     fireEvent.change(numberInputs[0]!, { target: { value: '6' } });
     fireEvent.change(numberInputs[1]!, { target: { value: '1.25' } });
-    await user.click(screen.getByText('Default'));
-
     fireEvent.submit(formElement(container));
 
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({

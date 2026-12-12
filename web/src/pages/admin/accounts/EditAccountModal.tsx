@@ -246,9 +246,7 @@ export function EditAccountModal({
     isValidRateMultiplierValue(parseRateMultiplier(rateMultiplierInput));
   const modelDowngradeThresholdValue = parseModelDowngradeThresholdInput(modelDowngradeThresholdInput);
   const modelDowngradeThresholdValid = isValidModelDowngradeThresholdInput(modelDowngradeThresholdInput);
-  const availableGroups = (groupsData?.list ?? []).filter(
-    (group) => group.platform === account.platform,
-  );
+  const availableGroups = groupsData?.list ?? [];
 
   const toggleGroup = (id: number) => {
     if (groupIds.includes(id)) {
@@ -462,7 +460,7 @@ export function EditAccountModal({
                                 <span className="min-w-0">
                                   <span className="block truncate">{group.name}</span>
                                   <span className="block truncate text-[10px] text-text-tertiary">
-                                    {pName(group.platform)}
+                                    #{group.id}
                                   </span>
                                 </span>
                               </NativeCheckbox>

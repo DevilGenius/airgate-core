@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -345,6 +346,7 @@ func decodeHostPayload(payload []byte, out interface{}) error {
 }
 
 type hostSelectAccountRequest struct {
+	Platform          string  `json:"platform"`
 	GroupID           int64   `json:"group_id"`
 	Model             string  `json:"model"`
 	Method            string  `json:"method"`
@@ -361,8 +363,9 @@ type hostReportAccountResultRequest struct {
 }
 
 type hostProbeForwardRequest struct {
-	GroupID int64  `json:"group_id"`
-	Model   string `json:"model"`
+	Platform string `json:"platform"`
+	GroupID  int64  `json:"group_id"`
+	Model    string `json:"model"`
 }
 
 type hostForwardRequest struct {
@@ -465,6 +468,37 @@ type hostDeleteTaskRequest struct {
 	UserID   int64  `json:"user_id"`
 }
 
+// Direct plugin calls use physical models, not the native bundle alias path.
+// Never guess between platforms that can serve the same request.
+func (h *HostService) hostPlatform(g *routegraph.GroupNode, explicit, path, model string) string {
+	if platform := strings.TrimSpace(explicit); platform != "" {
+		return platform
+	}
+	platforms := make(map[string]bool)
+	for _, a := range g.AccountsForModel(model) {
+		platforms[a.Platform] = true
+	}
+	if len(platforms) == 1 {
+		for p := range platforms {
+			return p
+		}
+	}
+	var match string
+	for p := range platforms {
+		if path != "" && h.manager.MatchPluginByPlatformAndPath(p, path) == nil {
+			continue
+		}
+		if path == "" && !slices.Contains(h.manager.routingRuntime.ProbeModels(p, int64(g.ID)), model) {
+			continue
+		}
+		if match != "" {
+			return ""
+		}
+		match = p
+	}
+	return match
+}
+
 // selectAccount 调度选号：走和真实用户请求完全相同的路径。
 func (h *HostService) selectAccount(ctx context.Context, req hostSelectAccountRequest) (map[string]interface{}, error) {
 	if req.GroupID <= 0 {
@@ -475,9 +509,13 @@ func (h *HostService) selectAccount(ctx context.Context, req hostSelectAccountRe
 		return nil, status.Error(codes.NotFound, "分组不存在")
 	}
 
+	platform := h.hostPlatform(g, req.Platform, req.Path, req.Model)
+	if platform == "" {
+		return nil, status.Error(codes.InvalidArgument, "请指定调度平台")
+	}
 	model := req.Model
 	if model == "" {
-		if models := h.manager.routingRuntime.ProbeModels(g.Platform, req.GroupID); len(models) > 0 {
+		if models := h.manager.routingRuntime.ProbeModels(platform, req.GroupID); len(models) > 0 {
 			model = models[0]
 		}
 	}
@@ -488,13 +526,13 @@ func (h *HostService) selectAccount(ctx context.Context, req hostSelectAccountRe
 	}
 
 	plans := dispatchresolver.ResolveDispatchPlans(
-		g.Platform,
+		platform,
 		nil,
 		hostForwardMethodFromString(req.Method),
 		req.Path,
 		model,
 	)
-	acc, plan, err := h.pickHostAccount(ctx, plans, g.Platform, g.ID, req.SessionID, excludeIDs...)
+	acc, plan, err := h.pickHostAccount(ctx, plans, platform, g.ID, req.SessionID, excludeIDs...)
 	if err != nil {
 		if cerr := hostContextError(err); cerr != nil {
 			return nil, cerr
@@ -537,28 +575,32 @@ func (h *HostService) probeForward(ctx context.Context, req hostProbeForwardRequ
 	if g == nil {
 		return errProbeResp("group_not_found", "分组不存在", start), nil
 	}
-	resp["platform"] = g.Platform
+	platform := h.hostPlatform(g, req.Platform, "", req.Model)
+	if platform == "" {
+		return errProbeResp("invalid_arg", "请指定探测平台", start), nil
+	}
+	resp["platform"] = platform
 
 	model := req.Model
 	if model == "" {
-		if models := h.manager.routingRuntime.ProbeModels(g.Platform, req.GroupID); len(models) > 0 {
+		if models := h.manager.routingRuntime.ProbeModels(platform, req.GroupID); len(models) > 0 {
 			model = models[0]
 		}
 	}
 	if model == "" {
-		return errProbeResp("no_model", fmt.Sprintf("platform %s 没有可用 model", g.Platform), start), nil
+		return errProbeResp("no_model", fmt.Sprintf("platform %s 没有可用 model", platform), start), nil
 	}
 	resp["model"] = model
 
 	plans := dispatchresolver.ResolveDispatchPlans(
-		g.Platform,
+		platform,
 		nil,
 		http.MethodPost,
 		"",
 		model,
 	)
 	// 调度选号
-	acc, plan, err := h.pickHostAccount(ctx, plans, g.Platform, g.ID, "")
+	acc, plan, err := h.pickHostAccount(ctx, plans, platform, g.ID, "")
 	if err != nil {
 		if cerr := hostContextError(err); cerr != nil {
 			return nil, cerr
@@ -570,9 +612,9 @@ func (h *HostService) probeForward(ctx context.Context, req hostProbeForwardRequ
 
 	accFull := acc
 
-	inst := h.manager.GetPluginByPlatform(g.Platform)
+	inst := h.manager.GetPluginByPlatform(acc.Platform)
 	if inst == nil || inst.Gateway == nil {
-		return errProbeResp("plugin_missing", "platform "+g.Platform+" 没有可用插件", start), nil
+		return errProbeResp("plugin_missing", "platform "+acc.Platform+" 没有可用插件", start), nil
 	}
 
 	// 构造最小探测请求：固定 prompt "hi"，stream=false（无需 Writer，结果通过 Body 返回）
@@ -679,7 +721,6 @@ func (h *HostService) listGroups(ctx context.Context) (map[string]interface{}, e
 		items = append(items, map[string]interface{}{
 			"id":              int64(g.ID),
 			"name":            g.Name,
-			"platform":        g.Platform,
 			"is_exclusive":    g.IsExclusive,
 			"rate_multiplier": g.RateMultiplier,
 		})
@@ -1509,14 +1550,18 @@ func (h *HostService) hostForwardRoutes(ctx context.Context, req hostForwardRequ
 		if clientModel == "" {
 			return nil, "", status.Error(codes.InvalidArgument, "model required")
 		}
+		platform := h.hostPlatform(g, protoHeadersToHTTPHost(req.Headers).Get("X-Airgate-Platform"), req.Path, clientModel)
+		if platform == "" {
+			return nil, "", status.Error(codes.InvalidArgument, "请指定转发平台")
+		}
 		plans := dispatchresolver.ResolveDispatchPlans(
-			g.Platform,
+			platform,
 			nil,
 			hostForwardMethod(req),
 			req.Path,
 			clientModel,
 		)
-		plans = routing.FilterDispatchPlansByAccounts(g, plans)
+		plans = routing.FilterDispatchPlansByAccounts(g, platform, plans)
 		if len(plans) == 0 {
 			slog.Warn("host_forward_group_model_policy_unmatched",
 				sdk.LogFieldGroupID, req.GroupID,
@@ -1525,7 +1570,7 @@ func (h *HostService) hostForwardRoutes(ctx context.Context, req hostForwardRequ
 			)
 			return nil, "", hostForwardGenericError()
 		}
-		entGroup := &ent.Group{ID: g.ID, Platform: g.Platform, OperationPolicies: g.OperationPolicies}
+		entGroup := &ent.Group{ID: g.ID, OperationPolicies: g.OperationPolicies}
 		if !routing.GroupMatchesRequirements(entGroup, routing.RequirementsFromDispatchPlans(plans)).OK {
 			slog.Warn("host_forward_group_requirement_unmet",
 				sdk.LogFieldGroupID, req.GroupID,
@@ -1536,7 +1581,7 @@ func (h *HostService) hostForwardRoutes(ctx context.Context, req hostForwardRequ
 		}
 		return []routing.Candidate{{
 			GroupID:                g.ID,
-			Platform:               g.Platform,
+			Platform:               platform,
 			EffectiveRate:          billing.ResolveBillingRateForGroup(u.GroupRates, g.ID, g.RateMultiplier),
 			GroupRateMultiplier:    g.RateMultiplier,
 			GroupServiceTier:       g.ServiceTier,
@@ -1729,11 +1774,11 @@ func hostResolvedModelPlans(route routing.Candidate, req hostForwardRequest, tar
 		req.Path,
 		targetClientModel,
 	)
-	plans = routing.FilterDispatchPlansByAccounts(group, plans)
+	plans = routing.FilterDispatchPlansByAccounts(group, route.Platform, plans)
 	if len(plans) == 0 {
 		return nil, false
 	}
-	entGroup := &ent.Group{ID: group.ID, Platform: group.Platform, OperationPolicies: group.OperationPolicies}
+	entGroup := &ent.Group{ID: group.ID, OperationPolicies: group.OperationPolicies}
 	if !routing.GroupMatchesRequirements(entGroup, routing.RequirementsFromDispatchPlans(plans)).OK {
 		return nil, false
 	}

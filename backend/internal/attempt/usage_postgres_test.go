@@ -36,8 +36,8 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	}
 	user := client.User.Create().SetEmail("owner@test.invalid").SetPasswordHash("hash").SetBalance(10).SaveX(ctx)
 	client.User.Create().SetEmail("other@test.invalid").SetPasswordHash("hash").SaveX(ctx)
-	group := client.Group.Create().SetName("private").SetPlatform("openai").SetIsExclusive(true).SaveX(ctx)
-	client.Group.Create().SetName("other").SetPlatform("openai").SaveX(ctx)
+	group := client.Group.Create().SetName("private").SetIsExclusive(true).SaveX(ctx)
+	client.Group.Create().SetName("other").SaveX(ctx)
 	client.Account.Create().SetName("primary").SetPlatform("openai").SetType("apikey").AddGroups(group).SaveX(ctx)
 	client.APIKey.Create().SetName("test").SetKeyHash("hash").SetUser(user).SetGroup(group).SaveX(ctx)
 	t.Run("credential feedback", func(t *testing.T) {

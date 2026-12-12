@@ -227,12 +227,12 @@ func TestPluginMonitorNilAndPureHelperBranches(t *testing.T) {
 func TestRequestContinuationHeaderAndPlatformBranches(t *testing.T) {
 	c, _ := pluginTestContext(http.MethodPost, "/v1/responses")
 	c.Request.Header.Set("X-Airgate-Platform", " claude ")
-	if got := requestedPlatform(c, &auth.APIKeyInfo{GroupPlatform: "openai"}); got != "claude" {
+	if got := requestedPlatform(c); got != "claude" {
 		t.Fatalf("requestedPlatform header = %q, want claude", got)
 	}
 	c.Request.Header.Del("X-Airgate-Platform")
-	if got := requestedPlatform(c, &auth.APIKeyInfo{GroupPlatform: "openai"}); got != "openai" {
-		t.Fatalf("requestedPlatform group = %q, want openai", got)
+	if got := requestedPlatform(c); got != "" {
+		t.Fatalf("requestedPlatform without header = %q, want path-based selection", got)
 	}
 
 	headers := http.Header{}
@@ -438,7 +438,7 @@ func TestParseRequestSuccessAndUnauthenticatedBranches(t *testing.T) {
 	c.Request.Body = ioNopCloser{strings.NewReader(`{"model":"gpt-4.1","stream":true,"metadata":{"user_id":"user_session_abc"},"previous_response_id":"resp_prev"}`)}
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Request.Header.Set("X-Airgate-Platform", "openai")
-	c.Set(middleware.CtxKeyKeyInfo, &auth.APIKeyInfo{UserID: 1, KeyID: 2, GroupID: 3, GroupPlatform: "claude"})
+	c.Set(middleware.CtxKeyKeyInfo, &auth.APIKeyInfo{UserID: 1, KeyID: 2, GroupID: 3})
 
 	state, ok := forwarder.parseRequest(c)
 	if !ok || state == nil {

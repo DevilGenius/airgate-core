@@ -162,8 +162,8 @@ describe('GroupCheckboxList', () => {
     render(
       <GroupCheckboxList
         groups={[
-          { id: 1, name: 'Primary', platform: 'openai' },
-          { id: 2, name: 'Backup', platform: 'claude' },
+          { id: 1, name: 'Primary' },
+          { id: 2, name: 'Backup' },
         ]}
         selectedIds={[1]}
         onChange={onChange}

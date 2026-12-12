@@ -134,7 +134,7 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 }
 
 func TestCandidateEffortNeverLeaksAcrossRetries(t *testing.T) {
-	const original = `{"model":"gpt-6.2-sol","input":"hi","reasoning":{"effort":"xhigh"}}`
+	const original = `{"model":"gpt-6.2-sol","input":"hi","reasoning":{"effort":"xhigh","summary":"auto"},"include":["reasoning.encrypted_content"],"prompt_cache_key":"session"}`
 	r := NativeResolver{Interface: protocol.Interface{Protocol: "responses"}, Input: protocol.RawRequest{Body: []byte(original), Headers: map[string]string{"test": "kept"}}, InputEffort: "xhigh", Requirements: &protocol.Requirements{}}
 	for _, id := range []protocol.ID{"responses", "chat", "messages"} {
 		endpoint := execution.Endpoint{Interface: protocol.Interface{Protocol: id}}
@@ -145,6 +145,11 @@ func TestCandidateEffortNeverLeaksAcrossRetries(t *testing.T) {
 			prepared := r.inputFor(endpoint, effort)
 			if prepared.err != nil || !bytes.Contains(prepared.raw.Body, []byte(`"`+effort+`"`)) || string(r.Input.Body) != original {
 				t.Fatal(id, effort, string(prepared.raw.Body), prepared.err)
+			}
+			for _, field := range []string{`"reasoning.encrypted_content"`, `"summary"`, `"prompt_cache_key"`} {
+				if bytes.Contains(prepared.raw.Body, []byte(field)) != (id == "responses") {
+					t.Fatalf("unexpected %s after conversion to %s: %s", field, id, prepared.raw.Body)
+				}
 			}
 			if id == "responses" && prepared.raw.Headers["test"] != "kept" {
 				t.Fatal("lost native header")
@@ -202,7 +207,7 @@ func TestRoutingAuthorizationCacheNeverRetainsRequestFilters(t *testing.T) {
 
 func TestGroupLimitsUsesExecutionModelAndLiveMembership(t *testing.T) {
 	a := &ent.Account{ID: 1, Platform: "claude", Type: "apikey", ModelPolicy: modelpolicy.Policy{Deny: []string{"blocked"}}}
-	g := &ent.Group{ID: 1, Platform: "openai", Edges: ent.GroupEdges{Accounts: []*ent.Account{a}}}
+	g := &ent.Group{ID: 1, Edges: ent.GroupEdges{Accounts: []*ent.Account{a}}}
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{g})
 	defer restore()
 	lookup := (&NativeResolver{GroupID: 1, Scheduler: scheduler.NewScheduler(nil, nil)}).Limits

@@ -55,7 +55,11 @@ function clonePluginSettings(
 ): Record<string, Record<string, string>> {
   const result: Record<string, Record<string, string>> = {};
   for (const [plugin, values] of Object.entries(settings ?? {})) {
-    result[plugin] = Object.fromEntries(Object.entries(values).filter(([key]) => !/(^|[_.-])(price|billing|cost)([_.-]|$)/i.test(key)));
+    const entries = Object.entries(values).filter(([key]) =>
+      !(plugin.toLowerCase() === 'openai' && key.toLowerCase() === 'basispoints') &&
+      !/(^|[_.-])(price|billing|cost)([_.-]|$)/i.test(key),
+    );
+    if (entries.length) result[plugin] = Object.fromEntries(entries);
   }
   return result;
 }
@@ -97,7 +101,6 @@ export function GroupFormModal({
   onClose,
   onSubmit,
   loading,
-  platforms,
 }: {
   open: boolean;
   title: string;
@@ -105,7 +108,6 @@ export function GroupFormModal({
   onClose: () => void;
   onSubmit: (data: CreateGroupReq | UpdateGroupReq) => void;
   loading: boolean;
-  platforms: string[];
 }) {
   const { t } = useTranslation();
   const isEdit = !!group;
@@ -114,39 +116,30 @@ export function GroupFormModal({
     is_exclusive: group?.is_exclusive ?? false,
     name: group?.name ?? '',
     note: group?.note ?? '',
-    platform: group?.platform ?? '',
     rate_multiplier: String(group?.rate_multiplier ?? 1),
     sort_weight: group?.sort_weight ?? 0,
     status_visible: group?.status_visible ?? true,
     subscription_type: group?.subscription_type ?? 'standard' as const,
   });
-  const [basispointsEnabled, setBasispointsEnabled] = useState(group?.plugin_settings?.openai?.basispoints === 'true');
   const [quotas, setQuotas] = useState(parseQuotas(group?.quotas as Record<string, unknown> | undefined));
   const [claudeCodeOnly, setClaudeCodeOnly] = useState(group?.plugin_settings?.claude?.claude_code_only === 'true');
   const [openaiOperations, setOpenAIOperations] = useState<OpenAIOperations>(() => parseOpenAIOperations(group?.operation_policies));
   const [copyFromGroupIds, setCopyFromGroupIds] = useState<number[]>([]);
 
   const { data: copySourceData } = useQuery({
-    queryKey: queryKeys.groupsOverview('copy', form.platform),
-    queryFn: () => groupsApi.overview({ page: 1, page_size: 100, platform: form.platform }),
-    enabled: !isEdit && !!form.platform && open,
+    queryKey: queryKeys.groupsOverview('copy'),
+    queryFn: () => groupsApi.overview({ page: 1, page_size: 100 }),
+    enabled: !isEdit && open,
   });
   const copySourceGroups: GroupOverviewResp[] = copySourceData?.list ?? [];
-  const platformOptions = [
-    { id: '', label: t('groups.select_platform') },
-    ...platforms.map((platform) => ({ id: platform, label: platform })),
-  ];
-  const selectedPlatformLabel = platformOptions.find((item) => item.id === form.platform)?.label ?? t('groups.select_platform');
   const copyFromGroupIdSet = new Set(copyFromGroupIds);
   const copySourceGroupById = new Map(copySourceGroups.map((group) => [group.id, group]));
   const copyAccountOptions = [
     {
       id: '',
-      label: !form.platform
-        ? t('groups.copy_accounts_select_platform_first')
-        : copySourceGroups.length === 0
-          ? t('groups.copy_accounts_empty')
-          : t('groups.copy_accounts_placeholder'),
+      label: copySourceGroups.length === 0
+        ? t('groups.copy_accounts_empty')
+        : t('groups.copy_accounts_placeholder'),
     },
     ...copySourceGroups
       .filter((copyGroup) => !copyFromGroupIdSet.has(copyGroup.id))
@@ -166,32 +159,18 @@ export function GroupFormModal({
   const rateMultiplierValid = rateMultiplierEmpty || isValidRateMultiplierValue(rateMultiplierValue);
 
   const handleSubmit = () => {
-    if (!isEdit && (!form.name || !form.platform)) return;
+    if (!form.name.trim()) return;
     if (!rateMultiplierEmpty && !isValidRateMultiplierValue(rateMultiplierValue)) return;
     const rateMultiplier = rateMultiplierEmpty ? null : rateMultiplierValue;
 
     const pluginSettings = clonePluginSettings(group?.plugin_settings);
-    if (form.platform === 'claude') {
-      pluginSettings.claude = {
-        ...(pluginSettings.claude ?? {}),
-        claude_code_only: claudeCodeOnly ? 'true' : 'false',
-      };
-    }
-    if (form.platform === 'openai') {
-      pluginSettings.openai = { ...pluginSettings.openai, basispoints: String(basispointsEnabled) };
-    }
-    const operationPolicies = form.platform === 'openai'
-      ? buildOperationPolicies(group?.operation_policies, openaiOperations)
-      : group?.operation_policies;
-    const { platform, ...values } = form;
+    pluginSettings.claude = { ...pluginSettings.claude, claude_code_only: String(claudeCodeOnly) };
 
     onSubmit({
-      ...values,
-      ...(!isEdit ? { platform } : {}),
-      note: form.note,
+      ...form,
       rate_multiplier: rateMultiplier,
-      operation_policies: operationPolicies,
-      plugin_settings: Object.keys(pluginSettings).length > 0 ? pluginSettings : undefined,
+      operation_policies: buildOperationPolicies(group?.operation_policies, openaiOperations),
+      plugin_settings: pluginSettings,
       quotas: form.subscription_type === 'subscription' ? buildQuotas(quotas) : undefined,
       subscription_type: form.subscription_type as 'standard' | 'subscription',
       ...(!isEdit && copyFromGroupIds.length > 0
@@ -234,28 +213,6 @@ export function GroupFormModal({
           </div>
         </HeroTextField>
 
-        {isEdit ? (
-          <HeroTextField fullWidth isDisabled>
-            <Label>{t('groups.platform')}</Label>
-            <Input value={form.platform} disabled />
-          </HeroTextField>
-        ) : (
-          <div className="space-y-1.5">
-            <Label>{t('groups.platform')}</Label>
-            <SimpleSelect
-              ariaLabel={t('groups.platform')}
-            fullWidth
-              items={platformOptions.map((item) => ({ key: item.id, label: item.label }))}
-            selectedKey={form.platform}
-              selectedLabel={selectedPlatformLabel}
-            onSelectionChange={(key) => {
-              setForm({ ...form, platform: key });
-              setCopyFromGroupIds([]);
-            }}
-            />
-          </div>
-        )}
-
         {!isEdit ? (
           <div>
             <p className="mb-1.5 text-xs font-medium uppercaser text-text-secondary">
@@ -284,7 +241,6 @@ export function GroupFormModal({
             ) : null}
             <SimpleSelect
               fullWidth
-              isDisabled={!form.platform}
               ariaLabel={t('groups.copy_accounts_title')}
               items={copyAccountOptions.map((item) => ({ key: item.id, label: item.label }))}
               selectedKey=""
@@ -364,19 +320,9 @@ export function GroupFormModal({
           <Description>{t('groups.note_hint')}</Description>
         </HeroTextField>
 
-        {form.platform === 'openai' ? (
+        <section className="space-y-3">
+          <h3 className="text-sm font-medium">OpenAI</h3>
           <div className="grid grid-cols-2 items-start gap-4">
-            <NativeCheckbox
-              contentStyle={{ alignItems: 'flex-start' }}
-              ariaLabel={t('groups.openai_basispoints')}
-              isSelected={basispointsEnabled}
-              onChange={setBasispointsEnabled}
-            >
-              <span>
-                <span className="block text-sm text-text">{t('groups.openai_basispoints')}</span>
-                <span className="mt-1 block text-[11px] text-text-tertiary">{t('groups.openai_basispoints_hint')}</span>
-              </span>
-            </NativeCheckbox>
             <NativeCheckbox
               contentStyle={{ alignItems: 'flex-start' }}
               isSelected={openaiOperations.imagesApi}
@@ -407,9 +353,10 @@ export function GroupFormModal({
               </span>
             </NativeCheckbox>
           </div>
-        ) : null}
+        </section>
 
-        {form.platform === 'claude' ? (
+        <section className="space-y-3">
+          <h3 className="text-sm font-medium">Claude</h3>
           <NativeSwitch
             isSelected={claudeCodeOnly}
             label={(
@@ -422,7 +369,7 @@ export function GroupFormModal({
             )}
             onChange={setClaudeCodeOnly}
           />
-        ) : null}
+        </section>
 
         {form.subscription_type === 'subscription' ? (
           <div>

@@ -29,7 +29,6 @@ func TestRecordSyncPersistsUserEmailSnapshot(t *testing.T) {
 	user := createBillingTestUser(t, ctx, db, "billing-snapshot@example.com")
 	group, err := db.Group.Create().
 		SetName("OpenAI").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
@@ -83,7 +82,7 @@ func TestUsageRecordingUpdatesAccountLastUsedAtForAccessAndImage(t *testing.T) {
 
 	ctx := context.Background()
 	user := createBillingTestUser(t, ctx, db, "billing-last-used@example.com")
-	group := db.Group.Create().SetName("OpenAI").SetPlatform("openai").SaveX(ctx)
+	group := db.Group.Create().SetName("OpenAI").SaveX(ctx)
 	account := db.Account.Create().SetName("acc").SetPlatform("openai").SaveX(ctx)
 	recorder := NewRecorder(db, 1)
 
@@ -146,7 +145,6 @@ func TestBatchInsertIsIdempotentByBillingEventID(t *testing.T) {
 	}
 	group, err := db.Group.Create().
 		SetName("OpenAI").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
@@ -1174,7 +1172,6 @@ func createBillingFixture(t *testing.T, ctx context.Context, db *ent.Client, suf
 	user := createBillingTestUser(t, ctx, db, "billing-"+suffix+"@example.com")
 	group, err := db.Group.Create().
 		SetName("group-" + suffix).
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)

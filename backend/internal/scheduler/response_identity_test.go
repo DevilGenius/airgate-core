@@ -28,7 +28,7 @@ func TestResponseAffinityIsScopedByUserAndKey(t *testing.T) {
 func TestForeignResponseCannotFallThroughToUnscopedAccountSelection(t *testing.T) {
 	s := newSelectionTestScheduler(Normal)
 	account := newSelectionTestAccount(42)
-	seedSelectionTestGroup(t, 7, "openai", []*ent.Account{account}, nil)
+	seedSelectionTestGroup(t, 7, []*ent.Account{account})
 	s.BindResponseAccount(t.Context(), 7, "openai", "known-response", 42, 1, 11)
 	_, err := s.SelectAccountWithOptions(t.Context(), "openai", "gpt-4.1", 2, 7, "", AccountSelectionOptions{PreviousResponseID: "known-response", APIKeyID: 11})
 	if !errors.Is(err, ErrContinuationAffinityMissing) {

@@ -4,6 +4,8 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/DevilGenius/airgate-core/ent"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -21,6 +23,20 @@ func TestMatchPluginByPlatformAndPath(t *testing.T) {
 				{Method: "POST", Path: "/v1/messages"},
 			},
 		},
+	}
+
+	openai := &ent.Account{ID: 1, Platform: "openai"}
+	anthropic := &ent.Account{ID: 2, Platform: "anthropic"}
+	restore := routegraph.SetSnapshotForTesting([]*ent.Group{
+		{ID: 1, Edges: ent.GroupEdges{Accounts: []*ent.Account{openai}}},
+		{ID: 2, Edges: ent.GroupEdges{Accounts: []*ent.Account{openai, anthropic}}},
+	})
+	defer restore()
+	if got, ambiguous := mgr.matchPluginByPathPrefix("/v1/messages", routegraph.Group(1)); ambiguous || got == nil || got.Platform != "openai" {
+		t.Fatalf("unexpected single eligible plugin: %v", got)
+	}
+	if got, ambiguous := mgr.matchPluginByPathPrefix("/v1/messages", routegraph.Group(2)); !ambiguous || got != nil {
+		t.Fatal("shared direct route must require a platform rather than pick a random plugin")
 	}
 
 	inst := mgr.MatchPluginByPlatformAndPath("anthropic", "/v1/messages")

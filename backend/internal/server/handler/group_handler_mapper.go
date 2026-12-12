@@ -9,7 +9,6 @@ func toGroupRespFromDomain(item appgroup.Group) dto.GroupResp {
 	return dto.GroupResp{
 		ID:                int64(item.ID),
 		Name:              item.Name,
-		Platform:          item.Platform,
 		RateMultiplier:    item.RateMultiplier,
 		IsExclusive:       item.IsExclusive,
 		StatusVisible:     item.StatusVisible,

@@ -613,9 +613,6 @@ func (s *Scheduler) routeAccounts(platform, model string, groupID int) ([]*ent.A
 	if groupNode == nil {
 		return nil, ErrGroupNotFound
 	}
-	if groupNode.Platform != platform {
-		return nil, ErrNoAvailableAccount
-	}
 	var accounts []*ent.Account
 	for _, a := range groupNode.AccountsForModel(model) {
 		if a.Platform == platform {

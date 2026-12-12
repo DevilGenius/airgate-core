@@ -158,7 +158,7 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
         {view === 'overview' && <RoutingOverview catalog={catalog} onNavigate={onNavigate} onPreview={focusPreview}
           busy={busy} published={published} bindingsPanel={bindingBundleID !== null && groupList && !groupList.error ? (
             <GroupsPanel bundleID={bindingBundleID} groups={groupList.items} bindings={bindings} bundles={bundles}
-              platformName={platformName} disabled={busy} onBind={onBind} />
+              disabled={busy} onBind={onBind} />
           ) : null} previewPanel={(
             <section ref={previewSection} tabIndex={-1} aria-label="路由预览" className={styles.previewCard}>
               <PreviewPanel catalog={catalog} requestOrder={requests} groupList={groupList} onRetryGroups={onRetryGroups} initialModel={previewModel} />

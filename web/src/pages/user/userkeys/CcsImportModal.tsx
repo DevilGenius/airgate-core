@@ -5,32 +5,15 @@ import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim'
 import { Terminal } from 'lucide-react';
 import { useToast } from '../../../shared/ui';
 import { apikeysApi } from '../../../shared/api/apikeys';
-import type { APIKeyResp, GroupResp } from '../../../shared/types';
+import type { APIKeyResp } from '../../../shared/types';
 
 function executeCcsImport(
   baseUrl: string,
   apiKey: string,
   clientType: 'claude' | 'codex',
-  platform: string,
   toast: (type: 'success' | 'error', msg: string) => void,
   t: (key: string) => string,
 ) {
-  let app: string;
-  let endpoint: string;
-
-  if (platform === 'openai') {
-    if (clientType === 'claude') {
-      app = 'claude';
-      endpoint = baseUrl;
-    } else {
-      app = 'codex';
-      endpoint = baseUrl;
-    }
-  } else {
-    app = 'claude';
-    endpoint = baseUrl;
-  }
-
   const usageScript = `({
     request: {
       url: "{{baseUrl}}/v1/usage",
@@ -51,10 +34,10 @@ function executeCcsImport(
   const siteName = document.title || 'AirGate';
   const params = new URLSearchParams({
     resource: 'provider',
-    app,
+    app: clientType,
     name: siteName,
     homepage: baseUrl,
-    endpoint,
+    endpoint: baseUrl,
     apiKey,
     configFormat: 'json',
     usageEnabled: 'true',
@@ -96,7 +79,7 @@ function executeCcsImport(
   }
 }
 
-export function useCcsImportModal(groupMap: Map<number, GroupResp>) {
+export function useCcsImportModal() {
   const { toast } = useToast();
   const { t } = useTranslation();
 
@@ -122,15 +105,9 @@ export function useCcsImportModal(groupMap: Map<number, GroupResp>) {
     setCcsKeyValue(null);
   }, []);
 
-  const getGroupPlatform = (groupId: number | null) =>
-    groupId == null ? '' : groupMap.get(groupId)?.platform || '';
-
-  const ccsPlatform = ccsTarget ? getGroupPlatform(ccsTarget.group_id) : '';
-
   return {
     ccsTarget,
     ccsKeyValue,
-    ccsPlatform,
     openCcsModal,
     closeCcsModal,
   };
@@ -139,12 +116,12 @@ export function useCcsImportModal(groupMap: Map<number, GroupResp>) {
 export function CcsImportModal({
   open,
   ccsKeyValue,
-  ccsPlatform,
+  groupBound,
   onClose,
 }: {
   open: boolean;
   ccsKeyValue: string | null;
-  ccsPlatform: string;
+  groupBound: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -169,7 +146,7 @@ export function CcsImportModal({
             </Modal.Header>
             <Modal.Body>
       {ccsKeyValue ? (
-        ccsPlatform ? (
+        groupBound ? (
           <div className="space-y-3">
             <p className="text-sm text-text-secondary">
               {t('user_keys.ccs_select_desc')}
@@ -180,7 +157,7 @@ export function CcsImportModal({
                 variant="secondary"
                 className="h-auto flex-col gap-2 p-4"
                 onPress={() => {
-                  executeCcsImport(baseUrl, ccsKeyValue, 'claude', ccsPlatform, toast, t);
+                  executeCcsImport(baseUrl, ccsKeyValue, 'claude', toast, t);
                   onClose();
                 }}
               >
@@ -193,13 +170,11 @@ export function CcsImportModal({
                 </span>
               </Button>
 
-              {/* OpenAI 平台额外显示 Codex CLI */}
-              {ccsPlatform === 'openai' && (
                 <Button
                   variant="secondary"
                   className="h-auto flex-col gap-2 p-4"
                   onPress={() => {
-                    executeCcsImport(baseUrl, ccsKeyValue, 'codex', ccsPlatform, toast, t);
+                    executeCcsImport(baseUrl, ccsKeyValue, 'codex', toast, t);
                     onClose();
                   }}
                 >
@@ -211,7 +186,6 @@ export function CcsImportModal({
                     {t('user_keys.ccs_codex_desc')}
                   </span>
                 </Button>
-              )}
             </div>
           </div>
         ) : (

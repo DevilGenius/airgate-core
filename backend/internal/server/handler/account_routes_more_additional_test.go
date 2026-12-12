@@ -68,7 +68,7 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
 		}
 	}()
 
-	group, err := db.Group.Create().SetName("Plus Pool").SetPlatform("openai").Save(ctx)
+	group, err := db.Group.Create().SetName("Plus Pool").Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}

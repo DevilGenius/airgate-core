@@ -43,7 +43,6 @@ func TestCreateClonesMutableFields(t *testing.T) {
 
 	_, err := service.Create(t.Context(), CreateInput{
 		Name:             "默认分组",
-		Platform:         "openai",
 		SubscriptionType: "standard",
 		Quotas:           quotas,
 	})
@@ -73,7 +72,6 @@ func TestCreateNormalizesImagesOperationsAsCombinedSwitch(t *testing.T) {
 
 	_, err := service.Create(t.Context(), CreateInput{
 		Name:             "图片分组",
-		Platform:         "openai",
 		SubscriptionType: "standard",
 		OperationPolicies: map[string]bool{
 			"images.generate":            true,
@@ -124,7 +122,6 @@ func TestCreateRejectsInvalidRateMultiplier(t *testing.T) {
 
 	_, err := service.Create(t.Context(), CreateInput{
 		Name:             "默认分组",
-		Platform:         "openai",
 		SubscriptionType: "standard",
 		RateMultiplier:   &rate,
 	})
@@ -148,7 +145,6 @@ func TestCreateAllowsMinimumPositiveRateMultiplier(t *testing.T) {
 	rate := 0.01
 	if _, err := service.Create(t.Context(), CreateInput{
 		Name:             "默认分组",
-		Platform:         "openai",
 		SubscriptionType: "standard",
 		RateMultiplier:   &rate,
 	}); err != nil {
@@ -290,7 +286,7 @@ func TestUpdateClonesPluginSettings(t *testing.T) {
 	}, stubConcurrencyReader{})
 
 	rate := 1.25
-	pluginSettings := map[string]map[string]string{"openai": {"image_enabled": "true"}}
+	pluginSettings := map[string]map[string]string{"openai": {"image_enabled": "true", "basispoints": "true"}}
 
 	if _, err := service.Update(t.Context(), 1, UpdateInput{
 		RateMultiplier: &rate,
@@ -299,6 +295,9 @@ func TestUpdateClonesPluginSettings(t *testing.T) {
 		t.Fatalf("Update() error = %v", err)
 	}
 
+	if _, ok := captured.PluginSettings["openai"]["basispoints"]; ok || pluginSettings["openai"]["basispoints"] != "true" {
+		t.Fatal("retired transport setting persisted or input mutated")
+	}
 	pluginSettings["openai"]["image_enabled"] = "false"
 	if captured.PluginSettings["openai"]["image_enabled"] != "true" {
 		t.Fatalf("PluginSettings was not cloned: %+v", captured.PluginSettings)

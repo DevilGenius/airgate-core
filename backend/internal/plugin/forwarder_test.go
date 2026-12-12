@@ -494,7 +494,7 @@ func TestParseRequestRejectsGETImageSubmitBeforeScheduling(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/images/generations", nil)
-	c.Set(middleware.CtxKeyKeyInfo, &auth.APIKeyInfo{UserID: 11, KeyID: 22, GroupPlatform: "openai"})
+	c.Set(middleware.CtxKeyKeyInfo, &auth.APIKeyInfo{UserID: 11, KeyID: 22})
 
 	state, ok := (&Forwarder{}).parseRequest(c)
 	if ok {
@@ -518,7 +518,7 @@ func TestParseRequestRejectsImageSubmitWithoutModelBeforeScheduling(t *testing.T
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{}`))
 	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(middleware.CtxKeyKeyInfo, &auth.APIKeyInfo{UserID: 11, KeyID: 22, GroupPlatform: "openai"})
+	c.Set(middleware.CtxKeyKeyInfo, &auth.APIKeyInfo{UserID: 11, KeyID: 22})
 
 	state, ok := (&Forwarder{}).parseRequest(c)
 	if ok {
@@ -540,7 +540,7 @@ func TestParseRequestRejectsForwardRequestWithoutModelBeforeScheduling(t *testin
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"messages":[]}`))
 	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(middleware.CtxKeyKeyInfo, &auth.APIKeyInfo{UserID: 11, KeyID: 22, GroupPlatform: "openai"})
+	c.Set(middleware.CtxKeyKeyInfo, &auth.APIKeyInfo{UserID: 11, KeyID: 22})
 
 	state, ok := (&Forwarder{}).parseRequest(c)
 	if ok {
@@ -915,7 +915,7 @@ func TestApplyModelRerouteRebuildsDispatchPlan(t *testing.T) {
 			Wire:       "internal-long-wire",
 		}},
 	}}}
-	group := &ent.Group{ID: 7, Platform: "openai"}
+	group := &ent.Group{ID: 7}
 	group.Edges.Accounts = []*ent.Account{{
 		ID:          100,
 		Name:        "long-context",
@@ -932,8 +932,7 @@ func TestApplyModelRerouteRebuildsDispatchPlan(t *testing.T) {
 		requestPath:       "/v1/responses",
 		requestedPlatform: "openai",
 		keyInfo: &auth.APIKeyInfo{
-			GroupID:       7,
-			GroupPlatform: "openai",
+			GroupID: 7,
 		},
 		dispatch: newDispatchChain([]sdk.DispatchPlan{{
 			ClientModel:     "gpt-short",
@@ -1035,7 +1034,7 @@ func TestHostModelReroutePlansRequireDifferentAvailableModel(t *testing.T) {
 	}}}
 	dispatchresolver.RegisterPlatformDSL("openai", longContextDSL)
 	t.Cleanup(func() { dispatchresolver.UnregisterPlatformDSL("openai") })
-	group := &ent.Group{ID: 43, Platform: "openai"}
+	group := &ent.Group{ID: 43}
 	group.Edges.Accounts = []*ent.Account{{
 		ID:          101,
 		Name:        "long-context",
@@ -1045,7 +1044,7 @@ func TestHostModelReroutePlansRequireDifferentAvailableModel(t *testing.T) {
 	}}
 	routegraph.SetSnapshotForTesting([]*ent.Group{group})
 
-	route := routing.Candidate{GroupID: group.ID, Platform: group.Platform}
+	route := routing.Candidate{GroupID: group.ID, Platform: "openai"}
 	req := hostForwardRequest{Method: http.MethodPost, Path: "/v1/responses", Model: "gpt-short"}
 	plans, ok := hostModelReroutePlans(route, req, "gpt-short", "gpt-long")
 	if !ok || len(plans) != 1 || plans[0].ClientModel != "gpt-long" ||
@@ -1083,7 +1082,7 @@ func TestPickAccountRechecksPrimaryAfterFallbackWasSelectedForPoolMiss(t *testin
 		Extra:            map[string]interface{}{},
 		SchedulingWeight: 100,
 	}
-	group := &ent.Group{ID: 42, Platform: "openai"}
+	group := &ent.Group{ID: 42}
 	group.Edges.Accounts = []*ent.Account{fallback}
 	routegraph.SetSnapshotForTesting([]*ent.Group{group})
 
@@ -1144,10 +1143,10 @@ func TestCanStartForwardAttemptStopsImagesAtFailoverCap(t *testing.T) {
 }
 
 func TestThirdPickKeepsSamePlanWhenItHasHigherPriority(t *testing.T) {
-	group := &ent.Group{ID: 42, Platform: "openai"}
+	group := &ent.Group{ID: 42}
 	for i, plan := range []string{"team", "team", "team", "plus"} {
 		group.Edges.Accounts = append(group.Edges.Accounts, &ent.Account{
-			ID: i + 1, Platform: group.Platform, Type: "oauth", State: account.StateActive,
+			ID: i + 1, Platform: "openai", Type: "oauth", State: account.StateActive,
 			Priority: 100 - i, SchedulingWeight: 100, Credentials: map[string]string{"plan_type": plan},
 		})
 	}
@@ -1157,13 +1156,13 @@ func TestThirdPickKeepsSamePlanWhenItHasHigherPriority(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	plans := []sdk.DispatchPlan{{SchedulingModel: "model"}}
-	state := &forwardState{requestedPlatform: group.Platform, keyInfo: &auth.APIKeyInfo{GroupID: group.ID}, dispatch: newDispatchChain(plans)}
+	state := &forwardState{requestedPlatform: "openai", keyInfo: &auth.APIKeyInfo{GroupID: group.ID}, dispatch: newDispatchChain(plans)}
 	var excluded []int
 	for want := 1; want <= 3; want++ {
 		if err := f.pickAccount(c, state, excluded...); err != nil || state.account == nil || state.account.ID != want {
 			t.Fatalf("HTTP attempt %d: account=%v err=%v", want, state.account, err)
 		}
-		got, _, err := h.pickHostAccount(t.Context(), plans, group.Platform, group.ID, "", excluded...)
+		got, _, err := h.pickHostAccount(t.Context(), plans, "openai", group.ID, "", excluded...)
 		if err != nil || got == nil || got.ID != want {
 			t.Fatalf("Host attempt %d: account=%v err=%v", want, got, err)
 		}
@@ -1307,7 +1306,6 @@ func TestRoutesForAPIKeyUsesBoundGroupOnly(t *testing.T) {
 		},
 		keyInfo: &auth.APIKeyInfo{
 			GroupID:                42,
-			GroupPlatform:          "openai",
 			GroupRateMultiplier:    1.5,
 			UserGroupRates:         map[int64]float64{42: 0.7, 99: 0.1},
 			GroupOperationPolicies: map[string]bool{"responses.image_generation": true},
@@ -1352,7 +1350,6 @@ func TestRoutesForAPIKeyRejectsImageWhenBoundGroupDisabled(t *testing.T) {
 		},
 		keyInfo: &auth.APIKeyInfo{
 			GroupID:                42,
-			GroupPlatform:          "openai",
 			GroupOperationPolicies: map[string]bool{},
 		},
 	}
@@ -1368,7 +1365,6 @@ func TestRoutesForAPIKeyAllowsChatWithoutOperationGate(t *testing.T) {
 
 	state := &forwardState{keyInfo: &auth.APIKeyInfo{
 		GroupID:                42,
-		GroupPlatform:          "openai",
 		GroupOperationPolicies: map[string]bool{"responses.image_generation": true},
 	}}
 
@@ -1390,7 +1386,6 @@ func TestAPIKeyGroupRequirementErrorImageDisabled(t *testing.T) {
 			Message:           "当前分组未开启文本路径图片生成功能",
 		},
 		keyInfo: &auth.APIKeyInfo{
-			GroupPlatform:          "openai",
 			GroupOperationPolicies: map[string]bool{},
 		},
 	})
@@ -1413,7 +1408,6 @@ func TestAPIKeyGroupRequirementAllowsPlainChat(t *testing.T) {
 
 	result := apiKeyGroupMatchResult(&forwardState{
 		keyInfo: &auth.APIKeyInfo{
-			GroupPlatform:          "openai",
 			GroupOperationPolicies: map[string]bool{"responses.image_generation": true},
 		},
 	})

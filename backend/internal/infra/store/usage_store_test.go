@@ -212,7 +212,7 @@ func TestUsageStoreAdminAccountSearchIncludesSoftDeletedAccounts(t *testing.T) {
 
 	ctx := context.Background()
 	user := createTestUser(t, db, "usage-account-search@example.com")
-	group, err := db.Group.Create().SetName("Account Search Group").SetPlatform("openai").Save(ctx)
+	group, err := db.Group.Create().SetName("Account Search Group").Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}

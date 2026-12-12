@@ -132,7 +132,6 @@ func TestAuthAPIKeyLoginGetMeAndVerifyMailRoutesWithSQLite(t *testing.T) {
 	}
 	groupEnt, err := db.Group.Create().
 		SetName("Login Group").
-		SetPlatform("openai").
 		SetRateMultiplier(1.5).
 		SetSubscriptionType("standard").
 		Save(ctx)
@@ -174,7 +173,7 @@ func TestAuthAPIKeyLoginGetMeAndVerifyMailRoutesWithSQLite(t *testing.T) {
 		c.Set(middleware.CtxKeyAPIKeyID, key.ID)
 	}, userHandler.GetMe)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
-	if !strings.Contains(w.Body.String(), `"api_key_platform":"openai"`) || !strings.Contains(w.Body.String(), `"api_key_rate":1.799`) {
+	if strings.Contains(w.Body.String(), `"api_key_platform"`) || !strings.Contains(w.Body.String(), `"api_key_rate":1.799`) {
 		t.Fatalf("get me api key body = %s", w.Body.String())
 	}
 

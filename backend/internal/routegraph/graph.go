@@ -3,7 +3,8 @@ package routegraph
 import (
 	"context"
 	"database/sql"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,17 +20,15 @@ import (
 )
 
 type Snapshot struct {
-	groupsByID       map[int]*GroupNode
-	groupsByPlatform map[string][]*GroupNode
-	usersByID        map[int]*UserNode
-	apiKeysByID      map[int]*APIKeyNode
-	refreshedAt      time.Time
+	groupsByID  map[int]*GroupNode
+	usersByID   map[int]*UserNode
+	apiKeysByID map[int]*APIKeyNode
+	refreshedAt time.Time
 }
 
 type GroupNode struct {
 	ID                int
 	Name              string
-	Platform          string
 	RateMultiplier    float64
 	IsExclusive       bool
 	AllowedUsers      map[int]struct{}
@@ -414,12 +413,12 @@ func Group(id int) *GroupNode {
 	return snapshot.groupsByID[id]
 }
 
-func GroupsByPlatform(platform string) []*GroupNode {
+func Groups() []*GroupNode {
 	snapshot := Current()
 	if snapshot == nil {
 		return nil
 	}
-	return snapshot.groupsByPlatform[platform]
+	return slices.Collect(maps.Values(snapshot.groupsByID))
 }
 
 func User(id int) *UserNode {
@@ -477,16 +476,13 @@ func (g *GroupNode) AccountsForModel(model string) []*ent.Account {
 	return out
 }
 
-// HasAccountForModel reports whether at least one account can serve model after static policies.
-func (g *GroupNode) HasAccountForModel(model string) bool {
+// HasAccountForModel checks the platform and model on the same account.
+func (g *GroupNode) HasAccountForModel(platform, model string) bool {
 	if g == nil {
 		return false
 	}
-	if !g.hasModelConstraints {
-		return len(g.accountRefs) > 0
-	}
 	for _, node := range g.Accounts {
-		if node == nil || node.Account == nil || node.Account.DeletedAt != nil || !node.modelPolicy.Allows(model) {
+		if node == nil || node.Account == nil || node.Account.Platform != platform || node.Account.DeletedAt != nil || !node.modelPolicy.Allows(model) {
 			continue
 		}
 		return true
@@ -522,11 +518,10 @@ func updateSnapshot(mutator func(*Snapshot)) {
 
 func newEmptySnapshot() *Snapshot {
 	return &Snapshot{
-		groupsByID:       make(map[int]*GroupNode),
-		groupsByPlatform: make(map[string][]*GroupNode),
-		usersByID:        make(map[int]*UserNode),
-		apiKeysByID:      make(map[int]*APIKeyNode),
-		refreshedAt:      time.Now(),
+		groupsByID:  make(map[int]*GroupNode),
+		usersByID:   make(map[int]*UserNode),
+		apiKeysByID: make(map[int]*APIKeyNode),
+		refreshedAt: time.Now(),
 	}
 }
 
@@ -535,17 +530,13 @@ func cloneSnapshot(base *Snapshot) *Snapshot {
 		return newEmptySnapshot()
 	}
 	next := &Snapshot{
-		groupsByID:       make(map[int]*GroupNode, len(base.groupsByID)),
-		groupsByPlatform: make(map[string][]*GroupNode, len(base.groupsByPlatform)),
-		usersByID:        make(map[int]*UserNode, len(base.usersByID)),
-		apiKeysByID:      make(map[int]*APIKeyNode, len(base.apiKeysByID)),
-		refreshedAt:      base.refreshedAt,
+		groupsByID:  make(map[int]*GroupNode, len(base.groupsByID)),
+		usersByID:   make(map[int]*UserNode, len(base.usersByID)),
+		apiKeysByID: make(map[int]*APIKeyNode, len(base.apiKeysByID)),
+		refreshedAt: base.refreshedAt,
 	}
 	for id, group := range base.groupsByID {
 		next.groupsByID[id] = group
-	}
-	for platform, groups := range base.groupsByPlatform {
-		next.groupsByPlatform[platform] = append([]*GroupNode(nil), groups...)
 	}
 	for id, user := range base.usersByID {
 		next.usersByID[id] = user
@@ -560,7 +551,6 @@ func buildGroupNode(group *ent.Group) *GroupNode {
 	node := &GroupNode{
 		ID:                group.ID,
 		Name:              group.Name,
-		Platform:          group.Platform,
 		RateMultiplier:    group.RateMultiplier,
 		IsExclusive:       group.IsExclusive,
 		AllowedUsers:      make(map[int]struct{}, len(group.Edges.AllowedUsers)),
@@ -656,33 +646,14 @@ func putGroupNode(snapshot *Snapshot, group *GroupNode) {
 	if snapshot == nil || group == nil {
 		return
 	}
-	removeGroupNode(snapshot, group.ID)
 	snapshot.groupsByID[group.ID] = group
-	snapshot.groupsByPlatform[group.Platform] = append(snapshot.groupsByPlatform[group.Platform], group)
-	sortPlatformGroups(snapshot.groupsByPlatform[group.Platform])
 }
 
 func removeGroupNode(snapshot *Snapshot, groupID int) {
 	if snapshot == nil {
 		return
 	}
-	old := snapshot.groupsByID[groupID]
-	if old == nil {
-		return
-	}
 	delete(snapshot.groupsByID, groupID)
-	groups := snapshot.groupsByPlatform[old.Platform]
-	for i, group := range groups {
-		if group.ID == groupID {
-			groups = append(groups[:i], groups[i+1:]...)
-			break
-		}
-	}
-	if len(groups) == 0 {
-		delete(snapshot.groupsByPlatform, old.Platform)
-	} else {
-		snapshot.groupsByPlatform[old.Platform] = groups
-	}
 }
 
 func putAccountNode(snapshot *Snapshot, account *AccountNode) {
@@ -781,17 +752,6 @@ func replaceAllowedUser(snapshot *Snapshot, userID int, allowedGroupIDs map[int]
 	for _, group := range changedGroups {
 		putGroupNode(snapshot, group)
 	}
-}
-
-func sortPlatformGroups(groups []*GroupNode) {
-	sort.Slice(groups, func(i, j int) bool {
-		a := groups[i]
-		b := groups[j]
-		if a.SortWeight != b.SortWeight {
-			return a.SortWeight > b.SortWeight
-		}
-		return a.ID < b.ID
-	})
 }
 
 func accountCategoryKeys(account *ent.Account) []string {

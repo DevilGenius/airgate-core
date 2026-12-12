@@ -22,7 +22,7 @@ func TestUsagePageIndexMatchesFiltersAndImmutablePages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group, err := db.Group.Create().SetName("pages-group").SetPlatform("openai").Save(ctx)
+	group, err := db.Group.Create().SetName("pages-group").Save(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

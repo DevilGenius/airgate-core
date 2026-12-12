@@ -27,9 +27,9 @@ func TestNeitherClientNorGroupCanInjectPricingHeaders(t *testing.T) {
 	const price = "X-Airgate-Plugin-Openai-Image-Price-1k"
 	const policy = "X-Airgate-Plugin-Openai-Basispoints-Standard-Key-Billing"
 	source := http.Header{price: {"0"}, policy: {"true"}}
-	settings := map[string]map[string]string{"openai": {"image_PRICE.1k": "0.03", "basispoints_standard_key_billing": "true", "basispoints": "true"}}
+	settings := map[string]map[string]string{"openai": {"image_PRICE.1k": "0.03", "basispoints_standard_key_billing": "true"}, "claude": {"claude_code_only": "true"}}
 	for _, h := range []http.Header{buildHeaders(source, &auth.APIKeyInfo{GroupPluginSettings: settings}), hostForwardHeaders(hostForwardRequest{Headers: map[string]any{price: "0", policy: "true"}}, routing.Candidate{GroupPluginSettings: settings})} {
-		if h.Get(price) != "" || h.Get(policy) != "" || h.Get("X-Airgate-Plugin-Openai-Basispoints") != "true" {
+		if h.Get(price) != "" || h.Get(policy) != "" || h.Get("X-Airgate-Plugin-Claude-Claude-Code-Only") != "true" {
 			t.Fatal(h)
 		}
 	}

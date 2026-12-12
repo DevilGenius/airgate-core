@@ -55,7 +55,6 @@ func TestForwarderWriteResultOutcomeBranchesWithSQLite(t *testing.T) {
 			UserEmail:           "user@example.com",
 			KeyID:               11,
 			GroupID:             12,
-			GroupPlatform:       "openai",
 			GroupRateMultiplier: 1,
 			SellRate:            1,
 		},
@@ -221,7 +220,6 @@ func TestForwarderRecordUsagePersistsFallbackRecord(t *testing.T) {
 	}
 	group, err := db.Group.Create().
 		SetName("record-usage").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
@@ -276,7 +274,6 @@ func TestForwarderRecordUsagePersistsFallbackRecord(t *testing.T) {
 			UserEmail:           user.Email,
 			KeyID:               key.ID,
 			GroupID:             group.ID,
-			GroupPlatform:       "openai",
 			GroupRateMultiplier: 1,
 			SellRate:            2,
 		},

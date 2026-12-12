@@ -565,7 +565,7 @@ export function BulkEditAccountModal({
                     <span className="min-w-0">
                       <span className="block truncate">{group.name}</span>
                       <span className="block truncate text-[10px] text-text-tertiary">
-                        {group.platform}
+                        #{group.id}
                       </span>
                     </span>
                   </NativeCheckbox>

@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
@@ -100,21 +101,32 @@ func (m *Manager) MatchPluginByRoute(method, path string) *PluginInstance {
 	return nil
 }
 
-// MatchPluginByPathPrefix 根据路径前缀匹配插件。
-func (m *Manager) MatchPluginByPathPrefix(path string) *PluginInstance {
+// A shared path must not pick a platform by Go map iteration order. The
+// scheduler still checks model policy and availability after path resolution.
+func (m *Manager) matchPluginByPathPrefix(path string, group *routegraph.GroupNode) (match *PluginInstance, ambiguous bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	for pluginName, routes := range m.routeCache {
+		inst := m.instances[pluginName]
+		if inst == nil {
+			continue
+		}
 		for _, route := range routes {
-			if matchRoutePath(route.Path, path) {
-				if inst, ok := m.instances[pluginName]; ok {
-					return inst
-				}
+			if !matchRoutePath(route.Path, path) {
+				continue
 			}
+			if group != nil && !group.HasAccountForModel(inst.Platform, "") {
+				break
+			}
+			if match != nil {
+				return nil, true
+			}
+			match = inst
+			break
 		}
 	}
-	return nil
+	return match, false
 }
 
 // MatchPluginByPlatformAndPath 根据平台和路径匹配插件。

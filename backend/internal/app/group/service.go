@@ -114,20 +114,18 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Group, error) 
 	input.RateMultiplier = &rateMultiplier
 	input.Quotas = cloneQuotas(input.Quotas)
 	input.OperationPolicies = normalizeOperationPolicies(input.OperationPolicies)
-	input.PluginSettings = clonePluginSettings(input.PluginSettings)
+	input.PluginSettings = NormalizePluginSettings(input.PluginSettings)
 	g, err := s.repo.Create(ctx, input)
 	if err != nil {
 		logger.Error("group_persist_failed",
 			"op", "create",
 			"name", input.Name,
-			sdk.LogFieldPlatform, input.Platform,
 			sdk.LogFieldError, err)
 		return g, err
 	}
 	logger.Info("group_create_succeeded",
 		sdk.LogFieldGroupID, g.ID,
-		"name", g.Name,
-		sdk.LogFieldPlatform, g.Platform)
+		"name", g.Name)
 	return g, err
 }
 
@@ -141,7 +139,7 @@ func (s *Service) Update(ctx context.Context, id int, input UpdateInput) (Group,
 	}
 	input.Quotas = cloneQuotas(input.Quotas)
 	input.OperationPolicies = normalizeOperationPolicies(input.OperationPolicies)
-	input.PluginSettings = clonePluginSettings(input.PluginSettings)
+	input.PluginSettings = NormalizePluginSettings(input.PluginSettings)
 	g, err := s.repo.Update(ctx, id, input)
 	if err != nil {
 		logger.Error("group_persist_failed",

@@ -7,54 +7,21 @@ import { useToast } from '../../../shared/ui';
 import { useClipboard } from '../../../shared/hooks/useClipboard';
 import { useSiteSettings } from '../../../app/providers/SiteSettingsProvider';
 import { apikeysApi } from '../../../shared/api/apikeys';
-import type { APIKeyResp, GroupResp } from '../../../shared/types';
+import type { APIKeyResp } from '../../../shared/types';
 
 function getUseKeyConfig(
   baseUrl: string,
-  platform: string,
   tab: 'claude' | 'codex',
   shell: 'unix' | 'cmd' | 'powershell',
   apiKey: string,
   t: (key: string) => string,
 ): { files: Array<{ path: string; content: string; hint?: string }> } {
-  // OpenAI 平台同时支持 Claude Code（通过 /v1/messages 适配）和 Codex CLI
-  if (platform === 'openai') {
-    if (tab === 'claude') {
-      // Claude Code 配置 — 通过 OpenAI 插件的 Anthropic 协议适配
-      if (shell === 'unix') {
-        return {
-          files: [
-            {
-              path: '~/.bashrc 或 ~/.zshrc',
-              content: `export ANTHROPIC_BASE_URL="${baseUrl}"\nexport ANTHROPIC_API_KEY="${apiKey}"`,
-            },
-          ],
-        };
-      } else if (shell === 'cmd') {
-        return {
-          files: [
-            {
-              path: 'CMD',
-              content: `set ANTHROPIC_BASE_URL=${baseUrl}\nset ANTHROPIC_API_KEY=${apiKey}`,
-            },
-          ],
-        };
-      } else {
-        return {
-          files: [
-            {
-              path: 'PowerShell',
-              content: `$env:ANTHROPIC_BASE_URL="${baseUrl}"\n$env:ANTHROPIC_API_KEY="${apiKey}"`,
-            },
-          ],
-        };
-      }
-    } else {
-      // Provider 与密钥统一配置在 config.toml；JSON 字符串转义兼容 TOML basic string。
-      const configPath = shell === 'unix' ? '~/.codex/config.toml' : '%USERPROFILE%\\.codex\\config.toml';
-      const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, '');
-      const codexBaseUrl = trimmedBaseUrl.endsWith('/v1') ? trimmedBaseUrl : `${trimmedBaseUrl}/v1`;
-      const configToml = `model_provider = "custom"
+  if (tab === 'codex') {
+    // Provider 与密钥统一配置在 config.toml；JSON 字符串转义兼容 TOML basic string。
+    const configPath = shell === 'unix' ? '~/.codex/config.toml' : '%USERPROFILE%\\.codex\\config.toml';
+    const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, '');
+    const codexBaseUrl = trimmedBaseUrl.endsWith('/v1') ? trimmedBaseUrl : `${trimmedBaseUrl}/v1`;
+    const configToml = `model_provider = "custom"
 model = "gpt-5.6-sol"
 model_reasoning_effort = "xhigh"
 
@@ -65,19 +32,11 @@ wire_api = "responses"
 requires_openai_auth = true
 experimental_bearer_token = ${JSON.stringify(apiKey)}
 `;
-      return {
-        files: [
-          {
-            path: configPath,
-            content: configToml,
-            hint: t('user_keys.codex_config_toml_hint'),
-          },
-        ],
-      };
-    }
+    return {
+      files: [{ path: configPath, content: configToml, hint: t('user_keys.codex_config_toml_hint') }],
+    };
   }
 
-  // 默认/其他平台 — 使用 Claude 标准配置
   if (shell === 'unix') {
     return {
       files: [
@@ -108,7 +67,7 @@ experimental_bearer_token = ${JSON.stringify(apiKey)}
   }
 }
 
-export function useUseKeyModal(groupMap: Map<number, GroupResp>) {
+export function useUseKeyModal() {
   const { toast } = useToast();
   const { t } = useTranslation();
 
@@ -138,12 +97,6 @@ export function useUseKeyModal(groupMap: Map<number, GroupResp>) {
     setUseKeyValue(null);
   }, []);
 
-  const getGroupPlatform = (groupId: number | null) =>
-    groupId == null ? '' : groupMap.get(groupId)?.platform || '';
-
-  const useKeyPlatform = useKeyTarget ? getGroupPlatform(useKeyTarget.group_id) : '';
-  const showClientTabs = useKeyPlatform === 'openai';
-
   return {
     useKeyTarget,
     useKeyValue,
@@ -151,8 +104,6 @@ export function useUseKeyModal(groupMap: Map<number, GroupResp>) {
     setUseKeyTab,
     useKeyShell,
     setUseKeyShell,
-    useKeyPlatform,
-    showClientTabs,
     openUseKeyModal,
     closeUseKeyModal,
   };
@@ -161,8 +112,6 @@ export function useUseKeyModal(groupMap: Map<number, GroupResp>) {
 export function UseKeyModal({
   useKeyTarget,
   useKeyValue,
-  useKeyPlatform,
-  showClientTabs,
   useKeyTab,
   setUseKeyTab,
   useKeyShell,
@@ -171,8 +120,6 @@ export function UseKeyModal({
 }: {
   useKeyTarget: APIKeyResp | null;
   useKeyValue: string | null;
-  useKeyPlatform: string;
-  showClientTabs: boolean;
   useKeyTab: 'claude' | 'codex';
   setUseKeyTab: (tab: 'claude' | 'codex') => void;
   useKeyShell: 'unix' | 'cmd' | 'powershell';
@@ -205,15 +152,13 @@ export function UseKeyModal({
             </Modal.Header>
             <Modal.Body>
       {useKeyValue ? (
-        useKeyPlatform ? (
+        useKeyTarget?.group_id != null ? (
           <div className="space-y-4">
             <p className="text-sm text-text-secondary">
               {t('user_keys.use_key_desc')}
             </p>
 
-            {/* 客户端选择 Tab（OpenAI 平台时显示） */}
-            {showClientTabs && (
-              <div className="flex gap-1">
+            <div className="flex gap-1">
                 <Button
                   fullWidth
                   size="sm"
@@ -230,8 +175,7 @@ export function UseKeyModal({
                 >
                   Codex CLI
                 </Button>
-              </div>
-            )}
+            </div>
 
             {/* OS/Shell Tab */}
             <div className="flex gap-1">
@@ -275,7 +219,7 @@ export function UseKeyModal({
             </div>
 
             {/* 配置代码块 */}
-            {getUseKeyConfig(baseUrl, useKeyPlatform, useKeyTab, useKeyShell, useKeyValue, t).files.map(
+            {getUseKeyConfig(baseUrl, useKeyTab, useKeyShell, useKeyValue, t).files.map(
               (file, idx) => (
                 <div key={idx}>
                   {file.hint && (

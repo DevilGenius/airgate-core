@@ -27,7 +27,6 @@ func TestAccountStoreCRUDListsAndAggregates(t *testing.T) {
 	ctx := context.Background()
 	group, err := db.Group.Create().
 		SetName("Account Group").
-		SetPlatform("openai").
 		SetRateMultiplier(2).
 		Save(ctx)
 	if err != nil {
@@ -35,7 +34,6 @@ func TestAccountStoreCRUDListsAndAggregates(t *testing.T) {
 	}
 	otherGroup, err := db.Group.Create().
 		SetName("Other Account Group").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create other group: %v", err)
@@ -359,7 +357,6 @@ func TestAPIKeyStoreMutationsAccessAndUsage(t *testing.T) {
 	ctx := context.Background()
 	group, err := db.Group.Create().
 		SetName("API Key Group").
-		SetPlatform("openai").
 		SetRateMultiplier(2).
 		Save(ctx)
 	if err != nil {
@@ -367,7 +364,6 @@ func TestAPIKeyStoreMutationsAccessAndUsage(t *testing.T) {
 	}
 	exclusive, err := db.Group.Create().
 		SetName("Exclusive Group").
-		SetPlatform("openai").
 		SetIsExclusive(true).
 		Save(ctx)
 	if err != nil {
@@ -375,7 +371,6 @@ func TestAPIKeyStoreMutationsAccessAndUsage(t *testing.T) {
 	}
 	allowedExclusive, err := db.Group.Create().
 		SetName("Allowed Exclusive Group").
-		SetPlatform("openai").
 		SetIsExclusive(true).
 		Save(ctx)
 	if err != nil {
@@ -575,7 +570,7 @@ func TestUsageStoreSummariesStatsAndCursorFilters(t *testing.T) {
 	ctx := context.Background()
 	user := createTestUser(t, db, "usage-store@example.com")
 	otherUser := createTestUser(t, db, "usage-other@example.com")
-	group, err := db.Group.Create().SetName("Usage Group").SetPlatform("openai").Save(ctx)
+	group, err := db.Group.Create().SetName("Usage Group").Save(ctx)
 	if err != nil {
 		t.Fatalf("create usage group: %v", err)
 	}

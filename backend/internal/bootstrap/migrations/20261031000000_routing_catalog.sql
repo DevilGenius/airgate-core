@@ -4,10 +4,15 @@
 BEGIN;
 -- A group selects a published bundle; it cannot amend the compiled plan.
 ALTER TABLE public.groups
+    DROP COLUMN IF EXISTS platform,
     DROP COLUMN IF EXISTS model_routing,
     DROP COLUMN IF EXISTS dispatch_dsl,
     DROP COLUMN IF EXISTS model_policy,
     DROP COLUMN IF EXISTS account_type_model_policies;
+
+UPDATE public.groups
+SET plugin_settings = plugin_settings #- '{openai,basispoints}'
+WHERE plugin_settings #> '{openai,basispoints}' IS NOT NULL;
 -- Routing objects share public with the existing application tables.
 
 

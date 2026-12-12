@@ -145,7 +145,6 @@ export function CreateAccountModal({
     setPlatform(newPlatform);
     setCredentials({});
     setAccountType('');
-    setGroupIds([]);
     setBatchMode(false);
   };
 
@@ -264,7 +263,7 @@ export function CreateAccountModal({
   ];
   const selectedProxyLabel =
     proxyOptions.find((item) => item.id === (form.proxy_id == null ? '' : String(form.proxy_id)))?.label ?? t('accounts.no_proxy');
-  const availableGroups = (groupsData?.list ?? []).filter((group) => !platform || group.platform === platform);
+  const availableGroups = groupsData?.list ?? [];
   const toggleGroup = (id: number) => {
     if (groupIds.includes(id)) {
       setGroupIds((prev) => prev.filter((groupId) => groupId !== id));
@@ -502,7 +501,7 @@ export function CreateAccountModal({
                                 <span className="min-w-0">
                                   <span className="block truncate">{group.name}</span>
                                   <span className="block truncate text-[10px] text-text-tertiary">
-                                    {pName(group.platform)}
+                                    #{group.id}
                                   </span>
                                 </span>
                               </NativeCheckbox>

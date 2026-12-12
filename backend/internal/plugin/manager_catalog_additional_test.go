@@ -78,7 +78,7 @@ func TestManagerCatalogClonesAliasesAndMeta(t *testing.T) {
 	if got := mgr.MatchPluginByRoute(http.MethodPost, "/v1/chat/completions"); got == nil || got.Name != "gateway-openai" {
 		t.Fatalf("MatchPluginByRoute() = %+v", got)
 	}
-	if got := mgr.MatchPluginByPathPrefix("/v1/chat/completions/extra"); got == nil || got.Name != "gateway-openai" {
+	if got, ambiguous := mgr.matchPluginByPathPrefix("/v1/chat/completions/extra", nil); ambiguous || got == nil || got.Name != "gateway-openai" {
 		t.Fatalf("MatchPluginByPathPrefix() = %+v", got)
 	}
 	if got := mgr.MatchPluginByPlatformAndPath("openai", "/v1/chat/completions"); got == nil || got.Name != "gateway-openai" {

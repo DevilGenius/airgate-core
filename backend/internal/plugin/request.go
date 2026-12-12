@@ -23,6 +23,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/dispatchresolver"
 	"github.com/DevilGenius/airgate-core/internal/forwardpath"
 	"github.com/DevilGenius/airgate-core/internal/httpguard"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routing"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
@@ -103,11 +104,12 @@ func (f *Forwarder) parseRequest(c *gin.Context) (*forwardState, bool) {
 	if !validateRequestShape(c, keyInfo, path, parsed) {
 		return nil, false
 	}
-	requestedPlatform := requestedPlatform(c, keyInfo)
+	requestedPlatform := requestedPlatform(c)
 	inst := f.matchPlugin(c, keyInfo, requestedPlatform, path)
 	if inst == nil {
 		return nil, false
 	}
+	requestedPlatform = inst.Platform
 	method := requestTransportMethod(c.Request)
 	dispatchPlans := dispatchresolver.ResolveDispatchPlans(
 		requestedPlatform,
@@ -267,11 +269,8 @@ func validateRequestModel(c *gin.Context, keyInfo *auth.APIKeyInfo, path string,
 	return true
 }
 
-func requestedPlatform(c *gin.Context, keyInfo *auth.APIKeyInfo) string {
-	if platform := strings.TrimSpace(c.GetHeader("X-Airgate-Platform")); platform != "" {
-		return platform
-	}
-	return keyInfo.GroupPlatform
+func requestedPlatform(c *gin.Context) string {
+	return strings.TrimSpace(c.GetHeader("X-Airgate-Platform"))
 }
 
 func parseBody(body []byte, contentType string) parsedRequest {
@@ -682,7 +681,11 @@ func (f *Forwarder) matchPlugin(c *gin.Context, keyInfo *auth.APIKeyInfo, platfo
 		return nil
 	}
 
-	inst := f.manager.MatchPluginByPathPrefix(path)
+	inst, ambiguous := f.manager.matchPluginByPathPrefix(path, routegraph.Group(keyInfo.GroupID))
+	if ambiguous {
+		openAIError(c, http.StatusBadRequest, "invalid_request_error", "ambiguous_platform", "多个平台支持该路径，请指定 X-Airgate-Platform")
+		return nil
+	}
 	if inst == nil {
 		slog.Warn("plugin_route_not_found",
 			sdk.LogFieldPath, path,
@@ -761,6 +764,9 @@ func setPluginHeaders(headers http.Header, settings map[string]map[string]string
 		for k, v := range kv {
 			name := "X-Airgate-Plugin-" + canonicalHeaderToken(plugin) + "-" + canonicalHeaderToken(k)
 			if v == "" || strings.ContainsAny(name, "\r\n") || strings.ContainsAny(v, "\r\n") {
+				continue
+			}
+			if strings.EqualFold(name, "X-Airgate-Plugin-Openai-Basispoints") {
 				continue
 			}
 			switches := strings.Split(strings.ToLower(name), "-")

@@ -36,7 +36,6 @@ func TestHostServiceSchedulerProbeAndForwardRuntime(t *testing.T) {
 		SaveX(ctx)
 	group := db.Group.Create().
 		SetName("Forward Group").
-		SetPlatform("openai").
 		SetRateMultiplier(1.25).
 		SetPluginSettings(map[string]map[string]string{"openai": {"image_enabled": "true"}}).
 		SaveX(ctx)
@@ -227,11 +226,9 @@ func TestHostForwardRejectsInactivePrincipalsAndExclusiveBypass(t *testing.T) {
 		SaveX(ctx)
 	publicGroup := db.Group.Create().
 		SetName("public").
-		SetPlatform("openai").
 		SaveX(ctx)
 	exclusiveGroup := db.Group.Create().
 		SetName("exclusive").
-		SetPlatform("openai").
 		SetIsExclusive(true).
 		SaveX(ctx)
 	db.Account.Create().

@@ -26,7 +26,7 @@ func TestUnknownPlanPoliciesAcrossPlatforms(t *testing.T) {
 			defer routegraph.SetPlatformAccountPlans(test.platform, nil)
 			db := enttestOpen(t)
 			defer func() { _ = db.Close() }()
-			group := &ent.Group{ID: 123, Platform: test.platform}
+			group := &ent.Group{ID: 123}
 			plans := []string{test.known, "", "unrecognized_plan"}
 			if test.platform == "kiro" {
 				plans = append(plans, strings.ToLower(test.known))

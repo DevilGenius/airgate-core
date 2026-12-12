@@ -11,21 +11,25 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-function mount(platform: string) {
+function mount() {
   const onSubmit = vi.fn();
   const group: GroupResp = {
-    id: 18, name: 'Group', platform, rate_multiplier: 1,
+    id: 18, name: 'Group', rate_multiplier: 1,
     is_exclusive: false, status_visible: true, subscription_type: 'standard', sort_weight: 0,
     created_at: '2026-09-28T00:00:00Z', updated_at: '2026-09-28T00:00:00Z',
-    plugin_settings: { openai: { existing_setting: 'keep', image_price_1k: '0.04', basispoints_standard_key_billing: 'true' } },
+    plugin_settings: { openai: { basispoints: 'true', existing_setting: 'keep', image_price_1k: '0.04', basispoints_standard_key_billing: 'true' } },
   };
-  render(<GroupFormModal open title="Edit group" group={group} onClose={vi.fn()} onSubmit={onSubmit} loading={false} platforms={[platform]} />);
+  render(<GroupFormModal open title="Edit group" group={group} onClose={vi.fn()} onSubmit={onSubmit} loading={false} />);
   return onSubmit;
 }
 
 describe('Group configuration boundaries', () => {
-  it.each(['kiro', 'claude', 'openai'])('does not submit retired routing fields for %s', (platform) => {
-    const onSubmit = mount(platform);
+  it('shows independent plugin settings without a group platform', () => {
+    const onSubmit = mount();
+    expect(screen.queryByText('groups.platform')).not.toBeInTheDocument();
+    expect(screen.getByText('groups.claude_code_only')).toBeInTheDocument();
+    expect(screen.queryByText('groups.openai_basispoints')).not.toBeInTheDocument();
+    expect(screen.getByText('groups.openai_images_api')).toBeInTheDocument();
     expect(screen.queryByText('groups.account_type_model_policies')).not.toBeInTheDocument();
     expect(screen.queryByText('groups.image_pricing')).not.toBeInTheDocument();
     expect(screen.queryByText('groups.openai_basispoints_standard_key_billing')).not.toBeInTheDocument();
@@ -36,17 +40,19 @@ describe('Group configuration boundaries', () => {
     for (const key of ['platform', 'model_routing', 'dispatch_dsl', 'model_policy', 'account_type_model_policies']) {
       expect(payload).not.toHaveProperty(key);
     }
+    expect(payload.plugin_settings.openai).not.toHaveProperty('basispoints');
     expect(payload.plugin_settings.openai).not.toHaveProperty('image_price_1k');
     expect(payload.plugin_settings.openai).not.toHaveProperty('basispoints_standard_key_billing');
     expect(payload.plugin_settings.openai.existing_setting).toBe('keep');
   });
 
-  it('does not couple transport selection to pricing', () => {
-    const onSubmit = mount('openai');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'groups.openai_basispoints' }));
+  it('keeps image permissions independent of transport settings', () => {
+    const onSubmit = mount();
+    fireEvent.click(screen.getByText('groups.openai_images_api'));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      plugin_settings: { openai: { basispoints: 'true', existing_setting: 'keep' } },
+      operation_policies: { 'images.generate': true, 'images.edit': true },
+      plugin_settings: { claude: { claude_code_only: 'false' }, openai: { existing_setting: 'keep' } },
     }));
   });
 });

@@ -44,7 +44,7 @@ func TestHostStreamBillsConfirmedOutcomeAfterClientCancellation(t *testing.T) {
 			db := testdb.OpenMemoryEnt(t, "host_stream_completion_"+name, schema.WithGlobalUniqueID(false))
 			t.Cleanup(func() { _ = db.Close() })
 			user := db.User.Create().SetEmail(name + "@example.com").SetPasswordHash("hash").SetBalance(10).SaveX(ctx)
-			group := db.Group.Create().SetName(name).SetPlatform("openai").SaveX(ctx)
+			group := db.Group.Create().SetName(name).SaveX(ctx)
 			db.Account.Create().SetName(name).SetPlatform("openai").SetType("apikey").SetRateMultiplier(1).AddGroupIDs(group.ID).SaveX(ctx)
 			if err := routegraph.RefreshSync(ctx, db); err != nil {
 				t.Fatal(err)

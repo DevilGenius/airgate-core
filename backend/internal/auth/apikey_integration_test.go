@@ -32,7 +32,6 @@ func TestValidateAPIKeyIncludesUserEmail(t *testing.T) {
 	}
 	group, err := db.Group.Create().
 		SetName("OpenAI").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
@@ -260,7 +259,7 @@ func TestValidateAPIKeyRejectsMissingUserEdge(t *testing.T) {
 		return &ent.APIKey{
 			ID:    2,
 			Name:  "edge missing",
-			Edges: ent.APIKeyEdges{Group: &ent.Group{ID: 9, Name: "group", Platform: "openai"}},
+			Edges: ent.APIKeyEdges{Group: &ent.Group{ID: 9, Name: "group"}},
 		}, nil
 	}
 
@@ -349,7 +348,6 @@ func createAPIKeyTestGroup(t *testing.T, ctx context.Context, db *ent.Client, na
 	t.Helper()
 	group, err := db.Group.Create().
 		SetName(name).
-		SetPlatform(platform).
 		SetRateMultiplier(2).
 		SetServiceTier("priority").
 		SetOperationPolicies(map[string]bool{"responses": true}).

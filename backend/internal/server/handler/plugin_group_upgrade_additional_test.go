@@ -224,7 +224,6 @@ func TestUserGroupRateOverrideRoutesWithSQLite(t *testing.T) {
 	}
 	groupEnt, err := db.Group.Create().
 		SetName("Rate Group").
-		SetPlatform("openai").
 		SetSubscriptionType("standard").
 		Save(ctx)
 	if err != nil {

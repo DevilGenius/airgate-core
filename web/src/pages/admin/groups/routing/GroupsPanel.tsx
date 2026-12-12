@@ -4,12 +4,11 @@ import type { RoutingBinding, RoutingBindingChange, RoutingDraftSummary } from '
 import type { GroupOption } from './types';
 import styles from '../RoutingConfigModal.module.css';
 
-export function GroupsPanel({ bundleID, groups, bindings, bundles, platformName, disabled, onBind }: {
+export function GroupsPanel({ bundleID, groups, bindings, bundles, disabled, onBind }: {
   bundleID: number;
   groups: GroupOption[];
   bindings: RoutingBinding[];
   bundles: RoutingDraftSummary[];
-  platformName: (platform: string) => string;
   disabled?: boolean;
   onBind: (changes: RoutingBindingChange[]) => void;
 }) {
@@ -24,7 +23,7 @@ export function GroupsPanel({ bundleID, groups, bindings, bundles, platformName,
       {groups.map((group) => {
         const assignedID = assigned.get(group.id) ?? 0;
         const checked = assignedID === bundleID;
-        const details = group.platform ? `${platformName(group.platform)} · #${group.id}` : `#${group.id}`;
+        const details = `#${group.id}`;
         const bundleTitle = assignedID ? titles.get(assignedID) || '已发布配置' : '未绑定';
         const bundleLabel = assignedID ? `${bundleTitle} · #${assignedID}` : bundleTitle;
         const locked = disabled || (!checked && !canBind);

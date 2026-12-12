@@ -35,7 +35,7 @@ func TestStreamFinalOutcomeBillingSurvivesCancellation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			group, err := db.Group.Create().SetName(test.name).SetPlatform("openai").Save(ctx)
+			group, err := db.Group.Create().SetName(test.name).Save(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -55,7 +55,7 @@ func TestStreamFinalOutcomeBillingSurvivesCancellation(t *testing.T) {
 			}
 			monitor := &captureRequestMonitorRecorder{}
 			f := &Forwarder{scheduler: scheduler.NewScheduler(db, nil), calculator: billing.NewCalculator(), recorder: recorder, requestMonitor: monitor}
-			state := &forwardState{startedAt: time.Now(), stream: true, requestPath: "/v1/responses", requestedPlatform: "openai", model: "gpt-6-astra", account: account, plugin: &PluginInstance{Name: "openai", Platform: "openai"}, keyInfo: &auth.APIKeyInfo{UserID: user.ID, UserEmail: user.Email, KeyID: key.ID, GroupID: group.ID, GroupPlatform: "openai", GroupRateMultiplier: 1, SellRate: 1}}
+			state := &forwardState{startedAt: time.Now(), stream: true, requestPath: "/v1/responses", requestedPlatform: "openai", model: "gpt-6-astra", account: account, plugin: &PluginInstance{Name: "openai", Platform: "openai"}, keyInfo: &auth.APIKeyInfo{UserID: user.ID, UserEmail: user.Email, KeyID: key.ID, GroupID: group.ID, GroupRateMultiplier: 1, SellRate: 1}}
 			c, response := pluginTestContext(http.MethodPost, "/v1/responses")
 			requestCtx, cancel := context.WithCancel(c.Request.Context())
 			c.Request = c.Request.WithContext(requestCtx)

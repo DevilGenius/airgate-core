@@ -10,12 +10,14 @@ import type {
   GroupRateOverrideResp,
 } from '../types';
 
-const listGroups = (params: PageReq & { platform?: string; service_tier?: string }) =>
+type GroupListParams = Omit<PageReq, 'platform' | 'service_tier'> & { service_tier?: string };
+
+const listGroups = (params: GroupListParams) =>
   get<PagedData<GroupResp>>('/api/v1/admin/groups', params);
 
 export const groupsApi = {
   // 用户接口
-  listAvailable: (params: PageReq & { platform?: string }) =>
+  listAvailable: (params: Omit<PageReq, 'platform' | 'service_tier'>) =>
     get<PagedData<GroupResp>>('/api/v1/groups', params),
 
   // 管理员轻量配置列表
@@ -29,7 +31,7 @@ export const groupsApi = {
     }
   },
   // 分组管理页完整视图（显式包含账号/容量/用量统计）
-  overview: (params: PageReq & { platform?: string; service_tier?: string }) =>
+  overview: (params: GroupListParams) =>
     get<PagedData<GroupOverviewResp>>('/api/v1/admin/groups/overview', params),
   get: (id: number) => get<GroupResp>(`/api/v1/admin/groups/${id}`),
   create: (data: CreateGroupReq) => post<GroupResp>('/api/v1/admin/groups', data),

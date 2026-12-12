@@ -4,7 +4,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Button, Input, Modal, Spinner, TextField as HeroTextField, useOverlayState } from '@heroui/react';
 import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim';
 import { Check, Plus, Trash2, X } from 'lucide-react';
-import { PlatformIcon } from '../../../shared/ui';
 import { groupsApi } from '../../../shared/api/groups';
 import { usersApi } from '../../../shared/api/users';
 import { useCrudMutation } from '../../../shared/hooks/useCrudMutation';
@@ -140,10 +139,8 @@ export function GroupRateOverridesModal({ open, group, onClose }: GroupRateOverr
             </Modal.Header>
             <Modal.Body>
       <div className="mb-4 flex items-center gap-3 rounded-lg border border-glass-border px-3 py-2.5 text-sm">
-        <PlatformIcon platform={group.platform} className="h-4 w-4" />
         <span className="font-medium text-text">{group.name}</span>
-        <span className="text-text-tertiary">|</span>
-        <span className="text-text-tertiary">{group.platform}</span>
+        <span className="text-text-tertiary">#{group.id}</span>
         <span className="text-text-tertiary">|</span>
         <span className="text-text-tertiary">
           {t('groups.default_rate')}: <span className="font-mono text-primary">{formatRateMultiplier(group.rate_multiplier)}x</span>

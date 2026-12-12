@@ -32,25 +32,18 @@ type Candidate struct {
 }
 
 func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform string, userGroupRates map[int64]float64, input RequestInput) ([]Candidate, error) {
-	groups := routegraph.GroupsByPlatform(platform)
+	groups := routegraph.Groups()
+	resolved := dispatchresolver.ResolveDispatchPlans(platform, nil, input.Method, input.Path, input.ClientModel)
 
 	candidates := make([]Candidate, 0, len(groups))
 	for _, g := range groups {
-		plans := dispatchresolver.ResolveDispatchPlans(
-			platform,
-			nil,
-			input.Method,
-			input.Path,
-			input.ClientModel,
-		)
-		plans = FilterDispatchPlansByAccounts(g, plans)
+		plans := FilterDispatchPlansByAccounts(g, platform, resolved)
 		if len(plans) == 0 {
 			continue
 		}
 		requirements := RequirementsFromDispatchPlans(plans)
 		entGroup := &ent.Group{
 			ID:                g.ID,
-			Platform:          g.Platform,
 			OperationPolicies: g.OperationPolicies,
 		}
 		if !GroupMatchesRequirements(entGroup, requirements).OK {
@@ -63,7 +56,7 @@ func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform
 		}
 		candidates = append(candidates, Candidate{
 			GroupID:                g.ID,
-			Platform:               g.Platform,
+			Platform:               platform,
 			EffectiveRate:          billing.ResolveBillingRateForGroup(userGroupRates, g.ID, g.RateMultiplier),
 			GroupRateMultiplier:    g.RateMultiplier,
 			GroupServiceTier:       g.ServiceTier,
@@ -104,7 +97,7 @@ func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform
 }
 
 // FilterDispatchPlansByAccounts keeps dispatch plans that have at least one statically eligible account.
-func FilterDispatchPlansByAccounts(group *routegraph.GroupNode, plans []sdk.DispatchPlan) []sdk.DispatchPlan {
+func FilterDispatchPlansByAccounts(group *routegraph.GroupNode, platform string, plans []sdk.DispatchPlan) []sdk.DispatchPlan {
 	if group == nil || len(plans) == 0 {
 		return nil
 	}
@@ -113,7 +106,7 @@ func FilterDispatchPlansByAccounts(group *routegraph.GroupNode, plans []sdk.Disp
 		if plan.SchedulingModel == "" {
 			continue
 		}
-		if !group.HasAccountForModel(plan.SchedulingModel) {
+		if !group.HasAccountForModel(platform, plan.SchedulingModel) {
 			continue
 		}
 		filtered = append(filtered, plan)

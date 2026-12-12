@@ -24,7 +24,6 @@ func TestUserStoreCRUDKeysAndBalance(t *testing.T) {
 	ctx := context.Background()
 	group, err := db.Group.Create().
 		SetName("User Group").
-		SetPlatform("openai").
 		SetRateMultiplier(2).
 		Save(ctx)
 	if err != nil {
@@ -32,7 +31,6 @@ func TestUserStoreCRUDKeysAndBalance(t *testing.T) {
 	}
 	allowedGroup, err := db.Group.Create().
 		SetName("Allowed User Group").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create allowed group: %v", err)
@@ -189,7 +187,7 @@ func TestUserStoreCRUDKeysAndBalance(t *testing.T) {
 		t.Fatalf("GetAPIKeyInfo returned error: %v", err)
 	}
 	if info.Name != "user-store-key" || info.QuotaUSD != 100 || info.UsedQuota != 5 ||
-		info.SellRate != 1.25 || info.GroupRate != 4.5 || info.Platform != "openai" ||
+		info.SellRate != 1.25 || info.GroupRate != 4.5 ||
 		info.ExpiresAt == nil || !info.ExpiresAt.Equal(expiresAt) {
 		t.Fatalf("key info = %+v", info)
 	}

@@ -162,7 +162,6 @@ function APIKeyInfoBar() {
   // 原文 Key 仅在 API Key 登录当次会话内通过 sessionStorage 暂存；刷新页面后丢失，
   // 此时按钮会提示用户重新登录。
   const sessionKey = getSessionAPIKey();
-  const platform = user.api_key_platform || '';
   const canImportCcs = !!sessionKey;
 
   function handleImportCcs() {
@@ -261,7 +260,7 @@ function APIKeyInfoBar() {
         <CcsImportModal
           open={ccsOpen}
           ccsKeyValue={sessionKey}
-          ccsPlatform={platform}
+          groupBound
           onClose={() => setCcsOpen(false)}
         />
       </Card.Content>

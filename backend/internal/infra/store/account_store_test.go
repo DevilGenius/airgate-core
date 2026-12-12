@@ -31,7 +31,7 @@ func TestAccountStoreUpdateGroupsPreservesRetainedPriorityOverrides(t *testing.T
 	ctx := t.Context()
 	createGroup := func(name string) int {
 		t.Helper()
-		group, err := db.Group.Create().SetName(name).SetPlatform("openai").Save(ctx)
+		group, err := db.Group.Create().SetName(name).Save(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -450,7 +450,6 @@ func TestAccountStoreCreateRefreshesExistingOAuthByEmail(t *testing.T) {
 	ctx := context.Background()
 	group, err := db.Group.Create().
 		SetName("OAuth Group").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
@@ -832,7 +831,7 @@ func TestAccountStoreListSortsGroupPriorityBeforePagination(t *testing.T) {
 	ctx := t.Context()
 	createGroup := func(name string) int {
 		t.Helper()
-		item, err := db.Group.Create().SetName(name).SetPlatform("openai").Save(ctx)
+		item, err := db.Group.Create().SetName(name).Save(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

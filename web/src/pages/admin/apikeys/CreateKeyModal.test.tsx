@@ -125,7 +125,6 @@ function group(overrides: Partial<GroupResp>): GroupResp {
     id: 0,
     is_exclusive: false,
     name: '',
-    platform: '',
     rate_multiplier: 1,
     sort_weight: 0,
     status_visible: true,
@@ -136,8 +135,8 @@ function group(overrides: Partial<GroupResp>): GroupResp {
 }
 
 const groups: GroupResp[] = [
-  group({ id: 1, name: 'Default', platform: 'openai', rate_multiplier: 1 }),
-  group({ id: 2, name: 'Discounted', platform: 'claude', rate_multiplier: 1.2 }),
+  group({ id: 1, name: 'Default', rate_multiplier: 1 }),
+  group({ id: 2, name: 'Discounted', rate_multiplier: 1.2 }),
 ];
 
 describe('admin CreateKeyModal', () => {

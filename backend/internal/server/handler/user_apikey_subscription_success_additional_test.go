@@ -113,7 +113,6 @@ func TestAPIKeyAndSubscriptionRoutesSuccessWithSQLite(t *testing.T) {
 	}
 	groupEnt, err := db.Group.Create().
 		SetName("API Group").
-		SetPlatform("openai").
 		SetSubscriptionType("standard").
 		Save(ctx)
 	if err != nil {
@@ -290,7 +289,6 @@ func TestUserAPIKeyAndSubscriptionRouteServiceErrorsWithSQLite(t *testing.T) {
 	}
 	groupEnt, err := db.Group.Create().
 		SetName("Route Error Group").
-		SetPlatform("openai").
 		SetSubscriptionType("standard").
 		Save(ctx)
 	if err != nil {

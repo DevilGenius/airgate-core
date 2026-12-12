@@ -552,7 +552,6 @@ func createMiddlewareAuthGroup(t *testing.T, ctx context.Context, db *ent.Client
 	t.Helper()
 	group, err := db.Group.Create().
 		SetName(name).
-		SetPlatform(platform).
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group %q: %v", name, err)

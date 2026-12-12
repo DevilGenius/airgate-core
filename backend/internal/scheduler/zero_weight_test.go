@@ -35,7 +35,7 @@ func TestZeroWeightDoesNotBlockNewAssignmentLayers(t *testing.T) {
 			case "mixed credentials":
 				zero.Type, positive.Type = "oauth", "apikey"
 			}
-			seedSelectionTestGroup(t, 7, "openai", []*ent.Account{zero, positive}, nil)
+			seedSelectionTestGroup(t, 7, []*ent.Account{zero, positive})
 			for _, session := range []string{"", "new-session", "stale-session"} {
 				if session == "stale-session" {
 					s.sticky.Set(t.Context(), 1, "openai", session, 999)
@@ -55,7 +55,7 @@ func TestZeroWeightAffinityStillUsesOriginalEligibility(t *testing.T) {
 			s := newSelectionTestScheduler(Normal)
 			bound := newSelectionTestAccount(1)
 			bound.SchedulingWeight = 0
-			seedSelectionTestGroup(t, 7, "openai", []*ent.Account{bound}, nil)
+			seedSelectionTestGroup(t, 7, []*ent.Account{bound})
 			opts := AccountSelectionOptions{APIKeyID: 11}
 			if mode == "hard session" || mode == "hard response" {
 				opts.RequireContinuationAffinity = true
@@ -87,7 +87,7 @@ func TestZeroWeightSoftStickyDoesNotBypassPriorityOrDisabledState(t *testing.T) 
 		if disabled {
 			bound.State, bound.Priority = account.StateDisabled, 100
 		}
-		seedSelectionTestGroup(t, 7, "openai", []*ent.Account{bound, other}, nil)
+		seedSelectionTestGroup(t, 7, []*ent.Account{bound, other})
 		s.sticky.Set(t.Context(), 1, "openai", "session", bound.ID)
 		got, err := s.SelectAccount(t.Context(), "openai", "gpt-5", 1, 7, "session")
 		if err != nil || got == nil || got.ID != other.ID {
@@ -106,7 +106,7 @@ func TestAllZeroWeightsHaveNoNewAssignment(t *testing.T) {
 		if full {
 			s.currentLoad = func(context.Context, int) int { return DefaultAccountMaxConcurrency }
 		}
-		seedSelectionTestGroup(t, 7, "openai", pool, nil)
+		seedSelectionTestGroup(t, 7, pool)
 		if got := s.selectByWeight(t.Context(), pool, nil); got != nil {
 			t.Fatalf("zero weight selected: %+v", got)
 		}

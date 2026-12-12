@@ -77,7 +77,6 @@ export interface UserResp {
   api_key_used_quota?: number;
   api_key_expires_at?: string;
   api_key_rate?: number;
-  api_key_platform?: string;
   created_at: string;
   updated_at: string;
 }
@@ -355,7 +354,6 @@ export interface CredentialSchemaResp {
 export interface GroupResp {
   id: number;
   name: string;
-  platform: string;
   rate_multiplier: number;
   is_exclusive: boolean;
   status_visible: boolean;
@@ -385,7 +383,6 @@ export type GroupOverviewResp = GroupResp & GroupStatsResp;
 
 export interface CreateGroupReq {
   name: string;
-  platform: string;
   rate_multiplier?: number | null;
   is_exclusive?: boolean;
   status_visible?: boolean;

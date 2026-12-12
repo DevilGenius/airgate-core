@@ -27,10 +27,13 @@ Core 在插件加载完成后、网关插件激活、替换或卸载时，校验
 
 ## 执行线路与协议
 
+- 分组不绑定平台。同一分组可同时添加 OpenAI、Claude 等不同平台的账号。平台由执行线路指定，模型映射不会自动引入其他分组的账号；请把目标平台和凭证类型匹配的账号加入请求所用的分组。调整账号绑定无需重新发布路由配置。
 - 在「实际模型 → 执行线路」一键添加 **OpenAI OAuth**，或直接选择平台与插件执行模板。账号仍归分组管理；相同平台和凭证类型的 OAuth 线路自动共享组内凭证，新增账号无需改配置。线路 `capability_overrides` 只能收窄插件和模型能力。
 - 执行线路不存储上游地址。系统按分组、平台、凭证类型及账号的模型策略选号，由插件使用选中账号的 `base_url`；未自定义地址时使用插件默认地址。OpenAI OAuth 的 `base_url` 可使用 HTTP(S)（SSE）或 WS(S)，插件从账号地址构造 Responses 请求。不接受线路内的 `endpoint`、`base_url`、`endpoint_config`、`channels`、`channel_key`、`allowed_protocols` 或账号名单。
 - 线路省略 `protocol` 时，发布自动为 Chat、Responses、Messages 建立入口索引，支持 `/v1/chat/completions`、`/v1/responses`、`/responses`、`/v1/messages`。只使用插件实际声明的 HTTP generate 出站；同一线路优先同协议，其次 Responses。不同线路仍按分组优先级调度，不因多协议重复计权。`bps` 等特殊接口必须显式填写 `targets[].protocol`，只使用插件声明的原生路径，未实现则发布失败。
 - 同协议保留厂商扩展，仅在必要时整理输出上限别名、Responses 的 `messages` 输入等。跨协议按需转换文本、系统指令、函数工具和调用历史、JSON 与 SSE；流式文本增量交付，工具参数组装完整后交付。转换不改插件原始计量。跨协议不支持的图片、私有状态、缓存控制、签名等不做猜测转换。
+- Responses 转 Messages 或 Chat 时，`include` 支持空数组、`reasoning.encrypted_content` 和 `output.encrypted_content`。这些选项只选择已有的输出字段，桥接不伪造密文。`reasoning.summary: "auto"` 和 `prompt_cache_key` 不转发给其他协议；保留推理强度、输出上限和工具调用关联。显式缓存保留策略、私有推理历史和其他不支持的 `include` 仍会被拒绝。同协议请求保留这些字段。
+- Messages 返回的 `thinking`、`redacted_thinking` 及签名不作为正文或摘要返回。跨协议转换仍按原始上游用量计费。
 - `max_tokens`、`max_completion_tokens`、`max_output_tokens` 的 `null` 视为未指定；显式上限必须是正整数，只能指定一项。协议桥转换字段名，不移除有效上限。内置 Codex OAuth 的 WebSocket 和 SSE 均由 OpenAI 插件在发送前移除不支持的参数（包括输出上限、`temperature`、`top_p`），不保证按客户端指定的上限截断，按实际用量计费。需要严格限制输出时，应选择支持上限的 API Key 或自定义 Responses 端点，插件会向这些端点传递上限。遇到端点明确不支持的参数时，Core 在当前请求内跳过相同端点、凭证类型及协议的其他账号，在尝试预算内回退。没有兼容线路时返回 400；没有可用凭证时返回 503。遇到 `response.incomplete` 且原因是 `max_output_tokens` 的正常截断时，按上游实际用量计费，不重发。
 
 ## 用量与结算

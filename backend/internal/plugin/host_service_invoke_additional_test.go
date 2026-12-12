@@ -37,7 +37,6 @@ func TestHostInvokeDispatchesLocalMethods(t *testing.T) {
 		SaveX(ctx)
 	group := db.Group.Create().
 		SetName("primary").
-		SetPlatform("openai").
 		SetRateMultiplier(1.25).
 		SetIsExclusive(true).
 		SaveX(ctx)

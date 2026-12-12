@@ -27,7 +27,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	})
 	dsn := os.Getenv(env)
 	for _, name := range []string{"one", "two", "three", "four"} {
-		client.Group.Create().SetName(name).SetPlatform("openai").SaveX(t.Context())
+		client.Group.Create().SetName(name).SaveX(t.Context())
 	}
 	if _, err := db.Exec(`SELECT setval(pg_get_serial_sequence('accounts','id'),10,false)`); err != nil {
 		t.Fatal(err)

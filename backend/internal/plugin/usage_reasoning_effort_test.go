@@ -29,7 +29,7 @@ func TestUsageRecordsPreserveOriginalReasoningEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group, err := db.Group.Create().SetName("original-effort").SetPlatform("openai").Save(ctx)
+	group, err := db.Group.Create().SetName("original-effort").Save(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestUsageRecordsPreserveOriginalReasoningEffort(t *testing.T) {
 							// A later conversion must not change the captured request value.
 							body:   []byte(`{"reasoning":{"effort":"xhigh"}}`),
 							plugin: &PluginInstance{Name: "openai", Platform: "openai"}, account: account,
-							keyInfo: &auth.APIKeyInfo{UserID: user.ID, UserEmail: user.Email, GroupID: group.ID, GroupPlatform: "openai", GroupRateMultiplier: 1, SellRate: 1},
+							keyInfo: &auth.APIKeyInfo{UserID: user.ID, UserEmail: user.Email, GroupID: group.ID, GroupRateMultiplier: 1, SellRate: 1},
 						}
 						c, _ := pluginTestContext(http.MethodPost, tc.path)
 						forwarder.recordUsage(c, state, forwardExecution{outcome: outcome, duration: time.Millisecond})

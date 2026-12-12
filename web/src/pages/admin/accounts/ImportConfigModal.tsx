@@ -154,10 +154,8 @@ export function ImportConfigModal({
     }
   }, [dsl, open]);
 
-  const sortedGroups = useMemo(
-    () => [...groups].sort((left, right) => (
-      left.platform.localeCompare(right.platform) || left.name.localeCompare(right.name)
-    )),
+  const visibleGroups = useMemo(
+    () => [...groups].sort((left, right) => left.name.localeCompare(right.name) || left.id - right.id),
     [groups],
   );
   const selectedRule = config.rules[selectedRuleIndex];
@@ -177,15 +175,6 @@ export function ImportConfigModal({
     : !proxyBinding.valid || !proxyAssignmentsValid
       ? t('accounts.proxy_slot_invalid')
       : configValidationError;
-  const selectedPlatform = selectedRule?.when.find(
-    (condition) => condition.field === 'platform' && condition.op === 'eq',
-  )?.value?.trim().toLowerCase();
-  const visibleGroups = useMemo(
-    () => selectedPlatform
-      ? sortedGroups.filter((group) => group.platform.toLowerCase() === selectedPlatform)
-      : sortedGroups,
-    [selectedPlatform, sortedGroups],
-  );
 
   useEffect(() => {
     setSchedulingWeightInput(selectedRule?.set.scheduling_weight == null ? '' : String(selectedRule.set.scheduling_weight));
@@ -870,7 +859,7 @@ export function ImportConfigModal({
                           >
                             <span className="text-sm text-text">
                               {group.name}
-                              <span className="ml-1 text-xs text-text-tertiary">#{group.id} › {group.platform}</span>
+                              <span className="ml-1 text-xs text-text-tertiary">#{group.id}</span>
                             </span>
                           </NativeCheckbox>
                         ))}

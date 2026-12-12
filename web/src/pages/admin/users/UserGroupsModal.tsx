@@ -150,11 +150,6 @@ export function UserGroupsModal({ open, user, onClose, onSaved }: UserGroupsModa
             {group.name}
           </span>
         </Table.Cell>
-        <Table.Cell className="h-10 w-24 border-b border-border-subtle px-2 py-1.5">
-          <span className="block max-w-[5.5rem] truncate text-xs text-text-secondary" title={group.platform}>
-            {group.platform}
-          </span>
-        </Table.Cell>
         <Table.Cell className="h-10 w-20 border-b border-border-subtle px-2 py-1.5">
           <Chip color={group.is_exclusive ? 'warning' : 'default'} size="sm" variant="soft">
             {group.is_exclusive ? t('groups.type_exclusive') : t('groups.type_public')}
@@ -219,12 +214,6 @@ export function UserGroupsModal({ open, user, onClose, onSaved }: UserGroupsModa
                               className="h-8 w-[11rem] border-b border-border bg-surface-secondary px-2 py-1 text-left text-xs font-semibold text-text-tertiary"
                             >
                               {t('groups.group', '分组')}
-                            </Table.Column>
-                            <Table.Column
-                              id="platform"
-                              className="h-8 w-24 border-b border-border bg-surface-secondary px-2 py-1 text-left text-xs font-semibold text-text-tertiary"
-                            >
-                              {t('groups.platform')}
                             </Table.Column>
                             <Table.Column
                               id="type"

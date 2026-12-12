@@ -14,14 +14,14 @@ describe('bundle selection',()=>{
   fireEvent.click(screen.getByRole('button',{name:/Complete Bundle\s*#12/}));expect(onLoad).toHaveBeenCalledWith(published);
  });
  it('allows unbinding but not a new binding when validation failed',()=>{
-  render(<GroupsPanel bundleID={12} groups={[{id:1,name:'Assigned',platform:'openai'},{id:2,name:'Other',platform:'openai'}]}
-   bindings={[{group_id:1,bundle_id:12,revision:1}]} bundles={[{...published,validation_status:'failed'}]} platformName={()=>''} onBind={vi.fn()}/>);
+  render(<GroupsPanel bundleID={12} groups={[{id:1,name:'Assigned'},{id:2,name:'Other'}]}
+   bindings={[{group_id:1,bundle_id:12,revision:1}]} bundles={[{...published,validation_status:'failed'}]} onBind={vi.fn()}/>);
   expect(screen.getByRole('checkbox',{name:/Assigned/})).toBeEnabled();
   expect(screen.getByRole('checkbox',{name:/Other/})).toBeDisabled();
  });
  it('saves a binding change when the group card is toggled',()=>{
-  const onBind=vi.fn();render(<GroupsPanel bundleID={published.id} groups={[{id:1,name:'Group',platform:'openai'}]}
-   bindings={[{group_id:1,bundle_id:12,revision:1}]} bundles={[published]} platformName={()=>'OpenAI'} onBind={onBind}/>);
+  const onBind=vi.fn();render(<GroupsPanel bundleID={published.id} groups={[{id:1,name:'Group'}]}
+   bindings={[{group_id:1,bundle_id:12,revision:1}]} bundles={[published]} onBind={onBind}/>);
   const group = screen.getByRole('checkbox', {name:/Group/});
   expect(group).toBeChecked();
   fireEvent.click(group);

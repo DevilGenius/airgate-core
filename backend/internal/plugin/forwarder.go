@@ -862,6 +862,7 @@ func routesForAPIKey(state *forwardState) []routing.Candidate {
 		return nil
 	}
 	route := keyInfoRoute(state.keyInfo)
+	route.Platform = state.requestedPlatform
 	route.DispatchPlans = state.dispatch.Plans()
 	return []routing.Candidate{route}
 }
@@ -879,7 +880,6 @@ func entGroupFromKeyInfo(keyInfo *auth.APIKeyInfo) *ent.Group {
 	}
 	return &ent.Group{
 		ID:                keyInfo.GroupID,
-		Platform:          keyInfo.GroupPlatform,
 		OperationPolicies: keyInfo.GroupOperationPolicies,
 	}
 }
@@ -887,7 +887,6 @@ func entGroupFromKeyInfo(keyInfo *auth.APIKeyInfo) *ent.Group {
 func keyInfoRoute(keyInfo *auth.APIKeyInfo) routing.Candidate {
 	return routing.Candidate{
 		GroupID:                keyInfo.GroupID,
-		Platform:               keyInfo.GroupPlatform,
 		EffectiveRate:          billing.ResolveBillingRateForGroup(keyInfo.UserGroupRates, keyInfo.GroupID, keyInfo.GroupRateMultiplier),
 		GroupRateMultiplier:    keyInfo.GroupRateMultiplier,
 		GroupServiceTier:       keyInfo.GroupServiceTier,
@@ -899,7 +898,6 @@ func keyInfoRoute(keyInfo *auth.APIKeyInfo) routing.Candidate {
 func keyInfoForRoute(base *auth.APIKeyInfo, route routing.Candidate) *auth.APIKeyInfo {
 	info := *base
 	info.GroupID = route.GroupID
-	info.GroupPlatform = route.Platform
 	info.GroupRateMultiplier = route.GroupRateMultiplier
 	info.GroupServiceTier = route.GroupServiceTier
 	info.GroupOperationPolicies = cloneOperationPolicies(route.GroupOperationPolicies)
@@ -981,7 +979,7 @@ func (f *Forwarder) resolveModelReroute(
 		targetClientModel,
 	)
 	if group := routegraph.Group(state.keyInfo.GroupID); group != nil {
-		plans = routing.FilterDispatchPlansByAccounts(group, plans)
+		plans = routing.FilterDispatchPlansByAccounts(group, state.requestedPlatform, plans)
 	}
 	if len(plans) == 0 {
 		return "", nil, routing.Requirements{}, false

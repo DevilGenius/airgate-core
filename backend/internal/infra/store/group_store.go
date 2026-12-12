@@ -32,7 +32,7 @@ func NewGroupStore(db *ent.Client) *GroupStore {
 
 // List 查询管理员分组列表。
 func (s *GroupStore) List(ctx context.Context, filter appgroup.ListFilter) ([]appgroup.Group, int64, error) {
-	query := applyGroupListFilters(s.db.Group.Query(), filter.Keyword, filter.Platform, filter.ServiceTier)
+	query := applyGroupListFilters(s.db.Group.Query(), filter.Keyword, filter.ServiceTier)
 
 	total, err := query.Count(ctx)
 	if err != nil {
@@ -62,7 +62,7 @@ func (s *GroupStore) ListAvailable(ctx context.Context, filter appgroup.Availabl
 			),
 		),
 	)
-	query = applyGroupListFilters(query, filter.Keyword, filter.Platform, "")
+	query = applyGroupListFilters(query, filter.Keyword, "")
 
 	total, err := query.Count(ctx)
 	if err != nil {
@@ -101,7 +101,6 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 	if len(input.CopyAccountsFromGroupIDs) == 0 {
 		builder := s.db.Group.Create().
 			SetName(input.Name).
-			SetPlatform(input.Platform).
 			SetRateMultiplier(rateMultiplier).
 			SetIsExclusive(input.IsExclusive).
 			SetStatusVisible(input.StatusVisible).
@@ -117,7 +116,7 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 			builder = builder.SetOperationPolicies(appgroupCloneOperationPolicies(input.OperationPolicies))
 		}
 		if input.PluginSettings != nil {
-			builder = builder.SetPluginSettings(appgroupClonePluginSettings(input.PluginSettings))
+			builder = builder.SetPluginSettings(appgroup.NormalizePluginSettings(input.PluginSettings))
 		}
 
 		item, err := builder.Save(ctx)
@@ -127,7 +126,7 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 		return mapGroup(item), nil
 	}
 
-	// 需要复制账号：在事务内校验源分组平台、收集去重的账号 ID，随后一次性绑定。
+	// 需要复制账号：在事务内校验源分组、收集去重的账号 ID，随后一次性绑定。
 	tx, err := s.db.Tx(ctx)
 	if err != nil {
 		return appgroup.Group{}, err
@@ -147,7 +146,7 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 		uniqueSourceGroupIDs = append(uniqueSourceGroupIDs, gid)
 	}
 
-	// 校验源分组存在且平台一致。
+	// 校验源分组存在。
 	srcGroups, err := tx.Group.Query().
 		Where(entgroup.IDIn(uniqueSourceGroupIDs...)).
 		All(ctx)
@@ -156,11 +155,6 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 	}
 	if len(srcGroups) != len(uniqueSourceGroupIDs) {
 		return appgroup.Group{}, appgroup.ErrGroupNotFound
-	}
-	for _, g := range srcGroups {
-		if g.Platform != input.Platform {
-			return appgroup.Group{}, appgroup.ErrSourceGroupPlatformMismatch
-		}
 	}
 
 	// 从源分组收集去重后的账号 ID。
@@ -173,7 +167,6 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 
 	builder := tx.Group.Create().
 		SetName(input.Name).
-		SetPlatform(input.Platform).
 		SetRateMultiplier(rateMultiplier).
 		SetIsExclusive(input.IsExclusive).
 		SetStatusVisible(input.StatusVisible).
@@ -189,7 +182,7 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 		builder = builder.SetOperationPolicies(appgroupCloneOperationPolicies(input.OperationPolicies))
 	}
 	if input.PluginSettings != nil {
-		builder = builder.SetPluginSettings(appgroupClonePluginSettings(input.PluginSettings))
+		builder = builder.SetPluginSettings(appgroup.NormalizePluginSettings(input.PluginSettings))
 	}
 	if len(accountIDs) > 0 {
 		builder = builder.AddAccountIDs(accountIDs...)
@@ -233,7 +226,7 @@ func (s *GroupStore) Update(ctx context.Context, id int, input appgroup.UpdateIn
 		builder = builder.SetOperationPolicies(appgroupCloneOperationPolicies(input.OperationPolicies))
 	}
 	if input.PluginSettings != nil {
-		builder = builder.SetPluginSettings(appgroupClonePluginSettings(input.PluginSettings))
+		builder = builder.SetPluginSettings(appgroup.NormalizePluginSettings(input.PluginSettings))
 	}
 	if input.ServiceTier != nil {
 		builder = builder.SetServiceTier(*input.ServiceTier)
@@ -470,12 +463,9 @@ func (s *GroupStore) groupUsageFromUsageLogs(ctx context.Context, groupIDs []int
 	return result, nil
 }
 
-func applyGroupListFilters(query *ent.GroupQuery, keyword, platform, serviceTier string) *ent.GroupQuery {
+func applyGroupListFilters(query *ent.GroupQuery, keyword, serviceTier string) *ent.GroupQuery {
 	if keyword != "" {
 		query = query.Where(entgroup.NameContains(keyword))
-	}
-	if platform != "" {
-		query = query.Where(entgroup.PlatformEQ(platform))
 	}
 	if serviceTier != "" {
 		query = query.Where(entgroup.ServiceTierEQ(serviceTier))
@@ -502,14 +492,13 @@ func mapGroup(item *ent.Group) appgroup.Group {
 	return appgroup.Group{
 		ID:                item.ID,
 		Name:              item.Name,
-		Platform:          item.Platform,
 		RateMultiplier:    item.RateMultiplier,
 		IsExclusive:       item.IsExclusive,
 		StatusVisible:     item.StatusVisible,
 		SubscriptionType:  string(item.SubscriptionType),
 		Quotas:            appgroupCloneQuotas(item.Quotas),
 		OperationPolicies: appgroupCloneOperationPolicies(item.OperationPolicies),
-		PluginSettings:    appgroupClonePluginSettings(item.PluginSettings),
+		PluginSettings:    appgroup.NormalizePluginSettings(item.PluginSettings),
 		ServiceTier:       item.ServiceTier,
 		Note:              item.Note,
 		SortWeight:        item.SortWeight,
@@ -536,21 +525,6 @@ func appgroupCloneOperationPolicies(input map[string]bool) map[string]bool {
 	cloned := make(map[string]bool, len(input))
 	for key, value := range input {
 		cloned[key] = value
-	}
-	return cloned
-}
-
-func appgroupClonePluginSettings(input map[string]map[string]string) map[string]map[string]string {
-	if input == nil {
-		return nil
-	}
-	cloned := make(map[string]map[string]string, len(input))
-	for plugin, kv := range input {
-		inner := make(map[string]string, len(kv))
-		for k, v := range kv {
-			inner[k] = v
-		}
-		cloned[plugin] = inner
 	}
 	return cloned
 }

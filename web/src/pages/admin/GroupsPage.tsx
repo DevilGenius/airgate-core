@@ -8,8 +8,6 @@ import {
 import { AlertDialog, Button, EmptyState, Spinner } from '@heroui/react';
 import { DialogTriggerShim } from '../../shared/components/DialogTriggerShim';
 import { groupsApi } from '../../shared/api/groups';
-import { usePlatforms } from '../../shared/hooks/usePlatforms';
-import { PlatformIcon } from '../../shared/ui/display/PlatformIcon';
 import { usePagination } from '../../shared/hooks/usePagination';
 import { useCrudMutation } from '../../shared/hooks/useCrudMutation';
 import { queryKeys } from '../../shared/queryKeys';
@@ -21,7 +19,6 @@ import { CommonTable } from '../../shared/components/CommonTable';
 import { TablePage } from '../../shared/components/TablePage';
 import { TableRowMoreMenu } from '../../shared/components/TableRowMoreMenu';
 import { MetricChips } from '../../shared/components/MetricChips';
-import { SimpleSelect } from '../../shared/components/SimpleSelect';
 import { GroupFormModal } from './groups/EditGroupModal';
 import { GroupRateOverridesModal } from './groups/GroupRateOverridesModal';
 import { RoutingConfigEditor } from './groups/RoutingConfigEditor';
@@ -77,15 +74,7 @@ function GroupRowActionButton({
 
 export default function GroupsPage() {
   const { t } = useTranslation();
-  const { platforms, platformName } = usePlatforms();
-
-  const PLATFORM_OPTIONS = [
-    { value: '', label: t('groups.all_platforms') },
-    ...platforms.map((p) => ({ value: p, label: platformName(p) })),
-  ];
-  // 筛选状态
   const { page, setPage, pageSize, setPageSize } = usePagination(DEFAULT_PAGE_SIZE, 'admin.groups');
-  const [platformFilter, setPlatformFilter] = useState('');
 
   // 弹窗状态
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -96,12 +85,11 @@ export default function GroupsPage() {
 
   // 查询分组列表
   const { data, isLoading, isFetching, refetch } = useQuery({
-    queryKey: queryKeys.groupsOverview(page, pageSize, platformFilter),
+    queryKey: queryKeys.groupsOverview(page, pageSize),
     queryFn: () =>
       groupsApi.overview({
         page,
         page_size: pageSize,
-        platform: platformFilter || undefined,
       }),
     placeholderData: keepPreviousData,
   });
@@ -138,28 +126,9 @@ export default function GroupsPage() {
   const rows = data?.list ?? [];
   const total = data?.total ?? 0;
   const totalPages = getTotalPages(total, pageSize);
-  const selectedPlatformLabel = PLATFORM_OPTIONS.find((option) => option.value === platformFilter)?.label ?? t('groups.all_platforms');
-
 
   return (
     <TablePage
-      toolbar={(
-        <div className="ag-page-toolbar-filter-row">
-            <div className="ag-toolbar-control">
-              <SimpleSelect
-                ariaLabel={t('groups.platform')}
-                fullWidth
-                items={PLATFORM_OPTIONS.map((item) => ({ key: item.value, label: item.label }))}
-                selectedKey={platformFilter}
-                selectedLabel={selectedPlatformLabel}
-                onSelectionChange={(key) => {
-                  setPlatformFilter(key);
-                  setPage(1);
-                }}
-              />
-            </div>
-        </div>
-      )}
       actions={(
         <>
           <Button
@@ -197,11 +166,10 @@ export default function GroupsPage() {
         ariaLabel={t('groups.title', 'Groups')}
         className="ag-groups-table"
         contentClassName="ag-groups-table-content"
-        minWidth={1064}
+        minWidth={960}
       >
             <CommonTable.Header>
               <CommonTable.Column id="name" style={{ width: 144 }}>{t('common.name')}</CommonTable.Column>
-              <CommonTable.Column id="platform" style={{ width: 104 }}>{t('groups.platform')}</CommonTable.Column>
               <CommonTable.Column id="subscription_type" style={{ width: 84 }}>{t('groups.subscription_type')}</CommonTable.Column>
               <CommonTable.Column id="rate_multiplier" style={{ width: 72 }}>
                 {t('groups.rate_multiplier')}
@@ -227,10 +195,10 @@ export default function GroupsPage() {
             </CommonTable.Header>
             <CommonTable.Body>
               {isLoading ? (
-                <TableLoadingRow colSpan={10} />
+                <TableLoadingRow colSpan={9} />
               ) : rows.length === 0 ? (
                 <CommonTable.Row id="empty">
-                  <CommonTable.Cell colSpan={10}>
+                  <CommonTable.Cell colSpan={9}>
                     <EmptyState>
                       <div className="text-sm text-default-500">{t('common.no_data')}</div>
                     </EmptyState>
@@ -244,16 +212,6 @@ export default function GroupsPage() {
                         <span style={{ color: 'var(--ag-text)' }} className="truncate font-medium">
                           {row.name}
                         </span>
-                      </span>
-                    </CommonTable.Cell>
-                    <CommonTable.Cell>
-                      <span
-                        className="inline-flex items-center"
-                        role="img"
-                        title={platformName(row.platform)}
-                        aria-label={platformName(row.platform)}
-                      >
-                        <PlatformIcon platform={row.platform} className="size-4" />
                       </span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
@@ -371,7 +329,6 @@ export default function GroupsPage() {
         onClose={() => setShowCreateModal(false)}
         onSubmit={(data) => createMutation.mutate(data as CreateGroupReq)}
         loading={createMutation.isPending}
-        platforms={platforms}
       />
 
       {/* 编辑弹窗 */}
@@ -385,7 +342,6 @@ export default function GroupsPage() {
             updateMutation.mutate({ id: editingGroup.id, data })
           }
           loading={updateMutation.isPending}
-          platforms={platforms}
         />
       )}
 

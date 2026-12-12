@@ -22,7 +22,6 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 	user := createTestUser(t, db, "group-available@example.com")
 	alpha, err := db.Group.Create().
 		SetName("Alpha Public").
-		SetPlatform("openai").
 		SetServiceTier("premium").
 		SetSortWeight(10).
 		Save(ctx)
@@ -31,7 +30,6 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 	}
 	beta, err := db.Group.Create().
 		SetName("Beta Exclusive").
-		SetPlatform("openai").
 		SetServiceTier("premium").
 		SetIsExclusive(true).
 		AddAllowedUserIDs(user.ID).
@@ -42,7 +40,6 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 	}
 	if _, err := db.Group.Create().
 		SetName("Gamma Exclusive Hidden").
-		SetPlatform("openai").
 		SetIsExclusive(true).
 		SetSortWeight(20).
 		Save(ctx); err != nil {
@@ -50,7 +47,6 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 	}
 	if _, err := db.Group.Create().
 		SetName("Claude Public").
-		SetPlatform("claude").
 		SetServiceTier("standard").
 		Save(ctx); err != nil {
 		t.Fatalf("create claude group: %v", err)
@@ -58,25 +54,25 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 
 	store := NewGroupStore(db)
 	list, total, err := store.List(ctx, appgroup.ListFilter{
-		Page: 1, PageSize: 20, Keyword: "a", Platform: "openai", ServiceTier: "premium",
+		Page: 1, PageSize: 20, Keyword: "a", ServiceTier: "premium",
 	})
 	if err != nil {
 		t.Fatalf("List returned error: %v", err)
 	}
 	if total != 2 || len(list) != 2 {
-		t.Fatalf("List total=%d len=%d items=%+v, want two openai premium groups", total, len(list), list)
+		t.Fatalf("List total=%d len=%d items=%+v, want two premium groups", total, len(list), list)
 	}
 	if list[0].ID != beta.ID || list[1].ID != alpha.ID {
 		t.Fatalf("List order IDs = %d,%d want beta,alpha", list[0].ID, list[1].ID)
 	}
 
 	available, total, err := store.ListAvailable(ctx, appgroup.AvailableFilter{
-		UserID: user.ID, Page: 1, PageSize: 20, Keyword: "a", Platform: "openai",
+		UserID: user.ID, Page: 1, PageSize: 20, Keyword: "a",
 	})
 	if err != nil {
 		t.Fatalf("ListAvailable returned error: %v", err)
 	}
-	if total != 2 || len(available) != 2 || available[0].ID != beta.ID || available[1].ID != alpha.ID {
+	if total != 3 || len(available) != 3 || available[0].ID != beta.ID || available[1].ID != alpha.ID {
 		t.Fatalf("available groups = total %d list %+v, want allowed exclusive plus public", total, available)
 	}
 
@@ -84,7 +80,7 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindByID returned error: %v", err)
 	}
-	if found.Name != "Alpha Public" || found.Platform != "openai" {
+	if found.Name != "Alpha Public" {
 		t.Fatalf("FindByID = %+v", found)
 	}
 	if _, err := store.FindByID(ctx, 999999); !errors.Is(err, appgroup.ErrGroupNotFound) {
@@ -103,7 +99,6 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 	ctx := context.Background()
 	sourceGroup, err := db.Group.Create().
 		SetName("Source").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create source group: %v", err)
@@ -120,16 +115,16 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 	}
 	otherPlatformGroup, err := db.Group.Create().
 		SetName("Other Platform").
-		SetPlatform("claude").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create other platform group: %v", err)
 	}
 
+	other := db.Account.Create().SetName("Claude Account").SetPlatform("claude").SetType("apikey").
+		SetCredentials(map[string]string{}).AddGroupIDs(otherPlatformGroup.ID).SaveX(ctx)
 	rate := 2.5
 	created, err := NewGroupStore(db).Create(ctx, appgroup.CreateInput{
 		Name:                     "Created",
-		Platform:                 "openai",
 		RateMultiplier:           &rate,
 		IsExclusive:              true,
 		StatusVisible:            true,
@@ -140,7 +135,7 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 		ServiceTier:              "premium",
 		Note:                     "created note",
 		SortWeight:               88,
-		CopyAccountsFromGroupIDs: []int{sourceGroup.ID, sourceGroup.ID},
+		CopyAccountsFromGroupIDs: []int{sourceGroup.ID, sourceGroup.ID, otherPlatformGroup.ID},
 	})
 	if err != nil {
 		t.Fatalf("Create returned error: %v", err)
@@ -156,14 +151,12 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 	}
 
 	if _, err := NewGroupStore(db).Create(ctx, appgroup.CreateInput{
-		Name: "Missing Source", Platform: "openai", CopyAccountsFromGroupIDs: []int{999999},
+		Name: "Missing Source", CopyAccountsFromGroupIDs: []int{999999},
 	}); !errors.Is(err, appgroup.ErrGroupNotFound) {
 		t.Fatalf("Create missing source error = %v, want ErrGroupNotFound", err)
 	}
-	if _, err := NewGroupStore(db).Create(ctx, appgroup.CreateInput{
-		Name: "Mismatch", Platform: "openai", CopyAccountsFromGroupIDs: []int{otherPlatformGroup.ID},
-	}); !errors.Is(err, appgroup.ErrSourceGroupPlatformMismatch) {
-		t.Fatalf("Create mismatched source error = %v, want ErrSourceGroupPlatformMismatch", err)
+	if ids := other.QueryGroups().IDsX(ctx); len(ids) != 2 {
+		t.Fatalf("Claude account not copied to mixed group: %v", ids)
 	}
 
 	name := "Updated"
@@ -214,13 +207,12 @@ func TestGroupStoreCreateWithoutCopyPersistsConfig(t *testing.T) {
 	rate := 1.75
 	created, err := NewGroupStore(db).Create(ctx, appgroup.CreateInput{
 		Name:              "No Copy",
-		Platform:          "openai",
 		RateMultiplier:    &rate,
 		StatusVisible:     true,
 		SubscriptionType:  "standard",
 		Quotas:            map[string]any{"daily": float64(50)},
 		OperationPolicies: map[string]bool{"responses.create": true},
-		PluginSettings:    map[string]map[string]string{"openai": {"mode": "fast"}},
+		PluginSettings:    map[string]map[string]string{"openai": {"mode": "fast", "basispoints": "true"}},
 		ServiceTier:       "standard",
 		Note:              "note",
 		SortWeight:        7,
@@ -233,7 +225,12 @@ func TestGroupStoreCreateWithoutCopyPersistsConfig(t *testing.T) {
 		t.Fatalf("created group = %+v", created)
 	}
 
-	if _, err := NewGroupStore(db).Create(ctx, appgroup.CreateInput{Name: "", Platform: "openai"}); err == nil {
+	stored := db.Group.GetX(ctx, created.ID).PluginSettings["openai"]
+	if len(stored) != 1 || stored["mode"] != "fast" {
+		t.Fatalf("unexpected stored OpenAI settings: %v", stored)
+	}
+
+	if _, err := NewGroupStore(db).Create(ctx, appgroup.CreateInput{Name: ""}); err == nil {
 		t.Fatal("Create invalid no-copy group returned nil error")
 	}
 }
@@ -248,7 +245,7 @@ func TestGroupStoreDeleteClearsOptionalEdgesAndProtectsSubscriptions(t *testing.
 
 	ctx := context.Background()
 	user := createTestUser(t, db, "group-delete@example.com")
-	subscribed, err := db.Group.Create().SetName("Subscribed").SetPlatform("openai").Save(ctx)
+	subscribed, err := db.Group.Create().SetName("Subscribed").Save(ctx)
 	if err != nil {
 		t.Fatalf("create subscribed group: %v", err)
 	}
@@ -264,7 +261,7 @@ func TestGroupStoreDeleteClearsOptionalEdgesAndProtectsSubscriptions(t *testing.
 		t.Fatalf("Delete subscribed error = %v, want ErrGroupHasSubscriptions", err)
 	}
 
-	deletable, err := db.Group.Create().SetName("Deletable").SetPlatform("openai").Save(ctx)
+	deletable, err := db.Group.Create().SetName("Deletable").Save(ctx)
 	if err != nil {
 		t.Fatalf("create deletable group: %v", err)
 	}
@@ -313,7 +310,7 @@ func TestGroupStoreStatsForGroupsAggregatesAccountsAndUsage(t *testing.T) {
 	}()
 
 	ctx := context.Background()
-	group, err := db.Group.Create().SetName("Stats").SetPlatform("openai").Save(ctx)
+	group, err := db.Group.Create().SetName("Stats").Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
@@ -389,7 +386,7 @@ func TestGroupStoreStatsForGroupsAggregatesAccountsAndUsage(t *testing.T) {
 func TestGroupStoreCloneHelpers(t *testing.T) {
 	if appgroupCloneQuotas(nil) != nil ||
 		appgroupCloneOperationPolicies(nil) != nil ||
-		appgroupClonePluginSettings(nil) != nil {
+		appgroup.NormalizePluginSettings(nil) != nil {
 		t.Fatal("nil clone helpers must return nil")
 	}
 	if got := groupRateMultiplierOrDefault(nil); got != 1 {
@@ -411,7 +408,7 @@ func TestGroupStoreCloneHelpers(t *testing.T) {
 	}
 
 	settings := map[string]map[string]string{"openai": {"images": "true"}}
-	settingsClone := appgroupClonePluginSettings(settings)
+	settingsClone := appgroup.NormalizePluginSettings(settings)
 	settingsClone["openai"]["images"] = "false"
 	if settings["openai"]["images"] != "true" {
 		t.Fatalf("plugin settings clone mutated source: %+v", settings)

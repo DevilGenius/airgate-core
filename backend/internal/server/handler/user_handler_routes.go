@@ -38,7 +38,6 @@ func (h *UserHandler) GetMe(c *gin.Context) {
 				resp.APIKeyQuotaUSD = info.QuotaUSD
 				resp.APIKeyUsedQuota = info.UsedQuota
 				resp.APIKeyRate = customerAPIKeyRate(info.GroupRate, info.SellRate)
-				resp.APIKeyPlatform = info.Platform
 				if info.ExpiresAt != nil {
 					resp.APIKeyExpiresAt = info.ExpiresAt.Format(time.RFC3339)
 				}

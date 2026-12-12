@@ -47,20 +47,6 @@ func (gu *GroupUpdate) SetNillableName(s *string) *GroupUpdate {
 	return gu
 }
 
-// SetPlatform sets the "platform" field.
-func (gu *GroupUpdate) SetPlatform(s string) *GroupUpdate {
-	gu.mutation.SetPlatform(s)
-	return gu
-}
-
-// SetNillablePlatform sets the "platform" field if the given value is not nil.
-func (gu *GroupUpdate) SetNillablePlatform(s *string) *GroupUpdate {
-	if s != nil {
-		gu.SetPlatform(*s)
-	}
-	return gu
-}
-
 // SetRateMultiplier sets the "rate_multiplier" field.
 func (gu *GroupUpdate) SetRateMultiplier(f float64) *GroupUpdate {
 	gu.mutation.ResetRateMultiplier()
@@ -443,11 +429,6 @@ func (gu *GroupUpdate) check() error {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "Group.name": %w`, err)}
 		}
 	}
-	if v, ok := gu.mutation.Platform(); ok {
-		if err := group.PlatformValidator(v); err != nil {
-			return &ValidationError{Name: "platform", err: fmt.Errorf(`ent: validator failed for field "Group.platform": %w`, err)}
-		}
-	}
 	if v, ok := gu.mutation.RateMultiplier(); ok {
 		if err := group.RateMultiplierValidator(v); err != nil {
 			return &ValidationError{Name: "rate_multiplier", err: fmt.Errorf(`ent: validator failed for field "Group.rate_multiplier": %w`, err)}
@@ -475,9 +456,6 @@ func (gu *GroupUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	}
 	if value, ok := gu.mutation.Name(); ok {
 		_spec.SetField(group.FieldName, field.TypeString, value)
-	}
-	if value, ok := gu.mutation.Platform(); ok {
-		_spec.SetField(group.FieldPlatform, field.TypeString, value)
 	}
 	if value, ok := gu.mutation.RateMultiplier(); ok {
 		_spec.SetField(group.FieldRateMultiplier, field.TypeFloat64, value)
@@ -782,20 +760,6 @@ func (guo *GroupUpdateOne) SetName(s string) *GroupUpdateOne {
 func (guo *GroupUpdateOne) SetNillableName(s *string) *GroupUpdateOne {
 	if s != nil {
 		guo.SetName(*s)
-	}
-	return guo
-}
-
-// SetPlatform sets the "platform" field.
-func (guo *GroupUpdateOne) SetPlatform(s string) *GroupUpdateOne {
-	guo.mutation.SetPlatform(s)
-	return guo
-}
-
-// SetNillablePlatform sets the "platform" field if the given value is not nil.
-func (guo *GroupUpdateOne) SetNillablePlatform(s *string) *GroupUpdateOne {
-	if s != nil {
-		guo.SetPlatform(*s)
 	}
 	return guo
 }
@@ -1195,11 +1159,6 @@ func (guo *GroupUpdateOne) check() error {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "Group.name": %w`, err)}
 		}
 	}
-	if v, ok := guo.mutation.Platform(); ok {
-		if err := group.PlatformValidator(v); err != nil {
-			return &ValidationError{Name: "platform", err: fmt.Errorf(`ent: validator failed for field "Group.platform": %w`, err)}
-		}
-	}
 	if v, ok := guo.mutation.RateMultiplier(); ok {
 		if err := group.RateMultiplierValidator(v); err != nil {
 			return &ValidationError{Name: "rate_multiplier", err: fmt.Errorf(`ent: validator failed for field "Group.rate_multiplier": %w`, err)}
@@ -1244,9 +1203,6 @@ func (guo *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error
 	}
 	if value, ok := guo.mutation.Name(); ok {
 		_spec.SetField(group.FieldName, field.TypeString, value)
-	}
-	if value, ok := guo.mutation.Platform(); ok {
-		_spec.SetField(group.FieldPlatform, field.TypeString, value)
 	}
 	if value, ok := guo.mutation.RateMultiplier(); ok {
 		_spec.SetField(group.FieldRateMultiplier, field.TypeFloat64, value)

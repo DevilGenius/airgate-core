@@ -1,6 +1,7 @@
 package routegraph
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -33,12 +34,20 @@ func SetPlatformAccountPlans(platform string, plans []sdk.AccountPlan) {
 		return
 	}
 	next := cloneSnapshot(base)
-	for _, group := range base.groupsByPlatform[platform] {
-		accounts := make([]*AccountNode, 0, len(group.Accounts))
-		for _, account := range group.Accounts {
-			accounts = append(accounts, buildAccountNode(account.Account))
+	for _, group := range base.groupsByID {
+		var accounts []*AccountNode
+		for i, account := range group.Accounts {
+			if account == nil || account.Account == nil || account.Account.Platform != platform {
+				continue
+			}
+			if accounts == nil {
+				accounts = slices.Clone(group.Accounts)
+			}
+			accounts[i] = buildAccountNode(account.Account)
 		}
-		putGroupNode(next, withAccountNodes(group, accounts))
+		if accounts != nil {
+			putGroupNode(next, withAccountNodes(group, accounts))
+		}
 	}
 	next.refreshedAt = time.Now()
 	snapshotValue.Store(next)

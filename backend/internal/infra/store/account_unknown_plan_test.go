@@ -46,7 +46,7 @@ func TestAccountStoreUnknownOAuthPlanFilter(t *testing.T) {
 		{"other-platform", "kiro", "oauth", map[string]string{}, false},
 	}
 	want := map[string]bool{}
-	group := &ent.Group{ID: 999, Platform: "openai"}
+	group := &ent.Group{ID: 999}
 	for _, fixture := range fixtures {
 		item := db.Account.Create().SetName(fixture.name).SetPlatform(fixture.platform).SetType(fixture.kind).SetCredentials(fixture.credentials).SaveX(t.Context())
 		if fixture.platform == "openai" {

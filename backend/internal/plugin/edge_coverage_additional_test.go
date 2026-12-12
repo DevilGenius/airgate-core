@@ -320,7 +320,6 @@ func TestForwarderForwardSuccessRuntime(t *testing.T) {
 		SaveX(ctx)
 	group := db.Group.Create().
 		SetName("Forward Runtime").
-		SetPlatform("openai").
 		SetRateMultiplier(1.2).
 		SetPluginSettings(map[string]map[string]string{"openai": {"image_enabled": "true"}}).
 		SaveX(ctx)
@@ -387,7 +386,6 @@ func TestForwarderForwardSuccessRuntime(t *testing.T) {
 		KeyMaxConcurrency:   1,
 		GroupID:             group.ID,
 		GroupName:           group.Name,
-		GroupPlatform:       "openai",
 		GroupRateMultiplier: group.RateMultiplier,
 		SellRate:            1,
 	})
@@ -430,7 +428,6 @@ func TestHostServiceForwardStreamRuntime(t *testing.T) {
 		SaveX(ctx)
 	group := db.Group.Create().
 		SetName("Host Stream").
-		SetPlatform("openai").
 		SaveX(ctx)
 	account := db.Account.Create().
 		SetName("Host Stream Account").

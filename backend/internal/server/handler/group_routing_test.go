@@ -10,7 +10,7 @@ import (
 )
 
 func TestGroupMutationsRejectRemovedRouteFields(t *testing.T) {
-	for _, field := range []string{"dispatch_dsl", "model_routing", "model_policy", "account_type_model_policies"} {
+	for _, field := range []string{"platform", "dispatch_dsl", "model_routing", "model_policy", "account_type_model_policies"} {
 		for _, v := range []any{new(dto.CreateGroupReq), new(dto.UpdateGroupReq)} {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"group","subscription_type":"standard","`+field+`":{}}`))

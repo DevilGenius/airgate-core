@@ -42,7 +42,7 @@ func TestAccountsForModelAppliesModelPolicies(t *testing.T) {
 		Type:     "apikey",
 		Extra:    map[string]interface{}{},
 	}
-	group := &ent.Group{ID: 10, Platform: "openai"}
+	group := &ent.Group{ID: 10}
 	group.Edges.Accounts = []*ent.Account{plus, pro, apiKey, professional}
 	restore := SetSnapshotForTesting([]*ent.Group{group})
 	defer restore()
@@ -83,11 +83,10 @@ func TestAccountsForModelOAuthDefaultAndTeamPolicies(t *testing.T) {
 	for _, account := range []*ent.Account{k12OAuth, proLiteOAuth, teamOAuth} {
 		account.ModelPolicy = modelpolicy.Policy{Allow: []string{"default-blocked", "team-allowed"}}
 	}
-	group := &ent.Group{ID: 11, Platform: "openai"}
+	group := &ent.Group{ID: 11}
 	group.Edges.Accounts = []*ent.Account{defaultOAuth, k12OAuth, proLiteOAuth, teamOAuth, apiKey}
 	allowGroup := &ent.Group{
-		ID:       12,
-		Platform: "openai",
+		ID: 12,
 	}
 	allowGroup.Edges.Accounts = []*ent.Account{k12OAuth, proLiteOAuth, teamOAuth, apiKey}
 	restore := SetSnapshotForTesting([]*ent.Group{group, allowGroup})
@@ -133,7 +132,6 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 	}
 	group, err := db.Group.Create().
 		SetName("OpenAI Primary").
-		SetPlatform("openai").
 		SetRateMultiplier(2).
 		SetIsExclusive(true).
 		SetSortWeight(10).
@@ -186,8 +184,8 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 	if _, ok := groupNode.AllowedUsers[user.ID]; !ok {
 		t.Fatalf("allowed users = %+v, want user %d", groupNode.AllowedUsers, user.ID)
 	}
-	if groups := GroupsByPlatform("openai"); len(groups) != 1 || groups[0].ID != group.ID {
-		t.Fatalf("GroupsByPlatform = %+v, want refreshed group", groups)
+	if groups := Groups(); len(groups) != 1 || groups[0].ID != group.ID {
+		t.Fatalf("Groups = %+v, want refreshed group", groups)
 	}
 	if userNode := User(user.ID); userNode == nil || userNode.Email != user.Email || userNode.Balance != 12.5 || userNode.MaxConcurrency != 7 {
 		t.Fatalf("User = %+v", userNode)
@@ -246,7 +244,6 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 
 	newGroup, err := db.Group.Create().
 		SetName("New Exclusive").
-		SetPlatform("openai").
 		SetIsExclusive(true).
 		Save(ctx)
 	if err != nil {
@@ -426,7 +423,7 @@ func TestNilSnapshotGetters(t *testing.T) {
 		snapshotValue.Store(previous)
 	}()
 
-	if Current() != nil || Group(1) != nil || GroupsByPlatform("openai") != nil || User(1) != nil || APIKey(1) != nil {
+	if Current() != nil || Group(1) != nil || Groups() != nil || User(1) != nil || APIKey(1) != nil {
 		t.Fatal("nil snapshot getters should return nil")
 	}
 }
@@ -438,7 +435,7 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 	one.ModelPolicy = modelpolicy.Policy{Allow: []string{"gpt-5"}}
 	two.ModelPolicy = modelpolicy.Policy{Allow: []string{"o3-*"}}
 	three.ModelPolicy = modelpolicy.Policy{Deny: []string{"*"}}
-	group := &ent.Group{ID: 99, Platform: "openai"}
+	group := &ent.Group{ID: 99}
 	group.Edges.Accounts = []*ent.Account{one, two, three}
 	restore := SetSnapshotForTesting([]*ent.Group{group})
 	defer restore()
@@ -450,14 +447,14 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 	if got := node.AccountsForModel("unknown"); len(got) != 0 {
 		t.Fatalf("unmatched routed accounts = %+v, want nil", got)
 	}
-	if !node.HasAccountForModel("o3-mini") {
+	if !node.HasAccountForModel("openai", "o3-mini") || node.HasAccountForModel("claude", "o3-mini") {
 		t.Fatal("HasAccountForModel(o3-mini) = false, want true")
 	}
-	if node.HasAccountForModel("unknown") {
+	if node.HasAccountForModel("openai", "unknown") {
 		t.Fatal("HasAccountForModel(unknown) = true, want false")
 	}
 	var nilGroup *GroupNode
-	if nilGroup.AccountsForModel("gpt-5") != nil || nilGroup.HasAccountForModel("gpt-5") {
+	if nilGroup.AccountsForModel("gpt-5") != nil || nilGroup.HasAccountForModel("openai", "gpt-5") {
 		t.Fatal("nil group should not return accounts")
 	}
 	routedWithNilNodes := withAccountNodes(&GroupNode{}, []*AccountNode{nil, {}, {Account: &ent.Account{ID: 20}}})
@@ -466,7 +463,7 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 	}
 
 	unrestricted := withAccountNodes(&GroupNode{}, []*AccountNode{{Account: &ent.Account{ID: 10}}})
-	if !unrestricted.HasAccountForModel("anything") {
+	if !unrestricted.HasAccountForModel("", "anything") {
 		t.Fatal("unrestricted group should have account")
 	}
 	nodeDenied := withAccountNodes(&GroupNode{}, []*AccountNode{
@@ -474,7 +471,7 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 		{},
 		{Account: &ent.Account{ID: 12}, ModelPolicy: modelpolicy.Policy{Deny: []string{"denied"}}, modelPolicy: modelpolicy.Compile(modelpolicy.Policy{Deny: []string{"denied"}})},
 	})
-	if nodeDenied.HasAccountForModel("denied") {
+	if nodeDenied.HasAccountForModel("", "denied") {
 		t.Fatal("account-level denied model should not be available")
 	}
 	var nilAccountNode *AccountNode
@@ -485,16 +482,15 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 
 func TestSnapshotAndNodeHelpers(t *testing.T) {
 	base := &Snapshot{
-		groupsByID:       map[int]*GroupNode{2: {ID: 2, Platform: "openai", SortWeight: 1}},
-		groupsByPlatform: map[string][]*GroupNode{"openai": {{ID: 2, Platform: "openai"}}},
-		usersByID:        map[int]*UserNode{3: {ID: 3, GroupRates: map[int64]float64{2: 1.2}}},
-		apiKeysByID:      map[int]*APIKeyNode{4: {ID: 4, UserID: 3}},
-		refreshedAt:      time.Date(2026, 6, 20, 1, 2, 3, 0, time.UTC),
+		groupsByID:  map[int]*GroupNode{2: {ID: 2, SortWeight: 1}},
+		usersByID:   map[int]*UserNode{3: {ID: 3, GroupRates: map[int64]float64{2: 1.2}}},
+		apiKeysByID: map[int]*APIKeyNode{4: {ID: 4, UserID: 3}},
+		refreshedAt: time.Date(2026, 6, 20, 1, 2, 3, 0, time.UTC),
 	}
 	cloned := cloneSnapshot(base)
-	cloned.groupsByPlatform["openai"][0] = &GroupNode{ID: 9, Platform: "openai"}
-	if base.groupsByPlatform["openai"][0].ID != 2 {
-		t.Fatalf("cloneSnapshot shared platform slice: %+v", base.groupsByPlatform["openai"])
+	delete(cloned.groupsByID, 2)
+	if base.groupsByID[2] == nil {
+		t.Fatal("cloneSnapshot shared group map")
 	}
 	if empty := cloneSnapshot(nil); empty == nil || len(empty.groupsByID) != 0 || len(empty.usersByID) != 0 {
 		t.Fatalf("cloneSnapshot(nil) = %+v", empty)
@@ -503,16 +499,16 @@ func TestSnapshotAndNodeHelpers(t *testing.T) {
 	snapshot := newEmptySnapshot()
 	putGroupNode(nil, &GroupNode{ID: 1})
 	putGroupNode(snapshot, nil)
-	putGroupNode(snapshot, &GroupNode{ID: 2, Platform: "openai", SortWeight: 1})
-	putGroupNode(snapshot, &GroupNode{ID: 1, Platform: "openai", SortWeight: 10})
-	putGroupNode(snapshot, &GroupNode{ID: 3, Platform: "openai", SortWeight: 1})
-	if got := []int{snapshot.groupsByPlatform["openai"][0].ID, snapshot.groupsByPlatform["openai"][1].ID}; !sameIDs(got, []int{1, 2}) {
-		t.Fatalf("sorted groups = %v", got)
+	putGroupNode(snapshot, &GroupNode{ID: 2, SortWeight: 1})
+	putGroupNode(snapshot, &GroupNode{ID: 1, SortWeight: 10})
+	putGroupNode(snapshot, &GroupNode{ID: 3, SortWeight: 1})
+	if len(snapshot.groupsByID) != 3 {
+		t.Fatalf("groups = %v", snapshot.groupsByID)
 	}
 	removeGroupNode(nil, 1)
 	removeGroupNode(snapshot, 999)
 	removeGroupNode(snapshot, 1)
-	if snapshot.groupsByID[1] != nil || len(snapshot.groupsByPlatform["openai"]) != 2 {
+	if snapshot.groupsByID[1] != nil || len(snapshot.groupsByID) != 2 {
 		t.Fatalf("snapshot after remove = %+v", snapshot)
 	}
 
@@ -558,7 +554,7 @@ func TestSnapshotAndNodeHelpers(t *testing.T) {
 	removeAccountNode(nil, 1)
 	removeAccountNode(snapshot, 0)
 
-	groupWithAccount := withAccountNodes(&GroupNode{ID: 20, Platform: "openai"}, []*AccountNode{{Account: &ent.Account{ID: 21, Platform: "openai"}}})
+	groupWithAccount := withAccountNodes(&GroupNode{ID: 20}, []*AccountNode{{Account: &ent.Account{ID: 21, Platform: "openai"}}})
 	putGroupNode(snapshot, groupWithAccount)
 	removeAccountNode(snapshot, 21)
 	if len(snapshot.groupsByID[20].Accounts) != 0 {
@@ -566,7 +562,7 @@ func TestSnapshotAndNodeHelpers(t *testing.T) {
 	}
 
 	allowedSnapshot := newEmptySnapshot()
-	putGroupNode(allowedSnapshot, &GroupNode{ID: 30, Platform: "openai", AllowedUsers: map[int]struct{}{}})
+	putGroupNode(allowedSnapshot, &GroupNode{ID: 30, AllowedUsers: map[int]struct{}{}})
 	replaceAllowedUser(allowedSnapshot, 44, map[int]struct{}{30: {}})
 	if _, ok := allowedSnapshot.groupsByID[30].AllowedUsers[44]; !ok {
 		t.Fatalf("replaceAllowedUser did not add user: %+v", allowedSnapshot.groupsByID[30].AllowedUsers)

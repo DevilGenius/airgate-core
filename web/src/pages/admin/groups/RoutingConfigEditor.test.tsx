@@ -503,8 +503,8 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
   const user = userEvent.setup();
   const otherTitle = 'Other bundle with a name longer than the group card';
   vi.mocked(groupsApi.listAll).mockClear();
-  vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Move group', platform: 'openai' },
-    { id: 2, name: 'Add group', platform: 'openai' }, { id: 3, name: 'Remove group', platform: 'openai' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
+  vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Move group' },
+    { id: 2, name: 'Add group' }, { id: 3, name: 'Remove group' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
   vi.mocked(routingApi.drafts).mockResolvedValueOnce({ items: [{ ...publishedConfig(11, 'Unpublished draft'), state: 'draft' }] });
   vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [publishedConfig(12, 'Published bundle'), publishedConfig(10, otherTitle)], next_before: 0 });
   vi.mocked(routingApi.bindings).mockResolvedValueOnce({ items: [
@@ -534,9 +534,9 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
   expect(bindings.queryByRole('button', { name: '保存绑定' })).not.toBeInTheDocument();
   const cards = within(await bindings.findByRole('list', { name: '可绑定分组' }));
   expect(cards.queryByRole('button', { name: '凭证优先级' })).not.toBeInTheDocument();
-  const moving = cards.getByRole('checkbox', { name: /^Move group openai · #1/ });
-  const adding = cards.getByRole('checkbox', { name: /^Add group openai · #2/ });
-  const removing = cards.getByRole('checkbox', { name: /^Remove group openai · #3/ });
+  const moving = cards.getByRole('checkbox', { name: /^Move group #1/ });
+  const adding = cards.getByRole('checkbox', { name: /^Add group #2/ });
+  const removing = cards.getByRole('checkbox', { name: /^Remove group #3/ });
   const movingStatus = cards.getByTitle(`${otherTitle} · #10`);
   const addingStatus = cards.getByTitle('未绑定');
   expect(movingStatus).toHaveTextContent(`${otherTitle} · #10`);
@@ -554,7 +554,7 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
     [12, [{ group_id: 3, action: 'unbind' }]],
   ]);
   expect(moving).toBeChecked();
-  expect(moving).toHaveAccessibleName('Move group openai · #1，已绑定 Published bundle · #12');
+  expect(moving).toHaveAccessibleName('Move group #1，已绑定 Published bundle · #12');
   expect(movingStatus).toHaveTextContent('Published bundle · #12');
   expect(addingStatus).toHaveTextContent('Published bundle · #12');
   expect(cards.queryByText(/当前 Bundle：/)).not.toBeInTheDocument();
@@ -574,7 +574,7 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
 
 it('refreshes the overview bindings for the selected Bundle and does not offer bindings for drafts', async () => {
   const draft = { ...publishedConfig(11, 'Work in progress'), state: 'draft' };
-  vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Group', platform: 'openai' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
+  vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Group' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
   vi.mocked(routingApi.drafts).mockResolvedValueOnce({ items: [draft] });
   vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [publishedConfig(12, 'Published bundle')], next_before: 0 });
   vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...publishedConfig(12, 'Published bundle') });

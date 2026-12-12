@@ -255,7 +255,6 @@ func TestForwarderRouteAndOutcomeTinyHelpers(t *testing.T) {
 		KeyID:                  1,
 		UserID:                 2,
 		GroupID:                3,
-		GroupPlatform:          "openai",
 		GroupRateMultiplier:    1.2,
 		GroupServiceTier:       "priority",
 		GroupOperationPolicies: basePolicies,
@@ -270,7 +269,7 @@ func TestForwarderRouteAndOutcomeTinyHelpers(t *testing.T) {
 		GroupPluginSettings:    map[string]map[string]string{"claude": {"code_only": "true"}},
 	}
 	got := keyInfoForRoute(base, route)
-	if got.GroupID != 4 || got.GroupPlatform != "anthropic" || got.GroupRateMultiplier != 2 ||
+	if got.GroupID != 4 || got.GroupRateMultiplier != 2 ||
 		got.GroupServiceTier != "standard" {
 		t.Fatalf("keyInfoForRoute = %+v", got)
 	}

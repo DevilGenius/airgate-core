@@ -25,7 +25,6 @@ func TestAuthStoreFindCreateAndValidateAPIKeySession(t *testing.T) {
 	ctx := context.Background()
 	group, err := db.Group.Create().
 		SetName("Auth Group").
-		SetPlatform("openai").
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
@@ -328,11 +327,11 @@ func TestSubscriptionStoreCRUDListAndUsageClone(t *testing.T) {
 	ctx := context.Background()
 	user := createTestUser(t, db, "subscription-user@example.com")
 	otherUser := createTestUser(t, db, "subscription-other@example.com")
-	group, err := db.Group.Create().SetName("Subscription Group").SetPlatform("openai").Save(ctx)
+	group, err := db.Group.Create().SetName("Subscription Group").Save(ctx)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
-	otherGroup, err := db.Group.Create().SetName("Other Group").SetPlatform("claude").Save(ctx)
+	otherGroup, err := db.Group.Create().SetName("Other Group").Save(ctx)
 	if err != nil {
 		t.Fatalf("create other group: %v", err)
 	}

@@ -696,7 +696,7 @@ export default function MonitorPage() {
       id: String(group.id),
       label,
       textValue: label,
-      description: group.platform,
+      description: `#${group.id}`,
     };
   }, []);
 

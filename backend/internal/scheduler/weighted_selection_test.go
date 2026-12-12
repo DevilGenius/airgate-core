@@ -127,7 +127,7 @@ func TestWeightChangePreservesSoftAndHardAffinity(t *testing.T) {
 			s := newSelectionTestScheduler(Normal)
 			bound, other := newSelectionTestAccount(1), newSelectionTestAccount(2)
 			bound.SchedulingWeight, other.SchedulingWeight = 1, accountweight.Max
-			seedSelectionTestGroup(t, 7, "openai", []*ent.Account{bound, other}, nil)
+			seedSelectionTestGroup(t, 7, []*ent.Account{bound, other})
 			s.sticky.Set(t.Context(), 1, "openai", "session", bound.ID)
 			got, err := s.SelectAccountWithOptions(t.Context(), "openai", "gpt-5", 1, 7, "session", AccountSelectionOptions{RequireContinuationAffinity: hard})
 			if err != nil || got.ID != bound.ID {

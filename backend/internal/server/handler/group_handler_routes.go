@@ -64,7 +64,6 @@ func (h *GroupHandler) listGroups(c *gin.Context) (appgroup.ListResult, bool) {
 		Page:        page.Page,
 		PageSize:    page.PageSize,
 		Keyword:     page.Keyword,
-		Platform:    c.Query("platform"),
 		ServiceTier: c.Query("service_tier"),
 	})
 	if err != nil {
@@ -94,7 +93,6 @@ func (h *GroupHandler) ListAvailableGroups(c *gin.Context) {
 		Page:     page.Page,
 		PageSize: page.PageSize,
 		Keyword:  page.Keyword,
-		Platform: c.Query("platform"),
 	})
 	if err != nil {
 		httpCode, message := h.handleError("查询用户可用分组失败", "查询失败", err)
@@ -157,7 +155,6 @@ func (h *GroupHandler) CreateGroup(c *gin.Context) {
 
 	item, err := h.service.Create(c.Request.Context(), appgroup.CreateInput{
 		Name:                     req.Name,
-		Platform:                 req.Platform,
 		RateMultiplier:           req.RateMultiplier.Ptr(),
 		IsExclusive:              req.IsExclusive,
 		StatusVisible:            statusVisible,

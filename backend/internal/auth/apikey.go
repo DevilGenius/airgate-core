@@ -102,15 +102,14 @@ type apiKeyRedisEntry struct {
 
 // APIKeyInfo API Key 验证后的信息
 type APIKeyInfo struct {
-	KeyID         int
-	KeyName       string
-	UserID        int
-	UserEmail     string
-	GroupID       int
-	GroupName     string
-	GroupPlatform string
-	QuotaUSD      float64
-	UsedQuota     float64
+	KeyID     int
+	KeyName   string
+	UserID    int
+	UserEmail string
+	GroupID   int
+	GroupName string
+	QuotaUSD  float64
+	UsedQuota float64
 
 	// SellRate Reseller 设置的销售倍率（0 表示客户侧免费，1 表示不加价，不影响平台余额扣费）
 	SellRate float64
@@ -325,7 +324,6 @@ func validateAPIKeyUncached(ctx context.Context, db *ent.Client, hash string) (*
 		UserEmail:             u.Email,
 		GroupID:               g.ID,
 		GroupName:             g.Name,
-		GroupPlatform:         g.Platform,
 		QuotaUSD:              ak.QuotaUsd,
 		UsedQuota:             ak.UsedQuota,
 		SellRate:              ak.SellRate,

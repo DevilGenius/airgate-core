@@ -159,7 +159,7 @@ export function GroupCheckboxList({
   selectedIds,
   onChange,
 }: {
-  groups: { id: number; name: string; platform: string }[];
+  groups: { id: number; name: string }[];
   isDisabled?: boolean;
   showLabel?: boolean;
   selectedIds: number[];
@@ -405,7 +405,7 @@ export function GroupCheckboxList({
                   </span>
                   <span className="min-w-0 truncate text-sm text-text">{group.name}</span>
                   <span className="shrink-0 rounded border border-border-subtle px-1.5 py-0 text-[10px] leading-4 text-text-tertiary">
-                    {group.platform}
+                    #{group.id}
                   </span>
                 </button>
               );

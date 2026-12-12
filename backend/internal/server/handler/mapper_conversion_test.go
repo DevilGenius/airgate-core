@@ -40,12 +40,12 @@ func TestDomainMappersCopySimpleFields(t *testing.T) {
 	now := time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)
 
 	groupResp := toGroupRespFromDomain(appgroup.Group{
-		ID: 2, Name: "默认组", Platform: "openai", RateMultiplier: 1.2,
+		ID: 2, Name: "默认组", RateMultiplier: 1.2,
 		IsExclusive: true, StatusVisible: true, SubscriptionType: "monthly",
 		ServiceTier: "standard", SortWeight: 5,
 		CreatedAt: now, UpdatedAt: now,
 	})
-	if groupResp.ID != 2 || groupResp.Platform != "openai" || !groupResp.IsExclusive || groupResp.CreatedAt != now {
+	if groupResp.ID != 2 || !groupResp.IsExclusive || groupResp.CreatedAt != now {
 		t.Fatalf("分组响应异常: %+v", groupResp)
 	}
 

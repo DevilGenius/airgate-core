@@ -74,7 +74,7 @@ func TestModelQualityDoesNotPromoteNegativeFallbackLayer(t *testing.T) {
 
 	s := newSelectionTestScheduler(Normal)
 	s.modelSuccessRate = tracker
-	seedSelectionTestGroup(t, 7, "openai", []*ent.Account{reserve, primary}, nil)
+	seedSelectionTestGroup(t, 7, []*ent.Account{reserve, primary})
 
 	selected, err := s.SelectAccount(ctx, "openai", "gpt-5", 1, 7, "")
 	if err != nil {
@@ -150,7 +150,7 @@ func TestOAuthRetriesKeepPriorityRegardlessOfPlan(t *testing.T) {
 	key := newSelectionTestAccount(10)
 	key.Type, key.Priority = "apikey", 1
 	accounts = append(accounts, key)
-	seedSelectionTestGroup(t, 71, "openai", accounts, nil)
+	seedSelectionTestGroup(t, 71, accounts)
 	for _, session := range []string{"", "sticky"} {
 		var excluded []int
 		for i, want := range accounts {
@@ -170,7 +170,7 @@ func TestOAuthRetryDoesNotReplaceNormalWithStickyOnly(t *testing.T) {
 	normal.Credentials = map[string]string{"plan_type": "team"}
 	degraded.Credentials = map[string]string{"plan_type": "plus"}
 	degraded.State, degraded.StateUntil = account.StateDegraded, new(time.Now().Add(time.Minute))
-	seedSelectionTestGroup(t, 71, "openai", []*ent.Account{normal, degraded}, nil)
+	seedSelectionTestGroup(t, 71, []*ent.Account{normal, degraded})
 	got, err := s.SelectAccount(t.Context(), "openai", "model", 1, 71, "", 3, 4)
 	if err != nil || got == nil || got.ID != normal.ID {
 		t.Fatalf("normal credential lost to sticky-only fallback: %v, %v", got, err)
@@ -333,7 +333,7 @@ func TestSelectAccountKeepsNegativeFallbackBehindNonNegativeStickyOnly(t *testin
 	fallback := newSelectionTestAccount(20)
 	fallback.Priority = -1
 	fallback.MaxConcurrency = 10
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{fallback, primary}, nil)
+	seedSelectionTestGroup(t, groupID, []*ent.Account{fallback, primary})
 
 	s.currentLoad = func(_ context.Context, accountID int) int {
 		if accountID == primary.ID {
@@ -372,7 +372,7 @@ func TestSelectAccountRoutesNegativePriorityOnlyAfterNonNegativeUnavailable(t *t
 	primary.Priority = 0
 	fallback := newSelectionTestAccount(20)
 	fallback.Priority = -1
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{fallback, primary}, nil)
+	seedSelectionTestGroup(t, groupID, []*ent.Account{fallback, primary})
 
 	selected, err := s.SelectAccount(ctx, "openai", "gpt-4.1", 1, groupID, "")
 	if err != nil {
@@ -404,7 +404,7 @@ func TestSelectAccountSkipsShortDegradedWindow(t *testing.T) {
 	primary.Extra = map[string]interface{}{transientAvoidStepExtraKey: 2}
 	fallback := newSelectionTestAccount(20)
 	fallback.Priority = 10
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{primary, fallback}, nil)
+	seedSelectionTestGroup(t, groupID, []*ent.Account{primary, fallback})
 
 	selected, err := s.SelectAccount(ctx, "openai", "gpt-4.1", 1, groupID, "")
 	if err != nil {
@@ -470,7 +470,7 @@ func TestSelectAccountHardPreviousResponseAllowsWindowCostOverflow(t *testing.T)
 	s := newSelectionTestScheduler(NotSchedulable)
 	groupID := 7
 	acc := newSelectionTestAccount(10)
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{acc}, nil)
+	seedSelectionTestGroup(t, groupID, []*ent.Account{acc})
 
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_1", acc.ID, 1, 0)
 	if _, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -504,7 +504,7 @@ func TestSelectAccountHardPreviousResponseAllowsDegradedProbe(t *testing.T) {
 	until := time.Now().Add(time.Minute)
 	acc.State = account.StateDegraded
 	acc.StateUntil = &until
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{acc}, nil)
+	seedSelectionTestGroup(t, groupID, []*ent.Account{acc})
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_probe", acc.ID, 1, 0)
 
 	selected, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -557,7 +557,7 @@ func TestSelectAccountHardPreviousResponseBlocksKnownCooldown(t *testing.T) {
 			groupID := 7
 			acc := newSelectionTestAccount(10)
 			tt.configure(s, acc)
-			seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{acc}, nil)
+			seedSelectionTestGroup(t, groupID, []*ent.Account{acc})
 			s.BindResponseAccount(ctx, groupID, "openai", "resp_blocked", acc.ID, 1, 0)
 
 			_, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -579,7 +579,7 @@ func TestSoftPreviousResponseAffinityRequiresHighestPriority(t *testing.T) {
 	low.Priority = 10
 	high := newSelectionTestAccount(20)
 	high.Priority = 20
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{low, high}, nil)
+	seedSelectionTestGroup(t, groupID, []*ent.Account{low, high})
 
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_low", low.ID, 1, 0)
 	_, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -611,7 +611,7 @@ func TestSoftPreviousResponseAffinityFastPathSkipsLowerPriorityCapacityChecks(t 
 	fallback.Priority = -1
 	high := newSelectionTestAccount(20)
 	high.Priority = 20
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{low, fallback, high}, nil)
+	seedSelectionTestGroup(t, groupID, []*ent.Account{low, fallback, high})
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_high", high.ID, 1, 0)
 
 	windowCost := s.windowCost.(*stubWindowCostTracker)
@@ -637,7 +637,7 @@ func TestHardPreviousResponseAffinityFastPathSkipsUnrelatedCapacityChecks(t *tes
 	affinity := newSelectionTestAccount(10)
 	other := newSelectionTestAccount(20)
 	other.Priority = 100
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{other, affinity}, nil)
+	seedSelectionTestGroup(t, groupID, []*ent.Account{other, affinity})
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_affinity", affinity.ID, 1, 0)
 
 	windowCost := s.windowCost.(*stubWindowCostTracker)
@@ -698,7 +698,7 @@ func TestHardAffinityDoesNotBypassNonWindowConstraints(t *testing.T) {
 			groupID := 7
 			acc := newSelectionTestAccount(10)
 			tt.configure(s, acc)
-			seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{acc}, nil)
+			seedSelectionTestGroup(t, groupID, []*ent.Account{acc})
 			s.BindResponseAccount(ctx, groupID, "openai", "resp_blocked", acc.ID, 1, 0)
 
 			_, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -718,7 +718,7 @@ func TestSelectAccountReportsCapacityExhaustion(t *testing.T) {
 	account := newSelectionTestAccount(10)
 	account.MaxConcurrency = 1
 	s.currentLoad = func(context.Context, int) int { return 1 }
-	seedSelectionTestGroup(t, 7, "openai", []*ent.Account{account}, nil)
+	seedSelectionTestGroup(t, 7, []*ent.Account{account})
 
 	_, err := s.SelectAccount(ctx, "openai", "gpt-4.1", 1, 7, "")
 	if !errors.Is(err, ErrAccountCapacityExhausted) {
@@ -785,9 +785,14 @@ func TestRouteAccountsAndCurrentLoadEdges(t *testing.T) {
 		t.Fatalf("routeAccounts missing group error = %v", err)
 	}
 
-	seedSelectionTestGroup(t, 100, "claude", []*ent.Account{newSelectionTestAccount(1)}, nil)
-	if _, err := s.routeAccounts("openai", "gpt-4.1", 100); !errors.Is(err, ErrNoAvailableAccount) {
-		t.Fatalf("routeAccounts platform mismatch error = %v", err)
+	claude := newSelectionTestAccount(2)
+	claude.Platform = "claude"
+	seedSelectionTestGroup(t, 100, []*ent.Account{newSelectionTestAccount(1), claude})
+	for platform, want := range map[string]int{"openai": 1, "claude": 2} {
+		accounts, err := s.routeAccounts(platform, "shared-model", 100)
+		if err != nil || len(accounts) != 1 || accounts[0].ID != want {
+			t.Fatalf("routeAccounts(%s) = %v, %v; want account %d", platform, accounts, err, want)
+		}
 	}
 
 	s.currentLoad = func(context.Context, int) int { return 7 }
@@ -879,12 +884,11 @@ func newSelectionTestScheduler(windowCostSched Schedulability) *Scheduler {
 	}
 }
 
-func seedSelectionTestGroup(t *testing.T, groupID int, platform string, accounts []*ent.Account, _ map[string][]int64) {
+func seedSelectionTestGroup(t *testing.T, groupID int, accounts []*ent.Account) {
 	t.Helper()
 	group := &ent.Group{
-		ID:       groupID,
-		Name:     "selection test group",
-		Platform: platform,
+		ID:   groupID,
+		Name: "selection test group",
 	}
 	group.Edges.Accounts = accounts
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{group})

@@ -29,13 +29,11 @@ func TestListEligibleGroups(t *testing.T) {
 
 	publicSlow := db.Group.Create().
 		SetName("public slow").
-		SetPlatform("openai").
 		SetRateMultiplier(0.8).
 		SetSortWeight(10).
 		SaveX(ctx)
 	allowedFast := db.Group.Create().
 		SetName("allowed fast").
-		SetPlatform("openai").
 		SetRateMultiplier(0.4).
 		SetIsExclusive(true).
 		SetSortWeight(1).
@@ -43,32 +41,29 @@ func TestListEligibleGroups(t *testing.T) {
 		SaveX(ctx)
 	deniedFast := db.Group.Create().
 		SetName("denied fast").
-		SetPlatform("openai").
 		SetRateMultiplier(0.1).
 		SetIsExclusive(true).
 		SaveX(ctx)
 	tieHighWeight := db.Group.Create().
 		SetName("tie high weight").
-		SetPlatform("openai").
 		SetRateMultiplier(0.8).
 		SetSortWeight(20).
 		SaveX(ctx)
 	tieSameWeight := db.Group.Create().
 		SetName("tie same weight").
-		SetPlatform("openai").
 		SetRateMultiplier(0.8).
 		SetSortWeight(10).
 		SaveX(ctx)
 	db.Group.Create().
 		SetName("no account").
-		SetPlatform("openai").
 		SetRateMultiplier(0.01).
 		SaveX(ctx)
-	db.Group.Create().
+	other := db.Group.Create().
 		SetName("other platform").
-		SetPlatform("anthropic").
 		SetRateMultiplier(0.01).
 		SaveX(ctx)
+	db.Account.Create().SetName("mixed").SetPlatform("claude").SetType("apikey").
+		SetCredentials(map[string]string{}).AddGroupIDs(other.ID, publicSlow.ID).SaveX(ctx)
 	addTestAccountToGroups(ctx, db, publicSlow.ID, allowedFast.ID, deniedFast.ID, tieHighWeight.ID, tieSameWeight.ID)
 	if err := routegraph.RefreshSync(ctx, db); err != nil {
 		t.Fatal(err)
@@ -94,6 +89,14 @@ func TestListEligibleGroups(t *testing.T) {
 	}
 	if routes[0].EffectiveRate != 0.3 {
 		t.Fatalf("routes[0].EffectiveRate = %v, want 0.3", routes[0].EffectiveRate)
+	}
+
+	claudeRoutes, err := ListEligibleGroups(ctx, db, u.ID, "claude", nil, RequestInput{
+		Method: "POST", Path: "/v1/messages", ClientModel: "qwen3.8-flash-next",
+	})
+	if err != nil || len(claudeRoutes) != 2 || claudeRoutes[0].GroupID != other.ID ||
+		claudeRoutes[1].GroupID != publicSlow.ID || claudeRoutes[1].Platform != "claude" {
+		t.Fatalf("expected both groups with Claude accounts: %+v, %v", claudeRoutes, err)
 	}
 
 	routesNoOverride, err := ListEligibleGroups(ctx, db, u.ID, "openai", nil, RequestInput{
@@ -146,28 +149,18 @@ func TestListEligibleGroupsFiltersOperationDisabledGroups(t *testing.T) {
 	t.Cleanup(func() { dispatchresolver.UnregisterPlatformDSL("openai") })
 	db.Group.Create().
 		SetName("image disabled").
-		SetPlatform("openai").
 		SetRateMultiplier(0.1).
 		SaveX(ctx)
 	imageEnabled := db.Group.Create().
 		SetName("image enabled").
-		SetPlatform("openai").
 		SetRateMultiplier(0.2).
 		SetOperationPolicies(map[string]bool{"images.generate": true}).
 		SaveX(ctx)
 	db.Group.Create().
 		SetName("chat only implicit").
-		SetPlatform("openai").
 		SetRateMultiplier(0.3).
 		SaveX(ctx)
-	openaiGroups := db.Group.Query().AllX(ctx)
-	groupIDs := make([]int, 0, len(openaiGroups))
-	for _, group := range openaiGroups {
-		if group.Platform == "openai" {
-			groupIDs = append(groupIDs, group.ID)
-		}
-	}
-	addTestAccountToGroups(ctx, db, groupIDs...)
+	addTestAccountToGroups(ctx, db, db.Group.Query().IDsX(ctx)...)
 	if err := routegraph.RefreshSync(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -223,11 +216,11 @@ func TestListEligibleGroupsNoMatchAndHelpers(t *testing.T) {
 		t.Fatalf("default deny = %+v", defaultDeny)
 	}
 
-	if got := FilterDispatchPlansByAccounts(nil, []sdk.DispatchPlan{{SchedulingModel: "gpt-5"}}); got != nil {
+	if got := FilterDispatchPlansByAccounts(nil, "openai", []sdk.DispatchPlan{{SchedulingModel: "gpt-5"}}); got != nil {
 		t.Fatalf("nil group filter = %+v, want nil", got)
 	}
 	emptyGroup := &routegraph.GroupNode{}
-	if got := FilterDispatchPlansByAccounts(emptyGroup, []sdk.DispatchPlan{{}, {SchedulingModel: "gpt-5"}}); len(got) != 0 {
+	if got := FilterDispatchPlansByAccounts(emptyGroup, "openai", []sdk.DispatchPlan{{}, {SchedulingModel: "gpt-5"}}); len(got) != 0 {
 		t.Fatalf("empty group filter = %+v, want empty", got)
 	}
 	if got := firstDispatchPlans(nil); got != nil {
