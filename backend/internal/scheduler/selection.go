@@ -13,7 +13,6 @@ import (
 	"github.com/DevilGenius/airgate-core/ent"
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/monitoring"
-	"github.com/DevilGenius/airgate-core/internal/plantype"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 )
 
@@ -32,9 +31,6 @@ type AccountSelectionOptions struct {
 	PreviousResponseID          string
 	RequireContinuationAffinity bool
 	GroupNameSnapshot           string
-	// PreferDifferentAccountType 是 failover 的尽力偏好：存在其它正常可用类型时，
-	// 只在其它类型中选号；只有当前类型可用时自动回退，不会制造无账号错误。
-	PreferDifferentAccountType string
 }
 
 // SelectAccountWithOptions 在常规调度前优先按 previous_response_id 命中原账号。
@@ -129,7 +125,7 @@ func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string
 	// 低优先级旧账号不能抢过当前可用最高优先级账号。
 	if sessionID != "" {
 		if accountID, found := s.sticky.Get(ctx, userID, platform, sessionID); found {
-			stickyNormal, stickyPool := s.selectionCandidatePools(normalCandidates, stickyCandidates, platform, model, opts.PreferDifferentAccountType, now)
+			stickyNormal, stickyPool := s.selectionCandidatePools(normalCandidates, stickyCandidates, platform, model, now)
 			if acc := selectSoftStickyAccount(softStickyCandidates(stickyNormal, stickyPool), accountID); acc != nil {
 				s.sticky.Set(ctx, userID, platform, sessionID, accountID)
 				return acc, nil
@@ -137,11 +133,11 @@ func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string
 		}
 	}
 
-	// 零权重只允许复用已有绑定。新分配在类型偏好、优先级及模型质量分层前
+	// 零权重只允许复用已有绑定。新分配在优先级及模型质量分层前
 	// 排除零权重，避免它们阻挡仍可接收新流量的兜底账号。
 	normalSelectionCandidates, stickySelectionCandidates := s.selectionCandidatePools(
 		positiveWeightCandidates(normalCandidates), positiveWeightCandidates(stickyCandidates),
-		platform, model, opts.PreferDifferentAccountType, now,
+		platform, model, now,
 	)
 	if len(normalSelectionCandidates) == 0 {
 		// 没有 Normal 但可能有 StickyOnly 兜底（如 degraded 账号）
@@ -172,13 +168,7 @@ func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string
 
 // selectionCandidatePools applies the same layering policy to the supplied
 // eligible pools. Sticky reuse includes zero weights; new allocation does not.
-func (s *Scheduler) selectionCandidatePools(normalCandidates, stickyCandidates []*ent.Account, platform, model, previousType string, now time.Time) ([]*ent.Account, []*ent.Account) {
-	normalCandidates, stickyCandidates = preferDifferentAccountTypeCandidates(
-		normalCandidates,
-		stickyCandidates,
-		previousType,
-	)
-
+func (s *Scheduler) selectionCandidatePools(normalCandidates, stickyCandidates []*ent.Account, platform, model string, now time.Time) ([]*ent.Account, []*ent.Account) {
 	// 先保留优先级的正/负应急层不变量，再在当前层内应用模型质量软降级。
 	// 负优先级是显式储备层：只要仍有非负候选，就不能因为非负账号被降级
 	// 而提前启用负优先级账号。
@@ -584,66 +574,6 @@ func excludeAccounts(candidates []*ent.Account, excludeIDs []int) []*ent.Account
 	filtered := make([]*ent.Account, 0, len(candidates))
 	for _, acc := range candidates {
 		if _, excluded := excludeSet[acc.ID]; !excluded {
-			filtered = append(filtered, acc)
-		}
-	}
-	return filtered
-}
-
-// AccountFailoverType 返回账号轮换使用的重试类型标识。
-// OAuth 账号优先使用套餐字段；Team 类别中的 team / k12 / prolite 统一为 team，
-// 第三次 failover 不在这三种套餐之间做伪类型切换。其它账号至少按实体 Type 区分。
-func AccountFailoverType(acc *ent.Account) string {
-	if acc == nil {
-		return ""
-	}
-	baseType := normalizeFailoverAccountType(acc.Type)
-	for _, key := range []string{"plan_type", "plan", "account_type", "account_category", "subscription_type"} {
-		value := strings.TrimSpace(acc.Credentials[key])
-		if value == "" {
-			value = strings.TrimSpace(ExtraString(acc.Extra, key))
-		}
-		subtype := normalizeFailoverAccountType(value)
-		if subtype == "" || subtype == baseType {
-			continue
-		}
-		if baseType == "" {
-			return subtype
-		}
-		return baseType + ":" + subtype
-	}
-	return baseType
-}
-
-func normalizeFailoverAccountType(value string) string {
-	return plantype.Compact(plantype.RoutingCategory(value))
-}
-
-func preferDifferentAccountTypeCandidates(normalCandidates, stickyCandidates []*ent.Account, previousType string) ([]*ent.Account, []*ent.Account) {
-	previousType = strings.TrimSpace(previousType)
-	if previousType == "" {
-		return normalCandidates, stickyCandidates
-	}
-
-	preferredNormal := filterDifferentAccountType(normalCandidates, previousType)
-	if len(preferredNormal) > 0 {
-		return preferredNormal, filterDifferentAccountType(stickyCandidates, previousType)
-	}
-	// 不用其它类型的 StickyOnly 账号抢占当前类型的 Normal 账号；只有本来就没有
-	// Normal 候选时，才在 StickyOnly 兜底池中应用类型偏好。
-	if len(normalCandidates) == 0 {
-		if preferredSticky := filterDifferentAccountType(stickyCandidates, previousType); len(preferredSticky) > 0 {
-			return normalCandidates, preferredSticky
-		}
-	}
-	return normalCandidates, stickyCandidates
-}
-
-func filterDifferentAccountType(candidates []*ent.Account, previousType string) []*ent.Account {
-	filtered := make([]*ent.Account, 0, len(candidates))
-	for _, acc := range candidates {
-		candidateType := AccountFailoverType(acc)
-		if candidateType != "" && candidateType != previousType {
 			filtered = append(filtered, acc)
 		}
 	}

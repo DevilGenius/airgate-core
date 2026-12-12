@@ -3,6 +3,7 @@ package attempt
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ func (runnerValidation) MeterScheme(string, int) (metering.Scheme, error) {
 
 type runnerResolver struct {
 	provider execution.Executor
+	accounts []execution.Account
 	calls    int
 	observed []execution.Result
 }
@@ -38,10 +40,16 @@ func (r *runnerResolver) Observe(_ context.Context, _ execution.Request, result 
 func (r *runnerResolver) Select(_ context.Context, bindings []routingbundle.Binding, excluded []string) (Selection, error) {
 	b := bindings[0]
 	r.calls++
-	if len(excluded) != 0 {
+	req := testRequest()
+	accounts := r.accounts
+	if len(accounts) == 0 {
+		accounts = []execution.Account{req.Account}
+	}
+	index := slices.IndexFunc(accounts, func(a execution.Account) bool { return !slices.Contains(excluded, a.ID) })
+	if index < 0 {
 		return Selection{}, ErrNoCandidate
 	}
-	req := testRequest()
+	req.Account = accounts[index]
 	req.Account.Platform = b.Platform
 	req.Protocol = b.Protocol
 	return Selection{Executor: r.provider, Request: req}, nil
@@ -169,6 +177,27 @@ func TestRunnerFeedbackPrecedesSettlementAndDoesNotDelayFallback(t *testing.T) {
 		}
 		if err == nil || len(j.records) != 1 || len(resolver.observed) != want {
 			t.Fatalf("cancelled=%v err=%v attempts=%d observations=%v", cancelled, err, len(j.records), resolver.observed)
+		}
+	}
+}
+
+func TestRunnerRotatesCredentialsWithinLayerWithoutChangingPlan(t *testing.T) {
+	provider := &runnerProvider{run: func(req execution.Request) execution.Result {
+		if req.Account.ID != "3" {
+			return execution.HTTPFailure(429, nil)
+		}
+		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
+	}}
+	r, journal, resolver, plan, req := runnerFixture(t, provider)
+	for _, id := range []string{"1", "2", "3"} {
+		resolver.accounts = append(resolver.accounts, execution.Account{ID: id, Type: "oauth", Credentials: map[string]string{"plan_type": "team"}})
+	}
+	if _, err := r.Run(t.Context(), plan, req, fakeSink{}); err != nil || !journal.completed || len(journal.records) != 3 {
+		t.Fatal(err, journal.records)
+	}
+	for i, record := range journal.records {
+		if record.AccountID != resolver.accounts[i].ID || record.ExecutionModel != "first" {
+			t.Fatalf("attempt %d unexpectedly reused a credential or changed layers: %+v", i+1, record)
 		}
 	}
 }

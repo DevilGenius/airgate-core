@@ -138,94 +138,42 @@ func TestSplitModelQualityCandidatesPreservesNormalStickySubset(t *testing.T) {
 	}
 }
 
-func TestAccountFailoverTypeFoldsTeamK12AndProLite(t *testing.T) {
-	t.Parallel()
-
-	for _, plan := range []string{"Team", "K12", "prolite", "Self_serve_business_prolite", "ChatGPT ProLite", "pro_lite"} {
-		account := &ent.Account{Type: "oauth", Credentials: map[string]string{"plan_type": plan}}
-		if got := AccountFailoverType(account); got != "oauth:team" {
-			t.Fatalf("%s failover type = %q, want oauth:team", plan, got)
+func TestOAuthRetriesKeepPriorityRegardlessOfPlan(t *testing.T) {
+	s := newSelectionTestScheduler(Normal)
+	var accounts []*ent.Account
+	for i, plan := range []string{"team", "team", "team", "plus", "k12", "prolite"} {
+		a := newSelectionTestAccount(i + 1)
+		a.Type, a.Priority = "oauth", 100-i
+		a.Credentials = map[string]string{"plan_type": plan}
+		accounts = append(accounts, a)
+	}
+	key := newSelectionTestAccount(10)
+	key.Type, key.Priority = "apikey", 1
+	accounts = append(accounts, key)
+	seedSelectionTestGroup(t, 71, "openai", accounts, nil)
+	for _, session := range []string{"", "sticky"} {
+		var excluded []int
+		for i, want := range accounts {
+			got, err := s.SelectAccount(t.Context(), "openai", "model", 1, 71, session, excluded...)
+			if err != nil || got == nil || got.ID != want.ID {
+				t.Fatalf("session=%q attempt=%d got=%v err=%v want=%d", session, i+1, got, err, want.ID)
+			}
+			excluded = append(excluded, got.ID)
 		}
 	}
 }
 
-func TestPreferDifferentAccountTypeCandidates(t *testing.T) {
-	t.Parallel()
-
-	teamType := AccountFailoverType(&ent.Account{Type: "oauth", Credentials: map[string]string{"plan_type": "team"}})
-	team := &ent.Account{ID: 1, Type: "oauth", Credentials: map[string]string{"plan_type": "team"}}
-	k12 := &ent.Account{ID: 2, Type: "oauth", Credentials: map[string]string{"plan_type": "k12"}}
-	proLite := &ent.Account{ID: 4, Type: "oauth", Credentials: map[string]string{"plan_type": "Self_serve_business_prolite"}}
-	apiKey := &ent.Account{ID: 3, Type: "apikey"}
-
-	normal, sticky := preferDifferentAccountTypeCandidates(
-		[]*ent.Account{team, k12, proLite, apiKey},
-		[]*ent.Account{team, k12, proLite, apiKey},
-		teamType,
-	)
-	if len(normal) != 1 || normal[0].ID != apiKey.ID {
-		t.Fatalf("preferred normal candidates = %+v, want only API Key", normal)
-	}
-	if len(sticky) != 1 || sticky[0].ID != apiKey.ID {
-		t.Fatalf("preferred sticky candidates = %+v, want only API Key", sticky)
-	}
-
-	normal, sticky = preferDifferentAccountTypeCandidates([]*ent.Account{team}, []*ent.Account{team}, teamType)
-	if len(normal) != 1 || normal[0].ID != team.ID || len(sticky) != 1 || sticky[0].ID != team.ID {
-		t.Fatalf("single-type fallback changed candidates: normal=%+v sticky=%+v", normal, sticky)
-	}
-}
-
-func TestPreferDifferentAccountTypeDoesNotReplaceNormalWithStickyOnly(t *testing.T) {
-	t.Parallel()
-
-	team := &ent.Account{ID: 1, Type: "oauth", Credentials: map[string]string{"plan_type": "team"}}
-	k12 := &ent.Account{ID: 2, Type: "oauth", Credentials: map[string]string{"plan_type": "k12"}}
-	teamType := AccountFailoverType(team)
-
-	normal, sticky := preferDifferentAccountTypeCandidates([]*ent.Account{team}, []*ent.Account{team, k12}, teamType)
-	if len(normal) != 1 || normal[0].ID != team.ID || len(sticky) != 2 {
-		t.Fatalf("same-type K12 changed fallback candidates: normal=%+v sticky=%+v", normal, sticky)
-	}
-}
-
-func TestSelectAccountWithOptionsTreatsTeamVariantsAsSameType(t *testing.T) {
-	ctx := context.Background()
+func TestOAuthRetryDoesNotReplaceNormalWithStickyOnly(t *testing.T) {
 	s := newSelectionTestScheduler(Normal)
-	groupID := 71
-
-	team := newSelectionTestAccount(10)
-	team.Type = "oauth"
-	team.Credentials = map[string]string{"plan_type": "team"}
-	team.Priority = 100
-	k12 := newSelectionTestAccount(20)
-	k12.Type = "oauth"
-	k12.Credentials = map[string]string{"plan_type": "k12"}
-	k12.Priority = 1
-	apiKey := newSelectionTestAccount(30)
-	apiKey.Type = "apikey"
-	apiKey.Priority = 0
-	seedSelectionTestGroup(t, groupID, "openai", []*ent.Account{team, k12, apiKey}, nil)
-
-	selected, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
-		PreferDifferentAccountType: AccountFailoverType(team),
-	})
-	if err != nil {
-		t.Fatalf("SelectAccountWithOptions() returned error: %v", err)
-	}
-	if selected.ID != apiKey.ID {
-		t.Fatalf("selected account ID = %d, want genuinely different API Key account %d", selected.ID, apiKey.ID)
-	}
-
-	s.sticky.Set(ctx, 1, "openai", "sticky-team", team.ID)
-	selected, err = s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "sticky-team", AccountSelectionOptions{
-		PreferDifferentAccountType: AccountFailoverType(team),
-	})
-	if err != nil {
-		t.Fatalf("SelectAccountWithOptions() with sticky session returned error: %v", err)
-	}
-	if selected.ID != apiKey.ID {
-		t.Fatalf("sticky selected account ID = %d, want genuinely different API Key account %d", selected.ID, apiKey.ID)
+	normal, degraded := newSelectionTestAccount(1), newSelectionTestAccount(2)
+	normal.Type, degraded.Type = "oauth", "oauth"
+	normal.Credentials = map[string]string{"plan_type": "team"}
+	degraded.Credentials = map[string]string{"plan_type": "plus"}
+	degraded.State, degraded.StateUntil = account.StateDegraded, new(time.Now().Add(time.Minute))
+	seedSelectionTestGroup(t, 71, "openai", []*ent.Account{normal, degraded}, nil)
+	got, err := s.SelectAccount(t.Context(), "openai", "model", 1, 71, "", 3, 4)
+	if err != nil || got == nil || got.ID != normal.ID {
+		t.Fatalf("normal credential lost to sticky-only fallback: %v, %v", got, err)
 	}
 }
 

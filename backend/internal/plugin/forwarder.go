@@ -140,13 +140,6 @@ const maxModelReroutes = 1
 // pool into A repeated full eligibility scans in one HTTP request.
 const maxLocalCapacityProbes = 8
 
-func preferredDifferentAccountTypeForAttempt(attempt, maxAttempts int, previousAccount *ent.Account) string {
-	if maxAttempts <= 1 || attempt != maxAttempts-1 {
-		return ""
-	}
-	return scheduler.AccountFailoverType(previousAccount)
-}
-
 // capacityQueueWaitTimeout 是一次客户端请求在所有路由间共享的总容量等待预算。
 // 队列只吸收短暂槽位竞争；持续过载在 1 秒内快速返回 429。
 const capacityQueueWaitTimeout = time.Second
@@ -262,7 +255,6 @@ func (f *Forwarder) Forward(c *gin.Context) {
 
 		softExclude := make([]int, 0, maxFailoverAttempts)
 		attempt := 0
-		var lastAttemptAccount *ent.Account
 		capacityCollisionSeen := false
 		capacityProbeGeneration := uint64(0)
 		capacityProbeReady := false
@@ -293,8 +285,7 @@ func (f *Forwarder) Forward(c *gin.Context) {
 			exclude = append(exclude, hardExclude...)
 			exclude = append(exclude, softExclude...)
 
-			preferredDifferentType := preferredDifferentAccountTypeForAttempt(attempt, maxFailoverAttempts, lastAttemptAccount)
-			if err := f.pickAccountPreferringDifferentType(c, state, preferredDifferentType, exclude...); err != nil {
+			if err := f.pickAccount(c, state, exclude...); err != nil {
 				if errors.Is(err, scheduler.ErrSchedulingUnavailable) {
 					openAIRateLimitError(c, http.StatusServiceUnavailable, "scheduler_unavailable", "调度服务暂不可用，请稍后重试", time.Second)
 					return
@@ -425,7 +416,6 @@ func (f *Forwarder) Forward(c *gin.Context) {
 				}
 				return
 			}
-			lastAttemptAccount = state.account
 			finalAttemptAccount = state.account
 			executionSnapshot := execution
 			finalExecution = &executionSnapshot
@@ -492,7 +482,6 @@ func (f *Forwarder) Forward(c *gin.Context) {
 					f.scheduler.DecrementRPM(context.Background(), accountID, state.rpmReservation)
 					applyModelReroute(state, plans, requirements)
 					softExclude = softExclude[:0]
-					lastAttemptAccount = nil
 					continue
 				}
 				attemptLogger.Warn("forward_model_reroute_rejected",

@@ -1143,19 +1143,31 @@ func TestCanStartForwardAttemptStopsImagesAtFailoverCap(t *testing.T) {
 	}
 }
 
-func TestPreferredDifferentAccountTypeOnlyAppliesToThirdAttempt(t *testing.T) {
-	t.Parallel()
-
-	previousAccount := &ent.Account{Type: "oauth", Credentials: map[string]string{"plan_type": "team"}}
-	const previousType = "oauth:team"
-	if got := preferredDifferentAccountTypeForAttempt(0, maxFailoverAttempts, previousAccount); got != "" {
-		t.Fatalf("first attempt preference = %q, want empty", got)
+func TestThirdPickKeepsSamePlanWhenItHasHigherPriority(t *testing.T) {
+	group := &ent.Group{ID: 42, Platform: "openai"}
+	for i, plan := range []string{"team", "team", "team", "plus"} {
+		group.Edges.Accounts = append(group.Edges.Accounts, &ent.Account{
+			ID: i + 1, Platform: group.Platform, Type: "oauth", State: account.StateActive,
+			Priority: 100 - i, SchedulingWeight: 100, Credentials: map[string]string{"plan_type": plan},
+		})
 	}
-	if got := preferredDifferentAccountTypeForAttempt(1, maxFailoverAttempts, previousAccount); got != "" {
-		t.Fatalf("second attempt preference = %q, want empty", got)
-	}
-	if got := preferredDifferentAccountTypeForAttempt(2, maxFailoverAttempts, previousAccount); got != previousType {
-		t.Fatalf("third attempt preference = %q, want %q", got, previousType)
+	t.Cleanup(routegraph.SetSnapshotForTesting([]*ent.Group{group}))
+	s := scheduler.NewScheduler(nil, nil)
+	f, h := &Forwarder{scheduler: s}, &HostService{scheduler: s}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	plans := []sdk.DispatchPlan{{SchedulingModel: "model"}}
+	state := &forwardState{requestedPlatform: group.Platform, keyInfo: &auth.APIKeyInfo{GroupID: group.ID}, dispatch: newDispatchChain(plans)}
+	var excluded []int
+	for want := 1; want <= 3; want++ {
+		if err := f.pickAccount(c, state, excluded...); err != nil || state.account == nil || state.account.ID != want {
+			t.Fatalf("HTTP attempt %d: account=%v err=%v", want, state.account, err)
+		}
+		got, _, err := h.pickHostAccount(t.Context(), plans, group.Platform, group.ID, "", excluded...)
+		if err != nil || got == nil || got.ID != want {
+			t.Fatalf("Host attempt %d: account=%v err=%v", want, got, err)
+		}
+		excluded = append(excluded, want)
 	}
 }
 

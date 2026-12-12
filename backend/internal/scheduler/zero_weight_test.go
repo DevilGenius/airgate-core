@@ -11,12 +11,11 @@ import (
 )
 
 func TestZeroWeightDoesNotBlockNewAssignmentLayers(t *testing.T) {
-	for _, scenario := range []string{"priority", "negative reserve", "model quality", "sticky only fallback", "type preference"} {
+	for _, scenario := range []string{"priority", "negative reserve", "model quality", "sticky only fallback", "mixed credentials"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := newSelectionTestScheduler(Normal)
 			zero, positive := newSelectionTestAccount(1), newSelectionTestAccount(2)
 			zero.SchedulingWeight, zero.Priority = 0, 100
-			opts := AccountSelectionOptions{}
 			switch scenario {
 			case "negative reserve":
 				positive.Priority = -10
@@ -33,16 +32,15 @@ func TestZeroWeightDoesNotBlockNewAssignmentLayers(t *testing.T) {
 					}
 					return 0
 				}
-			case "type preference":
+			case "mixed credentials":
 				zero.Type, positive.Type = "oauth", "apikey"
-				opts.PreferDifferentAccountType = "apikey"
 			}
 			seedSelectionTestGroup(t, 7, "openai", []*ent.Account{zero, positive}, nil)
 			for _, session := range []string{"", "new-session", "stale-session"} {
 				if session == "stale-session" {
 					s.sticky.Set(t.Context(), 1, "openai", session, 999)
 				}
-				got, err := s.SelectAccountWithOptions(t.Context(), "openai", "gpt-5", 1, 7, session, opts)
+				got, err := s.SelectAccount(t.Context(), "openai", "gpt-5", 1, 7, session)
 				if err != nil || got == nil || got.ID != positive.ID {
 					t.Fatalf("session %q: got %+v, err %v", session, got, err)
 				}

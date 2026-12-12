@@ -60,8 +60,7 @@ func Normalize(value string) string {
 	return strings.ToLower(value)
 }
 
-// RoutingCategory returns the account category used by group policies and
-// failover-type comparisons.
+// RoutingCategory returns the category used by route graph plan filters.
 func RoutingCategory(value string) string {
 	plan := Normalize(value)
 	switch plan {

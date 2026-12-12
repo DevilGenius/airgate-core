@@ -760,10 +760,8 @@ func (h *HostService) forward(ctx context.Context, req hostForwardRequest) (map[
 		}
 
 		chain := newDispatchChain(route.DispatchPlans)
-		var lastAttemptAccount *ent.Account
 		for attempt := 0; attempt < maxHostForwardAttempts; {
-			preferredDifferentType := preferredDifferentAccountTypeForAttempt(attempt, maxHostForwardAttempts, lastAttemptAccount)
-			acc, candidate, err := h.pickHostAccountFromPreferringDifferentType(ctx, &chain, route.Platform, route.GroupID, "", preferredDifferentType, hardExclude...)
+			acc, candidate, err := h.pickHostAccountFrom(ctx, &chain, route.Platform, route.GroupID, "", hardExclude...)
 			if err != nil {
 				if cerr := hostContextError(err); cerr != nil {
 					return nil, cerr
@@ -778,7 +776,6 @@ func (h *HostService) forward(ctx context.Context, req hostForwardRequest) (map[
 				)
 				break
 			}
-			lastAttemptAccount = acc
 			plan := candidate.Plan
 			schedulingModel := candidate.SchedulingModel
 
@@ -823,7 +820,6 @@ func (h *HostService) forward(ctx context.Context, req hostForwardRequest) (map[
 						chain = newDispatchChain(plans)
 						modelReroutes++
 						rerouteClientModel = targetClientModel
-						lastAttemptAccount = nil
 						slog.Info("host_forward_model_reroute",
 							sdk.LogFieldGroupID, route.GroupID,
 							sdk.LogFieldAccountID, acc.ID,
@@ -974,10 +970,8 @@ func (h *HostService) forwardStream(ctx context.Context, req hostForwardRequest,
 		}
 
 		chain := newDispatchChain(route.DispatchPlans)
-		var lastAttemptAccount *ent.Account
 		for attempt := 0; attempt < maxHostForwardAttempts; {
-			preferredDifferentType := preferredDifferentAccountTypeForAttempt(attempt, maxHostForwardAttempts, lastAttemptAccount)
-			acc, candidate, err := h.pickHostAccountFromPreferringDifferentType(ctx, &chain, route.Platform, route.GroupID, "", preferredDifferentType, hardExclude...)
+			acc, candidate, err := h.pickHostAccountFrom(ctx, &chain, route.Platform, route.GroupID, "", hardExclude...)
 			if err != nil {
 				if cerr := hostContextError(err); cerr != nil {
 					return cerr
@@ -992,7 +986,6 @@ func (h *HostService) forwardStream(ctx context.Context, req hostForwardRequest,
 				)
 				break
 			}
-			lastAttemptAccount = acc
 			plan := candidate.Plan
 			schedulingModel := candidate.SchedulingModel
 
@@ -1048,7 +1041,6 @@ func (h *HostService) forwardStream(ctx context.Context, req hostForwardRequest,
 						chain = newDispatchChain(plans)
 						modelReroutes++
 						rerouteClientModel = targetClientModel
-						lastAttemptAccount = nil
 						slog.Info("host_forward_stream_model_reroute",
 							sdk.LogFieldGroupID, route.GroupID,
 							sdk.LogFieldAccountID, acc.ID,
@@ -1607,10 +1599,6 @@ func (h *HostService) pickHostAccount(ctx context.Context, plans []sdk.DispatchP
 }
 
 func (h *HostService) pickHostAccountFrom(ctx context.Context, chain *dispatchChain, platform string, groupID int, sessionID string, excludeIDs ...int) (*ent.Account, dispatchCandidate, error) {
-	return h.pickHostAccountFromPreferringDifferentType(ctx, chain, platform, groupID, sessionID, "", excludeIDs...)
-}
-
-func (h *HostService) pickHostAccountFromPreferringDifferentType(ctx context.Context, chain *dispatchChain, platform string, groupID int, sessionID string, preferredDifferentType string, excludeIDs ...int) (*ent.Account, dispatchCandidate, error) {
 	plans := chain.Plans()
 	if len(plans) == 0 {
 		return nil, dispatchCandidate{}, scheduler.ErrNoAvailableAccount
@@ -1621,16 +1609,7 @@ func (h *HostService) pickHostAccountFromPreferringDifferentType(ctx context.Con
 		if candidate.SchedulingModel == "" {
 			continue
 		}
-		acc, err := h.scheduler.SelectAccountWithOptions(
-			ctx,
-			platform,
-			candidate.SchedulingModel,
-			0,
-			groupID,
-			sessionID,
-			scheduler.AccountSelectionOptions{PreferDifferentAccountType: preferredDifferentType},
-			excludeIDs...,
-		)
+		acc, err := h.scheduler.SelectAccount(ctx, platform, candidate.SchedulingModel, 0, groupID, sessionID, excludeIDs...)
 		if err == nil {
 			return acc, chain.Select(idx), nil
 		}
