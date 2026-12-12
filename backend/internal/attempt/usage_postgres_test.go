@@ -96,7 +96,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		if err := j.Begin(ctx, a); err != nil {
 			t.Fatal(err)
 		}
-		if err := j.Finish(ctx, a, execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: u}, c, nil); err != nil {
+		if err := j.Finish(ctx, a, execution.Result{Status: execution.Completed, Evidence: execution.Executed, Timing: execution.Timing{WSDialMs: 11, FirstEventMs: 22, FirstTokenMs: 33}, Usage: u}, c, nil); err != nil {
 			t.Fatal(err)
 		}
 		return []string{a.AttemptID}
@@ -127,6 +127,9 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	assert(`SELECT base_cost->'charge'->>'price_key'='model:gpt-6.2-sol' AND base_cost->'actual'->>'price_key'='model:qwen3.8-flash-next' FROM routing_execution_attempts WHERE request_id='charged'`)
 	assert(`SELECT balance=9.99382 FROM users WHERE id=1`)
 	assert(`SELECT usage_metadata->>'routing.bundle_version_id'='4' AND usage_metadata->>'routing.target_key'='line-1' AND usage_metadata->>'routing.charge_price_key'='model:gpt-6.2-sol' AND usage_metadata->>'routing.actual_price_key'='model:qwen3.8-flash-next' AND usage_metadata->>'routing.protocol'='responses' FROM usage_logs WHERE billing_event_id='routing:charged'`)
+	assert(`SELECT ws_dial_ms=11 AND first_event_ms=22 AND first_token_ms=33 FROM usage_logs WHERE billing_event_id='routing:charged'`)
+	assert(`SELECT first_event_requests=1 AND first_token_requests=1 AND first_event_ms=22 AND first_token_ms=33 FROM usage_hourly_rollups`)
+	assert(`SELECT outcome->'timing'->>'ws_dial_ms'='11' AND outcome->'timing'->>'first_event_ms'='22' FROM routing_execution_attempts WHERE request_id='charged'`)
 	assert(`SELECT used_quota=0 AND used_quota_actual=0.00618 FROM api_keys`)
 	assert(`SELECT model='qwen3.8-flash-next' AND account_usage_logs=656 AND stream AND endpoint='/v1/responses' AND usage_metadata->>'routing.billing_state'='settled' FROM usage_logs`)
 	assert(`SELECT last_used_at IS NOT NULL FROM accounts`)
@@ -209,19 +212,20 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	if err := j.Begin(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := j.Finish(ctx, a, execution.Result{Status: execution.RepairRequired, Evidence: execution.Executed, Usage: usage}, cost, nil); err != nil {
+	if err := j.Finish(ctx, a, execution.Result{Status: execution.RepairRequired, Evidence: execution.Executed, Timing: execution.Timing{WSDialMs: 7, FirstEventMs: 16}, Usage: usage}, cost, nil); err != nil {
 		t.Fatal(err)
 	}
 	a.AttemptID = "repair-2"
 	if err := j.Begin(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := j.Finish(ctx, a, execution.Result{Status: execution.Completed, Evidence: execution.Executed}, nil, pricing.ErrIncompleteUsage); err != nil {
+	if err := j.Finish(ctx, a, execution.Result{Status: execution.Completed, Evidence: execution.Executed, Timing: execution.Timing{FirstEventMs: 18, FirstTokenMs: 42}}, nil, pricing.ErrIncompleteUsage); err != nil {
 		t.Fatal(err)
 	}
 	if err := j.FinishRequest(ctx, root, []string{"repair-1", "repair-2"}, true, pricing.ErrIncompleteUsage); err != nil {
 		t.Fatal(err)
 	}
+	assert(`SELECT ws_dial_ms=0 AND first_event_ms=18 AND first_token_ms=42 FROM usage_logs WHERE billing_event_id='routing:repair'`)
 	assert(`SELECT actual_cost=0.01336 AND billed_cost=0.00668 AND input_tokens=2645 AND usage_metadata->>'routing.billing_state'='provisional' FROM usage_logs WHERE billing_event_id='routing:repair'`)
 	assert(`SELECT balance=9.97346 FROM users WHERE id=1`)
 	wrong := *cost

@@ -159,6 +159,11 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 		if success || (last && completed && row.State == "started") {
 			if last || !logUsage {
 				summary.identify(a)
+				// Use the same physical attempt as the displayed account/model.
+				// Never sum handshake delays or borrow timings from a discarded route.
+				summary.record.WSDialMs = outcome.Timing.WSDialMs
+				summary.record.FirstEventMs = outcome.Timing.FirstEventMs
+				summary.record.FirstTokenMs = outcome.Timing.FirstTokenMs
 			}
 			logUsage = true
 		}

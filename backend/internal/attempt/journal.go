@@ -59,6 +59,7 @@ type recordedOutcome struct {
 	Status   execution.Status      `json:"status"`
 	Evidence execution.Evidence    `json:"evidence"`
 	Failure  *execution.Failure    `json:"failure,omitempty"`
+	Timing   execution.Timing      `json:"timing,omitzero"`
 	Usage    *metering.Measurement `json:"usage,omitempty"`
 }
 
@@ -113,7 +114,7 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 	}
 	// Opaque continuation data and credentials are intentionally never persisted.
 	var err error
-	c.Outcome, err = json.Marshal(recordedOutcome{Status: result.Status, Evidence: result.Evidence, Failure: result.Failure, Usage: result.Usage})
+	c.Outcome, err = json.Marshal(recordedOutcome{Status: result.Status, Evidence: result.Evidence, Failure: result.Failure, Timing: result.Timing, Usage: result.Usage})
 	if err != nil {
 		return c, err
 	}
