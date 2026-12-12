@@ -48,9 +48,9 @@ type endpointScope struct {
 }
 
 type preparedInput struct {
-	limit int64
-	raw   protocol.RawRequest
-	err   error
+	options generation.Conversion
+	raw     protocol.RawRequest
+	err     error
 }
 
 // NativeResolver is request-scoped. Plugins always receive their own wire format.
@@ -67,6 +67,7 @@ type NativeResolver struct {
 	AdapterVersion  string
 	Interface       protocol.Interface
 	Input           protocol.RawRequest
+	InputEffort     string
 	// Nil means ingress has not inspected the request, not "no requirements".
 	Requirements *protocol.Requirements
 }
@@ -132,26 +133,31 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 	return kept, endpoint
 }
 
-func (r *NativeResolver) inputFor(endpoint execution.Endpoint) preparedInput {
+func (r *NativeResolver) inputFor(endpoint execution.Endpoint, effort string) preparedInput {
 	id := endpoint.Protocol
-	if r.Interface.Protocol == id {
+	var opts generation.Conversion
+	if effort != r.InputEffort {
+		opts.Effort = effort
+	}
+	if r.Interface.Protocol == id && opts.Effort == "" {
 		return preparedInput{raw: r.Input}
 	}
-	var limit int64
 	if id == "messages" && r.Requirements.MaxOutputTokens == nil {
-		limit = endpoint.Capabilities.MaxOutputTokens
-		if context := endpoint.Capabilities.ContextWindow; context > 0 && (limit == 0 || context < limit) {
-			limit = context
+		opts.MaxOutput = endpoint.Capabilities.MaxOutputTokens
+		if context := endpoint.Capabilities.ContextWindow; context > 0 && (opts.MaxOutput == 0 || context < opts.MaxOutput) {
+			opts.MaxOutput = context
 		}
 	}
-	if p, ok := r.prepared[id]; ok && p.limit == limit {
+	// Bound retained bodies to one per protocol. A retry on another line
+	// must derive its own options from the original request, never a prior cap.
+	if p, ok := r.prepared[id]; ok && p.options == opts {
 		return p
 	}
 	if r.prepared == nil {
 		r.prepared = make(map[protocol.ID]preparedInput)
 	}
-	raw, err := generation.Convert(r.Interface.Protocol, id, r.Input, limit)
-	p := preparedInput{limit: limit, raw: raw, err: err}
+	raw, err := generation.Convert(r.Interface.Protocol, id, r.Input, opts)
+	p := preparedInput{options: opts, raw: raw, err: err}
 	r.prepared[id] = p
 	return p
 }
@@ -235,7 +241,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 			return Selection{}, err
 		}
 		id := endpoints[choice.Binding].Protocol
-		prepared := r.inputFor(endpoints[choice.Binding])
+		prepared := r.inputFor(endpoints[choice.Binding], bindings[choice.Binding].Effort)
 		if prepared.err == nil {
 			input = prepared.raw
 			r.Upstream = id
@@ -246,7 +252,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 		r.BridgeError = prepared.err
 		kept := pools[:0]
 		for _, p := range pools {
-			if endpoints[p.Binding].Protocol != id {
+			if endpoints[p.Binding].Protocol != id || bindings[p.Binding].Effort != bindings[choice.Binding].Effort {
 				kept = append(kept, p)
 			}
 		}

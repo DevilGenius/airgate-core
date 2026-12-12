@@ -80,8 +80,11 @@ func TestContractPoolAndHardConstraints(t *testing.T) {
 	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[1].Layer != 0 || !plan.Candidates[0].RequireVerified {
 		t.Fatal(plan, err)
 	}
-	if _, err = snapshot.Resolve(Request{Model: "coding", Effort: "xhigh"}); !errors.Is(err, ErrDenied) {
-		t.Fatal("lowered effort")
+	for _, requested := range []string{"low", "high", "xhigh", "ultra"} {
+		p, err := snapshot.Resolve(Request{Model: "coding", Effort: requested})
+		if err != nil || len(p.Candidates) != 2 || p.Candidates[0].Effort != "high" || p.Candidates[1].Effort != "high" || p.MinEffort != "high" {
+			t.Fatal("failed to respect contract floor and line ceiling", requested, p, err)
+		}
 	}
 	catalog.Targets[0].Verified = false
 	catalog.Models[2].Profile.Tags = nil

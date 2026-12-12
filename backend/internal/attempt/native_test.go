@@ -1,8 +1,10 @@
 package attempt
 
 import (
+	"bytes"
 	"context"
 	"testing"
+	"time"
 
 	"github.com/DevilGenius/airgate-core/ent"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
@@ -125,6 +127,37 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 	check(0, 0)
 	if r.BridgeError == nil {
 		t.Fatal("model ceiling reported as empty credential pool")
+	}
+}
+
+func TestCandidateEffortNeverLeaksAcrossRetries(t *testing.T) {
+	const original = `{"model":"gpt-6.2-sol","input":"hi","reasoning":{"effort":"xhigh"}}`
+	r := NativeResolver{Interface: protocol.Interface{Protocol: "responses"}, Input: protocol.RawRequest{Body: []byte(original), Headers: map[string]string{"test": "kept"}}, InputEffort: "xhigh", Requirements: &protocol.Requirements{}}
+	for _, id := range []protocol.ID{"responses", "chat", "messages"} {
+		endpoint := execution.Endpoint{Interface: protocol.Interface{Protocol: id}}
+		for _, effort := range []string{"high", "medium", "low", "high", "xhigh"} {
+			if id == "messages" && effort == "xhigh" {
+				continue
+			}
+			prepared := r.inputFor(endpoint, effort)
+			if prepared.err != nil || !bytes.Contains(prepared.raw.Body, []byte(`"`+effort+`"`)) || string(r.Input.Body) != original {
+				t.Fatal(id, effort, string(prepared.raw.Body), prepared.err)
+			}
+			if id == "responses" && prepared.raw.Headers["test"] != "kept" {
+				t.Fatal("lost native header")
+			}
+			if id == "responses" && effort == "xhigh" && &prepared.raw.Body[0] != &r.Input.Body[0] {
+				t.Fatal("unchanged native payload was copied")
+			}
+		}
+	}
+	if len(r.prepared) != 3 {
+		t.Fatal("expected one retained body per protocol")
+	}
+	summary := newUsageSummary(RequestRecord{}, UsageContext{Effort: "xhigh"}, time.Time{})
+	summary.identify(AttemptRecord{Effort: "high"})
+	if summary.record.ReasoningEffort != "high" || summary.record.UsageMetadata["routing.requested_effort"] != "xhigh" {
+		t.Fatal(summary.record)
 	}
 }
 

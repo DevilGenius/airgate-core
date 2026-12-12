@@ -412,7 +412,7 @@ describe('routing editor tabs', () => {
     vi.mocked(routingApi.bundle).mockClear().mockResolvedValueOnce({ ...selected, catalog });
     const primary = {
       model: 'actual-model', target: 'responses-team', platform: 'openai', account_id: 42,
-      account_name: 'Team upstream', credential_type: 'oauth', upstream_protocol: 'responses', layer: 0, priority: 0, base_priority: 80, override: 0,
+      account_name: 'Team upstream', credential_type: 'oauth', upstream_protocol: 'responses', effort: 'high', layer: 0, priority: 0, base_priority: 80, override: 0,
     };
     let finishFirst!: (value: { candidates: []; reason: string }) => void;
     vi.mocked(routingApi.preview).mockClear()
@@ -460,7 +460,7 @@ describe('routing editor tabs', () => {
     const row = within(table.getByText('actual-model').closest('tr')!);
     expect(row.getByText('Team upstream')).toBeInTheDocument();
     expect(row.getByText('openai')).toBeInTheDocument();
-    expect(row.getByText('responses-team → responses')).toBeInTheDocument();
+    expect(row.getByText('responses-team → responses · high')).toBeInTheDocument();
     expect(row.getByText('#42 · oauth')).toBeInTheDocument();
     expect(row.getByText('0')).toBeInTheDocument();
     expect(row.getByText('覆盖默认值 80')).toBeInTheDocument();

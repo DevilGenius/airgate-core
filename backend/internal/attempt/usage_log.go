@@ -37,6 +37,12 @@ func (s *usageSummary) identify(a AttemptRecord) {
 	r := &s.record
 	r.Platform = a.Platform
 	r.Model = a.EffectiveModel
+	if a.Effort != "" && r.ReasoningEffort != a.Effort {
+		if r.ReasoningEffort != "" {
+			r.UsageMetadata["routing.requested_effort"] = r.ReasoningEffort
+		}
+		r.ReasoningEffort = a.Effort
+	}
 	r.AccountID, _ = strconv.Atoi(a.AccountID)
 	r.UsageMetadata["routing.execution_model"] = a.ExecutionModel
 }

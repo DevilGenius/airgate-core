@@ -75,6 +75,7 @@ export interface PreviewCandidate {
   platform: string;
   credential_type: string;
   upstream_protocol: string;
+  effort?: string;
   model: string;
   target: string;
   layer: number;

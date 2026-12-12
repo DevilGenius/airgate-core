@@ -104,10 +104,25 @@ func Normalize(id protocol.ID, body []byte, fields map[string]json.RawMessage) (
 	return json.Marshal(fields)
 }
 
-// Convert converts to one selected wire format. The default for a required
-// Messages ceiling must respect the selected model's registered limits.
-func Convert(in, out protocol.ID, raw protocol.RawRequest, maxOutput int64) (protocol.RawRequest, error) {
+// Conversion describes only the selected candidate. Empty Effort preserves
+// the caller's control; explicit "none" is a real override.
+type Conversion struct {
+	MaxOutput int64
+	Effort    string
+}
+
+// Convert keeps the original bytes for unchanged same-protocol requests.
+// Bridged requests apply the candidate effort during the existing conversion.
+func Convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion) (protocol.RawRequest, error) {
 	if in == out {
+		if opts.Effort == "" {
+			return raw, nil
+		}
+		body, err := rewriteEffort(raw.Body, out, opts.Effort)
+		if err != nil {
+			return protocol.RawRequest{}, err
+		}
+		raw.Body = body
 		return raw, nil
 	}
 	m, err := decode(raw.Body)
@@ -157,6 +172,7 @@ func Convert(in, out protocol.ID, raw protocol.RawRequest, maxOutput int64) (pro
 		}
 	}
 	if out == "messages" && target[limit] == nil {
+		maxOutput := opts.MaxOutput
 		if maxOutput <= 0 || maxOutput > 4096 {
 			maxOutput = 4096
 		}
@@ -170,6 +186,9 @@ func Convert(in, out protocol.ID, raw protocol.RawRequest, maxOutput int64) (pro
 			}
 			effort = obj(v)["effort"]
 		}
+	}
+	if opts.Effort != "" {
+		effort = opts.Effort
 	}
 	if effort != nil {
 		switch out {
@@ -189,6 +208,35 @@ func Convert(in, out protocol.ID, raw protocol.RawRequest, maxOutput int64) (pro
 	}
 	data, err := json.Marshal(target)
 	return protocol.RawRequest{Body: data}, err
+}
+
+// Same-wire extensions (including reasoning.summary) survive the rewrite.
+func rewriteEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+		return nil, unsupported("expected JSON object")
+	}
+	value, _ := json.Marshal(effort)
+	switch id {
+	case "responses", "messages":
+		key := "reasoning"
+		if id == "messages" {
+			key = "output_config"
+		}
+		options := map[string]json.RawMessage{}
+		if raw := fields[key]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+			if err := json.Unmarshal(raw, &options); err != nil || options == nil {
+				return nil, unsupported(key)
+			}
+		}
+		options["effort"] = value
+		fields[key], _ = json.Marshal(options)
+	case "chat":
+		fields["reasoning_effort"] = value
+	default:
+		return nil, unsupported("reasoning effort")
+	}
+	return json.Marshal(fields)
 }
 
 func convertTools(m, dst object, in, out protocol.ID) error {

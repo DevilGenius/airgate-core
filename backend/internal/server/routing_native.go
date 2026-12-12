@@ -104,13 +104,6 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 		nativeHTTPError(c, 402, "insufficient balance")
 		return
 	}
-	if plan.MinEffort != "" && plan.MinEffort != effort {
-		body, err = applyNativeEffort(body, iface.Protocol, plan.MinEffort)
-		if err != nil {
-			nativeHTTPError(c, 403, err.Error())
-			return
-		}
-	}
 	if s.scheduler == nil || s.concurrency == nil || !s.concurrency.Distributed() {
 		nativeHTTPError(c, 503, "distributed admission unavailable")
 		return
@@ -134,11 +127,11 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 			headers[name] = value
 		}
 	}
-	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
+	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
 	runner := attempt.Runner{Resolver: resolver, Observe: resolver.Observe,
 		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
 		Journal: &attempt.SQLJournal{DB: s.routingCatalog.DB, Recorder: s.recorder, LogContext: attempt.UsageContext{
-			UserEmail: info.UserEmail, Stream: stream, Endpoint: c.Request.URL.Path, Effort: plan.MinEffort,
+			UserEmail: info.UserEmail, Stream: stream, Endpoint: c.Request.URL.Path, Effort: effort,
 			UserAgent: c.Request.UserAgent(), IPAddress: c.ClientIP(),
 		}}}
 	c.Header("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
@@ -202,33 +195,6 @@ func nativeEffort(fields map[string]json.RawMessage, id protocol.ID) (string, er
 		return "", errors.New("unknown reasoning effort")
 	}
 	return value, nil
-}
-func applyNativeEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
-		return nil, err
-	}
-	value, _ := json.Marshal(effort)
-	switch id {
-	case "responses", "messages":
-		key := "reasoning"
-		if id == "messages" {
-			key = "output_config"
-		}
-		reasoning := map[string]json.RawMessage{}
-		if raw := fields[key]; len(raw) > 0 && string(raw) != "null" {
-			if err := json.Unmarshal(raw, &reasoning); err != nil {
-				return nil, err
-			}
-		}
-		reasoning["effort"] = value
-		fields[key], _ = json.Marshal(reasoning)
-	case "chat":
-		fields["reasoning_effort"] = value
-	default:
-		return nil, errors.New("native interface cannot enforce requested reasoning floor")
-	}
-	return json.Marshal(fields)
 }
 
 func (s *Server) acquireNativeRoot(ctx context.Context, info *auth.APIKeyInfo, id string) (context.Context, func(), error) {

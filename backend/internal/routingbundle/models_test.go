@@ -84,13 +84,11 @@ func TestOptionalEffortCeilingsAndExplicitEvidence(t *testing.T) {
 				for _, effort := range efforts {
 					req.Effort = effort
 					plan, err := s.Resolve(req)
+					want := effort
 					if tc.ceiling != "" && EffortLevel(effort) > EffortLevel(tc.ceiling) {
-						if err != ErrDenied {
-							t.Fatalf("%s: accepted %q above %q", path, effort, tc.ceiling)
-						}
-						continue
+						want = tc.ceiling
 					}
-					if err != nil || len(plan.Candidates) != 1 || plan.MinEffort != effort || plan.Candidates[0].Effort != effort || plan.Candidates[0].MaxEffort != tc.ceiling {
+					if err != nil || len(plan.Candidates) != 1 || plan.MinEffort != "" || plan.Candidates[0].Effort != want || plan.Candidates[0].MaxEffort != tc.ceiling {
 						t.Fatalf("%s: effort %q, ceiling %q: %+v %v", path, effort, tc.ceiling, plan, err)
 					}
 				}
@@ -101,6 +99,23 @@ func TestOptionalEffortCeilingsAndExplicitEvidence(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEffortIsResolvedPerCandidateAndOutboundProtocol(t *testing.T) {
+	c := fixture()
+	c.Targets[0].MaxEffort = "medium"
+	c.Targets[1].Key = "messages-only"
+	c.Targets[1].Protocol = "messages"
+	s, err := Compile(c, responsePaths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ request, primary, backup string }{{"ultra", "medium", "max"}, {"xhigh", "medium", "high"}, {"low", "low", "low"}, {"", "", ""}} {
+		p, err := s.Resolve(Request{Model: "a", Path: "/v1/responses", Method: "POST", Operation: "generate", Protocol: "responses", Effort: tc.request})
+		if err != nil || len(p.Candidates) != 2 || p.Candidates[0].Effort != tc.primary || p.Candidates[1].Effort != tc.backup {
+			t.Fatal(tc, p, err)
+		}
 	}
 }
 

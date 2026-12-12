@@ -34,7 +34,7 @@ function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
           )}>
           {candidates.map((item) => {
             const layer = item.layer ? `回退 ${item.layer}` : '首选层';
-            const outbound = `${item.target} → ${item.upstream_protocol}`;
+            const outbound = `${item.target} → ${item.upstream_protocol}${item.effort ? ` · ${item.effort}` : ''}`;
             const credential = `#${item.account_id} · ${item.credential_type}`;
             const prioritySource = item.override == null ? '继承默认值' : `覆盖默认值 ${item.base_priority}`;
             const id = `${item.layer}:${item.model}:${item.target}:${item.account_id}`;

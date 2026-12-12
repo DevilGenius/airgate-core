@@ -37,6 +37,7 @@ type AttemptRecord struct {
 	Platform       string
 	RequestedModel string
 	EffectiveModel string
+	Effort         string `json:"effort,omitempty"`
 	ExecutionModel string
 	AccountID      string
 	Interface      protocol.Interface
@@ -165,7 +166,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		attempt.Model = binding.UpstreamModel
 		record := AttemptRecord{
 			RequestID: req.RequestID, AttemptID: attempt.AttemptID, BundleID: plan.BundleID,
-			TargetKey: binding.TargetKey, Platform: binding.Platform,
+			TargetKey: binding.TargetKey, Platform: binding.Platform, Effort: binding.Effort,
 			RequestedModel: plan.RequestedModel, EffectiveModel: binding.RegisteredModel,
 			ExecutionModel: binding.UpstreamModel, AccountID: attempt.Account.ID, Interface: attempt.Interface,
 		}

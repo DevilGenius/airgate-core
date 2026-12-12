@@ -3,6 +3,9 @@ package server
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/DevilGenius/airgate-core/internal/generation"
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 func TestResponsesEffortKeepsNativeOptions(t *testing.T) {
@@ -15,15 +18,16 @@ func TestResponsesEffortKeepsNativeOptions(t *testing.T) {
 	if err != nil || value != "low" {
 		t.Fatal(value, err)
 	}
-	updated, err := applyNativeEffort(data, "responses", "high")
+	raw := protocol.RawRequest{Body: data}
+	updated, err := generation.Convert("responses", "responses", raw, generation.Conversion{Effort: "high"})
 	var result struct {
 		Reasoning struct{ Effort, Summary string }
 		Tools     []any
 	}
-	if err != nil || json.Unmarshal(updated, &result) != nil || result.Reasoning.Effort != "high" || result.Reasoning.Summary != "auto" || result.Tools == nil {
-		t.Fatal(string(updated), err)
+	if err != nil || json.Unmarshal(updated.Body, &result) != nil || result.Reasoning.Effort != "high" || result.Reasoning.Summary != "auto" || result.Tools == nil {
+		t.Fatal(string(updated.Body), err)
 	}
-	if _, err = applyNativeEffort(data, "special", "high"); err == nil {
+	if _, err = generation.Convert("special", "special", raw, generation.Conversion{Effort: "high"}); err == nil {
 		t.Fatal("unsupported effort override accepted")
 	}
 	if _, err = nativeEffort(map[string]json.RawMessage{"reasoning": json.RawMessage(`{"effort":"unknown"}`)}, "responses"); err == nil {

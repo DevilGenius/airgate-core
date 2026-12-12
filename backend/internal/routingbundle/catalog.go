@@ -96,6 +96,7 @@ type Binding struct {
 	Layer                  int
 	RequireVerified        bool
 	RequireCognitionPassed bool
+	effortMask             uint16
 	MinSuccessRate         float64
 	Effort                 string
 	MaxEffort              string

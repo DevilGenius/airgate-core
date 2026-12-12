@@ -3,6 +3,7 @@ package routingbundle
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 	"strings"
 
@@ -51,6 +52,35 @@ func supportsEffort(endpoint execution.Endpoint, effort string) bool {
 		return false
 	}
 	return endpoint.Protocol != "messages" || slices.Contains([]string{"low", "medium", "high", "max"}, effort)
+}
+
+// Freeze the set of representable levels once per target. A protocol gap
+// (e.g. Messages has high and max but no xhigh) is not a model rejection.
+func effortMask(profile ExecutionProfile, ceiling string) uint16 {
+	var mask uint16
+	for level, effort := range efforts {
+		if len(profile.Endpoints) == 0 || slices.ContainsFunc(profile.Endpoints, func(e execution.Endpoint) bool { return supportsEffort(e, effort) }) {
+			mask |= 1 << level
+		}
+		if ceiling != "" && effort == ceiling {
+			break
+		}
+	}
+	return mask
+}
+
+// Choose the highest supported level at or below the preference, without
+// violating a contract floor or silently disabling unsupported reasoning.
+func (b *Binding) resolveEffort(preferred, floor int) bool {
+	if preferred == 0 {
+		return true
+	}
+	level := bits.Len16(b.effortMask&((1<<(preferred+1))-1)) - 1
+	if level < floor || level <= 0 || (efforts[level] == "none" && efforts[preferred] != "none" && b.MaxEffort != "none") {
+		return false
+	}
+	b.Effort = efforts[level]
+	return true
 }
 
 // An exact match wins. Otherwise prefer Responses (including OAuth) over
@@ -237,7 +267,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 			return nil, fmt.Errorf("targets.%s: incompatible prices or meter scheme", target.Key)
 		}
 		ceiling := effortCeiling(model.Profile.MaxEffort, target.MaxEffort)
-		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, actualPrice: actual})
+		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, effortMask: effortMask(profile, ceiling), actualPrice: actual})
 	}
 	for _, contract := range catalog.Contracts {
 		_, exists := contracts[contract.Key]
@@ -355,25 +385,15 @@ func (s *Snapshot) Resolve(request Request) (Plan, error) {
 		indices = s.byIngress[ingressKey{plan.RequestedModel, request.Path}]
 		n = len(indices)
 	}
-	level := EffortLevel(plan.MinEffort)
-	raised := requestedLevel > level
-	if raised {
-		level = requestedLevel
-		plan.MinEffort = request.Effort
-	}
+	floor := EffortLevel(plan.MinEffort)
+	preferred := max(requestedLevel, floor)
 	plan.Candidates = make([]Binding, 0, n)
 	for i := range n {
 		if indices != nil {
 			i = indices[i]
 		}
 		binding := pool[i]
-		binding.Effort = plan.MinEffort
-		if binding.MaxEffort != "" && EffortLevel(binding.MaxEffort) < level {
-			continue
-		}
-		if raised && request.Path != "" && !slices.ContainsFunc(binding.profile.Endpoints, func(endpoint execution.Endpoint) bool {
-			return supportsEffort(endpoint, plan.MinEffort)
-		}) {
+		if !binding.resolveEffort(preferred, floor) {
 			continue
 		}
 		binding.executor = s.executors[binding.Platform]

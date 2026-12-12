@@ -26,6 +26,7 @@ type routingPreviewCandidate struct {
 	AccountID        int         `json:"account_id"`
 	AccountName      string      `json:"account_name"`
 	UpstreamProtocol protocol.ID `json:"upstream_protocol"`
+	Effort           string      `json:"effort,omitempty"`
 	CredentialType   string      `json:"credential_type"`
 	Model            string      `json:"model"`
 	Platform         string      `json:"platform"`
@@ -302,7 +303,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 				if !ok {
 					continue
 				}
-				candidates = append(candidates, routingPreviewCandidate{UpstreamProtocol: endpoint.Protocol, AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
+				candidates = append(candidates, routingPreviewCandidate{UpstreamProtocol: endpoint.Protocol, Effort: binding.Effort, AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
 			}
 		}
 		slices.SortStableFunc(candidates, func(left, right routingPreviewCandidate) int {

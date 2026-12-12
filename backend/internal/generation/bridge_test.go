@@ -25,7 +25,7 @@ func TestGenerationMatrix(t *testing.T) {
 		for out, document := range responses {
 			t.Run(string(in)+"-"+string(out), func(t *testing.T) {
 				raw := protocol.RawRequest{Body: []byte(request), Headers: map[string]string{"anthropic-beta": "vendor"}}
-				wire, err := Convert(in, out, raw, 0)
+				wire, err := Convert(in, out, raw, Conversion{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -121,7 +121,7 @@ func TestNormalizeAndRejectLossyHistory(t *testing.T) {
 		t.Fatal(string(data), err)
 	}
 	for _, body := range []string{`{"input":"a","previous_response_id":"private"}`, `{"input":[{"role":"user","content":[{"type":"input_image"}]}]}`, `{"input":"a","tools":[{"type":"web_search"}]}`} {
-		if _, err := Convert("responses", "messages", protocol.RawRequest{Body: []byte(body)}, 0); !errors.Is(err, protocol.ErrUnsupportedSemantics) {
+		if _, err := Convert("responses", "messages", protocol.RawRequest{Body: []byte(body)}, Conversion{}); !errors.Is(err, protocol.ErrUnsupportedSemantics) {
 			t.Fatal(body, err)
 		}
 	}
@@ -145,15 +145,31 @@ func TestNormalizeNullableLimitsBeforeConverting(t *testing.T) {
 		}
 	}
 	for _, id := range []protocol.ID{"chat", "messages"} {
-		wire, err := Convert(id, "responses", protocol.RawRequest{Body: []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":32}`)}, 0)
+		wire, err := Convert(id, "responses", protocol.RawRequest{Body: []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":32}`)}, Conversion{})
 		if err != nil || !bytes.Contains(wire.Body, []byte(`"max_output_tokens":32`)) {
 			t.Fatal(id, string(wire.Body), err)
 		}
 	}
 }
 
+func TestEffortOverrideAcrossWireFormats(t *testing.T) {
+	bodies := map[protocol.ID]string{
+		"chat":      `{"model":"alias","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"ultra"}`,
+		"responses": `{"model":"alias","input":"hi","reasoning":{"effort":"ultra"}}`,
+		"messages":  `{"model":"alias","messages":[{"role":"user","content":"hi"}],"max_tokens":128,"output_config":{"effort":"ultra"}}`,
+	}
+	for in, body := range bodies {
+		for out, field := range map[protocol.ID]string{"chat": `"reasoning_effort":"high"`, "responses": `"reasoning":{"effort":"high"}`, "messages": `"output_config":{"effort":"high"}`} {
+			wire, err := Convert(in, out, protocol.RawRequest{Body: []byte(body)}, Conversion{Effort: "high"})
+			if err != nil || !bytes.Contains(wire.Body, []byte(field)) || bytes.Contains(wire.Body, []byte("ultra")) {
+				t.Fatal(in, out, string(wire.Body), err)
+			}
+		}
+	}
+}
+
 func TestMessagesRequiredCeiling(t *testing.T) {
-	raw, err := Convert("responses", "messages", protocol.RawRequest{Body: []byte(`{"model":"m","input":"hi"}`)}, 512)
+	raw, err := Convert("responses", "messages", protocol.RawRequest{Body: []byte(`{"model":"m","input":"hi"}`)}, Conversion{MaxOutput: 512})
 	if err != nil || !bytes.Contains(raw.Body, []byte(`"max_tokens":512`)) {
 		t.Fatal(string(raw.Body), err)
 	}
@@ -163,7 +179,7 @@ func TestToolHistoryRoundTrip(t *testing.T) {
 	raw := protocol.RawRequest{Body: []byte(`{"model":"m","messages":[{"role":"user","content":"hello"},{"role":"assistant","tool_calls":[{"type":"function","id":"c1","function":{"name":"lookup","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"result"}]}`)}
 	var err error
 	for _, pair := range [][2]protocol.ID{{"chat", "responses"}, {"responses", "messages"}, {"messages", "chat"}} {
-		raw, err = Convert(pair[0], pair[1], raw, 0)
+		raw, err = Convert(pair[0], pair[1], raw, Conversion{})
 		if err != nil {
 			t.Fatal(pair, err)
 		}
