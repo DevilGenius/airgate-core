@@ -12,15 +12,17 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/auth"
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 	"github.com/DevilGenius/airgate-sdk/protocol/generation"
-	"github.com/gin-gonic/gin"
 )
 
 type nativeRPM struct{ *scheduler.Scheduler }
@@ -29,9 +31,20 @@ func (r nativeRPM) TryIncrementRPM(ctx context.Context, id, max int, reservation
 	return r.TryIncrementRPMWithError(ctx, id, max, reservation...)
 }
 
+var standardGenerationPaths = bridge.StandardPaths()
+
 func nativeHTTPError(c *gin.Context, status int, message string) {
-	if !c.Writer.Written() {
-		c.JSON(status, gin.H{"error": gin.H{"type": "routing_error", "message": message}})
+	var id protocol.ID
+	if c.Request != nil {
+		id = standardGenerationPaths[c.Request.URL.Path]
+	}
+	committed := c.Writer.Written()
+	data := bridge.EncodeError(id, status, message, committed)
+	if !committed {
+		c.Data(status, "application/json; charset=utf-8", data)
+	} else if len(data) != 0 && c.Writer.Header().Get("Content-Type") == "text/event-stream" {
+		_, _ = c.Writer.Write(data)
+		c.Writer.Flush()
 	}
 }
 
@@ -105,11 +118,11 @@ func (s *Server) executeNative(ctx context.Context, call nativeCall, body []byte
 	if json.Unmarshal(body, &fields) != nil {
 		return 400, "invalid JSON request"
 	}
-	body, err := generation.Normalize(iface.Protocol, body, fields)
+	body, err := bridge.Normalize(iface.Protocol, body, fields)
 	if err != nil {
 		return 400, err.Error()
 	}
-	model, stream, requirements, err := generation.Inspect(fields)
+	model, stream, requirements, err := bridge.Inspect(fields)
 	if err != nil {
 		return 400, err.Error()
 	}
@@ -195,7 +208,7 @@ func classifyNativeFailure(result execution.Result, err, bridgeErr error) (int, 
 }
 
 func nativeEffort(fields map[string]json.RawMessage, id protocol.ID) (string, error) {
-	value, err := generation.ReadEffort(id, fields)
+	value, err := bridge.ReadEffort(id, fields)
 	if err != nil {
 		return "", err
 	}
@@ -240,13 +253,14 @@ func (s *Server) acquireNativeRoot(ctx context.Context, info *auth.APIKeyInfo, i
 }
 
 type nativeHTTPSink struct {
-	resolver *attempt.NativeResolver
-	bridge   *generation.Response
-	writer   nativeWriter
-	stream   bool
-	model    string
-	pending  []byte
-	terminal []byte
+	resolver    *attempt.NativeResolver
+	selectionID uint64
+	bridge      *bridge.Response
+	writer      nativeWriter
+	stream      bool
+	model       string
+	pending     []byte
+	terminal    []byte
 }
 
 // A prepared document or terminal frame also forbids replay, even though it
@@ -294,8 +308,15 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 	if out.Native == nil || out.Semantic != nil {
 		return errors.New("native output required")
 	}
+	if s.resolver != nil && s.selectionID != s.resolver.SelectionID {
+		if s.Committed() {
+			return errors.New("cannot switch upstream after response commit")
+		}
+		// Even a silent first attempt may have buffered a partial frame or metadata.
+		s.selectionID, s.pending, s.bridge = s.resolver.SelectionID, nil, nil
+	}
 	if s.resolver != nil && s.bridge == nil && s.resolver.Upstream != s.resolver.Interface.Protocol {
-		s.bridge = &generation.Response{From: s.resolver.Upstream, To: s.resolver.Interface.Protocol, Model: s.model}
+		s.bridge = &bridge.Response{From: s.resolver.Upstream, To: s.resolver.Interface.Protocol, Model: s.model, Names: s.resolver.ToolNames}
 	}
 	if !s.stream {
 		if s.Committed() {
@@ -314,7 +335,7 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 		if s.bridge != nil {
 			data, err = s.bridge.JSON(s.pending)
 		} else {
-			data, err = generation.RewriteModel(s.pending, s.model)
+			data, err = bridge.RewriteModel(s.pending, s.model)
 		}
 		if err != nil {
 			return err
@@ -344,7 +365,7 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 			data, err = s.bridge.Frame(frame)
 			terminal = s.bridge.Finished()
 		} else {
-			data, terminal, err = generation.RewriteSSE(frame, s.model)
+			data, terminal, err = bridge.RewriteSSE(frame, s.model)
 		}
 		if err != nil {
 			return err

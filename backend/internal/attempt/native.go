@@ -14,12 +14,12 @@ import (
 	entproxy "github.com/DevilGenius/airgate-core/ent/proxy"
 	"github.com/DevilGenius/airgate-core/internal/accountweight"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
-	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 // UpstreamFacts deliberately excludes secrets and mutable account objects.
@@ -46,8 +46,8 @@ type endpointScope struct {
 }
 
 type preparedInput struct {
-	options generation.Conversion
-	raw     protocol.RawRequest
+	options bridge.Conversion
+	raw     bridge.Prepared
 	err     error
 }
 
@@ -55,6 +55,8 @@ type preparedInput struct {
 type NativeResolver struct {
 	Filter          func(UpstreamFacts) bool
 	Upstream        protocol.ID
+	ToolNames       bridge.ToolNames
+	SelectionID     uint64
 	BridgeError     error
 	prepared        map[protocol.ID]preparedInput
 	unsupported     map[endpointScope]bool
@@ -100,6 +102,13 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 	if !ok {
 		// Preserve the distinction between an unsupported parameter and an
 		// empty credential pool. Routing limits apply to all providers alike.
+		if len(r.Requirements.Features) != 0 {
+			withoutFeatures := *r.Requirements
+			withoutFeatures.Features = nil
+			if _, supported := b.EndpointFor(r.Interface, withoutFeatures); supported {
+				r.BridgeError = protocol.ErrUnsupportedSemantics
+			}
+		}
 		if r.Requirements.MaxOutputTokens != nil {
 			withoutLimit := *r.Requirements
 			withoutLimit.MaxOutputTokens = nil
@@ -135,12 +144,12 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 
 func (r *NativeResolver) inputFor(endpoint execution.Endpoint, effort string) preparedInput {
 	id := endpoint.Protocol
-	opts := generation.ConversionFor(id, endpoint.Capabilities, *r.Requirements)
+	opts := bridge.ConversionFor(id, endpoint.Capabilities, *r.Requirements)
 	if effort != r.InputEffort {
 		opts.Effort = effort
 	}
 	if r.Interface.Protocol == id && opts.Effort == "" {
-		return preparedInput{raw: r.Input}
+		return preparedInput{raw: bridge.Prepared{RawRequest: r.Input}}
 	}
 	// Bound retained bodies to one per protocol. A retry on another line
 	// must derive its own options from the original request, never a prior cap.
@@ -150,7 +159,7 @@ func (r *NativeResolver) inputFor(endpoint execution.Endpoint, effort string) pr
 	if r.prepared == nil {
 		r.prepared = make(map[protocol.ID]preparedInput)
 	}
-	raw, err := generation.Convert(r.Interface.Protocol, id, r.Input, opts)
+	raw, err := bridge.Convert(r.Interface.Protocol, id, r.Input, opts)
 	p := preparedInput{options: opts, raw: raw, err: err}
 	r.prepared[id] = p
 	return p
@@ -216,8 +225,10 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 		id := endpoints[choice.Binding].Protocol
 		prepared := r.inputFor(endpoints[choice.Binding], bindings[choice.Binding].Effort)
 		if prepared.err == nil {
-			input = prepared.raw
+			input = prepared.raw.RawRequest
 			r.Upstream = id
+			r.ToolNames = prepared.raw.Names
+			r.SelectionID++
 			break
 		}
 		// Reject only this wire format. Another pool or fallback layer may

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
@@ -42,7 +43,7 @@ func TestAutoMetersFollowIngressAndPhysicalTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, id := range generation.StandardPaths() {
+	for path, id := range bridge.StandardPaths() {
 		want := "openai.api.tokens"
 		if id == "messages" {
 			want = "claude.messages.tokens"

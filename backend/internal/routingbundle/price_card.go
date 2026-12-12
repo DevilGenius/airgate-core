@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -92,7 +93,7 @@ func (sales salePlans) bind(b *Binding) error {
 		return nil
 	}
 	for _, endpoint := range b.profile.Endpoints {
-		if !generation.Standard(endpoint.Interface) {
+		if !bridge.Standard(endpoint.Interface) {
 			return fmt.Errorf("specify a manual sale meter for %s", endpoint.Protocol)
 		}
 	}

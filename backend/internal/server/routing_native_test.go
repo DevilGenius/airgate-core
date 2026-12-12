@@ -7,11 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/DevilGenius/airgate-core/internal/attempt"
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
-	"github.com/DevilGenius/airgate-sdk/protocol/generation"
-	"github.com/gin-gonic/gin"
 )
 
 func TestNativeOutputLimitAliases(t *testing.T) {
@@ -22,11 +23,11 @@ func TestNativeOutputLimitAliases(t *testing.T) {
 			if err := json.Unmarshal(body, &fields); err != nil {
 				t.Fatal(err)
 			}
-			wire, err := generation.Normalize("responses", body, fields)
+			wire, err := bridge.Normalize("responses", body, fields)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, req, err := generation.Inspect(fields)
+			_, _, req, err := bridge.Inspect(fields)
 			switch value {
 			case "null":
 				if err != nil || req.MaxOutputTokens != nil || strings.Contains(string(wire), "max_") {
@@ -65,13 +66,36 @@ func TestNativeFailureDistinguishesLimitsFromCapacity(t *testing.T) {
 	}
 }
 
+func TestMessagesErrorsRespectResponseCommit(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+		if committed {
+			c.Header("Content-Type", "text/event-stream")
+			_, _ = c.Writer.Write([]byte(": started\n\n"))
+		}
+		nativeHTTPError(c, 429, "limit")
+		if !strings.Contains(w.Body.String(), `"type":"rate_limit_error"`) || !strings.Contains(w.Body.String(), `"type":"error"`) {
+			t.Fatal(w.Body.String())
+		}
+		if committed {
+			if w.Code != 200 || !strings.Contains(w.Body.String(), "event: error\ndata: ") {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		} else if w.Code != 429 || !json.Valid(w.Body.Bytes()) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestNativeInspectionPreservesProviderFields(t *testing.T) {
 	body := []byte(`{"model":"claude","max_tokens":1024,"thinking":{"type":"adaptive"},"system":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}],"vendor_option":true}`)
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
 		t.Fatal(err)
 	}
-	model, stream, requirements, err := generation.Inspect(fields)
+	model, stream, requirements, err := bridge.Inspect(fields)
 	if err != nil || model != "claude" || stream || requirements.InputTokens != nil || requirements.MaxOutputTokens == nil || *requirements.MaxOutputTokens != 1024 {
 		t.Fatal(model, stream, requirements, err)
 	}
@@ -107,7 +131,7 @@ func TestNativeUnavailableDoesNotFallBack(t *testing.T) {
 
 func TestNativeSSEMultilineAndCRLF(t *testing.T) {
 	for _, frame := range []string{"event: response\r\ndata: {\r\ndata: \"model\":\"actual\"}\r\n\r\n", "event: response\ndata: {\ndata: \"model\":\"actual\"}\n\n"} {
-		got, _, err := generation.RewriteSSE([]byte(frame), "visible")
+		got, _, err := bridge.RewriteSSE([]byte(frame), "visible")
 		if err != nil || !strings.Contains(string(got), `"model":"visible"`) || !strings.HasPrefix(string(got), "event: response") {
 			t.Fatal(string(got), err)
 		}
@@ -130,6 +154,29 @@ func TestNativeJSONAcceptsTransportFragments(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(w.Body.String(), `"model":"visible"`) || len(sink.pending) != 0 {
+		t.Fatal(w.Body.String())
+	}
+}
+
+func TestUncommittedAttemptCannotLeakBridgeState(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	r := &attempt.NativeResolver{Interface: protocol.Interface{Protocol: "chat"}, Upstream: "responses", SelectionID: 1}
+	s := &nativeHTTPSink{writer: c.Writer, stream: true, model: "public", resolver: r}
+	emit := func(data string) {
+		t.Helper()
+		if err := s.Emit(t.Context(), protocol.Output{Native: &protocol.RawChunk{Data: []byte(data)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit("data: {\"type\":\"response.created\",\"response\":{\"id\":\"discarded\"}}\n\ndata: {\"type\":")
+	if s.Committed() {
+		t.Fatal("metadata committed")
+	}
+	r.SelectionID++
+	r.Upstream = "chat"
+	emit("data: {\"id\":\"retry\",\"model\":\"native\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n")
+	if s.bridge != nil || !strings.Contains(w.Body.String(), "retry") || strings.Contains(w.Body.String(), "discarded") {
 		t.Fatal(w.Body.String())
 	}
 }

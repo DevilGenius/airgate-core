@@ -9,10 +9,10 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
-	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 type discoveredPlatform struct {
@@ -145,7 +145,7 @@ func (d *Discovery) Interfaces(target Target, selected protocol.ID) (string, []e
 		e.HTTPPaths = append([]string(nil), e.HTTPPaths...)
 		e.Capabilities.Features = append([]string(nil), e.Capabilities.Features...)
 		sort.Strings(e.Capabilities.Features)
-		if selected == "auto" && !generation.Standard(e.Interface) || selected != "auto" && e.Protocol != selected {
+		if selected == "auto" && !bridge.Standard(e.Interface) || selected != "auto" && e.Protocol != selected {
 			continue
 		}
 		endpoints = append(endpoints, e)

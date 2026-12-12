@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-sdk/protocol"
-	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 func TestResponsesEffortKeepsNativeOptions(t *testing.T) {
@@ -19,7 +19,7 @@ func TestResponsesEffortKeepsNativeOptions(t *testing.T) {
 		t.Fatal(value, err)
 	}
 	raw := protocol.RawRequest{Body: data}
-	updated, err := generation.Convert("responses", "responses", raw, generation.Conversion{Effort: "high"})
+	updated, err := bridge.Convert("responses", "responses", raw, bridge.Conversion{Effort: "high"})
 	var result struct {
 		Reasoning struct{ Effort, Summary string }
 		Tools     []any
@@ -27,7 +27,7 @@ func TestResponsesEffortKeepsNativeOptions(t *testing.T) {
 	if err != nil || json.Unmarshal(updated.Body, &result) != nil || result.Reasoning.Effort != "high" || result.Reasoning.Summary != "auto" || result.Tools == nil {
 		t.Fatal(string(updated.Body), err)
 	}
-	if _, err = generation.Convert("special", "special", raw, generation.Conversion{Effort: "high"}); err == nil {
+	if _, err = bridge.Convert("special", "special", raw, bridge.Conversion{Effort: "high"}); err == nil {
 		t.Fatal("unsupported effort override accepted")
 	}
 	if _, err = nativeEffort(map[string]json.RawMessage{"reasoning": json.RawMessage(`{"effort":"unknown"}`)}, "responses"); err == nil {

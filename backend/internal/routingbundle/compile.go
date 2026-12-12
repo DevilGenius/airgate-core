@@ -7,11 +7,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
-	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 var ErrDenied = errors.New("model or route not authorized")
@@ -37,14 +37,14 @@ func effortCeiling(model, target string) string {
 }
 func canonicalModel(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
 
-var standardPaths = generation.StandardPaths()
+var standardPaths = bridge.StandardPaths()
 
 // Freeze the set of representable levels once per target. A protocol gap
 // (e.g. Messages has high and max but no xhigh) is not a model rejection.
 func effortMask(profile ExecutionProfile, ceiling string) uint16 {
 	var mask uint16
 	for level, effort := range efforts {
-		if len(profile.Endpoints) == 0 || slices.ContainsFunc(profile.Endpoints, func(e execution.Endpoint) bool { return generation.SupportsEffort(e.Interface, e.Capabilities, effort) }) {
+		if len(profile.Endpoints) == 0 || slices.ContainsFunc(profile.Endpoints, func(e execution.Endpoint) bool { return bridge.SupportsEffort(e.Interface, e.Capabilities, effort) }) {
 			mask |= 1 << level
 		}
 		if ceiling != "" && effort == ceiling {
@@ -73,8 +73,8 @@ func (b *Binding) resolveEffort(preferred, floor int) bool {
 func (b Binding) EndpointFor(in protocol.Interface, req protocol.Requirements) (execution.Endpoint, bool) {
 	var best execution.Endpoint
 	for _, e := range b.profile.Endpoints {
-		compatible := e.Interface == in || generation.Standard(in) && generation.Standard(e.Interface)
-		if !compatible || !generation.SupportsEffort(e.Interface, e.Capabilities, b.Effort) {
+		compatible := e.Interface == in || bridge.Standard(in) && bridge.Standard(e.Interface)
+		if !compatible || !bridge.SupportsEffort(e.Interface, e.Capabilities, b.Effort) {
 			continue
 		}
 		if e.Capabilities.Supports(req) != nil {
@@ -112,8 +112,8 @@ func (s *Snapshot) indexBinding(plan Plan, binding Binding) error {
 		return nil
 	}
 	for _, e := range binding.profile.Endpoints {
-		allowed := generation.SupportsEffort(e.Interface, e.Capabilities, plan.MinEffort)
-		if generation.Standard(e.Interface) {
+		allowed := bridge.SupportsEffort(e.Interface, e.Capabilities, plan.MinEffort)
+		if bridge.Standard(e.Interface) {
 			for path, id := range standardPaths {
 				if err := register(path, protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, allowed); err != nil {
 					return err
@@ -121,7 +121,7 @@ func (s *Snapshot) indexBinding(plan Plan, binding Binding) error {
 			}
 		}
 		for _, path := range e.HTTPPaths {
-			if id, reserved := standardPaths[path]; reserved && (!generation.Standard(e.Interface) || id != e.Protocol) {
+			if id, reserved := standardPaths[path]; reserved && (!bridge.Standard(e.Interface) || id != e.Protocol) {
 				return fmt.Errorf("reserved interface for %s", path)
 			}
 			if err := register(path, e.Interface, allowed); err != nil {
