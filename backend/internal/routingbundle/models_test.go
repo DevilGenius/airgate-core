@@ -74,7 +74,7 @@ func TestOptionalEffortCeilingsAndExplicitEvidence(t *testing.T) {
 			c.Models[1].Profile.MaxEffort = tc.model
 			c.Targets[0].MaxEffort = tc.target
 			c.Contracts = []Contract{{Key: "strict", MinEffort: "high"}}
-			c.Requests = []RequestModel{{Key: "alias", Models: []string{"b"}}, {Key: "strict", Models: []string{"b"}, Contract: "strict"}}
+			c.Requests = []RequestModel{{Key: "alias", PriceModel: "b", Models: []string{"b"}}, {Key: "strict", PriceModel: "b", Models: []string{"b"}, Contract: "strict"}}
 			s, err := Compile(c, responsePaths{})
 			if err != nil {
 				t.Fatal(err)
@@ -134,9 +134,9 @@ func TestRequestCatalogRoutesAcrossNativePlatformsWithoutLoweringEffort(t *testi
 	catalog.Targets = append(catalog.Targets, alternate)
 	catalog.Contracts = []Contract{{Key: "coding", Tags: []string{"coding"}}, {Key: "strict", MinEffort: "high"}}
 	catalog.Requests = []RequestModel{
-		{Key: "alias", Models: []string{"c"}, CredentialTypes: []string{"apikey"}},
-		{Key: "coding", Contract: "coding", CredentialTypes: []string{"apikey"}},
-		{Key: "strict", Contract: "strict", CredentialTypes: []string{"apikey"}},
+		{Key: "alias", PriceModel: "c", Models: []string{"c"}, CredentialTypes: []string{"apikey"}},
+		{Key: "coding", PriceModel: "a", Contract: "coding", CredentialTypes: []string{"apikey"}},
+		{Key: "strict", PriceModel: "a", Contract: "strict", CredentialTypes: []string{"apikey"}},
 	}
 	snapshot, err := Compile(catalog, responsePaths{})
 	if err != nil {

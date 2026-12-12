@@ -57,28 +57,44 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	ctx := t.Context()
 	j := SQLJournal{DB: db, LogContext: UsageContext{Endpoint: "/v1/responses", Stream: true, Effort: "high"}}
 	scheme := metering.Scheme{ID: "openai.api.tokens", Version: 1, Dimensions: metering.TokenDimensions(), Attributes: map[string]metering.Attribute{"service_tier": {Values: []string{"priority", "default"}, Default: new("default")}}, Observations: []string{"reasoning_tokens"}}
-	spec := pricing.Spec{Key: "qwen3.8-flash-next", Currency: "USD", Scheme: scheme.ID, Version: 1}
+	const upstream = "qwen3.8-flash-next"
+	sale := routingbundle.Price{Currency: "USD", Scheme: scheme.ID, Version: 1}
+	base := sale
 	for dim, amount := range map[string]string{"input": "2", "output": "10", "cache_read": "0.1", "cache_write": "2.5"} {
-		spec.Rates = append(spec.Rates, pricing.Rate{Dimension: dim, Amount: amount, Per: "1000000", When: map[string]string{"service_tier": "default"}}, pricing.Rate{Dimension: dim, Amount: "20", Per: "1000000", When: map[string]string{"service_tier": "priority"}})
+		base.Rates = append(base.Rates, pricing.Rate{Dimension: dim, Amount: "1", Per: "1000000"})
+		sale.Rates = append(sale.Rates, pricing.Rate{Dimension: dim, Amount: amount, Per: "1000000", When: map[string]string{"service_tier": "default"}}, pricing.Rate{Dimension: dim, Amount: "20", Per: "1000000", When: map[string]string{"service_tier": "priority"}})
 	}
-	price, err := pricing.Compile(spec, scheme)
+	endpoint := execution.Endpoint{Interface: protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}, HTTPPaths: []string{"/v1/responses"}, MeterScheme: scheme.ID, MeterVersion: 1}
+	discovery, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {ContractVersion: 1, MeterSchemes: []metering.Scheme{scheme}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot, err := routingbundle.Compile(routingbundle.Catalog{ID: 4,
+		Models:   []routingbundle.Model{{Key: "gpt-6.2-sol", Enabled: true, Pricing: sale}, {Key: upstream, Enabled: true, Pricing: base}},
+		Targets:  []routingbundle.Target{{Key: "line-1", Enabled: true, Model: upstream, Platform: "openai", ExecutionTemplate: "api_key", UpstreamModel: upstream}},
+		Requests: []routingbundle.RequestModel{{Key: "gpt-6.2-sol", Models: []string{upstream}}},
+	}, discovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := shot.Resolve(routingbundle.Request{Model: "gpt-6.2-sol"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	usage := &metering.Measurement{Scheme: scheme.ID, Version: 1, Complete: true, Items: []metering.Item{{Dimensions: map[string]string{"input": "2645", "output": "89", "cache_read": "0", "cache_write": "0"}, Attributes: map[string]string{"reasoning_tokens": "50"}}}}
-	priced, err := price.Calculate(*usage)
+	priced, err := plan.Calculate(0, *usage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := RequestRecord{BundleID: 4, GroupID: 19, UserID: 1, APIKeyID: 3, RequestedModel: "gpt-6.2-sol", SellRate: "0", Policy: routingbundle.Policy{ChargeMultiplier: "1", RequestFee: "0"}}
-	cost := &routingbundle.BaseCost{BundleID: 4, TargetKey: "line-1", EffectiveModel: spec.Key, Actual: priced, Charge: priced}
+	root := RequestRecord{BundleID: 4, GroupID: 19, UserID: 1, APIKeyID: 3, RequestedModel: plan.RequestedModel, ChargePriceKey: plan.ChargePriceKey(), SellRate: "0", Policy: plan.Policy}
+	cost := &priced
 	begin := func(id string, u *metering.Measurement, c *routingbundle.BaseCost) []string {
 		t.Helper()
 		root.RequestID = id
 		if err := j.BeginRequest(ctx, root); err != nil {
 			t.Fatal(err)
 		}
-		a := AttemptRecord{RequestID: id, AttemptID: id + "-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: spec.Key, EffectiveModel: spec.Key, AccountID: "656", Interface: protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}}
+		a := AttemptRecord{RequestID: id, AttemptID: id + "-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 		if err := j.Begin(ctx, a); err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +120,8 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 			t.Fatal(query, err)
 		}
 	}
-	assert(`SELECT count(*)=1 AND min(input_tokens)=2645 AND min(output_tokens)=89 AND min(reasoning_output_tokens)=50 AND min(input_price)=2 AND min(input_cost)=0.00529 AND min(actual_cost)=0.00618 AND min(billed_cost)=0 AND min(account_cost)=0.00618 FROM usage_logs`)
+	assert(`SELECT count(*)=1 AND min(input_tokens)=2645 AND min(output_tokens)=89 AND min(reasoning_output_tokens)=50 AND min(input_price)=2 AND min(input_cost)=0.00529 AND min(actual_cost)=0.00618 AND min(billed_cost)=0 AND min(account_cost)=0.002734 FROM usage_logs`)
+	assert(`SELECT base_cost->'charge'->>'price_key'='model:gpt-6.2-sol' AND base_cost->'actual'->>'price_key'='model:qwen3.8-flash-next' FROM routing_execution_attempts WHERE request_id='charged'`)
 	assert(`SELECT balance=9.99382 FROM users`)
 	assert(`SELECT used_quota=0 AND used_quota_actual=0.00618 FROM api_keys`)
 	assert(`SELECT model='qwen3.8-flash-next' AND account_usage_logs=656 AND stream AND endpoint='/v1/responses' AND usage_metadata->>'routing.billing_state'='settled' FROM usage_logs`)
@@ -140,12 +157,10 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	root.Policy.RequestFee = "0.001"
 	root.SellRate = "0.5"
 	partial := &metering.Measurement{Scheme: scheme.ID, Version: 1, Items: []metering.Item{{Dimensions: map[string]string{"input": "1000", "output": "50"}, Attributes: map[string]string{"service_tier": "default"}}}}
-	part, err := price.Calculate(*partial)
-	if err != nil || !part.Provisional {
-		t.Fatal(part, err)
+	partialCost, err := plan.Calculate(0, *partial)
+	if err != nil || !partialCost.Charge.Provisional {
+		t.Fatal(partialCost, err)
 	}
-	partialCost := *cost
-	partialCost.Charge, partialCost.Actual = part, part
 	ids = begin("partial", partial, &partialCost)
 	for range 8 {
 		go func() { results <- j.FinishRequest(ctx, root, ids, true, nil) }()
@@ -165,7 +180,7 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 			t.Fatal(tc, adj, err)
 		}
 	}
-	if _, err = j.PreviewAdjustment(ctx, root.RequestID, root.BundleID+1, part.Amount); err == nil {
+	if _, err = j.PreviewAdjustment(ctx, root.RequestID, root.BundleID+1, partialCost.Charge.Amount); err == nil {
 		t.Fatal("wrong bundle accepted")
 	}
 	assert(`SELECT balance=9.98782 FROM users`)
@@ -186,7 +201,7 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 	if err := j.BeginRequest(ctx, root); err != nil {
 		t.Fatal(err)
 	}
-	a := AttemptRecord{RequestID: root.RequestID, AttemptID: "repair-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: spec.Key, EffectiveModel: spec.Key, AccountID: "656", Interface: protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}}
+	a := AttemptRecord{RequestID: root.RequestID, AttemptID: "repair-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 	if err := j.Begin(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -204,5 +219,13 @@ CREATE TABLE usage_logs(id bigserial PRIMARY KEY,billing_event_id text UNIQUE NO
 		t.Fatal(err)
 	}
 	assert(`SELECT actual_cost=0.01336 AND billed_cost=0.00668 AND input_tokens=2645 AND usage_metadata->>'routing.billing_state'='provisional' FROM usage_logs WHERE billing_event_id='routing:repair'`)
+	assert(`SELECT balance=9.97346 FROM users`)
+	wrong := *cost
+	wrong.Charge = cost.Actual
+	ids = begin("wrong-price", usage, &wrong)
+	if err := j.FinishRequest(ctx, root, ids, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	assert(`SELECT state='pending_reconciliation' AND settlement IS NULL FROM routing_execution_requests WHERE request_id='wrong-price'`)
 	assert(`SELECT balance=9.97346 FROM users`)
 }

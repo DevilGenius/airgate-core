@@ -2,6 +2,7 @@ import type {
   RoutingCatalog,
   RoutingModel,
   RoutingPricing,
+  RoutingRequest,
   RoutingTarget,
 } from '../../../shared/api/routing';
 
@@ -41,11 +42,11 @@ export function timestampConfigName(now = new Date()) {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `配置-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
-export const defaultPricing = (): RoutingPricing => ({
+export const defaultPricing = (amount = '0'): RoutingPricing => ({
   currency: 'USD',
   meter_scheme: 'openai.api.tokens',
   meter_scheme_version: 1,
-  rates: priceDimensions.map(({ id }) => ({ dimension: id, amount: '0', per: '1000000' })),
+  rates: priceDimensions.map(({ id }) => ({ dimension: id, amount, per: '1000000' })),
 });
 export const newModel = (): RoutingModel => ({ key: '', enabled: true, pricing: defaultPricing() });
 export const newTarget = (platform = 'openai', execution_template = 'api_key'): RoutingTarget => ({
@@ -112,15 +113,24 @@ export function parseCatalog(text: string): RoutingCatalog {
     if (target.actual_pricing !== undefined && !isPricing(target.actual_pricing))
       throw Error(`线路 ${target.key} 的成本价格式无效`);
   }
-  for (const request of catalog.requests)
+  for (const request of catalog.requests) {
+    if (request.pricing !== undefined && (!isPricing(request.pricing) || request.price_model !== undefined))
+      throw Error(`请求模型 ${request.key} 的自定义售价无效或与售价来源冲突`);
+    if (request.price_model !== undefined && (typeof request.price_model !== 'string' || !request.price_model.trim()))
+      throw Error(`请求模型 ${request.key} 的售价来源无效`);
     if ((request.credential_types !== undefined && (!strings(request.credential_types) || !request.credential_types.length || request.credential_types.some((type) => !['apikey', 'oauth', 'session_key'].includes(type)))) || (request.models !== undefined && !strings(request.models)) || !optionalStrings(request.contract))
       throw Error(`请求模型 ${request.key} 的路由设置格式无效`);
+  }
   for (const contract of catalog.contracts)
     if ((contract.min_success_rate !== undefined && (typeof contract.min_success_rate !== 'number' || contract.min_success_rate < 0 || contract.min_success_rate > 1)) ||
       !optionalStrings(contract.series, contract.edition, contract.min_effort) || (contract.tags !== undefined && !strings(contract.tags)))
       throw Error(`接口 ${contract.key} 的模型条件格式无效`);
   return catalog;
 }
+export function priceModel(request: RoutingRequest) {
+  return request.pricing ? undefined : request.price_model ?? request.key;
+}
+
 export function renameModel(catalog: RoutingCatalog, index: number, key: string) {
   const old = catalog.models[index]?.key;
   return {
@@ -131,20 +141,26 @@ export function renameModel(catalog: RoutingCatalog, index: number, key: string)
     ),
     requests: catalog.requests.map((request) => ({
       ...request,
+      price_model: old && priceModel(request) === old ? key : request.price_model,
       models: request.models?.map((model) => (old && model === old ? key : model)),
     })),
   };
 }
 export function removeModel(catalog: RoutingCatalog, index: number) {
-  const key = catalog.models[index]?.key;
+  const removed = catalog.models[index];
+  if (!removed) return catalog;
+  const { key } = removed;
   return {
     ...catalog,
     models: catalog.models.filter((_, pos) => pos !== index),
     targets: catalog.targets.filter((target) => target.model_key !== key),
     requests: catalog.requests.flatMap((request) => {
-      if (!request.models?.includes(key ?? '')) return [request];
-      const models = request.models.filter((model) => model !== key);
-      return models.length ? [{ ...request, models }] : [];
+      const models = request.models?.filter((model) => model !== key);
+      if (request.models?.length && !models?.length) return [];
+      // Never let deleting a referenced price silently switch the sale price.
+      return priceModel(request) === key
+        ? [{ ...request, models, price_model: undefined, pricing: removed.pricing }]
+        : [{ ...request, models }];
     }),
   };
 }

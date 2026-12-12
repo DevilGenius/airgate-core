@@ -80,7 +80,7 @@ export function TargetsPanel({ model, catalog, onChange, disabled, platforms, pl
               </div>
               {target.actual_pricing && <PriceFields label="上游成本价" pricing={target.actual_pricing} disabled={disabled} onChange={(actual_pricing) => update({ actual_pricing })} />}
               <div className={styles.row}>
-                {!target.actual_pricing && <p className={styles.hint}>成本同售价</p>}
+                {!target.actual_pricing && <p className={styles.hint}>成本同实际模型价</p>}
                 {!disabled && <>
                   <Button variant="ghost" size="sm" onPress={() => update({ actual_pricing: target.actual_pricing ? undefined : model.pricing })}>
                     {target.actual_pricing ? '恢复默认' : '自定义成本'}

@@ -47,6 +47,9 @@ export interface RoutingTarget {
 export type CredentialType = 'apikey' | 'oauth' | 'session_key';
 export interface RoutingRequest {
   key: string;
+  /** Reference a registered price or define a private sale card, never both. */
+  price_model?: string;
+  pricing?: RoutingPricing;
   contract?: string;
   models?: string[];
   credential_types?: CredentialType[];
@@ -122,7 +125,7 @@ export const routingApi = {
   saveGroupPriority: (groupID: number, accountID: number, priority: number | null) =>
     put<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/priorities`, { changes: [{ account_id: accountID, priority }] }),
   preview: (id: number, catalog: RoutingCatalog | undefined, group_id: number, model: string, path: string, effort: string, signal?: AbortSignal) =>
-    post<{ candidates: PreviewCandidate[]; reason?: string }>(`${base}/bundles/${id}/preview`, {
+    post<{ candidates: PreviewCandidate[]; reason?: string; charge_price?: string }>(`${base}/bundles/${id}/preview`, {
       catalog,
       group_id,
       model,

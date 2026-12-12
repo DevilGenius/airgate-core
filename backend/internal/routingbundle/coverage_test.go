@@ -15,7 +15,7 @@ type schemaValidation struct {
 
 func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 	c := fixture()
-	c.Models[1].Pricing.Tiering = &pricing.Tiering{Sum: []string{"input"}, Bands: []pricing.Band{{From: "272000", Rates: []pricing.Rate{{Dimension: "input", Amount: "2", Per: "1000000"}}}}}
+	c.Models[0].Pricing.Tiering = &pricing.Tiering{Sum: []string{"input"}, Bands: []pricing.Band{{From: "272000", Rates: []pricing.Rate{{Dimension: "input", Amount: "2", Per: "1000000"}}}}}
 	store := &memoryPublication{catalog: c, state: "draft"}
 	publisher := &Publisher{Store: store, Validation: testValidation{}, Runtime: &Runtime{}}
 	if err := prepareTestArtifact(publisher, store); err != nil {
@@ -33,10 +33,10 @@ func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cost.Actual.Amount.RatString() != "68/125" || cost.Charge.Amount.RatString() != "68/125" {
+	if cost.Actual.Amount.RatString() != "34/125" || cost.Charge.Amount.RatString() != "68/125" {
 		t.Fatal("tiered prices not applied")
 	}
-	c.Models[1].Pricing.Tiering.Bands[0].From = "300000"
+	c.Models[0].Pricing.Tiering.Bands[0].From = "300000"
 	if _, err := Verify(c, store.artifact, testValidation{}); err == nil {
 		t.Fatal("tier modification bypassed artifact validation")
 	}
@@ -95,7 +95,7 @@ func TestBothPricePlansHaveTotalCoverage(t *testing.T) {
 		if index == 0 {
 			c.Targets[0].ActualPricing.Rates = partial
 		} else {
-			c.Models[1].Pricing.Rates = partial
+			c.Models[0].Pricing.Rates = partial
 		}
 		if _, err := Compile(c, v); err == nil {
 			t.Fatalf("price %d has uncovered domain", index)

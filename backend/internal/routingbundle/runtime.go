@@ -150,16 +150,16 @@ func (p Plan) Calculate(candidateIndex int, usage metering.Measurement) (BaseCos
 		return BaseCost{}, errors.New("invalid compiled pricing plan")
 	}
 	target := p.Candidates[candidateIndex]
-	if target.ActualPrice == nil {
-		return BaseCost{}, errors.New("missing actual price")
+	if p.chargePrice == nil || target.actualPrice == nil {
+		return BaseCost{}, errors.New("missing compiled request or target price")
 	}
-	actual, err := target.ActualPrice.Calculate(usage)
+	charge, err := p.chargePrice.Calculate(usage)
 	if err != nil {
 		return BaseCost{}, err
 	}
-	charge := actual
-	if target.ChargePrice != target.ActualPrice {
-		charge, err = target.ChargePrice.Calculate(usage)
+	actual := charge
+	if target.actualPrice != p.chargePrice {
+		actual, err = target.actualPrice.Calculate(usage)
 		if err != nil {
 			return BaseCost{}, err
 		}

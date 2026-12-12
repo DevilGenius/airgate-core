@@ -37,7 +37,7 @@ func testPrice() Price {
 func fixture() Catalog {
 	return Catalog{ID: 1, Models: []Model{{Key: "a", Enabled: true, Pricing: testPrice()}, {Key: "b", Enabled: true, Pricing: testPrice()}, {Key: "c", Enabled: true, Pricing: testPrice()}}, Targets: []Target{{Key: "primary", Enabled: true, Model: "b", Platform: "openai", ExecutionTemplate: "api_key", UpstreamModel: "upstream-b", Protocol: "protocol-a"}, {Key: "backup", Enabled: true, Model: "c", Platform: "claude", ExecutionTemplate: "api_key", UpstreamModel: "upstream-c", Protocol: "protocol-b"}}, Requests: []RequestModel{{Key: "a", Models: []string{"b", "c"}, CredentialTypes: []string{"apikey"}}}}
 }
-func TestModelFallbackPricesSelectedModel(t *testing.T) {
+func TestModelFallbackKeepsRequestPrice(t *testing.T) {
 	catalog := fixture()
 	catalog.Models[2].Pricing.Rates[0].Amount = "2"
 	snapshot, err := Compile(catalog, testValidation{})
@@ -49,7 +49,7 @@ func TestModelFallbackPricesSelectedModel(t *testing.T) {
 		t.Fatal(plan, err)
 	}
 	cost, err := plan.Calculate(1, metering.Measurement{Scheme: "tokens", Version: 1, Complete: true, Items: []metering.Item{{Dimensions: map[string]string{"input": "1000000"}}}})
-	if err != nil || cost.EffectiveModel != "c" || cost.Charge.Amount.RatString() != "2" {
+	if err != nil || cost.EffectiveModel != "c" || cost.Charge.Amount.RatString() != "1" || cost.Actual.Amount.RatString() != "2" || cost.Charge.PriceKey != "model:a" || cost.Actual.PriceKey != "model:c" {
 		t.Fatal(cost, err)
 	}
 	if _, err = snapshot.Resolve(Request{Model: "b"}); !errors.Is(err, ErrDenied) {
@@ -64,7 +64,7 @@ func TestModelFallbackPricesSelectedModel(t *testing.T) {
 func TestContractPoolAndHardConstraints(t *testing.T) {
 	catalog := fixture()
 	catalog.Contracts = []Contract{{Key: "full", Series: "gpt-6", MinEffort: "high", Verified: true, Tags: []string{"tools"}}}
-	catalog.Requests = []RequestModel{{Key: "coding", Contract: "full", CredentialTypes: []string{"apikey"}}}
+	catalog.Requests = []RequestModel{{Key: "coding", PriceModel: "a", Contract: "full", CredentialTypes: []string{"apikey"}}}
 	for index := range catalog.Models {
 		catalog.Models[index].Profile = ModelProfile{Series: "gpt-6", Tags: []string{"tools"}, MaxEffort: "xhigh"}
 	}

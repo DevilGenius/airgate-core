@@ -36,7 +36,7 @@ function RoutingOverview({ catalog, onNavigate, onPreview, busy, published, bind
   const nextLabel = next ? { models: catalog.models.length ? '配置执行线路' : '添加实际模型', requests: '配置请求模型' }[next] : '预览路由';
   const steps = [
     { key: 'requests', icon: GitBranch, title: '请求模型', count: `${catalog.requests.length} 个请求名`, description: '设置请求名、首选和回退模型，按分组优先级选号。' },
-    { key: 'models', icon: Boxes, title: '实际模型', count: `${catalog.models.length} 个模型 · ${activeLines} 条启用线路`, description: '管理模型售价和接入线路。从模型详情可直接添加请求别名。' },
+    { key: 'models', icon: Boxes, title: '实际模型', count: `${catalog.models.length} 个模型 · ${activeLines} 条启用线路`, description: '管理模型价和接入线路。从模型详情可直接添加请求别名。' },
     { key: 'contracts', icon: ListChecks, title: '模型路由接口', count: `${catalog.contracts.length} 个接口`, description: '按能力、成功率和降智检测结果筛选上游。' },
   ] as const;
   return (
@@ -123,7 +123,7 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
   function addAlias(model: string) {
     const keys = new Set(catalog.requests.map((item) => item.key));
     const key = keys.has(model) ? uniqueKey(model, keys) : model;
-    onChange({ ...catalog, requests: [...catalog.requests, { key, models: [model] }] });
+    onChange({ ...catalog, requests: [...catalog.requests, { key, price_model: key === model ? undefined : model, models: [model] }] });
     open('requests', catalog.requests.length);
   }
 

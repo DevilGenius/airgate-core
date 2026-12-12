@@ -34,6 +34,25 @@ describe('request-model catalog', () => {
     expect(removeModel(catalog, 0).requests).toEqual([]);
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
   });
+  it('keeps implicit and explicit sale cards pinned independently of the route', () => {
+    const catalog = emptyCatalog();
+    catalog.models = ['retail', 'upstream'].map((key) => ({ ...newModel(), key }));
+    catalog.requests = [
+      { key: 'retail', models: ['upstream'] },
+      { key: 'alias', price_model: 'retail', models: ['upstream'] },
+      { key: 'custom', pricing: defaultPricing(), models: ['upstream'] },
+    ];
+    const renamed = renameModel(catalog, 0, 'renamed');
+    expect(renamed.requests.map((item) => item.price_model)).toEqual(['renamed', 'renamed', undefined]);
+    expect(renamed.requests[0]?.models).toEqual(['upstream']);
+    const removed = removeModel(renamed, 0);
+    expect(removed.requests[0]?.pricing).toEqual(catalog.models[0]?.pricing);
+    expect(removed.requests[1]?.price_model).toBeUndefined();
+    expect(parseCatalog(formatRouting(removed))).toEqual(removed);
+    for (const patch of [{ price_model: 3 }, { pricing: {} }, { pricing: defaultPricing(), price_model: 'upstream' }]) {
+      expect(() => parseCatalog(formatRouting({ ...catalog, requests: [{ key: 'bad', ...patch }] }))).toThrow('售价');
+    }
+  });
   it('preserves conditional rates', () => {
     const price = defaultPricing();
     price.rates.push({ dimension: 'input', per: '1', amount: '9', when: { tier: 'priority' } });

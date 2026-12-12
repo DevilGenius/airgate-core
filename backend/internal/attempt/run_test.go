@@ -81,8 +81,10 @@ func (p *runnerProvider) Execute(_ context.Context, r execution.Request, _ execu
 func runnerFixture(t *testing.T, provider execution.Executor) (*Runner, *runnerJournal, *runnerResolver, routingbundle.Plan, RunRequest) {
 	t.Helper()
 	price := routingbundle.Price{Currency: "USD", Scheme: "test", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}
+	backup := price
+	backup.Rates = []pricing.Rate{{Dimension: "input", Amount: "0.25", Per: "1"}}
 	c := routingbundle.Catalog{ID: 1,
-		Models: []routingbundle.Model{{Key: "client", Enabled: true, Pricing: price}, {Key: "backup", Enabled: true, Pricing: price}},
+		Models: []routingbundle.Model{{Key: "client", Enabled: true, Pricing: price}, {Key: "backup", Enabled: true, Pricing: backup}},
 		Targets: []routingbundle.Target{
 			{Key: "first", Model: "client", Platform: "test", ExecutionTemplate: "api_key", UpstreamModel: "first", Protocol: "test-protocol", Enabled: true},
 			{Key: "second", Model: "backup", Platform: "test", ExecutionTemplate: "api_key", UpstreamModel: "second", Protocol: "test-protocol", Enabled: true},
@@ -143,7 +145,7 @@ func TestRunnerFallbackKeepsChargeIdentity(t *testing.T) {
 	if _, err := r.Run(context.Background(), plan, req, fakeSink{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(j.records) != 2 || j.records[1].ExecutionModel != "second" || j.records[1].EffectiveModel != "backup" || j.costs[1].Charge.Amount.RatString() != "2" {
+	if len(j.records) != 2 || j.records[1].ExecutionModel != "second" || j.records[1].EffectiveModel != "backup" || j.costs[1].Charge.Amount.RatString() != "2" || j.costs[1].Charge.PriceKey != "model:client" || j.costs[1].Actual.PriceKey != "model:backup" || j.costs[1].Actual.Amount.RatString() != "1/2" {
 		t.Fatalf("fallback changed charge identity: %+v", j.records)
 	}
 	if j.records[0].AttemptID == j.records[1].AttemptID {

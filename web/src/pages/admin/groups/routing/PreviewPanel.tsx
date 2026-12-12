@@ -84,6 +84,7 @@ export function PreviewPanel({ catalog, requestOrder, groupList, onRetryGroups, 
     ? { catalog, group, model, path, effort } : null, [catalog, group, model, path, effort]);
   const [response, setResponse] = useState<{ query: NonNullable<typeof query>; result?: Preview; error?: string }>();
   const current = response?.query === query ? response : undefined;
+  const chargePrice = current?.result?.charge_price;
 
   useEffect(() => {
     if (!query) return;
@@ -123,6 +124,7 @@ export function PreviewPanel({ catalog, requestOrder, groupList, onRetryGroups, 
           <p role="alert" className={styles.error}>无法加载分组：{groupError}</p>
           <Button size="sm" variant="secondary" onPress={onRetryGroups}>重试</Button>
         </div>}
+        {chargePrice && <span className={styles.hint}>售价来源：{chargePrice.startsWith('request:') ? '自定义售价' : chargePrice.slice('model:'.length)}</span>}
         {current?.error && <p role="alert" className={styles.error}>{current.error}</p>}
       </div>
       <PreviewResults result={current?.result} busy={!!query && !current} />

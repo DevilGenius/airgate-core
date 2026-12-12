@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/google/uuid"
 )
 
@@ -151,6 +152,10 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 	}
 	catalog.Targets[0].Key = "replacement"
 	catalog.Targets[0].UpstreamModel = "new-upstream"
+	privatePrice := testPrice()
+	privatePrice.Rates[0].Amount = "7"
+	catalog.Requests[0].Pricing = &privatePrice
+	catalog.Requests = append(catalog.Requests, RequestModel{Key: "alias", PriceModel: "a", Models: []string{"b"}})
 	payload, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +177,21 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 		plan, err := shot.Resolve(Request{Model: "a"})
 		if err != nil || plan.Candidates[0].UpstreamModel != want {
 			t.Fatal("wrong execution version", err)
+		}
+	}
+	for _, tc := range []struct {
+		snapshot             *Snapshot
+		request, key, amount string
+	}{
+		{before, "a", "model:a", "1"}, {first, "a", "request:a", "7"}, {second, "alias", "model:a", "1"},
+	} {
+		plan, err := tc.snapshot.Resolve(Request{Model: tc.request})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cost, err := plan.Calculate(0, metering.Measurement{Scheme: "tokens", Version: 1, Complete: true, Items: []metering.Item{{Dimensions: map[string]string{"input": "1000000"}}}})
+		if err != nil || cost.Charge.PriceKey != tc.key || cost.Charge.Amount.RatString() != tc.amount || cost.Actual.Amount.RatString() != "1" {
+			t.Fatal(tc, cost, err)
 		}
 	}
 	// Even an attempt starting after the swap can reference the original target.
@@ -200,6 +220,9 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 	if err != nil || item.Revision != 2 || item.Title != "updated" || current.ID != id || current.Targets[1].Key != "replacement" || current.Targets[1].Platform != "openai" || current.Targets[1].ExecutionTemplate != "api_key" {
 		t.Fatal(item, err)
 	}
+	if current.Requests[0].Pricing == nil || current.Requests[0].Pricing.Rates[0].Amount != "7" || current.Requests[1].PriceModel != "a" {
+		t.Fatal("published request pricing not preserved", current.Requests)
+	}
 	rows, err := repo.Bundles(ctx, 0, 50)
 	if err != nil || len(rows) != 1 || rows[0].ID != id || rows[0].Revision != 2 {
 		t.Fatal(rows, err)
@@ -213,7 +236,7 @@ func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher
 	if err := pub.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if shot, err := pub.Runtime.CaptureGroup(1, id); err != nil || shot.ID() != first.ID() {
+	if shot, err := pub.Runtime.CaptureGroup(1, id); err != nil || shot.ID() != first.ID() || shot.plans["a"].ChargePriceKey() != "request:a" || shot.plans["alias"].ChargePriceKey() != "model:a" {
 		t.Fatal("reconciliation lost replacement", err)
 	}
 	change.Payload, change.Title = raw, "third"

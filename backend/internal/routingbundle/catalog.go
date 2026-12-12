@@ -10,9 +10,8 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
-// Price is the complete rate card owned by one model. Currency, meter scheme
-// and total coverage are part of that model's registration, so a model can
-// never be published without the price it charges.
+// Price is a complete rate card. Model cards provide default execution costs
+// and can be referenced by requests; inline request/target cards are private.
 type Price struct {
 	Currency string           `json:"currency"`
 	Scheme   string           `json:"meter_scheme"`
@@ -75,14 +74,17 @@ type Contract struct {
 	CognitionPassed bool     `json:"cognition_passed,omitempty"`
 }
 type RequestModel struct {
-	Key             string   `json:"key"`
+	Key string `json:"key"`
+	// Omit both to reference the model named by Key. Neither routing order
+	// nor the execution result participates in resolving the sale price.
+	PriceModel      string   `json:"price_model,omitempty"`
+	Pricing         *Price   `json:"pricing,omitempty"`
 	Contract        string   `json:"contract,omitempty"`
 	Models          []string `json:"models,omitempty"`
 	CredentialTypes []string `json:"credential_types,omitempty"`
 }
 
-// Binding contains resolved, same-bundle references. Price pointers are opaque
-// immutable compiled values, never provider execution request fields.
+// Binding contains only execution facts and the private upstream cost card.
 type Binding struct {
 	executor               execution.Executor
 	profile                ExecutionProfile
@@ -97,8 +99,7 @@ type Binding struct {
 	MinSuccessRate         float64
 	Effort                 string
 	MaxEffort              string
-	ChargePrice            *pricing.Plan
-	ActualPrice            *pricing.Plan
+	actualPrice            *pricing.Plan
 }
 
 func (b Binding) Executor() execution.Executor { return b.executor }
@@ -129,11 +130,20 @@ func cloneProfile(p ExecutionProfile) ExecutionProfile {
 func (b Binding) ExecutionProfile() ExecutionProfile { return cloneProfile(b.profile) }
 
 type Plan struct {
+	chargePrice    *pricing.Plan
 	Policy         Policy
 	BundleID       int64
 	RequestedModel string
 	MinEffort      string
 	Candidates     []Binding
+}
+
+// ChargePriceKey identifies the frozen sale card in this execution version.
+func (p Plan) ChargePriceKey() string {
+	if p.chargePrice == nil {
+		return ""
+	}
+	return p.chargePrice.Key()
 }
 
 type Request struct {

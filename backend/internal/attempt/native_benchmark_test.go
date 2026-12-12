@@ -51,7 +51,7 @@ func localRoutingFixture(tb testing.TB, count int, sparse bool) (*routingbundle.
 	price := routingbundle.Price{Currency: "USD", Scheme: "tokens", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}
 	snap, err := routingbundle.Compile(routingbundle.Catalog{
 		ID:       4,
-		Models:   []routingbundle.Model{{Key: model, Enabled: true, Pricing: price}},
+		Models:   []routingbundle.Model{{Key: alias, Enabled: true, Pricing: price}, {Key: model, Enabled: true, Pricing: price}},
 		Requests: []routingbundle.RequestModel{{Key: alias, Models: []string{model}}},
 		Targets:  []routingbundle.Target{{Key: "line-1", Platform: "openai", ExecutionTemplate: "api_key", Enabled: true, Model: model, UpstreamModel: model}},
 	}, d)

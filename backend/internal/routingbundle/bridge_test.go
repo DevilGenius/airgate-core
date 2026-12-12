@@ -31,7 +31,7 @@ func TestAutoBridgeCompilesOnlyStandardEndpoints(t *testing.T) {
 	catalog.Targets = catalog.Targets[:1]
 	catalog.Targets[0].Protocol = ""
 	catalog.Contracts = []Contract{{Key: "healthy", MinSuccessRate: .95}}
-	catalog.Requests = []RequestModel{{Key: "public", Contract: "healthy"}}
+	catalog.Requests = []RequestModel{{Key: "public", PriceModel: "a", Contract: "healthy"}}
 	template := &descs["openai"].Templates[0]
 	endpoint := func(id protocol.ID, path string) execution.Endpoint {
 		return execution.Endpoint{Interface: protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, HTTPPaths: []string{path}, MeterScheme: "tokens", MeterVersion: 1}

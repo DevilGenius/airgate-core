@@ -5,5 +5,5 @@
   ],
   "targets":[{"key":"sol-direct","enabled":true,"model_key":"gpt-6.1-sol","platform":"openai","execution_template":"api_key","upstream_model":"gpt-6.1-sol"},{"key":"astra-team","enabled":true,"model_key":"gpt-6-astra","platform":"openai","execution_template":"oauth","upstream_model":"gpt-6-astra"}],
   "contracts":[{"key":"coding-capable","tags":["coding"],"min_success_rate":0.95}],
-  "requests":[{"key":"coding","contract":"coding-capable"},{"key":"coding-fallback","models":["gpt-6.1-sol","gpt-6-astra"]}]
+  "requests":[{"key":"coding","price_model":"gpt-6.1-sol","contract":"coding-capable"},{"key":"coding-fallback","price_model":"gpt-6.1-sol","models":["gpt-6.1-sol","gpt-6-astra"]}]
 }

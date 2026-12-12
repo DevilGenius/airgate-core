@@ -24,7 +24,7 @@ func TestLedgerRoundingIsExactAndBounded(t *testing.T) {
 }
 
 func TestRootIdentityRequiresTrustedBillingOwner(t *testing.T) {
-	r := RequestRecord{RequestID: "root", BundleID: 1, GroupID: 1, UserID: 1, APIKeyID: 2, RequestedModel: "a", SellRate: "0", Policy: routingbundle.Policy{ChargeMultiplier: "1", RequestFee: "0"}}
+	r := RequestRecord{RequestID: "root", BundleID: 1, GroupID: 1, UserID: 1, APIKeyID: 2, RequestedModel: "a", ChargePriceKey: "model:a", SellRate: "0", Policy: routingbundle.Policy{ChargeMultiplier: "1", RequestFee: "0"}}
 	if _, err := requestIdentity(r); err != nil {
 		t.Fatal(err)
 	}

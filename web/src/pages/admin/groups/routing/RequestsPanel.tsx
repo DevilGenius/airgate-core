@@ -1,10 +1,10 @@
 import { Button } from '@heroui/react';
 import { ArrowDown, ArrowUp, ArrowUpRight, Trash2 } from 'lucide-react';
 import type { RoutingRequest } from '../../../../shared/api/routing';
-import { uniqueKey } from '../routingEditor';
+import { defaultPricing, priceModel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
-import { Field, KeyField, Select, Toggle, replaceAt } from './Fields';
+import { Field, KeyField, PriceFields, Select, Toggle, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
 function modeLabel(request: RoutingRequest) {
@@ -28,6 +28,13 @@ export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, 
   const modelOptions = modelOrder.map((index) => catalog.models[index]!).map((item) => ({
     value: item.key, label: `${item.display_name && item.display_name !== item.key ? `${item.display_name} · ` : ''}${item.key}${item.enabled ? '' : '（已停用）'}`,
   }));
+  const source = request && priceModel(request);
+  const price = catalog.models.find((model) => model.key === source)?.pricing;
+  const priceOptions = modelOptions.map(({ value, label }) => ({
+    value: `model:${value}`, label: value === request?.key ? `同名模型 · ${value}` : label,
+  }));
+  if (request?.price_model && !price) priceOptions.push({ value: `model:${source}`, label: `${source}（不存在）` });
+  priceOptions.push({ value: 'custom', label: '自定义售价' });
   const contractIndex = catalog.contracts.findIndex((item) => item.key === request?.contract);
   const contractOptions = catalog.contracts.map((item) => ({ value: item.key, label: item.key }));
   if (request?.contract && contractIndex < 0) contractOptions.push({ value: request.contract, label: `${request.contract}（不存在）` });
@@ -70,9 +77,28 @@ export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, 
             <div><h4>客户端入口</h4><p className={styles.hint}>{modeLabel(request)}</p></div>
             <Button size="sm" variant="secondary" onPress={() => onPreview(request.key)}>预览此请求 <ArrowUpRight aria-hidden="true" size={14} /></Button>
           </div>
-          <Field label="请求名">
-            <KeyField value={request.key} ariaLabel="请求名" taken={catalog.requests.map((item) => item.key)} disabled={disabled} onCommit={(key) => update({ key })} />
-          </Field>
+          <div className={styles.formGrid}>
+            <Field label="请求名">
+              <KeyField value={request.key} ariaLabel="请求名" taken={catalog.requests.map((item) => item.key)} disabled={disabled} onCommit={(key) => {
+                const keepPrice = !request.pricing && !request.price_model && price && !catalog.models.some((item) => item.key === key);
+                update({ key, price_model: keepPrice ? request.key : request.price_model });
+              }} />
+            </Field>
+            <Field label="售价来源" hint="回退不变">
+              <Select value={request.pricing ? 'custom' : `model:${source}`} options={priceOptions} placeholder="请选择售价来源" disabled={disabled}
+                onChange={(value) => {
+                  if (value === 'custom') {
+                    update({ price_model: undefined, pricing: request.pricing ?? price ?? defaultPricing('') });
+                    return;
+                  }
+                  const model = value.slice('model:'.length);
+                  const apply = () => update({ price_model: model === request.key ? undefined : model, pricing: undefined });
+                  if (!request.pricing) return apply();
+                  confirm({ title: '切换售价来源？', message: `将清除自定义售价，改用「${model}」的模型价。`, confirmLabel: '切换', onConfirm: apply });
+                }} />
+            </Field>
+          </div>
+          {request.pricing && <PriceFields label="请求售价" pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
           <details open={!!request.credential_types}>
             <summary>凭证限制 · {request.credential_types?.join(' / ') ?? '跟随执行线路'}</summary>
             <div className={styles.row}>

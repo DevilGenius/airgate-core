@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowUpRight, Plus, Trash2 } from 'lucide-react';
 import type { RoutingModel } from '../../../../shared/api/routing';
-import { newModel, removeModel, renameModel, uniqueKey } from '../routingEditor';
+import { newModel, priceModel, removeModel, renameModel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
 import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
@@ -23,7 +23,7 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
     return counts;
   }, [catalog.targets]);
   const linkedRequests = model ? catalog.requests.flatMap((request, index) =>
-    request.models?.includes(model.key) ? [{ key: request.key, index }] : [],
+    request.models?.includes(model.key) || priceModel(request) === model.key ? [{ key: request.key, index }] : [],
   ) : [];
 
   function addModel() {
@@ -53,13 +53,13 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
   }
 
   return (
-    <CatalogSection singleLine order={order} title="实际模型" description="一个实际模型维护一套售价，可以通过多条线路接入，也可以有多个请求名。"
+    <CatalogSection singleLine order={order} title="实际模型" description="模型价用作默认上游成本，也可被请求模型引用为售价。"
       entries={catalog.models.map((item) => ({
         key: item.key, title: item.display_name, inactive: !item.enabled,
         summary: `${lineCounts.get(item.key) ?? 0} 条线路${item.enabled ? '' : ' · 已停用'}`,
       }))}
       selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加模型" onAdd={disabled ? undefined : addModel}
-      empty="尚无实际模型。先添加一个模型，登记模型标识和售价。">
+      empty="尚无实际模型。先添加一个模型，登记模型标识和模型价。">
       {model && <>
         <section className={styles.card}>
           <div className={styles.sectionHead}>
@@ -87,11 +87,11 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
             </div>
           </Collapsible>
         </section>
-        <PriceFields pricing={model.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />
+        <PriceFields label="模型价" pricing={model.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />
         <TargetsPanel key={model.key} model={model} catalog={catalog} onChange={onChange} disabled={disabled} platforms={platforms} platformName={platformName} />
         <section className={styles.card}>
           <div className={styles.sectionHead}>
-            <div><h4>关联请求名</h4><p className={styles.hint}>这里只显示直接引用此模型的请求；按接口自动匹配的请求不在此列。</p></div>
+            <div><h4>关联请求名</h4><p className={styles.hint}>包含直接引用此模型的线路和售价的请求名。</p></div>
             <Button size="sm" variant="secondary" isDisabled={disabled || !model.key} onPress={() => onAddAlias(model.key)}>
               <Plus aria-hidden="true" size={16} /> 添加请求别名
             </Button>
@@ -105,7 +105,7 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
         {!disabled && <div className={styles.detailActions}>
           <Button size="sm" variant="ghost" onPress={() => confirm({
             title: '删除实际模型？',
-            message: `将删除「${model.key}」及其执行线路。请求列表会移除此引用；只指定此模型的请求名也会删除，不会自动扩大候选范围。`,
+            message: `将删除「${model.key}」及其线路和仅路由到该模型的请求名。其他请求会移除此路由目标，引用的售价将保留为自定义售价。`,
             confirmLabel: '删除模型',
             onConfirm: () => onChange(removeModel(catalog, selectedIndex)),
           })}><Trash2 aria-hidden="true" size={16} /> 删除模型</Button>

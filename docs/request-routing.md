@@ -1,6 +1,12 @@
 # 请求模型路由
 
-Bundle 只公开 `requests[].key`。`models` 是实际模型与售价，`targets` 是模型的执行线路，每条线路直接声明 `platform`、`execution_template` 和 `upstream_model`。价格按每次实际执行的模型计算；上游成本可按路径单独覆盖。
+Bundle 只公开 `requests[].key`。`models` 登记实际模型与模型价，`targets` 声明 `platform`、`execution_template` 和 `upstream_model`。请求模型决定对外售价，实际执行的模型和线路决定上游成本。
+
+## 售价与上游成本
+
+- 在「请求模型 → 售价来源」选择同名模型价、指定模型价（`price_model`）或自定义售价（`pricing`）。自定义价使用与模型价相同的格式，不可同时指定 `price_model`。省略两者时只引用与请求名同名的模型价；没有同名模型的别名必须显式定价，不根据首选线路猜价。价格引用只读同一配置的模型价，不会递归引用其他请求、启用模型或授予执行资格。
+- 例如 `{"key":"gpt-6.2-sol","models":["qwen3.8-flash-next"]}` 使用 `gpt-6.2-sol` 的售价和 Qwen 的默认成本。`targets[].actual_pricing` 仅覆盖该线路的上游成本。更换凭证、协议、首选或回退模型不改变售价来源。
+- 发布时校验请求售价为 USD，且计量方案与各可执行候选一致。每次尝试按已知用量分别应用售价和成本的条件价、阶梯价；仅对交付链的售价合计应用一次倍率与固定费，再计算密钥计费。审计中 `model:`、`request:`、`target:` 分别标识模型价、请求自定义价和线路自定义成本。
 
 「全局路由配置」打开时自动加载左侧第一份 Bundle，默认选中「请求模型」。切换配置时也会回到此页。「请求模型」与「实际模型」列表均按标识自然降序排列，不影响 DSL 中的首选与回退顺序。通常先在实际模型详情添加执行线路，再创建请求别名或编排首选与回退。只有新建和复制会新增配置。草稿按原编号保存，首次发布后可绑定分组。编辑已发布配置时，修改只保存在当前弹窗，点击「保存并生效」按当前修订号校验、编译并原子替换，配置编号和分组绑定不变。保存失败或修订冲突不影响原配置。执行记录关联不可变的内部版本，已开始的请求继续使用原快照和价目。
 
@@ -29,8 +35,8 @@ Bundle 只公开 `requests[].key`。`models` 是实际模型与售价，`targets
 {
   "contracts": [{"key":"coding-capable","tags":["coding-tools"],"min_success_rate":0.95,"cognition_passed":true}],
   "requests": [
-    {"key":"coding","contract":"coding-capable"},
-    {"key":"coding-fallback","models":["primary-model","backup-model"],"credential_types":["apikey"]}
+    {"key":"coding","price_model":"primary-model","contract":"coding-capable"},
+    {"key":"coding-fallback","price_model":"primary-model","models":["primary-model","backup-model"],"credential_types":["apikey"]}
   ]
 }
 ```

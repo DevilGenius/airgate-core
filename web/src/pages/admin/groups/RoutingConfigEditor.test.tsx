@@ -223,6 +223,7 @@ describe('routing editor tabs', () => {
     fireEvent.click(screen.getByRole('button', { name: /OpenAI OAuth/ }));
     fireEvent.click(screen.getByRole('button', { name: '添加请求别名' }));
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('coding-upstream');
+    expect(screen.getByRole('button', { name: /售价来源$/ })).toHaveTextContent('同名模型 · coding-upstream');
     expect(screen.getByRole('button', { name: /首选实际模型$/ })).toHaveTextContent('coding-upstream');
     fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));
     expect(screen.getByRole('tab', { name: '概览' })).toHaveAttribute('aria-selected', 'true');
@@ -253,7 +254,11 @@ describe('routing editor tabs', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索请求模型' }), { target: { value: 'coding' } });
     expect(screen.queryByRole('button', { name: /^other/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^coding/ }));
+    const priceSource = screen.getByRole('button', { name: /售价来源$/ });
+    expect(priceSource).toHaveTextContent('请选择售价来源');
+    await selectOption(user, priceSource, 'primary');
     fireEvent.click(screen.getByRole('button', { name: '上移 backup' }));
+    expect(priceSource).toHaveTextContent('primary');
     const first = screen.getByRole('button', { name: /首选实际模型$/ });
     expect(first).toHaveTextContent('backup');
     await selectOption(user, first, '按接口自动匹配');
@@ -263,6 +268,9 @@ describe('routing editor tabs', () => {
     await selectOption(user, first, '按接口自动匹配');
     fireEvent.click(await screen.findByRole('button', { name: '切换为自动匹配' }));
     expect(first).toHaveTextContent('按接口自动匹配');
+    expect(priceSource).toHaveTextContent('primary');
+    await selectOption(user, priceSource, '自定义售价');
+    expect(screen.getByText('请求售价')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /添加回退模型$/ })).not.toBeInTheDocument();
     const routeInterface = screen.getByRole('button', { name: / 模型路由接口$/ });
     await selectOption(user, routeInterface, '无额外条件');
@@ -389,7 +397,7 @@ describe('routing editor tabs', () => {
     let finishFirst!: (value: { candidates: []; reason: string }) => void;
     vi.mocked(routingApi.preview).mockClear()
       .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
-      .mockResolvedValueOnce({ candidates: [primary, {
+      .mockResolvedValueOnce({ charge_price: 'model:retail', candidates: [primary, {
       ...primary, model: 'backup-model', target: 'responses-backup', account_id: 43,
       account_name: 'Backup upstream', layer: 1, priority: 5, base_priority: 5, override: null,
     }] }).mockResolvedValueOnce({ candidates: [], reason: '没有符合要求的凭证' });
@@ -420,6 +428,7 @@ describe('routing editor tabs', () => {
     fireEvent.change(custom, { target: { value: '/res' } });
     fireEvent.change(custom, { target: { value: '/responses' } });
     expect(await table.findByText('首选层')).toBeInTheDocument();
+    expect(preview.getByText('售价来源：retail')).toBeInTheDocument();
     expect(routingApi.preview).toHaveBeenCalledTimes(2);
     await act(async () => finishFirst({ candidates: [], reason: '过期结果' }));
     expect(table.queryByText('过期结果')).not.toBeInTheDocument();

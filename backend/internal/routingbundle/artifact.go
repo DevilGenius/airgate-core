@@ -27,10 +27,11 @@ type Artifact struct {
 }
 
 type artifactPlan struct {
-	Policy     Policy            `json:"policy"`
-	Requested  string            `json:"requested"`
-	MinEffort  string            `json:"min_effort,omitempty"`
-	Candidates []artifactBinding `json:"candidates"`
+	Policy      Policy            `json:"policy"`
+	ChargePrice string            `json:"charge_price"`
+	Requested   string            `json:"requested"`
+	MinEffort   string            `json:"min_effort,omitempty"`
+	Candidates  []artifactBinding `json:"candidates"`
 }
 
 type artifactBinding struct {
@@ -41,7 +42,6 @@ type artifactBinding struct {
 	UpstreamModel     string      `json:"upstream_model"`
 	Protocol          protocol.ID `json:"protocol"`
 	Layer             int         `json:"layer"`
-	ChargePrice       string      `json:"charge_price"`
 	ActualPrice       string      `json:"actual_price"`
 }
 
@@ -73,9 +73,9 @@ func digest(value any) (string, []byte, error) {
 func plansArtifact(plans map[string]Plan) map[string]artifactPlan {
 	result := make(map[string]artifactPlan, len(plans))
 	for key, p := range plans {
-		x := artifactPlan{Policy: clonePolicy(p.Policy), Requested: p.RequestedModel, MinEffort: p.MinEffort}
+		x := artifactPlan{ChargePrice: p.ChargePriceKey(), Policy: clonePolicy(p.Policy), Requested: p.RequestedModel, MinEffort: p.MinEffort}
 		for _, b := range p.Candidates {
-			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, Target: b.TargetKey, Model: b.RegisteredModel, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ChargePrice: b.ChargePrice.Key(), ActualPrice: b.ActualPrice.Key()})
+			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, Target: b.TargetKey, Model: b.RegisteredModel, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ActualPrice: b.actualPrice.Key()})
 		}
 		result[key] = x
 	}

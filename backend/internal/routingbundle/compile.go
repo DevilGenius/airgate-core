@@ -180,7 +180,11 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		if err != nil {
 			return nil, err
 		}
-		return pricing.Compile(pricing.Spec{Key: key, Currency: spec.Currency, Scheme: spec.Scheme, Version: spec.Version, Rates: spec.Rates, Tiering: spec.Tiering}, schema)
+		plan, err := pricing.Compile(pricing.Spec{Key: key, Currency: spec.Currency, Scheme: spec.Scheme, Version: spec.Version, Rates: spec.Rates, Tiering: spec.Tiering}, schema)
+		if err == nil {
+			snapshot.priceSchemas[key] = plan.SchemaDigest()
+		}
+		return plan, err
 	}
 	models := map[string]Model{}
 	prices := map[string]*pricing.Plan{}
@@ -191,13 +195,12 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		if !validKey(model.Key) || prices[model.Key] != nil || EffortLevel(model.Profile.MaxEffort) < 0 || !validSet(model.Profile.Tags) {
 			return nil, fmt.Errorf("invalid or duplicate model %q", model.Key)
 		}
-		plan, err := price(model.Key, model.Pricing)
+		plan, err := price("model:"+model.Key, model.Pricing)
 		if err != nil {
 			return nil, fmt.Errorf("models.%s.pricing: %w", model.Key, err)
 		}
 		models[model.Key] = model
 		prices[model.Key] = plan
-		snapshot.priceSchemas["model:"+model.Key] = plan.SchemaDigest()
 	}
 	for i := range catalog.Targets {
 		target := catalog.Targets[i]
@@ -209,20 +212,16 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		targets[target.Key] = &catalog.Targets[i]
 		actual := prices[model.Key]
 		if target.ActualPricing != nil {
-			actual, err = price(target.Key, *target.ActualPricing)
+			actual, err = price("target:"+target.Key, *target.ActualPricing)
 			if err != nil {
 				return nil, fmt.Errorf("targets.%s.actual_pricing: %w", target.Key, err)
 			}
-			snapshot.priceSchemas["target:"+target.Key] = actual.SchemaDigest()
 		}
 		if !target.Enabled {
 			continue
 		}
 		if !model.Enabled {
 			return nil, fmt.Errorf("targets.%s: disabled model", target.Key)
-		}
-		if model.Pricing.Currency != "USD" {
-			return nil, fmt.Errorf("targets.%s: user ledger requires a USD model price", target.Key)
 		}
 		if target.Protocol == "" {
 			target.Protocol = "auto"
@@ -238,7 +237,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 			return nil, fmt.Errorf("targets.%s: incompatible prices or meter scheme", target.Key)
 		}
 		ceiling := effortCeiling(model.Profile.MaxEffort, target.MaxEffort)
-		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, ActualPrice: actual, ChargePrice: prices[model.Key]})
+		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, actualPrice: actual})
 	}
 	for _, contract := range catalog.Contracts {
 		_, exists := contracts[contract.Key]
@@ -263,6 +262,30 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		if request.Contract != "" && !exists || len(request.Models) == 0 && !exists {
 			return nil, fmt.Errorf("requests.%s: model targets or a known contract required", request.Key)
 		}
+		// Resolve once per request, including contract-only pools and requests
+		// with no eligible lines. A failed selection can never change this card.
+		var charge *pricing.Plan
+		if request.Pricing != nil {
+			if request.PriceModel != "" {
+				return nil, fmt.Errorf("requests.%s: specify only one of pricing or price_model", request.Key)
+			}
+			charge, err = price("request:"+request.Key, *request.Pricing)
+			if err != nil {
+				return nil, fmt.Errorf("requests.%s.pricing: %w", request.Key, err)
+			}
+		} else {
+			key := request.PriceModel
+			if key == "" {
+				key = request.Key
+			}
+			charge = prices[key]
+			if charge == nil {
+				return nil, fmt.Errorf("requests.%s: price model %q not found; set price_model or pricing", request.Key, key)
+			}
+		}
+		if charge.Currency() != "USD" {
+			return nil, fmt.Errorf("requests.%s: user ledger requires a USD sale price", request.Key)
+		}
 		keys := request.Models
 		ordered := len(keys) > 0
 		if !ordered {
@@ -274,7 +297,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 			}
 			slices.Sort(keys)
 		}
-		plan := Plan{BundleID: catalog.ID, RequestedModel: request.Key, Policy: policy, MinEffort: contract.MinEffort}
+		plan := Plan{chargePrice: charge, BundleID: catalog.ID, RequestedModel: request.Key, Policy: policy, MinEffort: contract.MinEffort}
 		for index, key := range keys {
 			model, ok := models[key]
 			if !ok {
@@ -290,6 +313,9 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				if request.CredentialTypes != nil && !slices.Contains(request.CredentialTypes, binding.profile.AccountType) ||
 					contract.Verified && !target.Verified || EffortLevel(target.MaxEffort) < EffortLevel(contract.MinEffort) {
 					continue
+				}
+				if !charge.Compatible(binding.actualPrice) {
+					return nil, fmt.Errorf("requests.%s: price %s and target %s require different metering schemes", request.Key, charge.Key(), binding.TargetKey)
 				}
 				if ordered {
 					binding.Layer = index

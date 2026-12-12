@@ -22,6 +22,7 @@ type RequestRecord struct {
 	RequestID                           string
 	BundleID, GroupID, UserID, APIKeyID int64
 	RequestedModel                      string
+	ChargePriceKey                      string
 	Policy                              routingbundle.Policy
 	SellRate                            string
 }
@@ -33,7 +34,7 @@ var ErrPendingSettlement = errors.New("usage recorded pending reconciliation")
 var settlementDecimal = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]{1,12})?$`)
 
 func requestIdentity(record RequestRecord) ([]byte, error) {
-	if record.RequestID == "" || record.BundleID <= 0 || record.GroupID <= 0 || record.UserID <= 0 || record.APIKeyID <= 0 || record.RequestedModel == "" || len(record.SellRate) > 32 || !settlementDecimal.MatchString(record.SellRate) {
+	if record.RequestID == "" || record.BundleID <= 0 || record.GroupID <= 0 || record.UserID <= 0 || record.APIKeyID <= 0 || record.RequestedModel == "" || record.ChargePriceKey == "" || len(record.SellRate) > 32 || !settlementDecimal.MatchString(record.SellRate) {
 		return nil, errors.New("invalid root settlement identity")
 	}
 	rate, ok := new(big.Rat).SetString(record.SellRate)
@@ -278,6 +279,13 @@ func (j *SQLJournal) finishRequest(ctx context.Context, record RequestRecord, id
 		if c.Provisional != (attemptState == "pending_reconciliation") {
 			rows.Close()
 			return ErrJournalConflict
+		}
+		// Even a valid target price must never replace the card pinned at
+		// admission. Keep the usage for reconciliation on an identity mismatch.
+		if c.Charge.PriceKey != record.ChargePriceKey || c.Charge.Currency != "USD" {
+			uncertain = true
+			failure = "attempt charge price differs from request price"
+			continue
 		}
 		actual, err := decodeExactCost(c.Actual)
 		if err != nil {

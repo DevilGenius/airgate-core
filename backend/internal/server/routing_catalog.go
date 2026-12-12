@@ -308,7 +308,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			}
 			return cmp.Compare(right.Priority, left.Priority)
 		})
-		response.Success(c, gin.H{"bundle_id": id, "requested_model": plan.RequestedModel, "candidates": candidates, "scope": "group_candidates_without_admission"})
+		response.Success(c, gin.H{"bundle_id": id, "requested_model": plan.RequestedModel, "charge_price": plan.ChargePriceKey(), "candidates": candidates, "scope": "group_candidates_without_admission"})
 	})
 	routes.POST("/drafts", func(c *gin.Context) {
 		var req struct {
