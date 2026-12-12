@@ -1,6 +1,12 @@
 import { accountsApi } from '../../../shared/api/accounts';
 import { getToken } from '../../../shared/api/client';
-import type { ModelInfo } from '../../../shared/types';
+import type { AccountResp, ModelInfo } from '../../../shared/types';
+
+// API keys on the same endpoint may have different model grants.
+export function accountTestGroupKey(account: Pick<AccountResp, 'platform' | 'type' | 'id'>): string {
+  const key = `${account.platform}\u0000${account.type ?? ''}`;
+  return account.type === 'apikey' ? `${key}\u0000${account.id}` : key;
+}
 
 export interface AccountTestRunResult {
   cognitionDegraded?: boolean;

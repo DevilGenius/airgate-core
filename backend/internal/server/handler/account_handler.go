@@ -230,6 +230,8 @@ func (h *AccountHandler) handleError(logMessage, publicMessage string, err error
 	case errors.Is(err, appproxy.ErrInvalidProxySlotRange),
 		errors.Is(err, appproxy.ErrProxyAssignmentRequiresGroup):
 		return 400, err.Error()
+	case errors.Is(err, appaccount.ErrUpstreamModels):
+		return 502, err.Error()
 	case errors.Is(err, appaccount.ErrPluginNotFound):
 		return 500, err.Error()
 	case errors.Is(err, appaccount.ErrReauthRequired):

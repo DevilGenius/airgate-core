@@ -5,11 +5,13 @@ import { AlertTriangle, Check, Loader2, Play, RotateCcw, X, Server } from 'lucid
 import { getPluginPlatformIcon, getPlatformIconVersion, onPlatformIconChange } from '../../../app/plugin-frontend-registry';
 import { AccountPlatformTypeIcons } from './AccountPlatformTypeIcons';
 import { accountsApi } from '../../../shared/api/accounts';
+import { mapWithConcurrency } from '../../../shared/utils/mapWithConcurrency';
 import { CommonModal } from '../../../shared/components/CommonModal';
 import { SimpleSelect } from '../../../shared/components/SimpleSelect';
 import { useBackgroundTestNotification } from './useBackgroundTestNotification';
 import type { AccountResp, ModelInfo } from '../../../shared/types';
 import {
+  accountTestGroupKey,
   filterConnectivityTestModels,
   accountTestResultStatus,
   type AccountTestResultStatus,
@@ -100,41 +102,27 @@ export function BulkAccountTestModal({
       error: '',
     }])));
 
-    let active = true;
-    for (const group of groups) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void mapWithConcurrency(groups, 5, async (group) => {
       const representative = group.accounts[0];
-      if (!representative) continue;
-      void accountsApi.models(representative.id)
-        .then((models) => {
-          if (!active) return;
-          const options = filterConnectivityTestModels(models);
-          setGroupModels((previous) => ({
-            ...previous,
-            [group.key]: {
-              models: options,
-              selectedModel: options[0]?.id ?? '',
-              loading: false,
-              error: options.length > 0 ? '' : t('accounts.bulk_test_models_error'),
-            },
-          }));
-        })
-        .catch(() => {
-          if (!active) return;
-          setGroupModels((previous) => ({
-            ...previous,
-            [group.key]: {
-              models: [],
-              selectedModel: '',
-              loading: false,
-              error: t('accounts.bulk_test_models_error'),
-            },
-          }));
-        });
-    }
+      if (!representative || signal.aborted) return;
+      let models: ModelInfo[] = [];
+      let error = '';
+      try {
+        models = filterConnectivityTestModels(await accountsApi.models(representative.id, signal));
+        if (!models.length) error = t('accounts.test_models_empty');
+      } catch (reason) {
+        error = reason instanceof Error ? reason.message : t('accounts.bulk_test_models_error');
+      }
+      if (signal.aborted) return;
+      setGroupModels((previous) => ({
+        ...previous,
+        [group.key]: { models, selectedModel: models[0]?.id ?? '', loading: false, error },
+      }));
+    });
 
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [accounts, groups, t]);
 
   useEffect(() => () => {
@@ -166,10 +154,8 @@ export function BulkAccountTestModal({
     else setFailed((value) => value + 1);
   }, []);
 
-  const canStart = groups.length > 0 && groups.every((group) => {
-    const state = groupModels[group.key];
-    return state && !state.loading && Boolean(state.selectedModel);
-  });
+  const canStart = groups.every(({ key }) => groupModels[key]?.loading === false)
+    && groups.some(({ key }) => Boolean(groupModels[key]?.selectedModel));
 
   const startTests = useCallback(async () => {
     if (!canStart || running) return;
@@ -194,7 +180,12 @@ export function BulkAccountTestModal({
     const flushTimer = window.setInterval(flushTexts, 150);
     try {
       await Promise.all(accounts.map(async (account) => {
-        const modelId = groupModels[accountTestGroupKey(account)]?.selectedModel ?? '';
+        const state = groupModels[accountTestGroupKey(account)];
+        if (!state?.selectedModel) {
+          recordResult(account.id, { success: false, error: state?.error || t('accounts.test_models_empty') });
+          return;
+        }
+        const modelId = state.selectedModel;
         try {
           const result = await runAccountConnectivityTest({
             accountId: account.id,
@@ -289,6 +280,7 @@ export function BulkAccountTestModal({
       <div className="space-y-4">
         <div className={`grid gap-3 ${groups.length > 1 ? 'md:grid-cols-2' : ''}`}>
           {groups.map((group) => {
+            const accountName = group.type === 'apikey' ? group.accounts[0]?.name : undefined;
             const state = groupModels[group.key];
             const options = state?.loading
               ? [{ id: '', label: t('common.loading') }]
@@ -300,8 +292,8 @@ export function BulkAccountTestModal({
                 className="space-y-2 rounded-lg border border-[var(--ag-glass-border)] bg-[var(--ag-bg-surface)] p-3"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 text-xs text-[var(--ag-text-secondary)]">
-                    {t('accounts.bulk_test_group_count', { count: group.accounts.length })}
+                  <span className="min-w-0 truncate text-xs text-[var(--ag-text-secondary)]" title={accountName}>
+                    {accountName || t('accounts.bulk_test_group_count', { count: group.accounts.length })}
                   </span>
                   <AccountPlatformTypeIcons
                     PlatformGlyph={getPluginPlatformIcon(group.platform) ?? Server}
@@ -313,7 +305,7 @@ export function BulkAccountTestModal({
                 <div className="space-y-1.5">
                   <Label>{t('accounts.select_model')}</Label>
                   <SimpleSelect
-                    ariaLabel={`${group.platform} ${group.type} ${t('accounts.select_model')}`}
+                    ariaLabel={`${accountName || group.platform} ${group.type} ${t('accounts.select_model')}`}
                     fullWidth
                     isDisabled={running || Boolean(state?.loading)}
                     items={options.map((option) => ({ key: option.id, label: option.label }))}
@@ -441,10 +433,6 @@ function groupSimilarAccounts(accounts: AccountResp[]): AccountTestGroup[] {
       accounts: groupedAccounts,
     };
   });
-}
-
-function accountTestGroupKey(account: AccountResp): string {
-  return `${account.platform}\u0000${account.type ?? ''}`;
 }
 
 function StreamMessage({

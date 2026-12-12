@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { accountTestResultStatus, filterConnectivityTestModels } from './accountTestRunner';
+import { accountTestGroupKey, accountTestResultStatus, filterConnectivityTestModels } from './accountTestRunner';
+
+it('isolates upstream lists per API key while sharing OAuth lists by platform', () => {
+  for (const platform of ['openai', 'claude']) {
+    const key = (id: number, type: string) => accountTestGroupKey({ platform, id, type });
+    expect(key(1, 'apikey')).not.toBe(key(2, 'apikey'));
+    expect(key(1, 'oauth')).toBe(key(2, 'oauth'));
+    expect(key(1, 'apikey')).not.toBe(key(1, 'oauth'));
+  }
+});
 
 it('preserves catalog order for single and bulk text probes', () => {
   const models = ['gpt-alpha', 'gpt-image-test', 'gpt-beta'].map((id) => ({ id, name: id }));

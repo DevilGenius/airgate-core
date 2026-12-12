@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/DevilGenius/airgate-core/internal/plugin"
 )
 
 func TestStartTokenRefreshLoopRunsInitialRefresh(t *testing.T) {
@@ -30,61 +31,31 @@ func TestStartTokenRefreshLoopRunsInitialRefresh(t *testing.T) {
 	}
 }
 
-func TestAPIKeyUpstreamModelsHTTPBranches(t *testing.T) {
-	var sawAuthorization string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawAuthorization = r.Header.Get("Authorization")
-		if r.URL.Path != "/v1/models" {
-			t.Fatalf("models path = %s", r.URL.Path)
+func TestClaudeAPIKeyUsesUpstreamForListAndDefaultOnly(t *testing.T) {
+	var calls atomic.Int32
+	runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{platform: "claude", handle: func(_ context.Context, method, path, _ string, _ http.Header, _ []byte) (int, http.Header, []byte, error) {
+		if method != http.MethodPost || path != "accounts/models" {
+			t.Errorf("unexpected call: %s %s", method, path)
 		}
-		_, _ = w.Write([]byte(`{
-			"data":[
-				{"id":" gpt-4.1 ","name":" GPT 4.1 "},
-				{"id":"gpt-4.1","name":"duplicate"},
-				{"id":"gpt-4.1-mini"},
-				{"id":" "}
-			]
-		}`))
-	}))
-	defer server.Close()
-
-	models, err := getAPIKeyUpstreamModels(context.Background(), Account{
-		Type:        "apikey",
-		Credentials: map[string]string{"api_key": "sk-test", "base_url": server.URL},
-	})
-	if err != nil {
-		t.Fatalf("getAPIKeyUpstreamModels success error = %v", err)
+		calls.Add(1)
+		return http.StatusOK, nil, []byte(`[{"id":"custom-model","name":"Custom"}]`), nil
+	}})
+	defer runtime.cleanup()
+	service := NewService(stubRepository{findByID: func(context.Context, int, LoadOptions) (Account, error) {
+		return Account{ID: 1, Platform: "claude", Type: "apikey", Credentials: map[string]string{"api_key": "test"}}, nil
+	}}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"claude": runtime.instance}}, nil, nil)
+	service.SetPublishedModels(probeModelSource{"claude-route"})
+	models, err := service.GetModels(t.Context(), 1)
+	if err != nil || len(models) != 1 || models[0] != (Model{ID: "custom-model", Name: "Custom"}) {
+		t.Fatalf("models=%+v error=%v", models, err)
 	}
-	if sawAuthorization != "Bearer sk-test" {
-		t.Fatalf("Authorization = %q", sawAuthorization)
+	for requested, want := range map[string]string{"": "custom-model", "explicit": "explicit"} {
+		plan, err := service.PrepareConnectivityTest(t.Context(), 1, requested, 7)
+		if err != nil || plan.ModelID != want {
+			t.Fatalf("model=%q plan=%+v error=%v", requested, plan, err)
+		}
 	}
-	if len(models) != 2 || models[0] != (Model{ID: "gpt-4.1", Name: "GPT 4.1"}) ||
-		models[1] != (Model{ID: "gpt-4.1-mini", Name: "gpt-4.1-mini"}) {
-		t.Fatalf("models = %+v", models)
-	}
-
-	if _, err := getAPIKeyUpstreamModels(context.Background(), Account{Credentials: map[string]string{"base_url": server.URL}}); err == nil {
-		t.Fatal("missing api_key should fail")
-	}
-
-	rejectingServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "no", http.StatusTeapot)
-	}))
-	defer rejectingServer.Close()
-	if _, err := getAPIKeyUpstreamModels(context.Background(), Account{
-		Credentials: map[string]string{"api_key": "sk-test", "base_url": rejectingServer.URL},
-	}); err == nil || !strings.Contains(err.Error(), "HTTP 418") {
-		t.Fatalf("HTTP error = %v", err)
-	}
-
-	if got := buildAPIKeyModelsURL(" https://example.test/v1/ "); got != "https://example.test/v1/models" {
-		t.Fatalf("buildAPIKeyModelsURL /v1 = %q", got)
-	}
-	if got := buildAPIKeyModelsURL(""); got != "https://api.openai.com/v1/models" {
-		t.Fatalf("buildAPIKeyModelsURL default = %q", got)
-	}
-
-	if _, err := accountHTTPClient(&Proxy{Protocol: "http", Address: "[", Port: 8080}); err == nil {
-		t.Fatal("invalid proxy URL should fail")
+	if calls.Load() != 2 {
+		t.Fatalf("upstream calls=%d", calls.Load())
 	}
 }

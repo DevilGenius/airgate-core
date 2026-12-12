@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"math"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -1496,24 +1494,27 @@ func (s *Service) GetModels(ctx context.Context, id int) ([]Model, error) {
 		return nil, err
 	}
 
-	if item.Platform == "openai" && item.Type == "apikey" {
-		if models, err := getAPIKeyUpstreamModels(ctx, item); err == nil && len(models) > 0 {
-			return models, nil
-		}
-	}
-
 	return s.testModels(ctx, item)
 }
 
-// testModels also selects the default when a connectivity test omits model_id.
-// OpenAI OAuth probes use registered model keys, not request aliases or wire
-// mappings. A chat probe cannot exercise an image-only model.
+// The selector and tests without an explicit model share the same source.
+// Never substitute a routed model for a missing or empty API key response.
 func (s *Service) testModels(ctx context.Context, item Account) ([]Model, error) {
-	if item.Platform == "openai" && item.Type == "oauth" {
+	if item.Type == "apikey" && (item.Platform == "openai" || item.Platform == "claude") {
+		return s.apiKeyModels(ctx, item)
+	}
+	var prefix string
+	switch {
+	case item.Platform == "openai" && item.Type == "oauth":
+		prefix = "gpt"
+	case item.Platform == "claude" && (item.Type == "oauth" || item.Type == "session_key"):
+		prefix = "claude"
+	}
+	if prefix != "" {
 		if s.publishedModels == nil {
 			return nil, errors.New("published model catalog unavailable")
 		}
-		keys, err := s.publishedModels.PublishedModelKeys(ctx, "gpt")
+		keys, err := s.publishedModels.PublishedModelKeys(ctx, prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -1533,86 +1534,34 @@ func (s *Service) testModels(ctx context.Context, item Account) ([]Model, error)
 	return models, nil
 }
 
-func getAPIKeyUpstreamModels(ctx context.Context, item Account) ([]Model, error) {
-	apiKey := strings.TrimSpace(item.Credentials["api_key"])
-	if apiKey == "" {
-		return nil, errors.New("missing api_key")
+func (s *Service) apiKeyModels(ctx context.Context, item Account) ([]Model, error) {
+	inst := s.plugins.GetPluginByPlatform(item.Platform)
+	if inst == nil || inst.Gateway == nil {
+		return nil, ErrPluginNotFound
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, buildAPIKeyModelsURL(item.Credentials["base_url"]), nil)
+	body, err := json.Marshal(map[string]string{
+		"api_key":   item.Credentials["api_key"],
+		"base_url":  item.Credentials["base_url"],
+		"proxy_url": buildProxyURL(item.Proxy),
+	})
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	client, err := accountHTTPClient(item.Proxy)
+	status, _, payload, err := inst.HandleHTTPRequest(ctx, http.MethodPost, "accounts/models", "", nil, body)
 	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("/v1/models returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	return parseOpenAIModelsResponse(body), nil
-}
-
-func buildAPIKeyModelsURL(baseURL string) string {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if baseURL == "" {
-		baseURL = "https://api.openai.com"
-	}
-	if strings.HasSuffix(baseURL, "/v1") {
-		return baseURL + "/models"
-	}
-	return baseURL + "/v1/models"
-}
-
-func accountHTTPClient(proxyInfo *Proxy) (*http.Client, error) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if proxyURL := buildProxyURL(proxyInfo); proxyURL != "" {
-		parsed, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		transport.Proxy = http.ProxyURL(parsed)
+		return nil, ErrUpstreamModels
 	}
-	return &http.Client{Transport: transport, Timeout: 30 * time.Second}, nil
-}
-
-func parseOpenAIModelsResponse(body []byte) []Model {
-	var payload struct {
-		Data []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"data"`
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("%w (HTTP %d)", ErrUpstreamModels, status)
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil
+	var models []Model
+	if json.Unmarshal(payload, &models) != nil || models == nil {
+		return nil, ErrUpstreamModels
 	}
-	models := make([]Model, 0, len(payload.Data))
-	seen := make(map[string]bool, len(payload.Data))
-	for _, raw := range payload.Data {
-		id := strings.TrimSpace(raw.ID)
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		name := strings.TrimSpace(raw.Name)
-		if name == "" {
-			name = id
-		}
-		models = append(models, Model{ID: id, Name: name})
-	}
-	return models
+	return models, nil
 }
 
 func (s *Service) deleteAccountRuntimeState(accountIDs []int) {

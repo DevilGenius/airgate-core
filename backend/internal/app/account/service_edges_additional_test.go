@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -277,59 +276,30 @@ func TestCapacityCreateDeleteAndStatsErrorBranches(t *testing.T) {
 	}
 }
 
-func TestGetModelsAPIKeyFallbackEdges(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "upstream failed", http.StatusInternalServerError)
-	}))
-	defer server.Close()
-
-	service := NewService(stubRepository{
-		findByID: func(context.Context, int, LoadOptions) (Account, error) {
-			return Account{
-				ID:          1,
-				Platform:    "openai",
-				Type:        "apikey",
-				Credentials: map[string]string{"api_key": "sk-test", "base_url": server.URL},
-			}, nil
-		},
-	}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "fallback", Name: "Fallback"}}}, nil, nil)
-	models, err := service.GetModels(t.Context(), 1)
-	if err != nil {
-		t.Fatalf("GetModels fallback error = %v", err)
-	}
-	if len(models) != 1 || models[0].ID != "fallback" {
-		t.Fatalf("fallback models = %+v", models)
-	}
-
-	service = NewService(stubRepository{
-		findByID: func(context.Context, int, LoadOptions) (Account, error) {
-			return Account{
-				ID:          2,
-				Platform:    "openai",
-				Type:        "apikey",
-				Credentials: map[string]string{},
-			}, nil
-		},
-	}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "missing-key-fallback"}}}, nil, nil)
-	models, err = service.GetModels(t.Context(), 2)
-	if err != nil || len(models) != 1 || models[0].ID != "missing-key-fallback" {
-		t.Fatalf("GetModels missing key fallback models=%+v err=%v", models, err)
-	}
-
-	service = NewService(stubRepository{
-		findByID: func(context.Context, int, LoadOptions) (Account, error) {
-			return Account{
-				ID:          3,
-				Platform:    "openai",
-				Type:        "apikey",
-				Credentials: map[string]string{"api_key": "sk-test"},
-				Proxy:       &Proxy{Protocol: "http", Address: "%zz", Port: 8080},
-			}, nil
-		},
-	}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "bad-proxy-fallback"}}}, nil, nil)
-	models, err = service.GetModels(t.Context(), 3)
-	if err != nil || len(models) != 1 || models[0].ID != "bad-proxy-fallback" {
-		t.Fatalf("GetModels bad proxy fallback models=%+v err=%v", models, err)
+func TestGetModelsAPIKeyNeverFallsBackToRouting(t *testing.T) {
+	for _, platform := range []string{"openai", "claude"} {
+		for _, tc := range []struct {
+			status int
+			body   string
+		}{
+			{500, "upstream failed"}, {400, "missing key or invalid proxy"}, {401, "private upstream error"}, {200, "null"}, {200, "invalid"}, {200, "[]"},
+		} {
+			runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{platform: platform, handle: func(_ context.Context, _ string, path, _ string, _ http.Header, _ []byte) (int, http.Header, []byte, error) {
+				if path != "accounts/models" {
+					t.Errorf("unexpected action %s", path)
+				}
+				return tc.status, nil, []byte(tc.body), nil
+			}})
+			service := NewService(stubRepository{findByID: func(context.Context, int, LoadOptions) (Account, error) {
+				return Account{Platform: platform, Type: "apikey", Credentials: map[string]string{"api_key": "test"}}, nil
+			}}, accountGatewayCatalog{stubPluginCatalog: stubPluginCatalog{models: []sdk.ModelInfo{{ID: "fallback"}}}, instances: map[string]*plugin.PluginInstance{platform: runtime.instance}}, nil, nil)
+			service.SetPublishedModels(probeModelSource{"gpt-test", "claude-test"})
+			models, err := service.GetModels(t.Context(), 1)
+			runtime.cleanup()
+			if len(models) != 0 || tc.body == "[]" && (err != nil || models == nil) || tc.body != "[]" && !errors.Is(err, ErrUpstreamModels) {
+				t.Fatalf("%s %d: models=%v error=%v", platform, tc.status, models, err)
+			}
+		}
 	}
 }
 

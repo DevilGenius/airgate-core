@@ -70,7 +70,7 @@ export const accountsApi = {
   bulkClearFamilyCooldowns: (ids: number[]) =>
     post<BulkOpResp>('/api/v1/admin/accounts/bulk-clear-family-cooldowns', { account_ids: ids }),
   // 获取账号所属平台的模型列表
-  models: (id: number) => get<ModelInfo[]>(`/api/v1/admin/accounts/${id}/models`),
+  models: (id: number, signal?: AbortSignal) => get<ModelInfo[]>(`/api/v1/admin/accounts/${id}/models`, undefined, { signal }),
   // 测试连接 URL（SSE 流式，前端用 fetch 消费）
   testUrl: (id: number) => `/api/v1/admin/accounts/${id}/test`,
   // 获取当前页账号的用量窗口（core 规范化插件返回契约后输出）

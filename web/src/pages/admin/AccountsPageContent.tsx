@@ -12,6 +12,7 @@ import {
   Server,
 } from 'lucide-react';
 import { getPluginPlatformIcon, getPlatformIconVersion, onPlatformIconChange } from '../../app/plugin-frontend-registry';
+import { mapWithConcurrency } from '../../shared/utils/mapWithConcurrency';
 import { compareAccountFilterPlatforms } from './accounts/accountFilterOrder';
 import { useToast } from '../../shared/ui';
 import { accountsApi } from '../../shared/api/accounts';
@@ -116,25 +117,6 @@ const ACCOUNT_AUTO_REFRESH_OPTIONS = [0, 5, 15, 30] as const;
 const ACCOUNT_PRIORITY_SORT_KEY = 'priority';
 const ACCOUNT_MODAL_TABLE_PLACEHOLDER_MIN_HEIGHT = 320;
 const RT_IMPORT_CONCURRENCY = 5;
-
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-  const runWorker = async () => {
-    while (nextIndex < items.length) {
-      const index = nextIndex;
-      nextIndex += 1;
-      results[index] = await worker(items[index]!, index);
-    }
-  };
-  const workerCount = Math.min(Math.max(1, concurrency), items.length);
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-  return results;
-}
 
 type RefreshTokenExchangeResult = CompatImportRTResult & {
   accountType?: string;

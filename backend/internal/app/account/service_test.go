@@ -345,17 +345,14 @@ func TestBulkUpdateRejectsInvalidModelPolicy(t *testing.T) {
 }
 
 func TestGetModelsUsesUpstreamForAPIKeyAccount(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/models" {
-			t.Fatalf("path = %s, want /v1/models", r.URL.Path)
+	runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{platform: "openai", handle: func(_ context.Context, method, path, _ string, _ http.Header, body []byte) (int, http.Header, []byte, error) {
+		var input map[string]string
+		if method != http.MethodPost || path != "accounts/models" || json.Unmarshal(body, &input) != nil || input["api_key"] != "sk-test" || input["base_url"] != "https://models.example/v1" || input["proxy_url"] != "http://proxy.test:8080" || len(input) != 3 {
+			t.Error("unexpected upstream model request")
 		}
-		if got := r.Header.Get("Authorization"); got != "Bearer sk-test" {
-			t.Fatalf("Authorization = %q", got)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"id":"upstream-a"},{"id":"upstream-b","name":"Upstream B"}]}`))
-	}))
-	defer upstream.Close()
+		return http.StatusOK, nil, []byte(`[{"id":"upstream-a","name":"upstream-a"},{"id":"upstream-b","name":"Upstream B"}]`), nil
+	}})
+	defer runtime.cleanup()
 
 	service := NewService(stubRepository{
 		findByID: func(_ context.Context, _ int, opts LoadOptions) (Account, error) {
@@ -366,10 +363,11 @@ func TestGetModelsUsesUpstreamForAPIKeyAccount(t *testing.T) {
 				ID:          1,
 				Platform:    "openai",
 				Type:        "apikey",
-				Credentials: map[string]string{"api_key": "sk-test", "base_url": upstream.URL},
+				Credentials: map[string]string{"api_key": "sk-test", "base_url": "https://models.example/v1", "unrelated": "unused"},
+				Proxy:       &Proxy{Protocol: "http", Address: "proxy.test", Port: 8080},
 			}, nil
 		},
-	}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "fallback"}}}, nil, nil)
+	}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, nil)
 
 	models, err := service.GetModels(t.Context(), 1)
 	if err != nil {
@@ -377,6 +375,23 @@ func TestGetModelsUsesUpstreamForAPIKeyAccount(t *testing.T) {
 	}
 	if len(models) != 2 || models[0].ID != "upstream-a" || models[0].Name != "upstream-a" || models[1].ID != "upstream-b" || models[1].Name != "Upstream B" {
 		t.Fatalf("models = %+v", models)
+	}
+}
+
+func TestClaudeLoginModelsOnlyUseGlobalPublishedKeys(t *testing.T) {
+	for _, typ := range []string{"oauth", "session_key"} {
+		service := NewService(stubRepository{findByID: func(context.Context, int, LoadOptions) (Account, error) {
+			return Account{Platform: "claude", Type: typ}, nil
+		}}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "mapped-upstream"}}}, nil, nil)
+		service.SetPublishedModels(probeModelSource{"gpt-a", "claude-a", "other", "claude-b"})
+		models, err := service.GetModels(t.Context(), 1)
+		if err != nil || !slices.Equal(models, []Model{{ID: "claude-a", Name: "claude-a"}, {ID: "claude-b", Name: "claude-b"}}) {
+			t.Fatalf("%s: %+v %v", typ, models, err)
+		}
+		service.SetPublishedModels(probeModelSource{"other"})
+		if models, err := service.GetModels(t.Context(), 1); err != nil || len(models) != 0 {
+			t.Fatalf("unexpected fallback: %+v %v", models, err)
+		}
 	}
 }
 

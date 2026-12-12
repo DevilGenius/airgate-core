@@ -61,6 +61,7 @@ export function AccountTestModal({
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [loadingModels, setLoadingModels] = useState(false);
+  const [modelError, setModelError] = useState('');
 
   const [status, setStatus] = useState<TestStatus>('idle');
   const [outputLines, setOutputLines] = useState<OutputLine[]>([]);
@@ -76,30 +77,22 @@ export function AccountTestModal({
   // 加载模型列表
   useEffect(() => {
     if (!accountId) return;
-    let active = true;
-    setModels([]);
-    setSelectedModel('');
-    setLoadingModels(true);
-    accountsApi.models(accountId)
+    const controller = new AbortController();
+    setModelError('');
+    accountsApi.models(accountId, controller.signal)
       .then((list) => {
-        if (!active) return;
-        // 过滤掉生图专用模型：测试流程发的是 chat 格式 {messages:[{role:user,content:"hi"}]}，
-        // ChatGPT OAuth 对 gpt-image-* 系列的 chat 调用会直接报 "not supported"。
-        // 账号能跑普通 chat 就一定能跑图（图像走派生的 image_generation tool 通道），
-        // 不必在测试里单独验证生图。
+        if (controller.signal.aborted) return;
         const items = filterConnectivityTestModels(list);
         setModels(items);
         if (items.length > 0) setSelectedModel(items[0]!.id);
       })
-      .catch(() => {
-        if (active) setModels([]);
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && error instanceof Error) setModelError(error.message);
       })
       .finally(() => {
-        if (active) setLoadingModels(false);
+        if (!controller.signal.aborted) setLoadingModels(false);
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [accountId]);
 
   // Visibility changes must not reset a background test.
@@ -301,8 +294,11 @@ export function AccountTestModal({
                     selectedKey={selectedModel}
                     selectedLabel={selectedModelLabel}
                     onSelectionChange={setSelectedModel}
-                    isDisabled={isRunning}
+                    isDisabled={isRunning || loadingModels || models.length === 0}
                   />
+                  {!loadingModels && models.length === 0 && (
+                    <p className="text-xs text-danger" role="alert">{modelError || t('accounts.test_models_empty')}</p>
+                  )}
                 </div>
 
                 {/* 终端输出区域 */}

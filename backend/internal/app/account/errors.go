@@ -20,6 +20,8 @@ var (
 	ErrAccountEmailMismatch = errors.New("账号 email 与 credentials.email 不一致")
 	// ErrPluginNotFound 未找到对应平台插件。
 	ErrPluginNotFound = errors.New("未找到对应平台插件")
+	// ErrUpstreamModels 仅向管理端公开模型查询失败及状态码，不转发上游错误正文。
+	ErrUpstreamModels = errors.New("获取上游模型列表失败")
 	// ErrModelRequired 缺少测试模型。
 	ErrModelRequired = errors.New("请指定测试模型")
 	// ErrTokenRefreshUnsupported 当前平台不支持令牌刷新。

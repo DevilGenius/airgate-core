@@ -109,7 +109,8 @@ describe('accountsApi', () => {
     accountsApi.toggleScheduling(4);
     accountsApi.clearFamilyCooldowns(5);
     accountsApi.bulkClearFamilyCooldowns([6, 7]);
-    accountsApi.models(8);
+    const modelSignal = new AbortController().signal;
+    accountsApi.models(8, modelSignal);
     accountsApi.usage('openai', [9, 10], { refresh: true });
     accountsApi.capacity([11, 12]);
     accountsApi.usageOne(13, { refresh: true, signal: new AbortController().signal });
@@ -128,7 +129,7 @@ describe('accountsApi', () => {
     expect(patch).toHaveBeenNthCalledWith(1, '/api/v1/admin/accounts/4/toggle');
     expect(del).toHaveBeenNthCalledWith(2, '/api/v1/admin/accounts/5/family-cooldowns');
     expect(post).toHaveBeenNthCalledWith(3, '/api/v1/admin/accounts/bulk-clear-family-cooldowns', { account_ids: [6, 7] });
-    expect(get).toHaveBeenNthCalledWith(3, '/api/v1/admin/accounts/8/models');
+    expect(get).toHaveBeenNthCalledWith(3, '/api/v1/admin/accounts/8/models', undefined, { signal: modelSignal });
     expect(get).toHaveBeenNthCalledWith(4, '/api/v1/admin/accounts/usage', { ids: '9,10', platform: 'openai', refresh: 'true' });
     expect(get).toHaveBeenNthCalledWith(5, '/api/v1/admin/accounts/capacity', { ids: '11,12' });
     expect(get).toHaveBeenNthCalledWith(6, '/api/v1/admin/accounts/13/usage', { refresh: 'true' }, expect.any(Object));
