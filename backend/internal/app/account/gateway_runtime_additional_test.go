@@ -439,6 +439,15 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 		platform: "openai",
 		models:   []sdk.ModelInfo{{ID: "gpt-test"}},
 		forward: func(_ context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
+			var body struct {
+				Model string `json:"model"`
+			}
+			if json.Unmarshal(req.Body, &body) != nil || body.Model != "gpt-test" {
+				t.Errorf("unexpected test body model: %s", req.Body)
+			}
+			if wire := req.DispatchPlan.UpstreamModel(); wire != "" {
+				t.Errorf("direct test unexpectedly remapped to %q", wire)
+			}
 			if req.Account.ID != 11 || req.Model != "gpt-test" || !req.Stream || req.Headers.Get("X-Airgate-Internal") != "test" {
 				t.Fatalf("forward request = %+v headers=%v", req, req.Headers)
 			}
@@ -466,6 +475,11 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 	}, nil, stateWriter)
 	service.SetMonitorRecorder(recorder)
 
+	service.SetPublishedModels(probeModelSource{"other-model"})
+	if _, err := service.PrepareConnectivityTest(t.Context(), 11, "", 7); !errors.Is(err, ErrModelRequired) {
+		t.Fatalf("empty GPT catalog should not default to a mapped target: %v", err)
+	}
+	service.SetPublishedModels(probeModelSource{"other-model", "gpt-test"})
 	ct, err := service.PrepareConnectivityTest(t.Context(), 11, "", 7)
 	if err != nil {
 		t.Fatalf("PrepareConnectivityTest() error = %v", err)
@@ -513,6 +527,7 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 	}, nil, stateWriter)
 	service.SetMonitorRecorder(recorder)
 
+	service.SetPublishedModels(probeModelSource{"gpt-test"})
 	ct, err = service.PrepareConnectivityTest(t.Context(), 12, "", 7)
 	if err != nil {
 		t.Fatalf("PrepareConnectivityTest failure case error = %v", err)

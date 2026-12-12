@@ -380,7 +380,19 @@ func TestGetModelsUsesUpstreamForAPIKeyAccount(t *testing.T) {
 	}
 }
 
-func TestGetModelsUsesPluginModelsForOAuthAccount(t *testing.T) {
+type probeModelSource []string
+
+func (keys probeModelSource) PublishedModelKeys(_ context.Context, prefix string) ([]string, error) {
+	var out []string
+	for _, key := range keys {
+		if strings.HasPrefix(key, prefix) {
+			out = append(out, key)
+		}
+	}
+	return out, nil
+}
+
+func TestGetModelsUsesPublishedActualModelsForOpenAIOAuth(t *testing.T) {
 	upstreamCalled := false
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamCalled = true
@@ -397,7 +409,8 @@ func TestGetModelsUsesPluginModelsForOAuthAccount(t *testing.T) {
 				Credentials: map[string]string{"access_token": "token", "base_url": upstream.URL},
 			}, nil
 		},
-	}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "plugin-model", Name: "Plugin Model"}}}, nil, nil)
+	}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "mapped-upstream"}}}, nil, nil)
+	service.SetPublishedModels(probeModelSource{"gpt-test", "gpt-image-test", "gptnext", "other-model"})
 
 	models, err := service.GetModels(t.Context(), 1)
 	if err != nil {
@@ -406,8 +419,12 @@ func TestGetModelsUsesPluginModelsForOAuthAccount(t *testing.T) {
 	if upstreamCalled {
 		t.Fatalf("OAuth account should not request upstream models")
 	}
-	if len(models) != 1 || models[0].ID != "plugin-model" || models[0].Name != "Plugin Model" {
+	if len(models) != 2 || models[0] != (Model{ID: "gpt-test", Name: "gpt-test"}) || models[1].ID != "gptnext" {
 		t.Fatalf("models = %+v", models)
+	}
+	service.SetPublishedModels(probeModelSource{"other-model"})
+	if models, err := service.GetModels(t.Context(), 1); err != nil || len(models) != 0 {
+		t.Fatalf("empty catalog fell back to mapped targets: %v %v", models, err)
 	}
 }
 

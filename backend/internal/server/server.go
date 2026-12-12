@@ -220,6 +220,9 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 	}
 	if s.handlers.AccountService != nil {
 		s.handlers.AccountService.SetMonitorRecorder(monitorService)
+		if s.routingCatalog != nil {
+			s.handlers.AccountService.SetPublishedModels(s.routingCatalog)
+		}
 	}
 
 	// 注册路由

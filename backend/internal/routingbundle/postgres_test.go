@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -89,19 +90,53 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if published, err := repo.LoadPublished(ctx, id); err != nil || published.ID != id {
 		t.Fatalf("published bundle unavailable: %v", err)
 	}
-	unused, err := repo.CreateDraft(ctx, nil, raw, "test")
+	// A global diagnostic reads registered keys, including unused text models.
+	// Aliases, upstream spellings, disabled models and old versions are excluded.
+	probeSource := rb.PublicationFixture()
+	probeSource.ID = 0
+	probeIndex := len(probeSource.Models)
+	probeSource.Models = append(probeSource.Models,
+		rb.Model{Key: "gpt-original", Enabled: true, Pricing: probeSource.Models[0].Pricing},
+		rb.Model{Key: "gpt-disabled", Pricing: probeSource.Models[0].Pricing},
+	)
+	probeSource.Targets[0].UpstreamModel = "gpt-wire"
+	probeSource.Requests = append(probeSource.Requests, rb.RequestModel{Key: "gpt-alias", PriceModel: "a", Models: []string{"b"}})
+	probePayload, err := json.Marshal(probeSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertKeys := func(want ...string) {
+		t.Helper()
+		keys, err := repo.PublishedModelKeys(ctx, "gpt")
+		if err != nil || !slices.Equal(keys, want) {
+			t.Fatalf("global registered keys=%v, want %v, err=%v", keys, want, err)
+		}
+	}
+	unused, err := repo.CreateDraft(ctx, nil, probePayload, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pub.PublishDraft(ctx, repo, unused, 1, operation); err == nil {
 		t.Fatal("reused operation on another bundle")
 	}
+	assertKeys()
 	if _, err = pub.PublishDraft(ctx, repo, unused, 1, uuid.NewString()); err != nil {
 		t.Fatal(err)
 	}
+	assertKeys("gpt-original")
+	probeSource.Models[probeIndex].Key = "gpt-replacement"
+	probePayload, err = json.Marshal(probeSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pub.ReplacePublished(ctx, repo, unused, rb.Replacement{Revision: 1, Actor: "test", Title: "new", Payload: probePayload}); err != nil {
+		t.Fatal(err)
+	}
+	assertKeys("gpt-replacement")
 	if err = repo.DeleteBundle(ctx, unused, "test"); err != nil {
 		t.Fatal(err)
 	}
+	assertKeys()
 	if _, err = repo.LoadPublished(ctx, unused); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("deleted bundle exposed as published: %v", err)
 	}

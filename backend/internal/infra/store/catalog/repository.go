@@ -66,6 +66,30 @@ func (r *Repository) Drafts(ctx context.Context, limit int) ([]rb.DraftSummary, 
 	return drafts, rows.Err()
 }
 
+// PublishedModelKeys reads the global actual-model inventory, including
+// unbound configurations and models with no current request or target. Only
+// the active version of each non-deleted configuration contributes keys.
+func (r *Repository) PublishedModelKeys(ctx context.Context, prefix string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT m.model_key
+FROM public.routing_bundles b
+JOIN public.routing_models m ON m.bundle_id=b.active_version_id
+WHERE b.deleted_at IS NULL AND b.state='published' AND m.enabled AND starts_with(m.model_key,$1)
+ORDER BY m.model_key`, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
 // PublishedVersions lists only current heads, never drafts or superseded
 // versions referenced by historical requests.
 func (r *Repository) PublishedVersions(ctx context.Context) ([]int64, error) {

@@ -31,11 +31,8 @@ export function accountTestResultStatus(result: AccountTestRunResult): AccountTe
 }
 
 export function filterConnectivityTestModels(models: ModelInfo[] | null | undefined): ModelInfo[] {
-  const filtered = (models ?? []).filter((model) => !model.id.toLowerCase().startsWith('gpt-image-'));
-  const lunaIndex = filtered.findIndex((model) => model.id.toLowerCase() === 'gpt-5.6-luna');
-  if (lunaIndex <= 0) return filtered;
-  const [luna] = filtered.splice(lunaIndex, 1);
-  return luna ? [luna, ...filtered] : filtered;
+  // Respect the catalog order; do not promote a hard-coded model.
+  return (models ?? []).filter((model) => !model.id.toLowerCase().startsWith('gpt-image-'));
 }
 
 export async function runAccountConnectivityTest({

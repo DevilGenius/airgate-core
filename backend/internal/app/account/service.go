@@ -28,6 +28,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	"github.com/DevilGenius/airgate-core/internal/pkg/ratevalue"
 	"github.com/DevilGenius/airgate-core/internal/pkg/timezone"
+	"github.com/DevilGenius/airgate-core/internal/pkg/usagemodel"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
 	"github.com/DevilGenius/airgate-core/internal/reporting"
 	"github.com/DevilGenius/airgate-core/internal/safego"
@@ -82,6 +83,10 @@ type AccountDeletionObserver interface {
 	OnAccountsDeleted(accountIDs []int)
 }
 
+type PublishedModels interface {
+	PublishedModelKeys(ctx context.Context, prefix string) ([]string, error)
+}
+
 type ConnectivityTestBilling interface {
 	Begin(userID int) (string, func(), error)
 	Record(context.Context, billing.UsageRecord, *sdk.Usage, plugin.ForwardUsageRates) (int, error)
@@ -99,6 +104,11 @@ type Service struct {
 	now              func() time.Time
 	usage            *accountUsageService
 	testBilling      ConnectivityTestBilling
+	publishedModels  PublishedModels
+}
+
+func (s *Service) SetPublishedModels(models PublishedModels) {
+	s.publishedModels = models
 }
 
 func (s *Service) SetConnectivityTestBilling(billing ConnectivityTestBilling) {
@@ -1232,7 +1242,10 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 	}
 
 	if modelID == "" {
-		models := s.plugins.GetModels(item.Platform)
+		models, err := s.testModels(ctx, item)
+		if err != nil {
+			return nil, err
+		}
 		if len(models) > 0 {
 			modelID = models[0].ID
 		}
@@ -1492,7 +1505,7 @@ func extractBodyError(body []byte) string {
 	return ""
 }
 
-// GetModels 获取账号平台的模型列表。
+// GetModels lists options for testing the selected credential directly.
 func (s *Service) GetModels(ctx context.Context, id int) ([]Model, error) {
 	item, err := s.repo.FindByID(ctx, id, LoadOptions{WithProxy: true})
 	if err != nil {
@@ -1505,6 +1518,29 @@ func (s *Service) GetModels(ctx context.Context, id int) ([]Model, error) {
 		}
 	}
 
+	return s.testModels(ctx, item)
+}
+
+// testModels also selects the default when a connectivity test omits model_id.
+// OpenAI OAuth probes use registered model keys, not request aliases or wire
+// mappings. A chat probe cannot exercise an image-only model.
+func (s *Service) testModels(ctx context.Context, item Account) ([]Model, error) {
+	if item.Platform == "openai" && item.Type == "oauth" {
+		if s.publishedModels == nil {
+			return nil, errors.New("published model catalog unavailable")
+		}
+		keys, err := s.publishedModels.PublishedModelKeys(ctx, "gpt")
+		if err != nil {
+			return nil, err
+		}
+		models := make([]Model, 0, len(keys))
+		for _, key := range keys {
+			if !usagemodel.IsImageGen(key) {
+				models = append(models, Model{ID: key, Name: key})
+			}
+		}
+		return models, nil
+	}
 	rawModels := s.plugins.GetModels(item.Platform)
 	models := make([]Model, 0, len(rawModels))
 	for _, raw := range rawModels {

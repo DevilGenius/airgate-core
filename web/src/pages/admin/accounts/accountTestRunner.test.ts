@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { accountTestResultStatus } from './accountTestRunner';
+import { accountTestResultStatus, filterConnectivityTestModels } from './accountTestRunner';
+
+it('preserves catalog order for single and bulk text probes', () => {
+  const models = ['gpt-alpha', 'gpt-image-test', 'gpt-beta'].map((id) => ({ id, name: id }));
+  expect(filterConnectivityTestModels(models).map((m) => m.id)).toEqual(['gpt-alpha', 'gpt-beta']);
+});
 
 describe('account test result classification', () => {
   it('counts cognition failures separately from ordinary failures', () => {
