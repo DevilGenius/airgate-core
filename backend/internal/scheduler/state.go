@@ -36,8 +36,11 @@ const (
 	transientDegradedWindow  = 60 * time.Second
 
 	transientAvoidStepExtraKey = "_airgate_transient_avoid_step"
-	transientKindUnavailable   = "account_unavailable"
-	transientKindUpstream      = "upstream_transient"
+	// A late success resets the counter but cannot turn an existing hard
+	// cooldown into ordinary degraded (sticky fallback) eligibility.
+	transientHoldExtraKey    = "_airgate_transient_hold"
+	transientKindUnavailable = "account_unavailable"
+	transientKindUpstream    = "upstream_transient"
 )
 
 // Judgment forwarder 对一次调用的判决，交给状态机做状态转移。
@@ -365,6 +368,9 @@ func (sm *StateMachine) applyTransientAvoidanceWithMinimumStep(
 	}
 	delay, degraded := transientAvoidanceDelay(step)
 	nextStep := nextTransientAvoidanceStep(step)
+	if delay > 0 || !isTransientAvoidanceWindow(existing, now) {
+		delete(extra, transientHoldExtraKey)
+	}
 	extra[transientAvoidStepExtraKey] = nextStep
 	if delay <= 0 {
 		err = accountscope.UpdateOneID(sm.db, accountID).
@@ -442,16 +448,13 @@ func nextTransientAvoidanceStep(step int) int {
 
 func clearTransientAvoidanceExtra(extra map[string]interface{}) {
 	delete(extra, transientAvoidStepExtraKey)
+	delete(extra, transientHoldExtraKey)
 }
 
 func hasTransientAvoidanceExtra(extra map[string]interface{}) bool {
-	if extra == nil {
-		return false
-	}
-	if _, ok := extra[transientAvoidStepExtraKey]; ok {
-		return true
-	}
-	return false
+	_, step := extra[transientAvoidStepExtraKey]
+	_, hold := extra[transientHoldExtraKey]
+	return step || hold
 }
 
 // transitionActive 成功时回到 active：清 state_until、清 reason、清失败计数。
@@ -466,10 +469,16 @@ func (sm *StateMachine) transitionActive(ctx context.Context, accountID int, for
 	dbCtx, cancel := context.WithTimeout(context.Background(), dbTimeout)
 	defer cancel()
 
-	prevState := account.StateActive
-	existing, getErr := accountscope.QueryByID(sm.db, accountID).Only(dbCtx)
-	if getErr == nil {
-		prevState = existing.State
+	existing, getErr := accountscope.QueryByID(sm.db, accountID).
+		Select(account.FieldState, account.FieldStateUntil, account.FieldErrorMsg, account.FieldExtra).Only(dbCtx)
+	if getErr != nil {
+		slog.Warn("scheduler_state_success_load_failed", sdk.LogFieldAccountID, accountID, sdk.LogFieldError, getErr)
+		return
+	}
+	prevState := existing.State
+	if !force && prevState == account.StateActive && existing.StateUntil == nil && existing.ErrorMsg == "" && !hasTransientAvoidanceExtra(existing.Extra) {
+		// A healthy request must not rewrite the credential on every success.
+		return
 	}
 
 	if prevState == account.StateDisabled {
@@ -480,11 +489,14 @@ func (sm *StateMachine) transitionActive(ctx context.Context, accountID int, for
 	}
 
 	if !force && isUnexpiredTemporaryState(existing, now) {
-		if !hasTransientAvoidanceExtra(existing.Extra) {
+		if _, ok := existing.Extra[transientAvoidStepExtraKey]; !ok {
 			return
 		}
 		nextExtra := cloneExtra(existing.Extra)
 		clearTransientAvoidanceExtra(nextExtra)
+		if isTransientAvoidanceWindow(existing, now) {
+			nextExtra[transientHoldExtraKey] = true
+		}
 		if err := accountscope.UpdateOneID(sm.db, accountID).
 			SetExtra(nextExtra).
 			SetErrorMsg("").
@@ -501,12 +513,11 @@ func (sm *StateMachine) transitionActive(ctx context.Context, accountID int, for
 		SetState(account.StateActive).
 		ClearStateUntil().
 		SetErrorMsg("")
-	if getErr == nil {
-		if hasTransientAvoidanceExtra(existing.Extra) {
-			extra := cloneExtra(existing.Extra)
-			clearTransientAvoidanceExtra(extra)
-			upd = upd.SetExtra(extra)
-		}
+	var extra map[string]interface{}
+	if hasTransientAvoidanceExtra(existing.Extra) {
+		extra = cloneExtra(existing.Extra)
+		clearTransientAvoidanceExtra(extra)
+		upd = upd.SetExtra(extra)
 	}
 
 	err := upd.Exec(dbCtx)
@@ -514,11 +525,6 @@ func (sm *StateMachine) transitionActive(ctx context.Context, accountID int, for
 		slog.Warn("scheduler_state_active_failed",
 			sdk.LogFieldAccountID, accountID, sdk.LogFieldError, err)
 		return
-	}
-	var extra map[string]interface{}
-	if getErr == nil && hasTransientAvoidanceExtra(existing.Extra) {
-		extra = cloneExtra(existing.Extra)
-		clearTransientAvoidanceExtra(extra)
 	}
 	sm.notifyStateSnapshot(accountID, account.StateActive, nil, extra)
 	if prevState != account.StateActive {
@@ -760,7 +766,7 @@ func isTransientAvoidanceWindow(acc *ent.Account, now time.Time) bool {
 }
 
 func hasTransientAvoidanceMarker(extra map[string]interface{}) bool {
-	return extraInt(extra, transientAvoidStepExtraKey) >= 2
+	return extra[transientHoldExtraKey] == true || extraInt(extra, transientAvoidStepExtraKey) >= 2
 }
 
 func schedulabilityWithTransientAvoidance(acc *ent.Account, now time.Time) Schedulability {

@@ -162,21 +162,21 @@ const (
 // rate. Client/account 4xx results are retained as invalid requests so total
 // traffic remains observable without penalizing the account-model pair.
 func classifyModelSuccessRateOutcome(outcome sdk.ForwardOutcome) modelSuccessRateDisposition {
-	statusCode := outcome.Upstream.StatusCode
+	return classifyModelResult(outcome.Kind, outcome.Upstream.StatusCode, outcome.Reason)
+}
+
+func classifyModelResult(kind sdk.OutcomeKind, statusCode int, reason string) modelSuccessRateDisposition {
 	if statusCode == http.StatusForbidden {
 		return modelSuccessRateInvalid
 	}
 	if statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError {
 		return modelSuccessRateInvalid
 	}
-	if statusCode == http.StatusBadGateway && strings.Contains(strings.ToLower(outcome.Reason), "overloaded") {
-		return modelSuccessRateFailure
-	}
 	if statusCode >= http.StatusInternalServerError {
 		return modelSuccessRateFailure
 	}
 
-	switch outcome.Kind {
+	switch kind {
 	case sdk.OutcomeSuccess:
 		return modelSuccessRateSuccess
 	case sdk.OutcomeUpstreamTransient,
@@ -192,7 +192,7 @@ func classifyModelSuccessRateOutcome(outcome sdk.ForwardOutcome) modelSuccessRat
 	case sdk.OutcomeUnknown:
 		// 502 overloaded should be identified from the plugin's reason. The
 		// upstream response body is intentionally never inspected here.
-		reason := strings.ToLower(outcome.Reason)
+		reason = strings.ToLower(reason)
 		if strings.Contains(reason, "502") && strings.Contains(reason, "overloaded") {
 			return modelSuccessRateFailure
 		}
@@ -204,6 +204,10 @@ func classifyModelSuccessRateOutcome(outcome sdk.ForwardOutcome) modelSuccessRat
 
 // Record observes one upstream attempt and only mutates process memory.
 func (t *ModelSuccessRateTracker) Record(accountID int, model string, outcome sdk.ForwardOutcome) {
+	t.record(accountID, model, classifyModelSuccessRateOutcome(outcome))
+}
+
+func (t *ModelSuccessRateTracker) record(accountID int, model string, disposition modelSuccessRateDisposition) {
 	if t == nil || accountID <= 0 {
 		return
 	}
@@ -214,7 +218,6 @@ func (t *ModelSuccessRateTracker) Record(accountID int, model string, outcome sd
 
 	now := t.now()
 	bucketID := modelSuccessRateBucketID(accountID, now)
-	disposition := classifyModelSuccessRateOutcome(outcome)
 
 	_, shard := t.shardFor(accountID)
 	shard.mu.Lock()

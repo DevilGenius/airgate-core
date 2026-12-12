@@ -4,15 +4,18 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	catalogstore "github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
 	"github.com/DevilGenius/airgate-core/internal/infra/store/ledger"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/testdb/postgres"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
@@ -37,6 +40,22 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	client.Group.Create().SetName("other").SetPlatform("openai").SaveX(ctx)
 	client.Account.Create().SetName("primary").SetPlatform("openai").SetType("apikey").AddGroups(group).SaveX(ctx)
 	client.APIKey.Create().SetName("test").SetKeyHash("hash").SetUser(user).SetGroup(group).SaveX(ctx)
+	t.Run("credential feedback", func(t *testing.T) {
+		a := client.Account.Create().SetName("feedback").SetPlatform("openai").SetType("apikey").SaveX(ctx)
+		r := attempt.NativeResolver{Scheduler: scheduler.NewScheduler(client, nil)}
+		req := execution.Request{Account: execution.Account{ID: strconv.Itoa(a.ID), Platform: a.Platform, Type: a.Type}, Model: "wire"}
+		r.Observe(ctx, req, execution.HTTPFailure(502, nil))
+		if first := client.Account.GetX(ctx, a.ID); first.State != account.StateActive || first.StateUntil != nil || first.ErrorMsg == "" {
+			t.Fatal(first.State, first.StateUntil, first.ErrorMsg)
+		}
+		r.Observe(ctx, req, execution.HTTPFailure(503, nil))
+		if next := client.Account.GetX(ctx, a.ID); next.State != account.StateDegraded || next.StateUntil == nil || !next.StateUntil.After(time.Now()) {
+			t.Fatal(next.State, next.StateUntil)
+		}
+		if err := r.Scheduler.CheckAuthorizedAccount(ctx, a, req.Model, false); !errors.Is(err, scheduler.ErrNoAvailableAccount) {
+			t.Fatal("stale snapshot accepted degraded credential", err)
+		}
+	})
 	store := ledger.New(db)
 	j := attempt.DurableJournal{Store: store, LogContext: attempt.UsageContext{Endpoint: "/v1/responses", Stream: true, Effort: "high"}}
 	review := billing.Reconciliation{Store: store}
@@ -132,7 +151,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	assert(`SELECT outcome->'timing'->>'ws_dial_ms'='11' AND outcome->'timing'->>'first_event_ms'='22' FROM routing_execution_attempts WHERE request_id='charged'`)
 	assert(`SELECT used_quota=0 AND used_quota_actual=0.00618 FROM api_keys`)
 	assert(`SELECT model='qwen3.8-flash-next' AND account_usage_logs=656 AND stream AND endpoint='/v1/responses' AND usage_metadata->>'routing.billing_state'='settled' FROM usage_logs`)
-	assert(`SELECT last_used_at IS NOT NULL FROM accounts`)
+	assert(`SELECT last_used_at IS NOT NULL FROM accounts WHERE id=656`)
 	ids = begin("missing", nil, nil)
 	if err := j.FinishRequest(ctx, root, ids, true, pricing.ErrIncompleteUsage); err != nil {
 		t.Fatal(err)

@@ -156,7 +156,7 @@ func (s *Server) executeNative(ctx context.Context, call nativeCall, body []byte
 		}
 	}
 	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
-	runner := attempt.Runner{Resolver: resolver, Observe: resolver.Observe,
+	runner := attempt.Runner{Resolver: resolver,
 		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
 		Journal: s.executionJournal.WithUsage(attempt.UsageContext{
 			UserEmail: info.UserEmail, Stream: stream, Endpoint: call.path, Effort: effort,

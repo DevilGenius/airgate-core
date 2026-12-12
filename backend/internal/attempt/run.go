@@ -28,6 +28,7 @@ type Selection struct {
 
 type Resolver interface {
 	Select(context.Context, []routingbundle.Binding, []string) (Selection, error)
+	Observe(context.Context, execution.Request, execution.Result)
 }
 
 type AttemptRecord struct {
@@ -58,7 +59,6 @@ type Runner struct {
 	Controller *Controller
 	Resolver   Resolver
 	Journal    Journal
-	Observe    func(execution.Request, execution.Result)
 }
 
 type RunRequest struct {
@@ -180,8 +180,10 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		// the selected account/interface/Target; it is never passed to Select.
 		control := Control{RemainingRepairs: req.MaxRepairs - repairs, AllowCommittedContinuation: selected.AllowCommittedContinuation}
 		result, err = r.Controller.Execute(ctx, selected.Executor, attempt, sink, control)
-		if r.Observe != nil && ctx.Err() == nil {
-			r.Observe(attempt, result)
+		// Only validated terminal facts describe credential health. Admission,
+		// local output/transport errors and cancelled calls are not verdicts.
+		if err == nil && ctx.Err() == nil {
+			r.Resolver.Observe(ctx, attempt, result)
 		}
 		if continuing {
 			repairs++
@@ -248,16 +250,9 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		continuing = false
 		delivered = nil
 		excluded = append(excluded, attempt.Account.ID)
+		// Retry-After cools the affected credential or family through Observe;
+		// it is not a delay on another credential or the entire request.
 		lastErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
-		if result.Failure.RetryAfter > 0 {
-			timer := time.NewTimer(result.Failure.RetryAfter)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return result, ctx.Err()
-			case <-timer.C:
-			}
-		}
 	}
 	return result, errors.Join(ErrNoCandidate, lastErr)
 }

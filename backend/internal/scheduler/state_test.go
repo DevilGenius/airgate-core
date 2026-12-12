@@ -400,10 +400,22 @@ func TestStateMachineSuccessDoesNotClearUnexpiredTemporaryStates(t *testing.T) {
 		if fresh.StateUntil == nil || !fresh.StateUntil.Equal(*before.StateUntil) {
 			t.Fatalf("state_until after success = %v, want %v", fresh.StateUntil, before.StateUntil)
 		}
-		assertTransientAvoidanceExtraCleared(t, fresh)
+		if _, ok := fresh.Extra[transientAvoidStepExtraKey]; ok {
+			t.Fatalf("success did not reset the escalation step: %v", fresh.Extra)
+		}
+		if schedulabilityWithTransientAvoidance(fresh, time.Now()) != NotSchedulable || hardAffinitySchedulabilityWithTransientAvoidance(fresh, time.Now()) != NotSchedulable {
+			t.Fatal("late success reopened a credential before cooldown expiry")
+		}
 		if fresh.LastUsedAt != nil {
 			t.Fatalf("last_used_at after state success = %v, want nil", fresh.LastUsedAt)
 		}
+		db.Account.UpdateOneID(acc.ID).SetStateUntil(time.Now().Add(-time.Second)).ExecX(ctx)
+		sm.Apply(ctx, acc.ID, Judgment{Kind: sdk.OutcomeSuccess})
+		recovered := db.Account.GetX(ctx, acc.ID)
+		if recovered.State != account.StateActive || recovered.StateUntil != nil {
+			t.Fatal("expired cooldown did not recover")
+		}
+		assertTransientAvoidanceExtraCleared(t, recovered)
 	})
 
 	t.Run("rate_limited", func(t *testing.T) {

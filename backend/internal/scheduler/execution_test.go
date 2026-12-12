@@ -1,0 +1,118 @@
+package scheduler
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DevilGenius/airgate-core/ent"
+	"github.com/DevilGenius/airgate-core/ent/account"
+	"github.com/DevilGenius/airgate-sdk/execution"
+)
+
+func TestExecutionBackoffBlocksExistingRoutingPool(t *testing.T) {
+	ctx := t.Context()
+	db := openStateMachineTestDB(t, "execution_feedback")
+	s := NewScheduler(db, nil)
+	events := &recordingAccountStatusPublisher{}
+	s.SetAccountEventPublisher(events)
+	a := createStateMachineAccount(ctx, db, "upstream failure", false)
+	pools := []RoutingPool{{Model: "wire", Accounts: []*ent.Account{a}}}
+	selectOne := func() error {
+		_, err := s.SelectRoutingPool(ctx, pools, func(_, p int) int { return p })
+		return err
+	}
+	observe := func(result execution.Result) { s.ObserveExecution(ctx, a.ID, a.Platform, "wire", false, result) }
+	failure := execution.HTTPFailure(503, nil)
+	failure.Failure.Message = "do not expose this upstream text"
+	observe(failure)
+	assertDBTransientObservedWithoutBackoff(t, db.Account.GetX(ctx, a.ID), account.StateActive)
+	if err := selectOne(); err != nil {
+		t.Fatal(err)
+	}
+	observe(execution.Result{Status: execution.Completed, Evidence: execution.Executed})
+	observe(failure)
+	assertDBTransientObservedWithoutBackoff(t, db.Account.GetX(ctx, a.ID), account.StateActive)
+	observe(execution.HTTPFailure(400, nil))
+	observe(failure)
+	fresh := db.Account.GetX(ctx, a.ID)
+	assertShortDBAvoidance(t, fresh, 2, 6*time.Second, 8*time.Second)
+	if !strings.Contains(fresh.ErrorMsg, "503") || strings.Contains(fresh.ErrorMsg, "expose") || len(events.stateValues) != 1 || events.stateValues[0] != "degraded" {
+		t.Fatal(fresh.ErrorMsg, events)
+	}
+	if err := selectOne(); !errors.Is(err, ErrNoAvailableAccount) {
+		t.Fatalf("stale pool accepted degraded account: %v", err)
+	}
+	if err := s.CheckAuthorizedAccount(ctx, a, "wire", false); !errors.Is(err, ErrNoAvailableAccount) {
+		t.Fatalf("admission accepted degraded account: %v", err)
+	}
+	observe(execution.Result{Status: execution.Completed, Evidence: execution.Executed})
+	if err := selectOne(); !errors.Is(err, ErrNoAvailableAccount) {
+		t.Fatalf("late successful response reopened the routing pool: %v", err)
+	}
+	if rate, n := s.CurrentRate(a.ID, "wire"); n != 5 || rate != .4 {
+		t.Fatal(rate, n)
+	}
+}
+
+func TestExecutionCredentialSignals(t *testing.T) {
+	ctx := t.Context()
+	db := openStateMachineTestDB(t, "execution_statuses")
+	s := NewScheduler(db, nil)
+	s.state.onCriticalTransition = nil
+	publisher := &recordingAccountStatusPublisher{}
+	s.SetAccountEventPublisher(publisher)
+	for _, code := range []int{401, 403, 429, 502} {
+		a := createStateMachineAccount(ctx, db, http.StatusText(code), true)
+		result := execution.HTTPFailure(code, http.Header{"Retry-After": {"13"}})
+		result.Evidence = execution.NotSent // failed WebSocket upgrade
+		observe := func() { s.ObserveExecution(ctx, a.ID, a.Platform, "wire", true, result) }
+		observe()
+		switch code {
+		case 401:
+			if got := db.Account.GetX(ctx, a.ID).State; got != account.StateDisabled {
+				t.Fatal(got)
+			}
+		case 403, 502:
+			assertDBTransientObservedWithoutBackoff(t, db.Account.GetX(ctx, a.ID), account.StateActive)
+			observe()
+			assertShortDBAvoidance(t, db.Account.GetX(ctx, a.ID), 2, 6*time.Second, 8*time.Second)
+		case 429:
+			if len(publisher.cooldownAccountIDs) != 1 || publisher.cooldownAccountIDs[0] != a.ID || db.Account.GetX(ctx, a.ID).State != account.StateActive {
+				t.Fatal("missing isolated model cooldown")
+			}
+			result.Failure.Scope = execution.ScopeAccount
+			observe()
+			fresh := db.Account.GetX(ctx, a.ID)
+			if fresh.State != account.StateRateLimited || fresh.StateUntil == nil || time.Until(*fresh.StateUntil) < 11*time.Second || time.Until(*fresh.StateUntil) > 13*time.Second {
+				t.Fatal(fresh.State, fresh.StateUntil)
+			}
+		}
+	}
+	a := createStateMachineAccount(ctx, db, "model overload", false)
+	s.SetFamilyTransientBackoffPolicy(FamilyTransientBackoffPolicy{Seconds: 9})
+	overloaded := execution.HTTPFailure(502, nil)
+	overloaded.Failure.Scope = execution.ScopeModelFamily
+	s.ObserveExecution(ctx, a.ID, a.Platform, "wire", false, overloaded)
+	if len(publisher.cooldownAccountIDs) != 2 || publisher.cooldownAccountIDs[1] != a.ID || db.Account.GetX(ctx, a.ID).State != account.StateActive {
+		t.Fatal("family overload did not follow configured cooldown")
+	}
+	quota := execution.HTTPFailure(403, nil)
+	quota.Failure.Class = execution.QuotaExhausted
+	s.ObserveExecution(ctx, a.ID, a.Platform, "wire", false, quota)
+	if db.Account.GetX(ctx, a.ID).State != account.StateDisabled {
+		t.Fatal("explicit quota exhaustion was treated as ordinary 403")
+	}
+	for _, result := range []execution.Result{
+		{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Authentication}},
+		{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient}},
+		{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.Unsupported, Scope: execution.ScopeEndpointParameter}},
+		{Status: execution.RepairRequired, Evidence: execution.Executed, Continuation: &execution.Continuation{}},
+	} {
+		if _, ok := executionJudgment(result, "wire"); ok {
+			t.Fatal("unexpected credential verdict", result)
+		}
+	}
+}

@@ -38,15 +38,15 @@ func TestQualityFilterUsesOnlyValidSamplesAndCannotBypassCognition(t *testing.T)
 		t.Fatal("cold start rejected")
 	}
 	for range 8 {
-		r.Observe(req, execution.Result{Status: execution.Completed, Evidence: execution.Executed})
+		r.Observe(t.Context(), req, execution.Result{Status: execution.Completed, Evidence: execution.Executed})
 	}
 	failure := execution.Result{Status: execution.Failed, Evidence: execution.PossiblyExecuted, Failure: &execution.Failure{Class: execution.Transient}}
-	r.Observe(req, failure)
-	r.Observe(req, execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.InvalidRequest}})
+	r.Observe(t.Context(), req, failure)
+	r.Observe(t.Context(), req, execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.InvalidRequest}})
 	if !r.allows(b, a) {
 		t.Fatal("client error counted")
 	}
-	r.Observe(req, failure)
+	r.Observe(t.Context(), req, failure)
 	if r.allows(b, a) {
 		t.Fatal("low success rate accepted")
 	}
@@ -120,9 +120,9 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 	}
 	check(3, 2)
 	failure := execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: execution.ScopeEndpointParameter}}
-	r.Observe(execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "oauth", ID: "1"}}, failure)
+	r.Observe(t.Context(), execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "oauth", ID: "1"}}, failure)
 	check(1, 2)
-	r.Observe(execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "apikey", ID: "5", Credentials: map[string]string{"base_url": "https://relay.test/v1/"}}}, failure)
+	r.Observe(t.Context(), execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "apikey", ID: "5", Credentials: map[string]string{"base_url": "https://relay.test/v1/"}}}, failure)
 	check(1, 1)
 	r = NativeResolver{Interface: iface, Requirements: &protocol.Requirements{MaxOutputTokens: &limit}}
 	check(3, 2)

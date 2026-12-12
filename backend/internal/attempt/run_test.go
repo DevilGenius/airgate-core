@@ -28,6 +28,11 @@ func (runnerValidation) MeterScheme(string, int) (metering.Scheme, error) {
 type runnerResolver struct {
 	provider execution.Executor
 	calls    int
+	observed []execution.Result
+}
+
+func (r *runnerResolver) Observe(_ context.Context, _ execution.Request, result execution.Result) {
+	r.observed = append(r.observed, result)
 }
 
 func (r *runnerResolver) Select(_ context.Context, bindings []routingbundle.Binding, excluded []string) (Selection, error) {
@@ -131,6 +136,39 @@ func TestEndpointParameterFallbackPreservesFinalRejection(t *testing.T) {
 			}
 		} else if !errors.Is(err, ErrNoCandidate) || !UnsupportedParameter(result) || len(journal.delivered) != 0 {
 			t.Fatal("lost endpoint rejection or charged an unsent request", result, err)
+		}
+	}
+}
+
+func TestRunnerFeedbackPrecedesSettlementAndDoesNotDelayFallback(t *testing.T) {
+	provider := &runnerProvider{run: func(req execution.Request) execution.Result {
+		if req.Model == "first" {
+			return execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.RateLimited, RetryAfter: time.Hour}}
+		}
+		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
+	}}
+	r, _, resolver, plan, req := runnerFixture(t, provider)
+	req.Deadline = time.Now().Add(2 * time.Second)
+	if _, err := r.Run(t.Context(), plan, req, fakeSink{}); err != nil || len(resolver.observed) != 2 || resolver.observed[0].Failure.Class != execution.RateLimited || resolver.observed[1].Status != execution.Completed {
+		t.Fatal(err, resolver.observed)
+	}
+	for _, cancelled := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		provider.run = func(execution.Request) execution.Result {
+			if cancelled {
+				cancel()
+			}
+			return execution.HTTPFailure(503, nil)
+		}
+		r, j, resolver, plan, req := runnerFixture(t, provider)
+		_, err := r.Run(ctx, plan, req, fakeSink{})
+		cancel()
+		want := 1
+		if cancelled {
+			want = 0
+		}
+		if err == nil || len(j.records) != 1 || len(resolver.observed) != want {
+			t.Fatalf("cancelled=%v err=%v attempts=%d observations=%v", cancelled, err, len(j.records), resolver.observed)
 		}
 	}
 }

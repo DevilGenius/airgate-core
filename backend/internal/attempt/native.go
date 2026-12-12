@@ -20,7 +20,6 @@ import (
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 	"github.com/DevilGenius/airgate-sdk/protocol/generation"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 // UpstreamFacts deliberately excludes secrets and mutable account objects.
@@ -62,6 +61,7 @@ type NativeResolver struct {
 	Snapshot        *routingbundle.Snapshot
 	selectedBinding routingbundle.Binding
 	selectedRule    execution.BaseURLRule
+	selectedPool    bool
 	Scheduler       *scheduler.Scheduler
 	GroupID         int
 	AdapterVersion  string
@@ -156,9 +156,9 @@ func (r *NativeResolver) inputFor(endpoint execution.Endpoint, effort string) pr
 	return p
 }
 
-// Observe records endpoint-wide incompatibilities only for this request.
-// They are not account failures and must not enter success-rate statistics.
-func (r *NativeResolver) Observe(req execution.Request, result execution.Result) {
+// Observe keeps endpoint incompatibilities local to this request. All other
+// valid upstream observations go to the scheduler before the next selection.
+func (r *NativeResolver) Observe(ctx context.Context, req execution.Request, result execution.Result) {
 	if UnsupportedParameter(result) {
 		if r.unsupported == nil {
 			r.unsupported = make(map[endpointScope]bool)
@@ -166,20 +166,10 @@ func (r *NativeResolver) Observe(req execution.Request, result execution.Result)
 		r.unsupported[endpointScope{req.Account.Platform, req.Account.Type, r.selectedRule.Key(req.Account.Credentials["base_url"]), req.Interface}] = true
 		return
 	}
-	if result.Evidence == execution.NotSent {
-		return
-	}
 	id, err := strconv.Atoi(req.Account.ID)
-	if err != nil {
-		return
+	if err == nil {
+		r.Scheduler.ObserveExecution(ctx, id, req.Account.Platform, req.Model, r.selectedPool, result)
 	}
-	outcome := sdk.ForwardOutcome{Kind: sdk.OutcomeClientError}
-	if result.Status == execution.Completed && result.Evidence == execution.Executed {
-		outcome.Kind = sdk.OutcomeSuccess
-	} else if result.Failure != nil && result.Failure.Class == execution.Transient {
-		outcome.Kind = sdk.OutcomeUpstreamTransient
-	}
-	r.Scheduler.RecordModelOutcome(id, req.Model, outcome)
 }
 
 func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Binding, excluded []string) (Selection, error) {
@@ -250,6 +240,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 	}
 	r.selectedBinding = b
 	r.selectedRule = endpoint.BaseURLRule
+	r.selectedPool = selected.UpstreamIsPool
 	proxyURL, err := executionProxy(selected)
 	if err != nil {
 		return Selection{}, err
