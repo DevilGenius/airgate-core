@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react';
+import { render, renderHook } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { UsageLogResp } from '../types';
@@ -10,6 +10,13 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { init: () => {}, type: '3rdParty' },
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+
+function renderEndpoint(mode: UsageTableMode, endpoint: string, protocol?: string) {
+  const { result } = renderHook(() => useUsageTableColumns(mode));
+  const column = result.current.columns.find((c) => c.key === 'endpoint');
+  const row = { endpoint, usage_metadata: protocol ? { 'routing.protocol': protocol } : undefined } as UsageLogResp;
+  return renderToStaticMarkup(<>{column?.render(row)}</>);
+}
 
 describe('shared usage table modes', () => {
   it.each<UsageTableMode>(['admin', 'user', 'apiKey'])('keeps common order and mode-specific fields for %s', (mode) => {
@@ -50,6 +57,47 @@ describe('shared usage table modes', () => {
     const row = { id: 1, platform: 'openai', model: 'gpt-6.2-sol', usage_metadata: requested ? { 'routing.requested_model': requested } : undefined } as UsageLogResp;
     const html = renderToStaticMarkup(<UsageRichTooltipProvider>{model?.render(row)}</UsageRichTooltipProvider>);
     expect(html).toContain('gpt-6.2-sol');
+    expect(html).not.toContain('↳');
+  });
+
+  it.each([
+    ['/v1/responses', 'messages', '/v1/messages'],
+    ['/v1/messages', 'responses', '/v1/responses'],
+    ['/v1/responses', 'chat', '/v1/chat/completions'],
+  ])('shows %s above the executed %s endpoint for admins', (endpoint, protocol, actual) => {
+    const html = renderEndpoint('admin', endpoint, protocol);
+    expect(html).toContain(endpoint);
+    expect(html).toContain(`↳ ${actual}`);
+    expect(html.indexOf(endpoint)).toBeLessThan(html.indexOf(`↳ ${actual}`));
+  });
+
+  it('keeps the original endpoint typography and shares the model mapping arrow style', () => {
+    const { result } = renderHook(() => useUsageTableColumns('admin'));
+    const row = {
+      id: 1, platform: 'claude', model: 'qwen3.8-flash-next', endpoint: '/v1/responses',
+      usage_metadata: { 'routing.requested_model': 'gpt-6.2-sol', 'routing.protocol': 'messages' },
+    } as unknown as UsageLogResp;
+    const cell = (key: string) => result.current.columns.find((column) => column.key === key)?.render(row);
+    const { container } = render(<>{cell('model')}{cell('endpoint')}</>);
+    const mappings = container.querySelectorAll('.ag-usage-mapping');
+    expect(mappings).toHaveLength(2);
+    const model = mappings[0]!.children;
+    const endpoint = mappings[1]!.children;
+    expect(model[0]!.className).toContain('text-sm font-medium');
+    expect(endpoint[0]!.className).toContain('font-mono text-xs leading-tight text-text-secondary');
+    expect(endpoint[1]!.className).toBe(model[1]!.className);
+  });
+
+  it.each(['messages', 'custom', undefined])('does not infer a mapping for matching or unknown protocols (%s)', (protocol) => {
+    const html = renderEndpoint('admin', '/v1/messages', protocol);
+    expect(html).toContain('/v1/messages');
+    expect(html).not.toContain('↳');
+  });
+
+  it.each<UsageTableMode>(['user', 'apiKey'])('only shows the requested endpoint for %s', (mode) => {
+    const html = renderEndpoint(mode, '/v1/responses', 'messages');
+    expect(html).toContain('/v1/responses');
+    expect(html).not.toContain('/v1/messages');
     expect(html).not.toContain('↳');
   });
 

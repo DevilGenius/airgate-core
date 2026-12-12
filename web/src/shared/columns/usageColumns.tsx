@@ -40,6 +40,23 @@ const RICH_TOOLTIP_VIEWPORT_PADDING_PX = 8;
 const RICH_TOOLTIP_WIDTH_PX = 336;
 const RICH_TOOLTIP_ESTIMATED_HALF_HEIGHT_PX = 160;
 
+export function UsageMappingText({
+  requested, actual, primaryClassName = 'text-sm font-medium leading-5 text-text',
+}: { requested: string; actual?: string; primaryClassName?: string }) {
+  return (
+    <span className="ag-usage-mapping block min-w-0">
+      <span className={`block truncate ${primaryClassName}`} title={requested}>
+        {requested}
+      </span>
+      {actual && actual !== requested && (
+        <span className="block truncate pl-2 text-xs leading-4 text-muted" title={actual}>
+          ↳ {actual}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function formatTimingMs(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '-';
   if (value >= 60_000) {
@@ -1019,7 +1036,6 @@ export function useUsageColumns(opts?: { customerScope?: boolean; adminView?: bo
       width: '204px',
       render: (row) => {
         const requestedModel = firstText(row.usage_metadata?.['routing.requested_model']) || row.model;
-        const showMapping = adminView && !customerScope && row.model && row.model !== requestedModel;
         const PluginUsageModelMeta = getPluginUsageModelMeta(row.platform);
         const metaContext = buildUsageRecordContext(row, customerScope);
         const fallbackMeta = (() => {
@@ -1072,16 +1088,7 @@ export function useUsageColumns(opts?: { customerScope?: boolean; adminView?: bo
                 />
               ) : null)}
             </div>
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-medium leading-5 text-text" title={requestedModel}>
-                {requestedModel}
-              </span>
-              {showMapping && (
-                <span className="block truncate pl-2 text-xs leading-4 text-muted" title={row.model}>
-                  ↳ {row.model}
-                </span>
-              )}
-            </span>
+            <UsageMappingText requested={requestedModel} actual={adminView && !customerScope ? row.model : undefined} />
           </div>
         );
       },

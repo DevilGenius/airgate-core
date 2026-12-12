@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { createUsageClientColumn, useUsageColumns, type UsageColumnConfig, type UsageRow } from './usageColumns';
+import { createUsageClientColumn, UsageMappingText, useUsageColumns, type UsageColumnConfig, type UsageRow } from './usageColumns';
 import { combineUsageTimingColumns, createUsageTpsColumn } from './usageTimingColumns';
 
 export type UsageTableMode = 'admin' | 'user' | 'apiKey';
@@ -16,6 +16,18 @@ const USAGE_COLUMN_ORDER = [
 export const ADMIN_USAGE_DEFAULT_COLUMN_KEYS = USAGE_COLUMN_ORDER.flatMap((key) =>
   key === 'duration_ms' ? [] : [key === 'first_token_ms' ? 'latency' : key],
 );
+
+const ENDPOINT_TEXT_CLASS = 'font-mono text-xs leading-tight text-text-secondary';
+
+// Display the executed protocol's standard endpoint, not the account's base URL.
+function executionEndpoint(protocol: string | undefined) {
+  switch (protocol) {
+    case 'chat': return '/v1/chat/completions';
+    case 'responses': return '/v1/responses';
+    case 'messages': return '/v1/messages';
+    default: return undefined;
+  }
+}
 
 function formatUsageTimingMs(value: number) {
   if (!Number.isFinite(value) || value <= 0) return '-';
@@ -51,13 +63,20 @@ export function buildUsageTableColumns(
   const endpointColumn: UsageColumnConfig<UsageRow> = {
     key: 'endpoint',
     title: t('usage.endpoint', '端点'),
-    width: mode === 'admin' ? '156px' : '180px',
+    width: mode === 'admin' ? '196px' : '180px',
     hideOnMobile: true,
-    render: (row) => (
-      <span className="block truncate font-mono text-xs leading-tight text-text-secondary" title={row.endpoint || '-'}>
-        {row.endpoint || '-'}
-      </span>
-    ),
+    render: (row) => {
+      const requested = row.endpoint?.trim();
+      if (mode === 'admin') {
+        const actual = requested ? executionEndpoint(row.usage_metadata?.['routing.protocol']) : undefined;
+        return <UsageMappingText requested={requested || '-'} actual={actual} primaryClassName={ENDPOINT_TEXT_CLASS} />;
+      }
+      return (
+        <span className={`block truncate ${ENDPOINT_TEXT_CLASS}`} title={requested || '-'}>
+          {requested || '-'}
+        </span>
+      );
+    },
   };
   const apiKeyColumn: UsageColumnConfig<UsageRow> = {
     key: 'api_key',

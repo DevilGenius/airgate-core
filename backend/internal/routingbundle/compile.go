@@ -70,14 +70,20 @@ func (b *Binding) resolveEffort(preferred, floor int) bool {
 
 // An exact match wins. Otherwise prefer Responses (including OAuth) over
 // Chat, but only if the concrete endpoint can carry this request.
-func (b Binding) EndpointFor(in protocol.Interface, req protocol.Requirements) (execution.Endpoint, bool) {
+func (b Binding) EndpointFor(in protocol.Interface, req protocol.Requirements) (execution.Endpoint, error) {
 	var best execution.Endpoint
+	// If no endpoint qualifies, retain the concrete capability failure instead
+	// of guessing the missing feature by dropping requirements and retrying.
+	var rejection error
 	for _, e := range b.profile.Endpoints {
 		compatible := e.Interface == in || bridge.Standard(in) && bridge.Standard(e.Interface)
 		if !compatible || !bridge.SupportsEffort(e.Interface, e.Capabilities, b.Effort) {
 			continue
 		}
-		if e.Capabilities.Supports(req) != nil {
+		if err := e.Capabilities.Supports(req); err != nil {
+			if rejection == nil || e.Interface == in {
+				rejection = err
+			}
 			continue
 		}
 		if e.Interface == in {
@@ -88,9 +94,15 @@ func (b Binding) EndpointFor(in protocol.Interface, req protocol.Requirements) (
 			best = e
 		}
 	}
+	if best.Protocol == "" {
+		if rejection != nil {
+			return execution.Endpoint{}, rejection
+		}
+		return execution.Endpoint{}, ErrDenied
+	}
 	best.HTTPPaths = nil
 	best.Capabilities.Features = nil // Never export snapshot-owned slices.
-	return best, best.Protocol != ""
+	return best, nil
 }
 
 func (b Binding) AccountType() string { return b.profile.AccountType }

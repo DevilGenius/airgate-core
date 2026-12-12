@@ -310,7 +310,8 @@
   text-align: left !important;
 }
 
-.ag-usage-table td.ag-usage-col-model > * {
+.ag-usage-table td.ag-usage-col-model > *,
+.ag-usage-table td > .ag-usage-mapping {
   justify-content: flex-start !important;
   text-align: left !important;
 }
@@ -319,7 +320,7 @@
   line-height: normal;
 }
 
-.ag-usage-model-cell > span {
+.ag-usage-mapping {
   line-height: normal;
   padding-block: 0.125rem;
 }

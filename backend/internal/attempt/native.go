@@ -98,23 +98,10 @@ func (r *NativeResolver) EligibleAccounts(group *routegraph.GroupNode, b routing
 }
 
 func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routingbundle.Binding, excluded map[int]bool) ([]*ent.Account, execution.Endpoint) {
-	endpoint, ok := b.EndpointFor(r.Interface, *r.Requirements)
-	if !ok {
-		// Preserve the distinction between an unsupported parameter and an
-		// empty credential pool. Routing limits apply to all providers alike.
-		if len(r.Requirements.Features) != 0 {
-			withoutFeatures := *r.Requirements
-			withoutFeatures.Features = nil
-			if _, supported := b.EndpointFor(r.Interface, withoutFeatures); supported {
-				r.BridgeError = protocol.ErrUnsupportedSemantics
-			}
-		}
-		if r.Requirements.MaxOutputTokens != nil {
-			withoutLimit := *r.Requirements
-			withoutLimit.MaxOutputTokens = nil
-			if _, supported := b.EndpointFor(r.Interface, withoutLimit); supported {
-				r.BridgeError = errors.New("requested output token limit exceeds the configured model or endpoint limit")
-			}
+	endpoint, err := b.EndpointFor(r.Interface, *r.Requirements)
+	if err != nil {
+		if errors.Is(err, protocol.ErrUnsupportedSemantics) {
+			r.BridgeError = err
 		}
 		return nil, execution.Endpoint{}
 	}
