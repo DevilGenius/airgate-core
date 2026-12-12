@@ -7,8 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-sdk/metering"
-	"github.com/DevilGenius/airgate-sdk/pricing"
 )
 
 var ErrNotReady = errors.New("routing data plane not ready")

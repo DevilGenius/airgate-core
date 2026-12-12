@@ -9,19 +9,21 @@ import (
 
 func TestNativeUnknownTokensDoNotInventOrRejectContextBounds(t *testing.T) {
 	caps := protocol.Capabilities{ContextWindow: 100, MaxOutputTokens: 50, Features: []string{"tools"}}
-	if !supportsRequest(caps, protocol.Requirements{Features: []string{"tools"}}) {
+	iface := protocol.Interface{Protocol: "chat", Operation: "generate", Transport: "http"}
+	b := Binding{profile: ExecutionProfile{Endpoints: []execution.Endpoint{{Interface: iface, Capabilities: caps}}}}
+	if _, ok := b.EndpointFor(iface, protocol.Requirements{Features: []string{"tools"}}); !ok {
 		t.Fatal("unknown input rejected")
 	}
 	output := int64(51)
-	if supportsRequest(caps, protocol.Requirements{MaxOutputTokens: &output}) {
+	if _, ok := b.EndpointFor(iface, protocol.Requirements{MaxOutputTokens: &output}); ok {
 		t.Fatal("known output bound ignored")
 	}
 	input := int64(80)
 	output = 30
-	if supportsRequest(caps, protocol.Requirements{InputTokens: &input, MaxOutputTokens: &output}) {
+	if _, ok := b.EndpointFor(iface, protocol.Requirements{InputTokens: &input, MaxOutputTokens: &output}); ok {
 		t.Fatal("known context bound ignored")
 	}
-	if supportsRequest(caps, protocol.Requirements{Features: []string{"images"}}) {
+	if _, ok := b.EndpointFor(iface, protocol.Requirements{Features: []string{"image"}}); ok {
 		t.Fatal("unsupported semantics accepted")
 	}
 }

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/DevilGenius/airgate-core/internal/generation"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 func TestResponsesEffortKeepsNativeOptions(t *testing.T) {

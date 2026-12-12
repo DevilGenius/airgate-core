@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
-	"github.com/DevilGenius/airgate-sdk/pricing"
 )
 
 func journalFixture() (AttemptRecord, execution.Result, *routingbundle.BaseCost) {

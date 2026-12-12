@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
-	"github.com/DevilGenius/airgate-sdk/pricing"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
@@ -116,7 +116,7 @@ func TestEndpointParameterFallbackPreservesFinalRejection(t *testing.T) {
 				return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 			}
 			return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{
-				Class: execution.Unsupported, Scope: "endpoint_parameter", Message: "unsupported max_output_tokens",
+				Class: execution.Unsupported, Scope: execution.ScopeEndpointParameter, Message: "unsupported max_output_tokens",
 			}}
 		}}
 		r, journal, _, plan, req := runnerFixture(t, provider)

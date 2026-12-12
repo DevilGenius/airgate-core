@@ -14,12 +14,12 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/auth"
-	"github.com/DevilGenius/airgate-core/internal/generation"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 	"github.com/gin-gonic/gin"
 )
 
@@ -84,7 +84,7 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 		nativeHTTPError(c, 400, err.Error())
 		return
 	}
-	model, stream, requirements, err := inspectNativeJSON(fields)
+	model, stream, requirements, err := generation.Inspect(fields)
 	if err != nil {
 		nativeHTTPError(c, 400, err.Error())
 		return
@@ -168,28 +168,9 @@ func writeNativeFailure(c *gin.Context, result execution.Result, err, bridgeErr 
 }
 
 func nativeEffort(fields map[string]json.RawMessage, id protocol.ID) (string, error) {
-	var value string
-	var err error
-	switch id {
-	case "responses", "messages":
-		key := "reasoning"
-		if id == "messages" {
-			key = "output_config"
-		}
-		if raw := fields[key]; raw != nil {
-			var opts struct {
-				Effort string `json:"effort"`
-			}
-			err = json.Unmarshal(raw, &opts)
-			value = opts.Effort
-		}
-	case "chat":
-		if raw := fields["reasoning_effort"]; raw != nil {
-			err = json.Unmarshal(raw, &value)
-		}
-	}
+	value, err := generation.ReadEffort(id, fields)
 	if err != nil {
-		return "", errors.New("invalid reasoning options")
+		return "", err
 	}
 	if routingbundle.EffortLevel(value) < 0 {
 		return "", errors.New("unknown reasoning effort")
@@ -225,35 +206,6 @@ func (s *Server) acquireNativeRoot(ctx context.Context, info *auth.APIKeyInfo, i
 		return true, nil
 	})
 	return lease, func() { stop(); release() }, nil
-}
-
-func inspectNativeJSON(fields map[string]json.RawMessage) (string, bool, protocol.Requirements, error) {
-	var model string
-	var stream bool
-	r := protocol.Requirements{}
-	if fields == nil || json.Unmarshal(fields["model"], &model) != nil || model == "" {
-		return "", false, r, errors.New("request requires a model and JSON object")
-	}
-	if v, ok := fields["stream"]; ok && json.Unmarshal(v, &stream) != nil {
-		return "", false, r, errors.New("invalid stream flag")
-	}
-	for _, key := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
-		if v, ok := fields[key]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
-			var n int64
-			if json.Unmarshal(v, &n) != nil || n <= 0 {
-				return "", false, r, errors.New("output token limit must be a positive integer")
-			}
-			r.MaxOutputTokens = &n
-		}
-	}
-	// Preserve unknown protocol fields. They are not automatically semantic
-	// extensions and must not be stripped or rejected by a shared whitelist.
-	for _, field := range []struct{ key, feature string }{{"tools", "tools"}, {"tool_choice", "tool_choice"}, {"parallel_tool_calls", "parallel_tools"}, {"service_tier", "service_tier"}} {
-		if v, ok := fields[field.key]; ok && !bytes.Equal(v, []byte("null")) {
-			r.Features = append(r.Features, field.feature)
-		}
-	}
-	return model, stream, r, nil
 }
 
 type nativeHTTPSink struct {
@@ -331,7 +283,7 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 		if s.bridge != nil {
 			data, err = s.bridge.JSON(s.pending)
 		} else {
-			data, err = rewriteNativeModel(s.pending, s.model)
+			data, err = generation.RewriteModel(s.pending, s.model)
 		}
 		if err != nil {
 			return err
@@ -341,13 +293,13 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 		return nil
 	}
 	s.pending = append(s.pending, out.Native.Data...)
-	if len(s.pending) > 4<<20 {
-		return errors.New("native SSE frame exceeds limit")
-	}
 	for {
 		end, width := bytes.Index(s.pending, []byte("\n\n")), 2
 		if crlf := bytes.Index(s.pending, []byte("\r\n\r\n")); crlf >= 0 && (end < 0 || crlf < end) {
 			end, width = crlf, 4
+		}
+		if end < 0 && len(s.pending) > generation.MaxSSEFrame || end+width > generation.MaxSSEFrame {
+			return errors.New("native SSE frame exceeds limit")
 		}
 		if end < 0 {
 			return nil
@@ -361,7 +313,7 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 			data, err = s.bridge.Frame(frame)
 			terminal = s.bridge.Finished()
 		} else {
-			data, terminal, err = rewriteNativeSSE(frame, s.model)
+			data, terminal, err = generation.RewriteSSE(frame, s.model)
 		}
 		if err != nil {
 			return err
@@ -380,85 +332,4 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 			return err
 		}
 	}
-}
-
-func rewriteNativeModel(data []byte, model string) ([]byte, error) {
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(data, &object); err != nil || object == nil {
-		return nil, errors.New("invalid native response object")
-	}
-	return rewriteModelFields(object, model)
-}
-
-func rewriteModelFields(object map[string]json.RawMessage, model string) ([]byte, error) {
-	if _, exists := object["model"]; exists {
-		object["model"], _ = json.Marshal(model)
-	}
-	for _, key := range []string{"response", "message"} {
-		if nested := object[key]; len(nested) > 0 && nested[0] == '{' {
-			patched, err := rewriteNativeModel(nested, model)
-			if err != nil {
-				return nil, err
-			}
-			object[key] = patched
-		}
-	}
-	return json.Marshal(object)
-}
-
-func rewriteNativeSSE(frame []byte, model string) ([]byte, bool, error) {
-	lines := bytes.Split(frame, []byte("\n"))
-	var payload [][]byte
-	first := -1
-	for i, line := range lines {
-		if bytes.HasPrefix(line, []byte("data:")) {
-			if first < 0 {
-				first = i
-			}
-			payload = append(payload, bytes.TrimSpace(line[5:]))
-			lines[i] = nil
-		}
-	}
-	if first < 0 {
-		return frame, false, nil
-	}
-	data := bytes.Join(payload, []byte("\n"))
-	if bytes.Equal(data, []byte("[DONE]")) {
-		return frame, true, nil
-	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(data, &object); err != nil || object == nil {
-		return nil, false, errors.New("invalid native SSE event")
-	}
-	patched, err := rewriteModelFields(object, model)
-	if err != nil {
-		return nil, false, err
-	}
-	var kind string
-	if raw := object["type"]; len(raw) > 0 {
-		_ = json.Unmarshal(raw, &kind)
-	}
-	terminal := kind == "response.completed" || kind == "response.incomplete" || kind == "message_stop"
-	if choices := object["choices"]; len(choices) > 0 && bytes.Contains(choices, []byte("finish_reason")) {
-		var items []struct {
-			Reason string `json:"finish_reason"`
-		}
-		if json.Unmarshal(choices, &items) == nil {
-			for _, choice := range items {
-				terminal = terminal || choice.Reason != ""
-			}
-		}
-	}
-	lines[first] = append([]byte("data: "), patched...)
-	var result bytes.Buffer
-	for i, line := range lines {
-		if line == nil {
-			continue
-		}
-		result.Write(line)
-		if i < len(lines)-1 {
-			result.WriteByte('\n')
-		}
-	}
-	return result.Bytes(), terminal, nil
 }

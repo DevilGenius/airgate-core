@@ -7,10 +7,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
-	"github.com/DevilGenius/airgate-sdk/pricing"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 var ErrDenied = errors.New("model or route not authorized")
@@ -36,30 +37,14 @@ func effortCeiling(model, target string) string {
 }
 func canonicalModel(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
 
-var standardPaths = map[string]protocol.ID{
-	"/v1/chat/completions": "chat", "/v1/responses": "responses", "/responses": "responses", "/v1/messages": "messages",
-}
-
-func standard(i protocol.Interface) bool {
-	return i.Operation == "generate" && i.Transport == "http" && (i.Protocol == "chat" || i.Protocol == "responses" || i.Protocol == "messages")
-}
-
-func supportsEffort(endpoint execution.Endpoint, effort string) bool {
-	if effort == "" {
-		return true
-	}
-	if !standard(endpoint.Interface) || effort != "none" && !slices.Contains(endpoint.Capabilities.Features, "reasoning") {
-		return false
-	}
-	return endpoint.Protocol != "messages" || slices.Contains([]string{"low", "medium", "high", "max"}, effort)
-}
+var standardPaths = generation.StandardPaths()
 
 // Freeze the set of representable levels once per target. A protocol gap
 // (e.g. Messages has high and max but no xhigh) is not a model rejection.
 func effortMask(profile ExecutionProfile, ceiling string) uint16 {
 	var mask uint16
 	for level, effort := range efforts {
-		if len(profile.Endpoints) == 0 || slices.ContainsFunc(profile.Endpoints, func(e execution.Endpoint) bool { return supportsEffort(e, effort) }) {
+		if len(profile.Endpoints) == 0 || slices.ContainsFunc(profile.Endpoints, func(e execution.Endpoint) bool { return generation.SupportsEffort(e.Interface, e.Capabilities, effort) }) {
 			mask |= 1 << level
 		}
 		if ceiling != "" && effort == ceiling {
@@ -88,11 +73,11 @@ func (b *Binding) resolveEffort(preferred, floor int) bool {
 func (b Binding) EndpointFor(in protocol.Interface, req protocol.Requirements) (execution.Endpoint, bool) {
 	var best execution.Endpoint
 	for _, e := range b.profile.Endpoints {
-		compatible := e.Interface == in || standard(in) && standard(e.Interface)
-		if !compatible || !supportsEffort(e, b.Effort) {
+		compatible := e.Interface == in || generation.Standard(in) && generation.Standard(e.Interface)
+		if !compatible || !generation.SupportsEffort(e.Interface, e.Capabilities, b.Effort) {
 			continue
 		}
-		if !supportsRequest(e.Capabilities, req) {
+		if e.Capabilities.Supports(req) != nil {
 			continue
 		}
 		if e.Interface == in {
@@ -106,23 +91,6 @@ func (b Binding) EndpointFor(in protocol.Interface, req protocol.Requirements) (
 	best.HTTPPaths = nil
 	best.Capabilities.Features = nil // Never export snapshot-owned slices.
 	return best, best.Protocol != ""
-}
-
-// Requirements have already been validated at ingress. Unknown token counts
-// are not fabricated bounds; the provider retains its own tokenizer.
-func supportsRequest(c protocol.Capabilities, r protocol.Requirements) bool {
-	if r.MaxOutputTokens != nil && c.MaxOutputTokens > 0 && *r.MaxOutputTokens > c.MaxOutputTokens {
-		return false
-	}
-	if c.ContextWindow > 0 && r.InputTokens != nil && (*r.InputTokens > c.ContextWindow || r.MaxOutputTokens != nil && *r.MaxOutputTokens > c.ContextWindow-*r.InputTokens) {
-		return false
-	}
-	for _, feature := range r.Features {
-		if !slices.Contains(c.Features, feature) {
-			return false
-		}
-	}
-	return true
 }
 
 func (b Binding) AccountType() string { return b.profile.AccountType }
@@ -144,8 +112,8 @@ func (s *Snapshot) indexBinding(plan Plan, binding Binding) error {
 		return nil
 	}
 	for _, e := range binding.profile.Endpoints {
-		allowed := supportsEffort(e, plan.MinEffort)
-		if standard(e.Interface) {
+		allowed := generation.SupportsEffort(e.Interface, e.Capabilities, plan.MinEffort)
+		if generation.Standard(e.Interface) {
 			for path, id := range standardPaths {
 				if err := register(path, protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, allowed); err != nil {
 					return err
@@ -153,7 +121,7 @@ func (s *Snapshot) indexBinding(plan Plan, binding Binding) error {
 			}
 		}
 		for _, path := range e.HTTPPaths {
-			if id, reserved := standardPaths[path]; reserved && (!standard(e.Interface) || id != e.Protocol) {
+			if id, reserved := standardPaths[path]; reserved && (!generation.Standard(e.Interface) || id != e.Protocol) {
 				return fmt.Errorf("reserved interface for %s", path)
 			}
 			if err := register(path, e.Interface, allowed); err != nil {

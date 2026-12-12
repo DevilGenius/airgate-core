@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
-	"github.com/DevilGenius/airgate-core/internal/generation"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 	"github.com/gin-gonic/gin"
 )
 
@@ -26,7 +26,7 @@ func TestNativeOutputLimitAliases(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, req, err := inspectNativeJSON(fields)
+			_, _, req, err := generation.Inspect(fields)
 			switch value {
 			case "null":
 				if err != nil || req.MaxOutputTokens != nil || strings.Contains(string(wire), "max_") {
@@ -52,7 +52,7 @@ func TestNativeFailureDistinguishesLimitsFromCapacity(t *testing.T) {
 		want   string
 	}{
 		{execution.Result{}, 503, "no eligible"},
-		{execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: "endpoint_parameter", Message: "unsupported max_output_tokens"}}, 400, "max_output_tokens"},
+		{execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: execution.ScopeEndpointParameter, Message: "unsupported max_output_tokens"}}, 400, "max_output_tokens"},
 		{execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.RateLimited}}, 503, "no eligible"},
 	} {
 		w := httptest.NewRecorder()
@@ -70,7 +70,7 @@ func TestNativeInspectionPreservesProviderFields(t *testing.T) {
 	if err := json.Unmarshal(body, &fields); err != nil {
 		t.Fatal(err)
 	}
-	model, stream, requirements, err := inspectNativeJSON(fields)
+	model, stream, requirements, err := generation.Inspect(fields)
 	if err != nil || model != "claude" || stream || requirements.InputTokens != nil || requirements.MaxOutputTokens == nil || *requirements.MaxOutputTokens != 1024 {
 		t.Fatal(model, stream, requirements, err)
 	}
@@ -106,7 +106,7 @@ func TestNativeUnavailableDoesNotFallBack(t *testing.T) {
 
 func TestNativeSSEMultilineAndCRLF(t *testing.T) {
 	for _, frame := range []string{"event: response\r\ndata: {\r\ndata: \"model\":\"actual\"}\r\n\r\n", "event: response\ndata: {\ndata: \"model\":\"actual\"}\n\n"} {
-		got, _, err := rewriteNativeSSE([]byte(frame), "visible")
+		got, _, err := generation.RewriteSSE([]byte(frame), "visible")
 		if err != nil || !strings.Contains(string(got), `"model":"visible"`) || !strings.HasPrefix(string(got), "event: response") {
 			t.Fatal(string(got), err)
 		}

@@ -8,12 +8,12 @@ import (
 
 	"github.com/DevilGenius/airgate-core/ent"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
+	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
-	"github.com/DevilGenius/airgate-sdk/pricing"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
@@ -71,7 +71,8 @@ func TestQualityFilterUsesOnlyValidSamplesAndCannotBypassCognition(t *testing.T)
 
 func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *testing.T) {
 	iface := protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}
-	endpoints := []execution.Endpoint{{Interface: iface, MeterScheme: "tokens", MeterVersion: 1, Capabilities: protocol.Capabilities{MaxOutputTokens: 128}}}
+	rule := execution.BaseURLRule{Default: "https://provider.test", OptionalSuffix: "/v1"}
+	endpoints := []execution.Endpoint{{Interface: iface, BaseURLRule: rule, MeterScheme: "tokens", MeterVersion: 1, Capabilities: protocol.Capabilities{MaxOutputTokens: 128}}}
 	d, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {
 		ContractVersion: 1, MeterSchemes: []metering.Scheme{{ID: "tokens", Version: 1, Dimensions: []string{"input"}}},
 		Templates: []execution.Template{{ID: "oauth", AccountType: "oauth", Interfaces: endpoints}, {ID: "api_key", AccountType: "apikey", Interfaces: endpoints}},
@@ -97,12 +98,13 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 	for i, kind := range []string{"oauth", "oauth", "oauth", "apikey"} {
 		g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: i + 1, Platform: "openai", Type: kind, State: "active", SchedulingWeight: 100})
 	}
+	g.Edges.Accounts[1].Credentials = map[string]string{"base_url": "https://provider.test/v1/"}
 	g.Edges.Accounts[2].Credentials = map[string]string{"base_url": "https://oauth-relay.test"}
 	g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: 5, Platform: "openai", Type: "apikey", State: "active", SchedulingWeight: 100, Credentials: map[string]string{"base_url": "https://relay.test"}})
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{g})
 	defer restore()
 	limit := int64(32)
-	r := NativeResolver{Interface: iface, Requirements: &protocol.Requirements{MaxOutputTokens: &limit}}
+	r := NativeResolver{Interface: iface, selectedRule: rule, Requirements: &protocol.Requirements{MaxOutputTokens: &limit}}
 	check := func(want ...int) {
 		t.Helper()
 		for i, b := range plan.Candidates {
@@ -116,7 +118,7 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 		}
 	}
 	check(3, 2)
-	failure := execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: "endpoint_parameter"}}
+	failure := execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: execution.ScopeEndpointParameter}}
 	r.Observe(execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "oauth", ID: "1"}}, failure)
 	check(1, 2)
 	r.Observe(execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "apikey", ID: "5", Credentials: map[string]string{"base_url": "https://relay.test/v1/"}}}, failure)

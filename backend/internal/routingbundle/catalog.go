@@ -5,8 +5,8 @@ package routingbundle
 import (
 	"encoding/json"
 
+	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-sdk/execution"
-	"github.com/DevilGenius/airgate-sdk/pricing"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 

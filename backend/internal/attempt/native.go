@@ -8,19 +8,18 @@ import (
 	"net"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/DevilGenius/airgate-core/ent"
 	entaccount "github.com/DevilGenius/airgate-core/ent/account"
 	entproxy "github.com/DevilGenius/airgate-core/ent/proxy"
 	"github.com/DevilGenius/airgate-core/internal/accountweight"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
-	"github.com/DevilGenius/airgate-core/internal/generation"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -38,7 +37,7 @@ type UpstreamFacts struct {
 // one credential. Only an unambiguously unexecuted request can be rerouted.
 func UnsupportedParameter(result execution.Result) bool {
 	return result.Status == execution.Failed && result.Failure != nil &&
-		result.Failure.Class == execution.Unsupported && result.Failure.Scope == "endpoint_parameter" &&
+		result.Failure.Class == execution.Unsupported && result.Failure.Scope == execution.ScopeEndpointParameter &&
 		(result.Evidence == execution.NotSent || result.Evidence == execution.Rejected)
 }
 
@@ -62,6 +61,7 @@ type NativeResolver struct {
 	unsupported     map[endpointScope]bool
 	Snapshot        *routingbundle.Snapshot
 	selectedBinding routingbundle.Binding
+	selectedRule    execution.BaseURLRule
 	Scheduler       *scheduler.Scheduler
 	GroupID         int
 	AdapterVersion  string
@@ -115,7 +115,7 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 	for i, account := range accounts {
 		if account.State == entaccount.StateDisabled || account.SchedulingWeight <= 0 || !accountweight.Valid(account.SchedulingWeight) || !usableProxy(account) ||
 			(excluded != nil && excluded[account.ID]) ||
-			(r.unsupported != nil && r.unsupported[upstreamScope(b.Platform, b.AccountType(), account.Credentials, endpoint.Interface)]) ||
+			(r.unsupported != nil && r.unsupported[endpointScope{b.Platform, b.AccountType(), endpoint.BaseURLRule.Key(account.Credentials["base_url"]), endpoint.Interface}]) ||
 			!r.allows(b, account) {
 			if kept == nil {
 				kept = make([]*ent.Account, i, len(accounts)-1)
@@ -135,18 +135,12 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 
 func (r *NativeResolver) inputFor(endpoint execution.Endpoint, effort string) preparedInput {
 	id := endpoint.Protocol
-	var opts generation.Conversion
+	opts := generation.ConversionFor(id, endpoint.Capabilities, *r.Requirements)
 	if effort != r.InputEffort {
 		opts.Effort = effort
 	}
 	if r.Interface.Protocol == id && opts.Effort == "" {
 		return preparedInput{raw: r.Input}
-	}
-	if id == "messages" && r.Requirements.MaxOutputTokens == nil {
-		opts.MaxOutput = endpoint.Capabilities.MaxOutputTokens
-		if context := endpoint.Capabilities.ContextWindow; context > 0 && (opts.MaxOutput == 0 || context < opts.MaxOutput) {
-			opts.MaxOutput = context
-		}
 	}
 	// Bound retained bodies to one per protocol. A retry on another line
 	// must derive its own options from the original request, never a prior cap.
@@ -162,17 +156,6 @@ func (r *NativeResolver) inputFor(endpoint execution.Endpoint, effort string) pr
 	return p
 }
 
-func upstreamScope(platform, accountType string, credentials map[string]string, iface protocol.Interface) endpointScope {
-	base := strings.TrimRight(credentials["base_url"], "/")
-	if accountType == "apikey" && (platform == "openai" || platform == "claude") {
-		base = strings.TrimSuffix(base, "/v1")
-		if platform == "openai" && base == "https://api.openai.com" || platform == "claude" && base == "https://api.anthropic.com" {
-			base = ""
-		}
-	}
-	return endpointScope{platform, accountType, base, iface}
-}
-
 // Observe records endpoint-wide incompatibilities only for this request.
 // They are not account failures and must not enter success-rate statistics.
 func (r *NativeResolver) Observe(req execution.Request, result execution.Result) {
@@ -180,7 +163,7 @@ func (r *NativeResolver) Observe(req execution.Request, result execution.Result)
 		if r.unsupported == nil {
 			r.unsupported = make(map[endpointScope]bool)
 		}
-		r.unsupported[upstreamScope(req.Account.Platform, req.Account.Type, req.Account.Credentials, req.Interface)] = true
+		r.unsupported[endpointScope{req.Account.Platform, req.Account.Type, r.selectedRule.Key(req.Account.Credentials["base_url"]), req.Interface}] = true
 		return
 	}
 	if result.Evidence == execution.NotSent {
@@ -266,6 +249,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 		return Selection{}, errors.New("captured executor unavailable")
 	}
 	r.selectedBinding = b
+	r.selectedRule = endpoint.BaseURLRule
 	proxyURL, err := executionProxy(selected)
 	if err != nil {
 		return Selection{}, err

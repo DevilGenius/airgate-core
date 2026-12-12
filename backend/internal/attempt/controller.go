@@ -4,7 +4,6 @@ package attempt
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -111,7 +110,7 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 		result.Evidence = execution.PossiblyExecuted
 		return result, err
 	}
-	if err = validateResult(result); err != nil {
+	if err = result.Validate(); err != nil {
 		result.Evidence = execution.PossiblyExecuted
 		return result, err
 	}
@@ -158,41 +157,6 @@ func (g *outputGuard) Emit(_ context.Context, output protocol.Output) error {
 	}
 	g.failure = err
 	return err
-}
-
-func validateResult(result execution.Result) error {
-	if result.Failure != nil {
-		if result.Failure.RetryAfter < 0 {
-			return errors.New("negative retry delay")
-		}
-		switch result.Failure.Class {
-		case execution.InvalidRequest, execution.Authentication, execution.RateLimited, execution.Transient, execution.Unsupported, execution.ContextExceeded:
-		default:
-			return errors.New("unknown failure class")
-		}
-	}
-	switch result.Evidence {
-	case execution.NotSent, execution.Rejected, execution.PossiblyExecuted, execution.Executed:
-	default:
-		return errors.New("provider omitted execution evidence")
-	}
-	switch result.Status {
-	case execution.Completed:
-		if result.Evidence != execution.Executed || result.Failure != nil || result.Continuation != nil {
-			return errors.New("invalid completed result")
-		}
-	case execution.Failed:
-		if result.Failure == nil || result.Continuation != nil {
-			return errors.New("invalid failed result")
-		}
-	case execution.RepairRequired:
-		if result.Continuation == nil {
-			return errors.New("repair requires continuation")
-		}
-	default:
-		return fmt.Errorf("unknown attempt status %q", result.Status)
-	}
-	return nil
 }
 
 // CanReplay is deliberately conservative: response commitment and uncertain

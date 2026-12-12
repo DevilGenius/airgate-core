@@ -10,6 +10,7 @@ import (
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 type discoveredPlatform struct {
@@ -45,7 +46,7 @@ func NewDiscovery(descriptions map[string]execution.Description) (*Discovery, er
 		}
 		p := discoveredPlatform{templates: map[string]execution.Template{}, schemes: map[string]metering.Scheme{}}
 		for _, s := range frozen.MeterSchemes {
-			s = canonicalScheme(s)
+			s = s.Canonical()
 			key := schemeKey(s.ID, s.Version)
 			if previous, ok := d.schemes[key]; ok {
 				a, _, _ := digest(previous)
@@ -64,30 +65,12 @@ func NewDiscovery(descriptions map[string]execution.Description) (*Discovery, er
 	return d, nil
 }
 
-func canonicalScheme(s metering.Scheme) metering.Scheme {
-	sort.Strings(s.Dimensions)
-	sort.Strings(s.Observations)
-	for _, a := range s.Attributes {
-		sort.Strings(a.Values)
-	}
-	if s.CacheTTL != nil {
-		sort.Slice(s.CacheTTL.Values, func(i, j int) bool { return s.CacheTTL.Values[i] < s.CacheTTL.Values[j] })
-	}
-	return s
-}
-
 func (d *Discovery) MeterScheme(id string, version int) (metering.Scheme, error) {
 	s, ok := d.schemes[schemeKey(id, version)]
 	if !ok {
 		return metering.Scheme{}, fmt.Errorf("unimplemented metering scheme %s/%d", id, version)
 	}
-	data, err := json.Marshal(s)
-	if err != nil {
-		return metering.Scheme{}, err
-	}
-	var result metering.Scheme
-	err = json.Unmarshal(data, &result)
-	return result, err
+	return s.Canonical(), nil
 }
 
 // Auto is the built-in HTTP generation bridge. Other tuples are opt-in.
@@ -112,7 +95,7 @@ func (d *Discovery) Interfaces(target Target, selected protocol.ID) (string, []e
 		e.HTTPPaths = append([]string(nil), e.HTTPPaths...)
 		e.Capabilities.Features = append([]string(nil), e.Capabilities.Features...)
 		sort.Strings(e.Capabilities.Features)
-		if selected == "auto" && !standard(e.Interface) || selected != "auto" && e.Protocol != selected {
+		if selected == "auto" && !generation.Standard(e.Interface) || selected != "auto" && e.Protocol != selected {
 			continue
 		}
 		endpoints = append(endpoints, e)

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-sdk/metering"
-	"github.com/DevilGenius/airgate-sdk/pricing"
 )
 
 func TestRequestSalePriceIndependentOfExecution(t *testing.T) {
