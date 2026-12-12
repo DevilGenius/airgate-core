@@ -74,7 +74,7 @@ export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, 
             <KeyField value={request.key} ariaLabel="请求名" taken={catalog.requests.map((item) => item.key)} disabled={disabled} onCommit={(key) => update({ key })} />
           </Field>
           <details open={!!request.credential_types}>
-            <summary>凭证限制 · {request.credential_types?.join(' / ') ?? '跟随渠道'}</summary>
+            <summary>凭证限制 · {request.credential_types?.join(' / ') ?? '跟随执行线路'}</summary>
             <div className={styles.row}>
               {kinds.map((type) => {
                 const checked = allowedTypes.includes(type);
@@ -85,7 +85,7 @@ export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, 
                   }} />;
               })}
             </div>
-            <p className={styles.hint}>默认使用所选渠道的分组凭证；同层按分组有效优先级选号。</p>
+            <p className={styles.hint}>默认使用线路匹配的分组凭证；同层按分组有效优先级选号。</p>
           </details>
         </section>
         <section className={styles.card}>

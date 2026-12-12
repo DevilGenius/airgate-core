@@ -3,6 +3,7 @@ package routingbundle
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -38,7 +39,42 @@ func (p *Publisher) PublishDraft(ctx context.Context, r *Repository, id, revisio
 		return PublishResult{}, err
 	}
 	source.ID = id
-	validation, _, err := p.discover(ctx, source)
+	return p.publish(ctx, r, source, revision, operationID, nil)
+}
+
+type Replacement struct {
+	Revision int64           `json:"revision"`
+	Title    string          `json:"title"`
+	Payload  json.RawMessage `json:"payload"`
+	Actor    string          `json:"-"`
+}
+
+// ReplacePublished advances a stable configuration without rebinding groups or
+// changing any target referenced by the attempt journal.
+func (p *Publisher) ReplacePublished(ctx context.Context, r *Repository, id int64, change Replacement) (PublishResult, error) {
+	if id <= 0 || change.Revision <= 0 || change.Actor == "" || len(change.Payload) > 16<<20 {
+		return PublishResult{}, &DraftError{errors.New("invalid replacement identity, revision, actor or size")}
+	}
+	source, err := DecodeCatalog(change.Payload)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	if source.ID != 0 && source.ID != id {
+		return PublishResult{}, &DraftError{errors.New("configuration identity mismatch")}
+	}
+	if source.ID != 0 {
+		source.ID = 0
+		change.Payload, err = json.Marshal(source)
+		if err != nil {
+			return PublishResult{}, err
+		}
+	}
+	source.ID = id
+	return p.publish(ctx, r, source, change.Revision, uuid.NewString(), &change)
+}
+
+func (p *Publisher) publish(ctx context.Context, r *Repository, source Catalog, revision int64, operationID string, change *Replacement) (PublishResult, error) {
+	validation, executors, err := p.discover(ctx, source)
 	if err != nil {
 		return PublishResult{}, err
 	}
@@ -49,6 +85,15 @@ func (p *Publisher) PublishDraft(ctx context.Context, r *Repository, id, revisio
 		return PublishResult{}, err
 	}
 	defer tx.Rollback()
+	id := source.ID
+	var replaceID *int64
+	if change != nil {
+		replaceID = &source.ID
+		if err := tx.QueryRowContext(ctx, `SELECT public.routing_stage_replacement($1,$2,$3::jsonb,$4,$5)`, source.ID, revision, string(change.Payload), change.Title, change.Actor).Scan(&id); err != nil {
+			return PublishResult{}, err
+		}
+		revision++
+	}
 	if err := materialize(ctx, tx, id, revision); err != nil {
 		return PublishResult{}, err
 	}
@@ -56,7 +101,7 @@ func (p *Publisher) PublishDraft(ctx context.Context, r *Repository, id, revisio
 	if err != nil {
 		return PublishResult{}, err
 	}
-	_, artifact, err := compileArtifact(normalized, validation)
+	snapshot, artifact, err := compileArtifact(normalized, validation)
 	if err != nil {
 		return PublishResult{}, &DraftError{err}
 	}
@@ -72,11 +117,15 @@ func (p *Publisher) PublishDraft(ctx context.Context, r *Repository, id, revisio
 		return PublishResult{}, err
 	}
 	var eventID int64
-	if err := tx.QueryRowContext(ctx, `SELECT public.routing_publish_bundle($1,$2::uuid)`, id, operationID).Scan(&eventID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT public.routing_publish_bundle($1,$2::uuid,$3)`, id, operationID, replaceID).Scan(&eventID); err != nil {
 		return PublishResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return PublishResult{}, fmt.Errorf("publication outcome uncertain; query bundle and operation: %w", err)
 	}
-	return PublishResult{BundleID: id, EventID: eventID}, nil
+	if change != nil && p.Runtime != nil {
+		snapshot.executors = executors
+		p.Runtime.swapPublished(source.ID, snapshot)
+	}
+	return PublishResult{BundleID: source.ID, EventID: eventID}, nil
 }

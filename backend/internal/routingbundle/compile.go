@@ -16,7 +16,7 @@ var ErrDenied = errors.New("model or route not authorized")
 
 type Validation interface {
 	MeterScheme(string, int) (metering.Scheme, error)
-	ResolveBinding(Target, Channel, Model, protocol.ID) (ExecutionProfile, metering.Scheme, error)
+	ResolveBinding(Target, Model) (ExecutionProfile, metering.Scheme, error)
 }
 
 type ingressKey struct{ model, path string }
@@ -159,7 +159,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	if catalog.Requests == nil {
 		return nil, errors.New("requests array is required")
 	}
-	if len(catalog.Requests) > 4096 || len(catalog.Models) > 4096 || len(catalog.Channels) > 4096 || len(catalog.Contracts) > 4096 || len(catalog.Targets) > 16384 {
+	if len(catalog.Requests) > 4096 || len(catalog.Models) > 4096 || len(catalog.Contracts) > 4096 || len(catalog.Targets) > 16384 {
 		return nil, errors.New("routing catalog exceeds compilation limits")
 	}
 	policy, err := compilePolicy(catalog.PolicySnapshot)
@@ -176,9 +176,8 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	}
 	models := map[string]Model{}
 	prices := map[string]*pricing.Plan{}
-	channels := map[string]Channel{}
 	paths := map[string][]Binding{}
-	targets := map[string]Target{}
+	verifiedTargets := make(map[string]bool, len(catalog.Targets))
 	contracts := map[string]Contract{}
 	for _, model := range catalog.Models {
 		if !validKey(model.Key) || prices[model.Key] != nil || EffortLevel(model.Profile.MaxEffort) < 0 || !validSet(model.Profile.Tags) {
@@ -192,21 +191,13 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		prices[model.Key] = plan
 		snapshot.priceSchemas["model:"+model.Key] = plan.SchemaDigest()
 	}
-	for _, channel := range catalog.Channels {
-		_, exists := channels[channel.Key]
-		if channel.Key == "" || exists || channel.Platform == "" {
-			return nil, fmt.Errorf("invalid channel %q", channel.Key)
-		}
-		channels[channel.Key] = channel
-	}
 	for _, target := range catalog.Targets {
 		model, ok := models[target.Model]
-		channel, found := channels[target.Channel]
-		_, duplicate := targets[target.Key]
-		if !ok || !found || target.Key == "" || target.UpstreamModel == "" || duplicate || EffortLevel(target.MaxEffort) < 0 {
+		_, duplicate := verifiedTargets[target.Key]
+		if !ok || target.Platform == "" || target.ExecutionTemplate == "" || target.Key == "" || target.UpstreamModel == "" || duplicate || EffortLevel(target.MaxEffort) < 0 {
 			return nil, fmt.Errorf("invalid target %q", target.Key)
 		}
-		targets[target.Key] = target
+		verifiedTargets[target.Key] = target.Verified
 		actual := prices[model.Key]
 		if target.ActualPricing != nil {
 			actual, err = price(target.Key, *target.ActualPricing)
@@ -218,17 +209,16 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		if !target.Enabled {
 			continue
 		}
-		if !model.Enabled || !channel.Enabled {
-			return nil, fmt.Errorf("targets.%s: disabled model or channel", target.Key)
+		if !model.Enabled {
+			return nil, fmt.Errorf("targets.%s: disabled model", target.Key)
 		}
 		if model.Pricing.Currency != "USD" {
 			return nil, fmt.Errorf("targets.%s: user ledger requires a USD model price", target.Key)
 		}
-		id := target.Protocol
-		if id == "" {
-			id = "auto"
+		if target.Protocol == "" {
+			target.Protocol = "auto"
 		}
-		profile, schema, err := validation.ResolveBinding(target, channel, model, id)
+		profile, schema, err := validation.ResolveBinding(target, model)
 		if err != nil {
 			return nil, fmt.Errorf("targets.%s: %w", target.Key, err)
 		}
@@ -239,7 +229,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 			return nil, fmt.Errorf("targets.%s: incompatible prices or meter scheme", target.Key)
 		}
 		ceiling := efforts[min(EffortLevel(model.Profile.MaxEffort), EffortLevel(target.MaxEffort))]
-		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, ChannelKey: channel.Key, Platform: channel.Platform, UpstreamModel: target.UpstreamModel, Protocol: id, profile: cloneProfile(profile), MaxEffort: ceiling, ActualPrice: actual, ChargePrice: prices[model.Key]})
+		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, ActualPrice: actual, ChargePrice: prices[model.Key]})
 	}
 	for _, contract := range catalog.Contracts {
 		_, exists := contracts[contract.Key]
@@ -285,7 +275,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				continue
 			}
 			for _, binding := range paths[key] {
-				if request.CredentialTypes != nil && !slices.Contains(request.CredentialTypes, binding.profile.AccountType) || contract.Verified && !targets[binding.TargetKey].Verified || EffortLevel(binding.MaxEffort) < EffortLevel(contract.MinEffort) {
+				if request.CredentialTypes != nil && !slices.Contains(request.CredentialTypes, binding.profile.AccountType) || contract.Verified && !verifiedTargets[binding.TargetKey] || EffortLevel(binding.MaxEffort) < EffortLevel(contract.MinEffort) {
 					continue
 				}
 				if ordered {

@@ -8,6 +8,10 @@ BEGIN;
 CREATE TABLE public.routing_bundles (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     base_bundle_id bigint REFERENCES public.routing_bundles(id),
+    -- Only a published configuration has a head. Its first immutable execution
+    -- version is itself; later versions are private rows with no head.
+    active_version_id bigint REFERENCES public.routing_bundles(id),
+    CHECK (active_version_id IS NULL OR state = 'published'),
     state text NOT NULL DEFAULT 'draft'
         CHECK (state IN ('draft', 'published')),
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
@@ -66,24 +70,14 @@ CREATE TABLE public.routing_models (
     PRIMARY KEY (bundle_id, model_key),
     CHECK (model_key <> '' AND model_key = btrim(model_key) AND model_key = lower(model_key) AND length(model_key) <= 256)
 );
-CREATE TABLE public.routing_channels (
-    bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
-    channel_key text COLLATE "C" NOT NULL,
-    display_name text NOT NULL,
-    enabled boolean NOT NULL DEFAULT true,
-    platform text NOT NULL CHECK (platform <> '' AND platform = btrim(platform)),
-    execution_template text NOT NULL CHECK (execution_template <> '' AND execution_template = btrim(execution_template)),
-    endpoint_config jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(endpoint_config) = 'object'),
-    capability_overrides jsonb NOT NULL DEFAULT '{}'::jsonb
-        CHECK (jsonb_typeof(capability_overrides) = 'object'),
-    PRIMARY KEY (bundle_id, channel_key),
-    CHECK (channel_key <> '' AND channel_key = btrim(channel_key) AND length(channel_key) <= 128)
-);
 CREATE TABLE public.routing_targets (
     bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
     target_key text COLLATE "C" NOT NULL,
     model_key text COLLATE "C" NOT NULL,
-    channel_key text COLLATE "C" NOT NULL,
+    platform text NOT NULL CHECK (platform <> '' AND platform = btrim(platform)),
+    execution_template text NOT NULL CHECK (execution_template <> '' AND execution_template = btrim(execution_template)),
+    endpoint text NOT NULL DEFAULT '' CHECK (endpoint = btrim(endpoint)),
+    capability_overrides jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(capability_overrides) = 'object'),
     upstream_model text NOT NULL CHECK (upstream_model <> '' AND upstream_model = btrim(upstream_model)),
     protocol text NOT NULL DEFAULT 'auto' CHECK (protocol <> '' AND protocol = btrim(protocol)),
     verified boolean NOT NULL DEFAULT false,
@@ -101,12 +95,9 @@ CREATE TABLE public.routing_targets (
     CHECK (num_nonnulls(actual_currency, actual_meter_scheme, actual_meter_scheme_version, actual_rates) IN (0, 4)),
     CHECK (actual_tiering IS NULL OR actual_rates IS NOT NULL),
     FOREIGN KEY (bundle_id, model_key) REFERENCES public.routing_models(bundle_id, model_key)
-        DEFERRABLE INITIALLY IMMEDIATE,
-    FOREIGN KEY (bundle_id, channel_key) REFERENCES public.routing_channels(bundle_id, channel_key)
         DEFERRABLE INITIALLY IMMEDIATE
 );
 CREATE INDEX routing_target_model_idx ON public.routing_targets(bundle_id, model_key);
-CREATE INDEX routing_target_channel_idx ON public.routing_targets(bundle_id, channel_key);
 -- Mutable group selection is outside immutable bundle content.
 CREATE TABLE public.routing_group_bindings (
  group_id bigint PRIMARY KEY REFERENCES public.groups(id) ON DELETE RESTRICT,
@@ -135,7 +126,6 @@ BEGIN
     IF FOUND AND b.state = 'draft' AND (
         b.compiled_artifact IS NOT NULL OR b.source_digest IS NOT NULL OR b.request_models IS NOT NULL OR
         EXISTS (SELECT 1 FROM public.routing_models WHERE bundle_id=v_id) OR
-        EXISTS (SELECT 1 FROM public.routing_channels WHERE bundle_id=v_id) OR
         EXISTS (SELECT 1 FROM public.routing_targets WHERE bundle_id=v_id)
     ) THEN RAISE EXCEPTION 'draft publication must commit atomically' USING ERRCODE='23514'; END IF;
     RETURN NULL;
@@ -144,7 +134,7 @@ $$;
 DO $$
 DECLARE t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['bundles','models','channels','targets'] LOOP
+    FOREACH t IN ARRAY ARRAY['bundles','models','targets'] LOOP
         EXECUTE format('CREATE CONSTRAINT TRIGGER check_committed_draft AFTER INSERT OR UPDATE ON public.%I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.routing_check_committed_draft()', 'routing_' || t);
     END LOOP;
 END;
@@ -186,7 +176,7 @@ $$;
 DO $$
 DECLARE t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['models', 'channels', 'targets'] LOOP
+    FOREACH t IN ARRAY ARRAY['models', 'targets'] LOOP
         EXECUTE format('CREATE TRIGGER guard_bundle_content BEFORE INSERT OR UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.routing_guard_bundle_content()', 'routing_' || t);
     END LOOP;
 END;
@@ -197,7 +187,7 @@ CREATE FUNCTION public.routing_create_draft(p_base_bundle_id bigint, p_payload j
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE current_id bigint; result bigint;
 BEGIN
-    IF p_base_bundle_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.routing_bundles WHERE id=p_base_bundle_id AND state='published' AND deleted_at IS NULL) THEN
+    IF p_base_bundle_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.routing_bundles WHERE id=p_base_bundle_id AND active_version_id IS NOT NULL AND deleted_at IS NULL) THEN
         RAISE EXCEPTION 'source bundle must be published' USING ERRCODE='23514';
     END IF;
     IF p_actor IS NULL OR btrim(p_actor) = '' THEN
@@ -236,7 +226,7 @@ BEGIN
         RAISE EXCEPTION 'actor required' USING ERRCODE = '22023';
     END IF;
     SELECT * INTO b FROM public.routing_bundles WHERE id = p_bundle_id FOR UPDATE;
-    IF NOT FOUND THEN RAISE EXCEPTION 'bundle not found' USING ERRCODE = 'P0002'; END IF;
+    IF NOT FOUND OR (b.state='published' AND b.active_version_id IS NULL) THEN RAISE EXCEPTION 'configuration not found' USING ERRCODE = 'P0002'; END IF;
     IF EXISTS (SELECT 1 FROM public.routing_group_bindings WHERE bundle_id=p_bundle_id) THEN
         RAISE EXCEPTION 'configuration is in use; unbind groups before deleting' USING ERRCODE='55000';
     END IF;
@@ -282,7 +272,25 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'editable draft not found' USING ERRCODE='55000'; END IF;
 END;
 $$;
-CREATE FUNCTION public.routing_publish_bundle(p_bundle_id bigint, p_operation_id uuid)
+-- Keep the stable configuration and its bindings intact. The new candidate
+-- exists only inside the transaction which compiles and publishes it.
+CREATE FUNCTION public.routing_stage_replacement(p_id bigint,p_revision bigint,p_payload jsonb,p_title text,p_actor text)
+RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE current_id bigint; candidate bigint;
+BEGIN
+ IF p_actor IS NULL OR btrim(p_actor)='' THEN RAISE EXCEPTION 'actor required' USING ERRCODE='22023'; END IF;
+ SELECT active_version_id INTO current_id FROM public.routing_bundles
+ WHERE id=p_id AND deleted_at IS NULL AND active_version_id IS NOT NULL FOR NO KEY UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'published configuration not found' USING ERRCODE='P0002'; END IF;
+ IF NOT EXISTS (SELECT 1 FROM public.routing_bundles WHERE id=current_id AND revision=p_revision) THEN
+  RAISE EXCEPTION 'configuration revision conflict; reload before saving' USING ERRCODE='40001';
+ END IF;
+ INSERT INTO public.routing_bundles(base_bundle_id,revision,draft_payload,title,created_by,updated_by)
+ VALUES(p_id,p_revision+1,p_payload,p_title,p_actor,p_actor) RETURNING id INTO candidate;
+ RETURN candidate;
+END;
+$$;
+CREATE FUNCTION public.routing_publish_bundle(p_bundle_id bigint, p_operation_id uuid, p_replace_id bigint DEFAULT NULL)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE b public.routing_bundles%ROWTYPE; e public.routing_outbox%ROWTYPE;
 BEGIN
@@ -294,7 +302,14 @@ BEGIN
   RETURN e.event_id;
  END IF;
  IF b.deleted_at IS NOT NULL OR b.state <> 'draft' OR b.compiled_artifact IS NULL OR b.request_models IS NULL THEN RAISE EXCEPTION 'draft is not compiled' USING ERRCODE='55000'; END IF;
- UPDATE public.routing_bundles SET state='published',draft_payload=NULL,published_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=p_bundle_id;
+ UPDATE public.routing_bundles SET state='published',draft_payload=NULL,published_at=clock_timestamp(),updated_at=clock_timestamp(),
+  active_version_id=CASE WHEN p_replace_id IS NULL THEN p_bundle_id END WHERE id=p_bundle_id;
+ IF p_replace_id IS NOT NULL THEN
+  UPDATE public.routing_bundles AS root SET active_version_id=p_bundle_id,updated_by=b.updated_by,updated_at=clock_timestamp()
+  FROM public.routing_bundles AS previous WHERE root.id=p_replace_id AND root.deleted_at IS NULL
+   AND root.id=b.base_bundle_id AND previous.id=root.active_version_id AND previous.revision=b.revision-1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'configuration revision conflict' USING ERRCODE='40001'; END IF;
+ END IF;
  INSERT INTO public.routing_outbox(operation_id,bundle_id,event_kind,generation,source_digest,artifact_digest)
  VALUES(p_operation_id,p_bundle_id,'published',b.revision,b.source_digest,b.artifact_digest) RETURNING event_id INTO e.event_id;
  RETURN e.event_id;
@@ -309,7 +324,8 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'group not found' USING ERRCODE='P0002'; END IF;
  IF p_bundle_id IS NOT NULL THEN
   SELECT * INTO b FROM public.routing_bundles WHERE id=p_bundle_id FOR SHARE;
-  IF NOT FOUND OR b.deleted_at IS NOT NULL OR b.state <> 'published' THEN RAISE EXCEPTION 'only published bundles can be bound' USING ERRCODE='23514'; END IF;
+  IF NOT FOUND OR b.deleted_at IS NOT NULL OR b.active_version_id IS NULL THEN RAISE EXCEPTION 'only published bundles can be bound' USING ERRCODE='23514'; END IF;
+  SELECT * INTO STRICT b FROM public.routing_bundles WHERE id=b.active_version_id;
  END IF;
  SELECT revision INTO current_revision FROM public.routing_group_bindings WHERE group_id=p_group_id FOR UPDATE;
  IF COALESCE(current_revision,0) <> p_revision THEN RAISE EXCEPTION 'binding revision conflict' USING ERRCODE='40001'; END IF;
@@ -320,7 +336,7 @@ BEGIN
  RETURN p_revision+1;
 END;
 $$;
--- Operational state, separate from the eight-table configuration catalog.
+-- Operational state, separate from the configuration catalog.
 CREATE TABLE public.routing_execution_requests (
     request_id text PRIMARY KEY,
     bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
@@ -362,7 +378,7 @@ CREATE INDEX routing_execution_attempts_reconciliation_idx ON public.routing_exe
     WHERE state IN ('started', 'pending_reconciliation');
 
 -- Grant only reviewed per-role privileges; never app ownership/TRUNCATE/DDL.
-REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_channels, public.routing_targets, public.routing_group_bindings, public.routing_group_account_priorities, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
+REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_targets, public.routing_group_bindings, public.routing_group_account_priorities, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
 REVOKE ALL ON SEQUENCE public.routing_bundles_id_seq, public.routing_outbox_event_id_seq FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.routing_check_committed_draft(),
     public.routing_guard_bundle_content(),
@@ -372,13 +388,14 @@ REVOKE ALL ON FUNCTION public.routing_check_committed_draft(),
     public.routing_lock_draft(bigint, bigint),
     public.routing_store_artifact(bigint, text, text, text, jsonb, jsonb),
     public.routing_store_source(bigint,jsonb,jsonb,jsonb),
-    public.routing_publish_bundle(bigint, uuid), public.routing_bind_group(bigint, bigint, bigint, text) FROM PUBLIC;
+    public.routing_stage_replacement(bigint,bigint,jsonb,text,text),
+    public.routing_publish_bundle(bigint, uuid, bigint), public.routing_bind_group(bigint, bigint, bigint, text) FROM PUBLIC;
 COMMENT ON TABLE public.routing_models IS 'A model owns its price: currency, meter scheme, rates and tiering are non-null columns of the same row.';
-COMMENT ON TABLE public.routing_targets IS 'Model/channel references are mandatory; actual pricing is an optional same-row override of the model price.';
+COMMENT ON TABLE public.routing_targets IS 'Each execution target owns its platform and template; actual pricing is an optional same-row override of the model price.';
 COMMENT ON TABLE public.routing_outbox IS 'Transactional release log, idempotency record and at-least-once notification source.';
 COMMENT ON TABLE public.routing_execution_attempts IS 'Operational execution audit; priced records are not settled user charges.';
 COMMENT ON COLUMN public.routing_bundles.draft_payload IS 'Editable draft input, cleared atomically on publication.';
 COMMENT ON COLUMN public.routing_models.rates IS 'Structured rate array with decimal strings; validated and compiled by the SDK pricing scheme.';
 COMMENT ON COLUMN public.routing_targets.protocol IS 'auto selects only standard generation interfaces. Special protocols require an explicit target.';
-COMMENT ON COLUMN public.routing_channels.endpoint_config IS 'API key pools match the credential base URL; secrets remain outside bundles.';
+COMMENT ON COLUMN public.routing_targets.endpoint IS 'API key pools match the credential base URL; secrets remain outside bundles.';
 COMMIT;

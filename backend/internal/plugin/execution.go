@@ -14,8 +14,8 @@ import (
 var _ execution.Executor = (*PluginInstance)(nil)
 
 // ExecutionPlatforms lists loaded gateway platforms that can serve execution
-// contracts. Catalogs without channels still carry model prices, so callers
-// need these platforms' metering schemes even before a channel exists.
+// contracts. Catalogs without active targets still need metering schemes
+// to validate their registered model prices.
 func (m *Manager) ExecutionPlatforms() []string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -40,7 +40,7 @@ func (m *Manager) ExecutionPlatforms() []string {
 // attempt would bypass capability checks after a plugin reload.
 func (m *Manager) DiscoverExecution(ctx context.Context, platforms []string) (*routingbundle.Discovery, map[string]execution.Executor, error) {
 
-	// An empty selection discovers metering providers before channels exist.
+	// An empty selection discovers metering providers before targets exist.
 	// Explicit dependencies must never silently skip an unsupported executor.
 	optional := len(platforms) == 0
 	if optional {

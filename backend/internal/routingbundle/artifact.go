@@ -37,7 +37,6 @@ type artifactBinding struct {
 	ContractSignature string      `json:"contract_signature"`
 	Target            string      `json:"target"`
 	Model             string      `json:"model"`
-	Channel           string      `json:"channel"`
 	Platform          string      `json:"platform"`
 	UpstreamModel     string      `json:"upstream_model"`
 	Protocol          protocol.ID `json:"protocol"`
@@ -76,7 +75,7 @@ func plansArtifact(plans map[string]Plan) map[string]artifactPlan {
 	for key, p := range plans {
 		x := artifactPlan{Policy: clonePolicy(p.Policy), Requested: p.RequestedModel, MinEffort: p.MinEffort}
 		for _, b := range p.Candidates {
-			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, Target: b.TargetKey, Model: b.RegisteredModel, Channel: b.ChannelKey, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ChargePrice: b.ChargePrice.Key(), ActualPrice: b.ActualPrice.Key()})
+			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, Target: b.TargetKey, Model: b.RegisteredModel, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ChargePrice: b.ChargePrice.Key(), ActualPrice: b.ActualPrice.Key()})
 		}
 		result[key] = x
 	}

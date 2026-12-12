@@ -1,6 +1,5 @@
 import type {
   RoutingCatalog,
-  RoutingChannel,
   RoutingModel,
   RoutingPricing,
   RoutingTarget,
@@ -15,7 +14,6 @@ export const priceDimensions = [
 ];
 export const emptyCatalog = (): RoutingCatalog => ({
   models: [],
-  channels: [],
   targets: [],
   requests: [],
   contracts: [],
@@ -50,16 +48,11 @@ export const defaultPricing = (): RoutingPricing => ({
   rates: priceDimensions.map(({ id }) => ({ dimension: id, amount: '0', per: '1000000' })),
 });
 export const newModel = (): RoutingModel => ({ key: '', enabled: true, pricing: defaultPricing() });
-export const newChannel = (platform = 'openai'): RoutingChannel => ({
-  key: '',
-  platform,
-  enabled: true,
-  execution_template: 'api_key',
-});
-export const newTarget = (): RoutingTarget => ({
+export const newTarget = (platform = 'openai', execution_template = 'api_key'): RoutingTarget => ({
   key: '',
   model_key: '',
-  channel_key: '',
+  platform,
+  execution_template,
   enabled: true,
   upstream_model: '',
 });
@@ -90,7 +83,7 @@ export function parseCatalog(text: string): RoutingCatalog {
   if (new TextEncoder().encode(text).length > 16 * 1024 * 1024) throw Error('配置超过 16 MiB');
   const value: unknown = JSON.parse(text);
   if (!object(value)) throw Error('配置必须是 JSON 对象');
-  const sections = ['models', 'channels', 'targets', 'requests', 'contracts'] as const;
+  const sections = ['models', 'targets', 'requests', 'contracts'] as const;
   for (const key of Object.keys(value))
     if (![...sections, 'policy_snapshot', 'bundle_id'].includes(key)) throw Error(`未知配置字段 ${key}`);
   for (const key of sections)
@@ -105,27 +98,16 @@ export function parseCatalog(text: string): RoutingCatalog {
       (model.profile.tags !== undefined && !strings(model.profile.tags))
     ))) throw Error(`实际模型 ${model.key} 的资料格式无效`);
   }
-  for (const channel of catalog.channels) {
-    for (const key of Object.keys(channel))
-      if (
-        ![
-          'key',
-          'enabled',
-          'platform',
-          'display_name',
-          'execution_template',
-          'endpoint_config',
-          'capability_overrides',
-        ].includes(key)
-      )
-        throw Error(`渠道字段 ${key} 无效；账号授权仅由分组管理`);
-    if (typeof channel.execution_template !== 'string' || typeof channel.platform !== 'string' ||
-      !optionalStrings(channel.display_name) || (channel.endpoint_config !== undefined &&
-        (!object(channel.endpoint_config) || !optionalStrings(channel.endpoint_config.endpoint) || Object.keys(channel.endpoint_config).some((k) => k !== 'endpoint'))))
-      throw Error(`渠道 ${channel.key} 的接入设置格式无效`);
-  }
   for (const target of catalog.targets) {
-    if (!optionalStrings(target.model_key, target.channel_key, target.upstream_model, target.protocol, target.max_effort))
+    for (const key of Object.keys(target))
+      if (!['key', 'enabled', 'model_key', 'platform', 'execution_template', 'endpoint', 'capability_overrides',
+        'upstream_model', 'protocol', 'verified', 'max_effort', 'actual_pricing'].includes(key))
+        throw Error(`线路字段 ${key} 无效；账号授权仅由分组管理`);
+    if (typeof target.platform !== 'string' || typeof target.execution_template !== 'string' ||
+      typeof target.model_key !== 'string' || typeof target.upstream_model !== 'string' || typeof target.enabled !== 'boolean' ||
+      (target.verified !== undefined && typeof target.verified !== 'boolean') ||
+      (target.capability_overrides !== undefined && !object(target.capability_overrides)) ||
+      !optionalStrings(target.endpoint, target.protocol, target.max_effort))
       throw Error(`线路 ${target.key} 的接入设置格式无效`);
     if (target.actual_pricing !== undefined && !isPricing(target.actual_pricing))
       throw Error(`线路 ${target.key} 的成本价格式无效`);
@@ -153,16 +135,6 @@ export function renameModel(catalog: RoutingCatalog, index: number, key: string)
     })),
   };
 }
-export function renameChannel(catalog: RoutingCatalog, index: number, key: string) {
-  const old = catalog.channels[index]?.key;
-  return {
-    ...catalog,
-    channels: catalog.channels.map((channel, pos) => (pos === index ? { ...channel, key } : channel)),
-    targets: catalog.targets.map((target) =>
-      old && target.channel_key === old ? { ...target, channel_key: key } : target,
-    ),
-  };
-}
 export function removeModel(catalog: RoutingCatalog, index: number) {
   const key = catalog.models[index]?.key;
   return {
@@ -174,12 +146,5 @@ export function removeModel(catalog: RoutingCatalog, index: number) {
       const models = request.models.filter((model) => model !== key);
       return models.length ? [{ ...request, models }] : [];
     }),
-  };
-}
-export function removeChannel(catalog: RoutingCatalog, index: number) {
-  return {
-    ...catalog,
-    channels: catalog.channels.filter((_, pos) => pos !== index),
-    targets: catalog.targets.filter((target) => target.channel_key !== catalog.channels[index]?.key),
   };
 }

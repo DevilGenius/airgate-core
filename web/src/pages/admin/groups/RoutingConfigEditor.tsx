@@ -35,8 +35,8 @@ async function loadDocument(summary: RoutingDraftSummary): Promise<EditorDocumen
     if (!row.payload) throw new Error('草稿内容为空');
     return makeDocument(parseCatalog(formatRouting(row.payload)), row.title ?? '', row, row.base_bundle_id ?? null);
   }
-  const { catalog, state } = await routingApi.bundle(summary.id);
-  return makeDocument(parseCatalog(formatRouting(catalog)), summary.title, { id: summary.id, title: summary.title, revision: summary.revision, state }, summary.id);
+  const { catalog, state, title, revision } = await routingApi.bundle(summary.id);
+  return makeDocument(parseCatalog(formatRouting(catalog)), title, { id: summary.id, title, revision, state }, summary.id);
 }
 
 async function loadIndex() {
@@ -70,7 +70,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const { platforms, platformName } = usePlatforms();
   const { catalog, title, text, row, dirty, baseBundleID } = document;
   const bindingBundle = row?.state === 'published' ? row : null;
-  const published = !!bindingBundle && !dirty;
+  const published = !!bindingBundle;
   const needsGroups = view === 'overview';
   const boundGroups = published && row ? index.bindings.filter((item) => item.bundle_id === row.id).length : 0;
 
@@ -149,6 +149,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     if (busy) return;
     const next = { ...document, ...patch };
     if (next.title === title && next.text === text) return;
+    setNotice('');
     setDocument({ ...next, dirty: true });
   }
 
@@ -156,7 +157,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     if (busy) return;
     if (!dirty) return action();
     setConfirmation({ title: '放弃未保存的修改？',
-      message: '临时草稿只在当前编辑中有效，未保存到服务器的修改将丢失。',
+      message: '未保存的修改只在当前编辑中有效，离开后将丢失。',
       confirmLabel: closing ? '放弃并关闭' : '放弃并继续', cancelLabel: '继续编辑', onConfirm: action });
   }
 
@@ -187,9 +188,13 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   }
 
   async function persist(value = currentCatalog()) {
-    if (published) throw new Error('请先编辑配置以创建本地草稿');
     const name = title.trim() || timestampConfigName();
-    let current = row?.state === 'draft' ? row : null;
+    let current = row;
+    if (current?.state === 'published') {
+      const saved = await routingApi.replace({ ...current, title: name }, value);
+      setDocument(makeDocument(value, name, saved, current.id));
+      return saved;
+    }
     if (!current) {
       current = await routingApi.create(baseBundleID, value);
       setDocument({ ...document, row: current, dirty: true });
@@ -235,8 +240,8 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   function remove() {
     if (dirty) {
-      setConfirmation({ title: '丢弃临时草稿？', message: '仅清除本次修改，不会删除服务器配置或改变分组绑定。',
-        confirmLabel: '丢弃草稿', onConfirm: () => void run(async () => {
+      setConfirmation({ title: '放弃未保存的修改？', message: '仅清除本次修改，不会删除服务器配置或改变分组绑定。',
+        confirmLabel: '放弃修改', onConfirm: () => void run(async () => {
           const original = index.rows.find((item) => item.id === (row?.id ?? baseBundleID)) ?? index.rows[0];
           install(original ? await loadDocument(original) : makeDocument());
         }) });
@@ -254,11 +259,9 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     });
   }
 
-  const origin = row?.id ?? baseBundleID;
-  const bundleDetails = dirty ? (origin ? `基于配置 #${origin}` : '新配置')
-    : row ? `#${row.id} · 修订 ${row.revision}` : '新配置';
-  const status = busy ? '处理中…' : dirty ? '临时草稿 · 关闭后不保留'
-    : published ? '已发布 · 编辑将另存为草稿' : row ? '草稿已保存到服务器' : '新配置尚未保存';
+  const bundleDetails = row ? `#${row.id} · 修订 ${row.revision}` : baseBundleID ? `复制自配置 #${baseBundleID}` : '新配置';
+  const status = busy ? '处理中…' : published ? (dirty ? '保存后将同步更新所有已绑定分组' : '已发布')
+    : dirty ? '临时草稿 · 关闭后不保留' : row ? '草稿已保存到服务器' : '新配置尚未保存';
 
   return (
     <RoutingConfirmationContext.Provider value={setConfirmation}>
@@ -271,7 +274,13 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
           <p role="status" className={styles.footerStatus}>{status}</p>
           <div className={styles.footerActions}>
             <Button variant="ghost" isDisabled={busy} onPress={close}>关闭</Button>
-            {!published && <>
+            {published ? (
+              <Button variant="primary" isDisabled={busy || !dirty} onPress={() => void run(async () => {
+                const saved = await persist();
+                setNotice(`配置 #${saved.id} 已更新，分组绑定保持不变。`);
+                await refresh();
+              })}>保存并生效</Button>
+            ) : <>
               <Button variant="secondary" isDisabled={busy || (!!row && !dirty)} onPress={() => void run(async () => {
                 await persist();
                 setNotice('草稿已保存到服务器，分组绑定不受影响。');
@@ -295,7 +304,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
                     placeholder="留空时自动命名" disabled={busy} onChange={(event) => edit({ title: event.target.value })} />
                   <InputGroup.Suffix className={styles.bundleNameStatus}>
                     <span className={styles.bundleState} data-state={published ? 'published' : 'draft'}>
-                      {published ? '已发布' : dirty ? '临时草稿' : row ? '服务器草稿' : '草稿'}
+                      {published ? (dirty ? '未保存' : '已发布') : dirty ? '临时草稿' : row ? '服务器草稿' : '草稿'}
                     </span>
                   </InputGroup.Suffix>
                 </InputGroup>
@@ -306,9 +315,9 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
                   <Button variant="ghost" size="sm" isDisabled={busy || (!row && !dirty)} onPress={copy}>
                     <CopyPlus aria-hidden="true" size={16} /> <span className={styles.bundleLabel}>复制为草稿</span>
                   </Button>
-                  <span className={styles.bundleRemove} title={boundGroups ? '解除分组绑定后才可删除此版本。' : undefined}>
-                    <Button variant="danger" size="sm" isDisabled={busy || (!row && !dirty) || !!boundGroups} onPress={remove}>
-                      <Trash2 aria-hidden="true" size={16} /> <span className={styles.bundleLabel}>{dirty ? '丢弃临时草稿' : '删除'}</span>
+                  <span className={styles.bundleRemove} title={boundGroups && !dirty ? '解除分组绑定后才可删除此配置。' : undefined}>
+                    <Button variant="danger" size="sm" isDisabled={busy || (!dirty && (!row || !!boundGroups))} onPress={remove}>
+                      <Trash2 aria-hidden="true" size={16} /> <span className={styles.bundleLabel}>{dirty ? '放弃修改' : '删除'}</span>
                     </Button>
                   </span>
                 </div>

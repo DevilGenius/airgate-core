@@ -46,14 +46,14 @@ func TestCredentialAccountsSupportsMixedPlatformsAndLiveMembership(t *testing.T)
 	}
 }
 
-func TestChannelScope(t *testing.T) {
+func TestAPIEndpointScope(t *testing.T) {
 	var accounts []*ent.Account
 	for i, base := range []string{"", "https://api.openai.com/v1", "https://relay.test/a/v1/", "https://relay.test/b"} {
 		accounts = append(accounts, &ent.Account{ID: i + 1, Type: "apikey", Platform: "openai", Credentials: map[string]string{"base_url": base}})
 	}
 	g := buildGroupNode(&ent.Group{ID: 1, Edges: ent.GroupEdges{Accounts: accounts}})
 	if len(g.CredentialAccounts("openai", "apikey", "m", "")) != 2 || g.CredentialAccount(3, "openai", "apikey", "m", "https://relay.test/b") != nil {
-		t.Fatal("API channels mixed")
+		t.Fatal("API endpoint pools mixed")
 	}
 	if pool := g.CredentialAccounts("openai", "apikey", "m", "https://relay.test/a"); len(pool) != 1 || pool[0].ID != 3 {
 		t.Fatal(pool)

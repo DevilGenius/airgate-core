@@ -46,7 +46,7 @@ type recordedOutcome struct {
 }
 
 func identityJSON(record AttemptRecord) ([]byte, error) {
-	if record.RequestID == "" || record.AttemptID == "" || record.BundleID <= 0 || record.TargetKey == "" || record.ChannelKey == "" || record.AccountID == "" || record.RequestedModel == "" || record.EffectiveModel == "" || record.ExecutionModel == "" {
+	if record.RequestID == "" || record.AttemptID == "" || record.BundleID <= 0 || record.TargetKey == "" || record.AccountID == "" || record.RequestedModel == "" || record.EffectiveModel == "" || record.ExecutionModel == "" {
 		return nil, errors.New("incomplete attempt identity")
 	}
 	if err := record.Interface.Validate(); err != nil {

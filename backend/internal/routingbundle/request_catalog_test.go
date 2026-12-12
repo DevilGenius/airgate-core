@@ -6,7 +6,6 @@ import (
 
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/pricing"
-	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 type testValidation struct{}
@@ -23,7 +22,7 @@ func TestCognitionAndVerificationAreIndependentHardConstraints(t *testing.T) {
 	}
 }
 
-func (testValidation) ResolveBinding(Target, Channel, Model, protocol.ID) (ExecutionProfile, metering.Scheme, error) {
+func (testValidation) ResolveBinding(Target, Model) (ExecutionProfile, metering.Scheme, error) {
 	return ExecutionProfile{Signature: "fixture", AccountType: "apikey"}, testMeterScheme(), nil
 }
 func (testValidation) MeterScheme(string, int) (metering.Scheme, error) {
@@ -36,7 +35,7 @@ func testPrice() Price {
 	return Price{Currency: "USD", Scheme: "tokens", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1000000"}}}
 }
 func fixture() Catalog {
-	return Catalog{ID: 1, Models: []Model{{Key: "a", Enabled: true, Pricing: testPrice()}, {Key: "b", Enabled: true, Pricing: testPrice()}, {Key: "c", Enabled: true, Pricing: testPrice()}}, Channels: []Channel{{Key: "openai", Platform: "openai", Enabled: true}, {Key: "claude", Platform: "claude", Enabled: true}}, Targets: []Target{{Key: "primary", Enabled: true, Model: "b", Channel: "openai", UpstreamModel: "upstream-b", Protocol: "protocol-a"}, {Key: "backup", Enabled: true, Model: "c", Channel: "claude", UpstreamModel: "upstream-c", Protocol: "protocol-b"}}, Requests: []RequestModel{{Key: "a", Models: []string{"b", "c"}, CredentialTypes: []string{"apikey"}}}}
+	return Catalog{ID: 1, Models: []Model{{Key: "a", Enabled: true, Pricing: testPrice()}, {Key: "b", Enabled: true, Pricing: testPrice()}, {Key: "c", Enabled: true, Pricing: testPrice()}}, Targets: []Target{{Key: "primary", Enabled: true, Model: "b", Platform: "openai", ExecutionTemplate: "api_key", UpstreamModel: "upstream-b", Protocol: "protocol-a"}, {Key: "backup", Enabled: true, Model: "c", Platform: "claude", ExecutionTemplate: "api_key", UpstreamModel: "upstream-c", Protocol: "protocol-b"}}, Requests: []RequestModel{{Key: "a", Models: []string{"b", "c"}, CredentialTypes: []string{"apikey"}}}}
 }
 func TestModelFallbackPricesSelectedModel(t *testing.T) {
 	catalog := fixture()

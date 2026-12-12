@@ -33,25 +33,18 @@ type Model struct {
 	Pricing         Price           `json:"pricing"`
 }
 
-type Channel struct {
-	DisplayName         string          `json:"display_name,omitempty"`
-	ExecutionTemplate   string          `json:"execution_template"`
-	EndpointConfig      json.RawMessage `json:"endpoint_config,omitempty"`
-	CapabilityOverrides json.RawMessage `json:"capability_overrides,omitempty"`
+type Target struct {
 	Key                 string          `json:"key"`
 	Enabled             bool            `json:"enabled"`
+	Model               string          `json:"model_key"`
 	Platform            string          `json:"platform"`
-}
-
-type Target struct {
-	Key           string      `json:"key"`
-	Enabled       bool        `json:"enabled"`
-	Model         string      `json:"model_key"`
-	Channel       string      `json:"channel_key"`
-	UpstreamModel string      `json:"upstream_model"`
-	Protocol      protocol.ID `json:"protocol,omitempty"`
-	Verified      bool        `json:"verified,omitempty"`
-	MaxEffort     string      `json:"max_effort,omitempty"`
+	ExecutionTemplate   string          `json:"execution_template"`
+	Endpoint            string          `json:"endpoint,omitempty"`
+	CapabilityOverrides json.RawMessage `json:"capability_overrides,omitempty"`
+	UpstreamModel       string          `json:"upstream_model"`
+	Protocol            protocol.ID     `json:"protocol,omitempty"`
+	Verified            bool            `json:"verified,omitempty"`
+	MaxEffort           string          `json:"max_effort,omitempty"`
 	// ActualPricing optionally overrides the actual cost of this execution
 	// target. Nil means the target is priced by the model it executes.
 	ActualPricing *Price `json:"actual_pricing,omitempty"`
@@ -61,7 +54,6 @@ type Target struct {
 type Catalog struct {
 	ID             int64           `json:"bundle_id"`
 	Models         []Model         `json:"models"`
-	Channels       []Channel       `json:"channels"`
 	Targets        []Target        `json:"targets"`
 	Requests       []RequestModel  `json:"requests"`
 	Contracts      []Contract      `json:"contracts"`
@@ -97,7 +89,6 @@ type Binding struct {
 	profile                ExecutionProfile
 	TargetKey              string
 	RegisteredModel        string
-	ChannelKey             string
 	Platform               string
 	UpstreamModel          string
 	Protocol               protocol.ID

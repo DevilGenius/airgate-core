@@ -6,7 +6,6 @@ import (
 
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/pricing"
-	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 type schemaValidation struct {
@@ -44,7 +43,7 @@ func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 }
 
 func (v schemaValidation) MeterScheme(string, int) (metering.Scheme, error) { return v.schema, nil }
-func (v schemaValidation) ResolveBinding(Target, Channel, Model, protocol.ID) (ExecutionProfile, metering.Scheme, error) {
+func (v schemaValidation) ResolveBinding(Target, Model) (ExecutionProfile, metering.Scheme, error) {
 	profile := ExecutionProfile{Signature: "fixture-contract", AccountType: "apikey"}
 	if v.binding != nil {
 		return profile, *v.binding, nil

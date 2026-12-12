@@ -9,8 +9,9 @@ import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, Ta
 import { useRoutingConfirmation } from './Confirmation';
 import { TargetsPanel } from './TargetsPanel';
 
-export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex, onSelect, onManageChannels, onOpenRequest, onAddAlias }: CatalogPanelProps & {
-  onManageChannels: (index?: number) => void;
+export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex, onSelect, platforms, platformName, onOpenRequest, onAddAlias }: CatalogPanelProps & {
+  platforms: string[];
+  platformName: (platform: string) => string;
   onOpenRequest: (index: number) => void;
   onAddAlias: (modelKey: string) => void;
 }) {
@@ -87,7 +88,7 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
           </Collapsible>
         </section>
         <PriceFields pricing={model.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />
-        <TargetsPanel key={model.key} model={model} catalog={catalog} onChange={onChange} disabled={disabled} onManageChannels={onManageChannels} />
+        <TargetsPanel key={model.key} model={model} catalog={catalog} onChange={onChange} disabled={disabled} platforms={platforms} platformName={platformName} />
         <section className={styles.card}>
           <div className={styles.sectionHead}>
             <div><h4>关联请求名</h4><p className={styles.hint}>这里只显示直接引用此模型的请求；按接口自动匹配的请求不在此列。</p></div>

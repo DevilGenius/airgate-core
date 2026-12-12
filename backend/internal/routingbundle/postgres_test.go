@@ -39,9 +39,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	repo := &Repository{DB: db}
 	pub := Publisher{Store: repo, Runtime: &Runtime{}, Validation: testValidation{}}
 	source := fixture()
-	for index := range source.Channels {
-		source.Channels[index].ExecutionTemplate = "api_key"
-	}
+	source.Targets[0].Endpoint = "https://relay.example/v1"
 	source.ID = 0
 	raw, _ := json.Marshal(source)
 	id, err := repo.CreateDraft(ctx, nil, raw, "test")
@@ -92,6 +90,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if err != nil || peer.EffectivePriority(10, 80) != 80 {
 		t.Fatal(err)
 	}
+	testPostgresReplacePublished(t, repo, &pub, id, raw)
 	listed, err := repo.CredentialPriorities(ctx, 1)
 	if err != nil || len(listed) != 1 || listed[0].Override == nil || *listed[0].Override != 0 {
 		t.Fatal(listed, err)
@@ -137,6 +136,115 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	var clean bool
 	if err = db.QueryRow(`SELECT state='draft' AND draft_payload IS NOT NULL AND request_models IS NULL AND NOT EXISTS(SELECT FROM routing_models WHERE bundle_id=$1) FROM routing_bundles WHERE id=$1`, bad).Scan(&clean); err != nil || !clean {
 		t.Fatal("failed publication leaked state", err)
+	}
+}
+
+func testPostgresReplacePublished(t *testing.T, repo *Repository, pub *Publisher, id int64, raw json.RawMessage) {
+	t.Helper()
+	ctx := t.Context()
+	before, err := pub.Runtime.CaptureGroup(1, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := DecodeCatalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Targets[0].Key = "replacement"
+	catalog.Targets[0].UpstreamModel = "new-upstream"
+	payload, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := Replacement{Revision: 1, Actor: "test", Title: "updated", Payload: payload}
+	result, err := pub.ReplacePublished(ctx, repo, id, change)
+	if err != nil || result.BundleID != id {
+		t.Fatal(result, err)
+	}
+	first, err := pub.Runtime.CaptureGroup(1, id)
+	if err != nil || first.ID() == id || first.EffectivePriority(10, 80) != 0 {
+		t.Fatal("replacement did not preserve group priority", err)
+	}
+	second, err := pub.Runtime.CaptureGroup(2, id)
+	if err != nil || second.ID() != first.ID() || second.EffectivePriority(10, 80) != 80 {
+		t.Fatal("groups did not switch together", err)
+	}
+	for shot, want := range map[*Snapshot]string{before: "upstream-b", first: "new-upstream", second: "new-upstream"} {
+		plan, err := shot.Resolve(Request{Model: "a"})
+		if err != nil || plan.Candidates[0].UpstreamModel != want {
+			t.Fatal("wrong execution version", err)
+		}
+	}
+	// Even an attempt starting after the swap can reference the original target.
+	if _, err := repo.DB.Exec(`INSERT INTO routing_execution_requests(request_id,bundle_id,identity) VALUES('old-request',$1,'{}')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DB.Exec(`INSERT INTO routing_execution_attempts(attempt_id,request_id,bundle_id,target_key,identity) VALUES('old-attempt','old-request',$1,'primary','{}')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pub.ReplacePublished(ctx, repo, id, change); err == nil {
+		t.Fatal("stale revision accepted")
+	}
+	catalog.Requests[0].Contract = "missing"
+	change.Revision, change.Title = 2, "invalid"
+	change.Payload, err = json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pub.ReplacePublished(ctx, repo, id, change); err == nil {
+		t.Fatal("invalid replacement accepted")
+	}
+	if shot, err := pub.Runtime.CaptureGroup(1, id); err != nil || shot != first {
+		t.Fatal("failed save replaced snapshot", err)
+	}
+	item, current, err := repo.PublishedConfig(ctx, id)
+	if err != nil || item.Revision != 2 || item.Title != "updated" || current.ID != id || current.Targets[1].Key != "replacement" || current.Targets[1].Endpoint != "https://relay.example/v1" || current.Targets[1].Platform != "openai" || current.Targets[1].ExecutionTemplate != "api_key" {
+		t.Fatal(item, err)
+	}
+	rows, err := repo.Bundles(ctx, 0, 50)
+	if err != nil || len(rows) != 1 || rows[0].ID != id || rows[0].Revision != 2 {
+		t.Fatal(rows, err)
+	}
+	if drafts, err := repo.Drafts(ctx, 50); err != nil || len(drafts) != 0 {
+		t.Fatal("save leaked drafts", drafts, err)
+	}
+	if _, err := repo.ChangeBindings(ctx, first.ID(), []BindingChange{{GroupID: 1, Action: "bind"}}, "test"); err == nil {
+		t.Fatal("internal version is bindable")
+	}
+	if err := pub.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if shot, err := pub.Runtime.CaptureGroup(1, id); err != nil || shot.ID() != first.ID() {
+		t.Fatal("reconciliation lost replacement", err)
+	}
+	change.Payload, change.Title = raw, "third"
+	// Separate publishers have independent locks, as on two application nodes.
+	other := &Publisher{Store: repo, Validation: testValidation{}, Runtime: &Runtime{}}
+	start, outcomes := make(chan struct{}), make(chan error, 2)
+	for _, node := range []*Publisher{pub, other} {
+		go func() {
+			<-start
+			_, err := node.ReplacePublished(ctx, repo, id, change)
+			outcomes <- err
+		}()
+	}
+	close(start)
+	var successes int
+	for range 2 {
+		if err := <-outcomes; err == nil {
+			successes++
+		} else {
+			var conflict interface{ SQLState() string }
+			if !errors.As(err, &conflict) || conflict.SQLState() != "40001" {
+				t.Fatalf("expected a revision conflict: %v", err)
+			}
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("concurrent saves: %d succeeded", successes)
+	}
+	if item, _, err := repo.PublishedConfig(ctx, id); err != nil || item.Revision != 3 || item.Title != "third" {
+		t.Fatal(item, err)
 	}
 }
 

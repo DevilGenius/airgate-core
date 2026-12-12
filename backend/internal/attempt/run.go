@@ -33,7 +33,6 @@ type AttemptRecord struct {
 	AttemptID      string
 	BundleID       int64
 	TargetKey      string
-	ChannelKey     string
 	RequestedModel string
 	EffectiveModel string
 	ExecutionModel string
@@ -150,7 +149,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		attempt.Model = binding.UpstreamModel
 		record := AttemptRecord{
 			RequestID: req.RequestID, AttemptID: attempt.AttemptID, BundleID: plan.BundleID,
-			TargetKey: binding.TargetKey, ChannelKey: binding.ChannelKey,
+			TargetKey:      binding.TargetKey,
 			RequestedModel: plan.RequestedModel, EffectiveModel: binding.RegisteredModel,
 			ExecutionModel: binding.UpstreamModel, AccountID: attempt.Account.ID, Interface: attempt.Interface,
 		}

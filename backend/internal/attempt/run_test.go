@@ -15,7 +15,7 @@ import (
 
 type runnerValidation struct{}
 
-func (v runnerValidation) ResolveBinding(routingbundle.Target, routingbundle.Channel, routingbundle.Model, protocol.ID) (routingbundle.ExecutionProfile, metering.Scheme, error) {
+func (v runnerValidation) ResolveBinding(routingbundle.Target, routingbundle.Model) (routingbundle.ExecutionProfile, metering.Scheme, error) {
 	schema, err := v.MeterScheme("", 0)
 	return routingbundle.ExecutionProfile{Signature: "fixture-contract", AccountType: "apikey"}, schema, err
 }
@@ -82,11 +82,10 @@ func runnerFixture(t *testing.T, provider execution.Executor) (*Runner, *runnerJ
 	t.Helper()
 	price := routingbundle.Price{Currency: "USD", Scheme: "test", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}
 	c := routingbundle.Catalog{ID: 1,
-		Models:   []routingbundle.Model{{Key: "client", Enabled: true, Pricing: price}, {Key: "backup", Enabled: true, Pricing: price}},
-		Channels: []routingbundle.Channel{{Key: "channel", Platform: "test", Enabled: true}},
+		Models: []routingbundle.Model{{Key: "client", Enabled: true, Pricing: price}, {Key: "backup", Enabled: true, Pricing: price}},
 		Targets: []routingbundle.Target{
-			{Key: "first", Model: "client", Channel: "channel", UpstreamModel: "first", Protocol: "test-protocol", Enabled: true},
-			{Key: "second", Model: "backup", Channel: "channel", UpstreamModel: "second", Protocol: "test-protocol", Enabled: true},
+			{Key: "first", Model: "client", Platform: "test", ExecutionTemplate: "api_key", UpstreamModel: "first", Protocol: "test-protocol", Enabled: true},
+			{Key: "second", Model: "backup", Platform: "test", ExecutionTemplate: "api_key", UpstreamModel: "second", Protocol: "test-protocol", Enabled: true},
 		},
 		Requests: []routingbundle.RequestModel{{Key: "client", Models: []string{"client", "backup"}, CredentialTypes: []string{"apikey"}}},
 	}

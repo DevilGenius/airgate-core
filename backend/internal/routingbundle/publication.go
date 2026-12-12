@@ -37,15 +37,11 @@ func (p *Publisher) discover(ctx context.Context, catalog Catalog) (Validation, 
 		if v == nil {
 			return nil, nil, errors.New("discovery returned no validator")
 		}
-		platforms := make(map[string]string, len(catalog.Channels))
-		for _, channel := range catalog.Channels {
-			platforms[channel.Key] = channel.Platform
-		}
 		for _, target := range catalog.Targets {
 			if !target.Enabled {
 				continue
 			}
-			if platform := platforms[target.Channel]; platform == "" || executors[platform] == nil {
+			if target.Platform == "" || executors[target.Platform] == nil {
 				return nil, nil, fmt.Errorf("target %s has no execution handle", target.Key)
 			}
 		}
@@ -97,15 +93,16 @@ func (p *Publisher) Reconcile(ctx context.Context) (err error) {
 			continue
 		}
 		live = append(live, binding)
-		if snapshots[binding.BundleID] != nil || failures[binding.BundleID] != "" {
+		version := binding.version()
+		if snapshots[version] != nil || failures[version] != "" {
 			continue
 		}
-		snapshot, loadErr := p.loadSnapshot(ctx, binding.BundleID)
+		snapshot, loadErr := p.loadSnapshot(ctx, version)
 		if loadErr != nil {
-			failures[binding.BundleID] = loadErr.Error()
+			failures[version] = loadErr.Error()
 			continue
 		}
-		snapshots[binding.BundleID] = snapshot
+		snapshots[version] = snapshot
 	}
 	latest, err := p.Store.Bindings(ctx)
 	if err != nil {
@@ -115,6 +112,13 @@ func (p *Publisher) Reconcile(ctx context.Context) (err error) {
 		return left.GroupID == right.GroupID && left.BundleID == right.BundleID && left.Revision == right.Revision && maps.Equal(left.Priorities, right.Priorities)
 	}) {
 		return errors.New("group bindings changed during snapshot load; retry reconciliation")
+	}
+	for i := range bindings {
+		if bindings[i].VersionID != latest[i].VersionID {
+			// Another node published while loading. Keep the previous complete
+			// root until the next refresh rather than installing a stale version.
+			return nil
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err

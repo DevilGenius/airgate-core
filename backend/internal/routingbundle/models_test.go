@@ -13,7 +13,7 @@ type customNativeValidation struct {
 	conflict bool
 }
 
-func (v customNativeValidation) ResolveBinding(target Target, _ Channel, _ Model, _ protocol.ID) (ExecutionProfile, metering.Scheme, error) {
+func (v customNativeValidation) ResolveBinding(target Target, _ Model) (ExecutionProfile, metering.Scheme, error) {
 	id := protocol.ID("custom-protocol")
 	if v.conflict && target.Key == "backup" {
 		id = "different-protocol"
@@ -39,7 +39,7 @@ func TestNativeIngressIsCompiledFromOpenProtocolCapabilities(t *testing.T) {
 
 type responsePaths struct{ testValidation }
 
-func (responsePaths) ResolveBinding(target Target, _ Channel, _ Model, _ protocol.ID) (ExecutionProfile, metering.Scheme, error) {
+func (responsePaths) ResolveBinding(target Target, _ Model) (ExecutionProfile, metering.Scheme, error) {
 	profile := ExecutionProfile{Signature: "response-fixture", AccountType: "apikey"}
 	endpoint := execution.Endpoint{Interface: protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}, HTTPPaths: []string{"/v1/responses"}}
 	if target.Key == "primary" {

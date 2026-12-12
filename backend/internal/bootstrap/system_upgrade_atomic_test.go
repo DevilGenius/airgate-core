@@ -18,7 +18,7 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 		}
 		count++
 		if strings.Contains(upgrade.SQL, "account_selector") || !strings.Contains(upgrade.SQL, "execution_template text NOT NULL") {
-			t.Fatal("routing channels must contain execution templates, not account selectors")
+			t.Fatal("routing targets must contain execution templates, not account selectors")
 		}
 		if !atomicSystemUpgrade(upgrade.SQL) {
 			t.Fatal("routing upgrade is not atomic")
@@ -26,13 +26,13 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 		if _, err := atomicUpgradeStatements(upgrade.SQL); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 9 {
-			t.Fatal("expected seven configuration/control tables plus two journals")
+		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 8 {
+			t.Fatal("expected six configuration/control tables plus two journals")
 		}
 		if !strings.Contains(upgrade.SQL, "CREATE TABLE public.routing_execution_attempts") || !strings.Contains(upgrade.SQL, "CREATE FUNCTION public.routing_publish_bundle") {
 			t.Fatal("merged migration incomplete")
 		}
-		for _, forbidden := range []string{"CREATE SCHEMA", "routing.", "ALL TABLES IN SCHEMA", "ALL SEQUENCES IN SCHEMA", "ALL FUNCTIONS IN SCHEMA", "routing_active", "routing_configs", "routing_group_routes", "config_key"} {
+		for _, forbidden := range []string{"CREATE SCHEMA", "routing.", "ALL TABLES IN SCHEMA", "ALL SEQUENCES IN SCHEMA", "ALL FUNCTIONS IN SCHEMA", "routing_active", "routing_configs", "routing_group_routes", "config_key", "routing_channels", "channel_key", "endpoint_config"} {
 			if strings.Contains(upgrade.SQL, forbidden) {
 				t.Fatalf("unexpected schema or broad privilege operation: %s", forbidden)
 			}

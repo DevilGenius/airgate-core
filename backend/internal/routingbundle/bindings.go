@@ -11,7 +11,7 @@ import (
 )
 
 func (r *Repository) Bindings(ctx context.Context) ([]GroupBinding, error) {
-	rows, err := r.DB.QueryContext(ctx, `SELECT b.group_id,COALESCE(b.bundle_id,0),b.revision,COALESCE((SELECT jsonb_object_agg(p.account_id,p.priority) FROM public.routing_group_account_priorities p WHERE p.group_id=b.group_id),'{}'::jsonb) FROM public.routing_group_bindings b ORDER BY b.group_id`)
+	rows, err := r.DB.QueryContext(ctx, `SELECT b.group_id,COALESCE(b.bundle_id,0),b.revision,COALESCE(c.active_version_id,0),COALESCE((SELECT jsonb_object_agg(p.account_id,p.priority) FROM public.routing_group_account_priorities p WHERE p.group_id=b.group_id),'{}'::jsonb) FROM public.routing_group_bindings b LEFT JOIN public.routing_bundles c ON c.id=b.bundle_id ORDER BY b.group_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -20,7 +20,7 @@ func (r *Repository) Bindings(ctx context.Context) ([]GroupBinding, error) {
 	for rows.Next() {
 		var b GroupBinding
 		var raw []byte
-		if err := rows.Scan(&b.GroupID, &b.BundleID, &b.Revision, &raw); err != nil {
+		if err := rows.Scan(&b.GroupID, &b.BundleID, &b.Revision, &b.VersionID, &raw); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(raw, &b.Priorities); err != nil {
@@ -63,6 +63,7 @@ func (r *Repository) CredentialPriorities(ctx context.Context, group int64) ([]C
 	}
 	return out, rows.Err()
 }
+
 type CredentialPriorityChange struct {
 	AccountID int64 `json:"account_id"`
 	Priority  *int  `json:"priority"`
@@ -149,7 +150,7 @@ func (r *Repository) ChangeBindings(ctx context.Context, bundleID int64, changes
 	}
 	defer tx.Rollback()
 	var published bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM public.routing_bundles WHERE id=$1 AND state='published' AND deleted_at IS NULL)`, bundleID).Scan(&published); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM public.routing_bundles WHERE id=$1 AND active_version_id IS NOT NULL AND deleted_at IS NULL)`, bundleID).Scan(&published); err != nil {
 		return nil, err
 	}
 	if !published {

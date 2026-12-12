@@ -11,9 +11,9 @@ import (
 func discoveryFixture(t *testing.T) (Catalog, map[string]execution.Description) {
 	t.Helper()
 	c := fixture()
-	for i := range c.Channels {
-		c.Channels[i].ExecutionTemplate = "key"
-		c.Channels[i].Platform = "openai"
+	for i := range c.Targets {
+		c.Targets[i].ExecutionTemplate = "key"
+		c.Targets[i].Platform = "openai"
 	}
 	d := execution.Description{ContractVersion: 1, MeterSchemes: []metering.Scheme{testMeterScheme()}, Templates: []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{
 		{Interface: protocol.Interface{Protocol: "protocol-a", Operation: "generate", Transport: "http"}, MeterScheme: "tokens", MeterVersion: 1},
@@ -58,9 +58,9 @@ func TestDiscoveryRejectsUnknownExecutionTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, template := range []string{"", "missing"} {
-		ch := c.Channels[0]
-		ch.ExecutionTemplate = template
-		if _, _, err := d.Interfaces(ch, "auto"); err == nil {
+		target := c.Targets[0]
+		target.ExecutionTemplate = template
+		if _, _, err := d.Interfaces(target, "auto"); err == nil {
 			t.Fatal("invalid template accepted", template)
 		}
 	}
@@ -70,15 +70,20 @@ func TestDiscoveryRejectsUnknownExecutionTemplates(t *testing.T) {
 	}
 }
 
-func TestChannelRejectsAccountSelectorAndAccountIDs(t *testing.T) {
+func TestTargetRejectsChannelsAndAccountSelectors(t *testing.T) {
+	if _, err := DecodeCatalog([]byte(`{"channels":[],"requests":[]}`)); err == nil {
+		t.Fatal("retired channels accepted")
+	}
 	for _, raw := range []string{
+		`{"channel_key":"retired"}`,
+		`{"endpoint_config":{"endpoint":"https://example.test"}}`,
 		`{"key":"c","execution_template":"oauth","account_selector":{"template":"oauth","account_ids":["1"]}}`,
 		`{"key":"c","allowed_protocols":["chat"]}`,
 		`{"key":"c","execution_template":"oauth","account_ids":["1"]}`,
 	} {
-		var channel Channel
-		if err := decodeStrict([]byte(raw), &channel); err == nil {
-			t.Fatal("removed account selector accepted")
+		var target Target
+		if err := decodeStrict([]byte(raw), &target); err == nil {
+			t.Fatal("removed target field accepted", raw)
 		}
 	}
 }
@@ -89,15 +94,15 @@ func TestDiscoveryIntersectsInterfacesAndRejectsMeterConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch := c.Channels[0]
-	if _, _, err := d.Interfaces(ch, "auto"); err == nil {
+	target := c.Targets[0]
+	if _, _, err := d.Interfaces(target, "auto"); err == nil {
 		t.Fatal("special protocols selected automatically")
 	}
-	_, endpoints, err := d.Interfaces(ch, "protocol-b")
+	_, endpoints, err := d.Interfaces(target, "protocol-b")
 	if err != nil || len(endpoints) != 1 || endpoints[0].Protocol != "protocol-b" {
 		t.Fatalf("%+v %v", endpoints, err)
 	}
-	if _, _, err := d.Interfaces(ch, "unknown"); err == nil {
+	if _, _, err := d.Interfaces(target, "unknown"); err == nil {
 		t.Fatal("unknown protocol accepted")
 	}
 	other := descriptions["openai"]
@@ -144,21 +149,21 @@ func TestModelCapabilitiesFilterInterfacesAndFreezeLimits(t *testing.T) {
 	m := c.Models[0]
 	m.ContextWindow = &limit
 	m.Capabilities = []byte(`{"features":["image"]}`)
-	ch := c.Channels[0]
-	ch.CapabilityOverrides = []byte(`{"max_output_tokens":20}`)
-	_, endpoints, err := d.ModelInterfaces(ch, m, "protocol-a")
+	target := c.Targets[0]
+	target.CapabilityOverrides = []byte(`{"max_output_tokens":20}`)
+	_, endpoints, err := d.ModelInterfaces(target, m, "protocol-a")
 	if err != nil || len(endpoints) != 1 {
 		t.Fatalf("%+v %v", endpoints, err)
 	}
 	if endpoints[0].Capabilities.ContextWindow != 100 || endpoints[0].Capabilities.MaxOutputTokens != 20 {
 		t.Fatal("limits not intersected")
 	}
-	if _, _, err := d.ModelInterfaces(ch, m, "protocol-b"); err == nil {
+	if _, _, err := d.ModelInterfaces(target, m, "protocol-b"); err == nil {
 		t.Fatal("fixed incompatible protocol accepted")
 	}
-	ch.CapabilityOverrides = []byte(`{"features":["video"]}`)
-	if _, _, err := d.ModelInterfaces(ch, m, "protocol-a"); err == nil {
-		t.Fatal("channel invented implementation support")
+	target.CapabilityOverrides = []byte(`{"features":["video"]}`)
+	if _, _, err := d.ModelInterfaces(target, m, "protocol-a"); err == nil {
+		t.Fatal("target invented implementation support")
 	}
 }
 
@@ -171,7 +176,7 @@ func TestCapabilityConfigurationRejectsUnknownFieldsAndDuplicateLimits(t *testin
 	for _, raw := range []string{`{"images":true}`, `{"context_window":100}`, `{"features":["tools","tools"]}`, `null`} {
 		m := c.Models[0]
 		m.Capabilities = []byte(raw)
-		if _, _, err := d.ModelInterfaces(c.Channels[0], m, "protocol-a"); err == nil {
+		if _, _, err := d.ModelInterfaces(c.Targets[0], m, "protocol-a"); err == nil {
 			t.Fatal("invalid capability config accepted", raw)
 		}
 	}
@@ -183,15 +188,15 @@ func TestEndpointConfigIsFrozenAndRejectsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch := c.Channels[0]
-	ch.EndpointConfig = []byte(`{"endpoint":"https://upstream.example/v1"}`)
-	profile, _, err := d.ResolveBinding(c.Targets[0], ch, c.Models[0], "protocol-a")
+	target := c.Targets[0]
+	target.Endpoint = "https://upstream.example/v1"
+	profile, _, err := d.ResolveBinding(target, c.Models[0])
 	if err != nil || profile.Endpoint != "https://upstream.example/v1" {
 		t.Fatal(profile, err)
 	}
-	for _, raw := range []string{`{"endpoint":"https://user:secret@example.test"}`, `{"endpoint":"https://example.test?token=secret"}`, `{"headers":{"Authorization":"secret"}}`, `null`} {
-		ch.EndpointConfig = []byte(raw)
-		if _, _, err := d.ResolveBinding(c.Targets[0], ch, c.Models[0], "protocol-a"); err == nil {
+	for _, raw := range []string{"https://user:secret@example.test", "https://example.test?token=secret", "https://example.test#secret", "wss://example.test", "not a URL"} {
+		target.Endpoint = raw
+		if _, _, err := d.ResolveBinding(target, c.Models[0]); err == nil {
 			t.Fatal("invalid endpoint accepted", raw)
 		}
 	}

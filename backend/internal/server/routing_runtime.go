@@ -29,8 +29,10 @@ func (s *Server) initRoutingRuntime() {
 
 func catalogPlatforms(catalog routingbundle.Catalog) []string {
 	seen := make(map[string]bool)
-	for _, channel := range catalog.Channels {
-		seen[channel.Platform] = true
+	for _, target := range catalog.Targets {
+		if target.Enabled {
+			seen[target.Platform] = true
+		}
 	}
 	platforms := make([]string, 0, len(seen))
 	for platform := range seen {

@@ -18,16 +18,34 @@ type runtimeRoot struct {
 }
 
 type groupRoute struct {
-	bundleID int64
-	snapshot *Snapshot
-	failure  string
+	bundleID   int64
+	snapshot   *Snapshot
+	failure    string
+	priorities map[int]int
+}
+
+func (g *groupRoute) install(snapshot *Snapshot) {
+	g.snapshot, g.failure = snapshot, ""
+	if len(g.priorities) != 0 {
+		view := *snapshot
+		view.priorities = g.priorities
+		g.snapshot = &view
+	}
 }
 
 type GroupBinding struct {
 	GroupID    int64       `json:"group_id"`
 	BundleID   int64       `json:"bundle_id"`
 	Revision   int64       `json:"revision"`
+	VersionID  int64       `json:"-"` // immutable execution identity, not the editor ID
 	Priorities map[int]int `json:"-"`
+}
+
+func (b GroupBinding) version() int64 {
+	if b.VersionID != 0 {
+		return b.VersionID
+	}
+	return b.BundleID
 }
 
 // Runtime captures a binding and immutable bundle together. Independent groups
@@ -50,22 +68,39 @@ func (r *Runtime) replace(bundles map[int64]*Snapshot, bindings []GroupBinding, 
 		}
 	}
 	for _, b := range bindings {
-		view, failure := bundles[b.BundleID], failures[b.BundleID]
+		view, failure := bundles[b.version()], failures[b.version()]
 		if b.GroupID <= 0 || b.Revision <= 0 || (view == nil && failure == "") {
 			return errors.New("invalid group binding")
 		}
 		if _, exists := root.groups[b.GroupID]; exists {
 			return errors.New("duplicate group binding")
 		}
-		if view != nil && len(b.Priorities) > 0 {
-			groupView := *view
-			groupView.priorities = maps.Clone(b.Priorities)
-			view = &groupView
+		route := groupRoute{bundleID: b.BundleID, failure: failure, priorities: maps.Clone(b.Priorities)}
+		if view != nil && failure == "" {
+			route.install(view)
 		}
-		root.groups[b.GroupID] = groupRoute{bundleID: b.BundleID, snapshot: view, failure: failure}
+		root.groups[b.GroupID] = route
 	}
 	r.root.Store(root)
 	return nil
+}
+
+// swapPublished runs under Publisher.mu after commit. All bound groups switch
+// in one store; in-flight requests retain their old prices, targets and handles.
+func (r *Runtime) swapPublished(id int64, next *Snapshot) {
+	current := r.root.Load()
+	if current == nil || current.blocked != "" {
+		return
+	}
+	groups := maps.Clone(current.groups)
+	for groupID, route := range groups {
+		if route.bundleID != id {
+			continue
+		}
+		route.install(next)
+		groups[groupID] = route
+	}
+	r.root.CompareAndSwap(current, &runtimeRoot{groups: groups})
 }
 
 func (r *Runtime) CaptureGroup(groupID, expectedBundle int64) (*Snapshot, error) {

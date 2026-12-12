@@ -55,7 +55,7 @@
 .overviewIntro { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.75rem 0.875rem; border: 1px solid var(--border); border-radius: 0.75rem; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 .overviewIntro h3 { margin: 0 0 0.25rem; font-size: 1.1875rem; font-weight: 650; }
 .overviewIntro p { color: var(--muted); }
-.overviewGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; }
+.overviewGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
 .overviewGrid .overviewCard { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.625rem; align-items: center; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--surface); color: inherit; padding: 0.875rem; text-align: start; white-space: normal; }
 .overviewCard:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
 .overviewCard:disabled { cursor: default; opacity: 0.65; }

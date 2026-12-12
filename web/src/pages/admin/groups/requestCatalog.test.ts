@@ -12,13 +12,13 @@ import {
 } from './routingEditor';
 describe('request-model catalog', () => {
   it('rejects retired route formats and account selectors', () => {
-    for (const key of ['dsl', 'authorized_targets', 'groups', 'configs'])
+    for (const key of ['dsl', 'authorized_targets', 'groups', 'configs', 'channels'])
       expect(() => parseCatalog(formatRouting({ ...emptyCatalog(), [key]: [] }))).toThrow();
     expect(() =>
       parseCatalog(
         formatRouting({
           ...emptyCatalog(),
-          channels: [{ key: 'x', execution_template: 'oauth', account_ids: [1] }],
+          targets: [{ ...newTarget(), account_ids: [1] }],
         }),
       ),
     ).toThrow('账号授权仅由分组管理');
@@ -40,13 +40,14 @@ describe('request-model catalog', () => {
     expect(setBaseRate(price, 'input', '3').rates[price.rates.length - 1]?.amount).toBe('9');
   });
   it('reopens an unfinished template without treating it as published configuration', () => {
-    const catalog = { ...emptyCatalog(), channels: [{ key: 'channel', platform: 'openai', enabled: true, execution_template: '' }] };
+    const catalog = { ...emptyCatalog(), targets: [newTarget('openai', '')] };
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
   });
   it('accepts automatic routing and rejects retired protocol lists or invalid rates', () => {
     const catalog = { ...emptyCatalog(), requests: [{ key: 'a', contract: 'q' }], contracts: [{ key: 'q', min_success_rate: 0.95 }] };
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
-    expect(() => parseCatalog(formatRouting({ ...catalog, channels: [{ key: 'c', allowed_protocols: ['chat'] }] }))).toThrow();
+    for (const retired of [{ channel_key: 'c' }, { allowed_protocols: ['chat'] }, { endpoint_config: {} }])
+      expect(() => parseCatalog(formatRouting({ ...catalog, targets: [{ ...newTarget(), ...retired }] }))).toThrow();
     expect(() => parseCatalog(formatRouting({ ...catalog, contracts: [{ key: 'q', min_success_rate: 95 }] }))).toThrow();
   });
   it('rejects malformed nested fields before mounting the form', () => {

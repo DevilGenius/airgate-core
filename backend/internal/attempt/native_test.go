@@ -2,7 +2,6 @@ package attempt
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/DevilGenius/airgate-core/ent"
@@ -80,26 +79,25 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 	}
 	const model = "gpt-6.2-sol"
 	price := routingbundle.Price{Currency: "USD", Scheme: "tokens", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}
-	catalog := routingbundle.Catalog{ID: 3, Models: []routingbundle.Model{{Key: model, Enabled: true, Pricing: price}}, Requests: []routingbundle.RequestModel{{Key: model, Models: []string{model}}}, Channels: []routingbundle.Channel{
-		{Key: "codex", Platform: "openai", ExecutionTemplate: "oauth", Enabled: true},
-		{Key: "api", Platform: "openai", ExecutionTemplate: "api_key", Enabled: true},
-		{Key: "custom", Platform: "openai", ExecutionTemplate: "oauth", Enabled: true, EndpointConfig: json.RawMessage(`{"endpoint":"https://example.test/responses"}`)},
+	catalog := routingbundle.Catalog{ID: 3, Models: []routingbundle.Model{{Key: model, Enabled: true, Pricing: price}}, Requests: []routingbundle.RequestModel{{Key: model, Models: []string{model}}}, Targets: []routingbundle.Target{
+		{Key: "codex", Platform: "openai", ExecutionTemplate: "oauth", Enabled: true, Model: model, UpstreamModel: model},
+		{Key: "api", Platform: "openai", ExecutionTemplate: "api_key", Enabled: true, Model: model, UpstreamModel: model},
+		{Key: "relay", Platform: "openai", ExecutionTemplate: "api_key", Enabled: true, Model: model, UpstreamModel: model, Endpoint: "https://relay.test/v1"},
+		{Key: "custom", Platform: "openai", ExecutionTemplate: "oauth", Enabled: true, Model: model, UpstreamModel: model, Endpoint: "https://example.test/responses"},
 	}}
-	for _, ch := range catalog.Channels {
-		catalog.Targets = append(catalog.Targets, routingbundle.Target{Key: ch.Key, Channel: ch.Key, Model: model, UpstreamModel: model, Enabled: true})
-	}
 	snapshot, err := routingbundle.Compile(catalog, d)
 	if err != nil {
 		t.Fatal(err)
 	}
 	plan, err := snapshot.Resolve(routingbundle.Request{Method: "POST", Path: "/v1/responses", Model: model, Protocol: iface.Protocol, Operation: iface.Operation})
-	if err != nil || len(plan.Candidates) != 3 {
+	if err != nil || len(plan.Candidates) != 4 {
 		t.Fatal(err)
 	}
 	g := &ent.Group{ID: 19}
 	for i, kind := range []string{"oauth", "oauth", "oauth", "apikey"} {
 		g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: i + 1, Platform: "openai", Type: kind, State: "active", SchedulingWeight: 100})
 	}
+	g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: 5, Platform: "openai", Type: "apikey", State: "active", SchedulingWeight: 100, Credentials: map[string]string{"base_url": "https://relay.test"}})
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{g})
 	defer restore()
 	limit := int64(32)
@@ -108,19 +106,22 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 		t.Helper()
 		for i, b := range plan.Candidates {
 			accounts, _ := r.EligibleAccounts(routegraph.Group(19), b)
+			if len(accounts) == 1 && (b.TargetKey == "api" && accounts[0].ID != 4 || b.TargetKey == "relay" && accounts[0].ID != 5) {
+				t.Fatal("API endpoint pool crossed", b.TargetKey, accounts[0].ID)
+			}
 			if len(accounts) != want[i] {
-				t.Fatalf("%s: got %d accounts, want %d", b.ChannelKey, len(accounts), want[i])
+				t.Fatalf("%s: got %d accounts, want %d", b.TargetKey, len(accounts), want[i])
 			}
 		}
 	}
-	check(3, 1, 3)
+	check(3, 1, 1, 3)
 	req := execution.Request{Interface: iface, Account: execution.Account{Platform: "openai", Type: "oauth", ID: "1"}}
 	r.Observe(req, execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: "endpoint_parameter"}})
-	check(0, 1, 3)
+	check(0, 1, 1, 3)
 	r = NativeResolver{Interface: iface, Requirements: &protocol.Requirements{MaxOutputTokens: &limit}}
-	check(3, 1, 3)
+	check(3, 1, 1, 3)
 	limit = 129
-	check(0, 0, 0)
+	check(0, 0, 0, 0)
 	if r.BridgeError == nil {
 		t.Fatal("model ceiling reported as empty credential pool")
 	}

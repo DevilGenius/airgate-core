@@ -1,31 +1,34 @@
 import { useState } from 'react';
 import { Button } from '@heroui/react';
-import { ArrowUpRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, Plus, Trash2 } from 'lucide-react';
 import type { RoutingCatalog, RoutingModel, RoutingTarget } from '../../../../shared/api/routing';
 import { newTarget, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { EffortInput, Field, PriceFields, Select, SuggestedInput, TextInput, Toggle, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-export function TargetsPanel({ model, catalog, onChange, disabled, onManageChannels }: {
+const templates = [{ value: 'api_key', label: 'API Key' }, { value: 'oauth', label: 'OAuth' }, { value: 'session_key', label: 'Session Key' }];
+
+export function TargetsPanel({ model, catalog, onChange, disabled, platforms, platformName }: {
   model: RoutingModel;
   catalog: RoutingCatalog;
   onChange: (next: RoutingCatalog) => void;
   disabled: boolean;
-  onManageChannels: (index?: number) => void;
+  platforms: string[];
+  platformName: (platform: string) => string;
 }) {
   const confirm = useRoutingConfirmation();
   const [open, setOpen] = useState<string>();
   const targets = catalog.targets.flatMap((target, index) => target.model_key === model.key ? [{ target, index }] : []);
-  const defaultChannel = catalog.channels.find((channel) => channel.enabled);
-  function add() {
-    if (!defaultChannel) return;
+  const platformOptions = [...new Set([...platforms, ...targets.map(({ target }) => target.platform), 'openai'])]
+    .filter(Boolean).map((value) => ({ value, label: platformName(value) }));
+  const hasOpenAIOAuth = targets.some(({ target }) => target.platform === 'openai' && target.execution_template === 'oauth' && !target.endpoint && target.upstream_model === model.key);
+  function add(oauth = false) {
     const target = {
-      ...newTarget(),
+      ...newTarget(oauth ? 'openai' : platforms[0] ?? 'openai', oauth ? 'oauth' : 'api_key'),
       key: uniqueKey('line', catalog.targets.map((item) => item.key)),
       model_key: model.key,
       upstream_model: model.key,
-      channel_key: defaultChannel.key,
       enabled: model.enabled,
     };
     onChange({ ...catalog, targets: [...catalog.targets, target] });
@@ -35,33 +38,36 @@ export function TargetsPanel({ model, catalog, onChange, disabled, onManageChann
     <section className={styles.card}>
       <div className={styles.sectionHead}>
         <div><h4>执行线路 <span className={styles.badge}>{targets.length}</span></h4>
-          <p className={styles.hint}>在这里选择渠道和上游模型名。线路不设优先级，选号使用分组凭证优先级。</p></div>
-        {!disabled && (defaultChannel ? (
-          <Button variant="secondary" size="sm" isDisabled={!model.key} onPress={add}><Plus aria-hidden="true" size={16} /> 添加线路</Button>
-        ) : <Button variant="secondary" size="sm" onPress={() => onManageChannels()}>配置渠道 <ArrowUpRight aria-hidden="true" size={14} /></Button>)}
+          <p className={styles.hint}>OAuth 共享组内同平台凭证，API Key 按地址分池。同层按凭证优先级选号。</p></div>
+        {!disabled && <div className={styles.row}>
+          {!hasOpenAIOAuth && <Button variant="ghost" size="sm" isDisabled={!model.key} onPress={() => add(true)}>+ OpenAI OAuth</Button>}
+          <Button variant="secondary" size="sm" isDisabled={!model.key} onPress={() => add()}><Plus aria-hidden="true" size={16} /> 添加线路</Button>
+        </div>}
       </div>
-      {!targets.length && <p className={styles.empty}>{defaultChannel ? '尚无线路。添加线路后才能执行此模型。' : '添加一条线路前，需要先有一个启用的共享渠道。'}</p>}
+      {!targets.length && <p className={styles.empty}>尚无线路。添加线路后才能执行此模型。</p>}
       {targets.map(({ target, index }) => {
-        const channelIndex = catalog.channels.findIndex((item) => item.key === target.channel_key);
-        const channel = catalog.channels[channelIndex];
+        const template = templates.find((item) => item.value === target.execution_template)?.label ?? target.execution_template;
         const update = (patch: Partial<RoutingTarget>) =>
           onChange({ ...catalog, targets: replaceAt(catalog.targets, index, { ...target, ...patch }) });
         const expanded = open === target.key;
         return (
           <article key={index} className={styles.routeLine}>
             <Button variant="ghost" className={styles.lineSummary} aria-expanded={expanded} onPress={() => setOpen(expanded ? undefined : target.key)}>
-              <span className={styles.lineIdentity}><strong>{channel?.display_name || channel?.key || '未选择渠道'}</strong><small>{target.upstream_model || '未设置上游模型'} · {target.key}</small></span>
+              <span className={styles.lineIdentity}><strong>{platformName(target.platform)} · {template}{target.endpoint && ` · ${target.endpoint}`}</strong><small>{target.upstream_model || '未设置上游模型'} · {target.key}</small></span>
               <span className={styles.badge}>{target.protocol && target.protocol !== 'auto' ? target.protocol : '三协议自动桥接'}</span>
               {!target.enabled && <span className={styles.badge}>已停用</span>}
               <ChevronDown aria-hidden="true" size={16} />
             </Button>
             {expanded && <div className={styles.lineBody}>
               <div className={styles.formGrid}>
-                <Field label="线路渠道">
-                  <Select value={target.channel_key} disabled={disabled} placeholder="选择渠道"
-                    options={catalog.channels.map((item) => ({ value: item.key, label: `${item.display_name || item.key}${item.enabled ? '' : '（已停用）'}` }))}
-                    onChange={(channel_key) => update({ channel_key, protocol: undefined, verified: false, enabled: target.enabled && !!catalog.channels.find((item) => item.key === channel_key)?.enabled })} />
-                </Field>
+                <Field label="平台"><Select value={target.platform} options={platformOptions} disabled={disabled}
+                  onChange={(platform) => update({ platform, endpoint: undefined, protocol: undefined, verified: false })} /></Field>
+                <Field label="执行模板"><SuggestedInput value={target.execution_template} options={templates} disabled={disabled}
+                  onChange={(execution_template) => update({ execution_template, endpoint: undefined, protocol: undefined, verified: false })} /></Field>
+                {target.execution_template === 'api_key' && <Field label="Base URL" hint="留空仅匹配官方地址">
+                  <TextInput value={target.endpoint ?? ''} disabled={disabled} placeholder="https://api.example.com/v1"
+                    onChange={(endpoint) => update({ endpoint: endpoint || undefined, verified: false })} />
+                </Field>}
                 <Field label="上游模型名"><TextInput value={target.upstream_model} disabled={disabled} onChange={(upstream_model) => update({ upstream_model, verified: false })} /></Field>
                 <Field label="特殊出站协议" hint="留空自动桥接；需插件支持">
                   <SuggestedInput value={target.protocol === 'auto' ? '' : target.protocol ?? ''} disabled={disabled}
@@ -71,9 +77,8 @@ export function TargetsPanel({ model, catalog, onChange, disabled, onManageChann
                   onChange={(max_effort) => update({ max_effort, verified: false })} /></Field>
               </div>
               <div className={styles.row}>
-                <Toggle checked={target.enabled} label="启用线路" disabled={disabled || (!target.enabled && (!channel?.enabled || !model.enabled))} onChange={(enabled) => update({ enabled })} />
+                <Toggle checked={target.enabled} label="启用线路" disabled={disabled || (!target.enabled && !model.enabled)} onChange={(enabled) => update({ enabled })} />
                 <Toggle checked={!!target.verified} label="已核验模型与推理档位" disabled={disabled} onChange={(verified) => update({ verified })} />
-                {channel && <Button variant="ghost" size="sm" onPress={() => onManageChannels(channelIndex)}>查看渠道 <ArrowUpRight aria-hidden="true" size={14} /></Button>}
               </div>
               {target.actual_pricing && <PriceFields label="上游成本价" pricing={target.actual_pricing} disabled={disabled} onChange={(actual_pricing) => update({ actual_pricing })} />}
               <div className={styles.row}>

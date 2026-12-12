@@ -27,6 +27,7 @@ vi.mock('../../../shared/api/routing', () => ({ routingApi: {
   create: vi.fn().mockResolvedValue({ id: 30, revision: 1, state: 'draft' }),
   save: vi.fn().mockResolvedValue({ id: 30, revision: 2, state: 'draft' }),
   publish: vi.fn().mockResolvedValue({ state: 'published', bundle_id: 30, event_id: 1 }),
+  replace: vi.fn(),
   saveBindings: vi.fn(),
 } }));
 
@@ -50,7 +51,7 @@ async function selectOption(user: ReturnType<typeof userEvent.setup>, trigger: H
 describe('routing editor tabs', () => {
   it('requires HeroUI confirmation before deleting a configuration', async () => {
     vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [{ id: 22, state: 'published', title: 'Delete me', revision: 1, base_bundle_id: null, updated_at: '' }], next_before: 0 });
-    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), state: 'published' });
+    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...publishedConfig(22, 'Delete me') });
     const nativeConfirm = vi.spyOn(window, 'confirm');
     vi.mocked(routingApi.removeBundle).mockClear();
     try {
@@ -104,7 +105,7 @@ describe('routing editor tabs', () => {
   it.each([false, true])('allows deleting published bundles only when unused (in use: %s)', async (inUse) => {
     vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [{ id: 22, state: 'published', title: 'Published', revision: 1, base_bundle_id: null, updated_at: '' }], next_before: 0 });
     vi.mocked(routingApi.bindings).mockResolvedValueOnce({ items: inUse ? [{ group_id: 1, bundle_id: 22, revision: 1 }] : [] });
-    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), state: 'published' });
+    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...publishedConfig(22, 'Published') });
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     const row = await screen.findByRole('button', { name: /Published.*#22/ });
     await waitFor(() => expect(row).toBeEnabled());
@@ -200,7 +201,7 @@ describe('routing editor tabs', () => {
     expect(screen.getByRole('tab', { name: '高级 JSON' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('guides a new config through model, channel, line, alias and preview', async () => {
+  it('guides a new config through model, line, alias and preview', async () => {
     vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Production' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
@@ -210,12 +211,12 @@ describe('routing editor tabs', () => {
     const key = screen.getByRole('textbox', { name: '模型 ID' });
     fireEvent.change(key, { target: { value: 'coding-upstream' } });
     fireEvent.blur(key);
-    fireEvent.click(screen.getByRole('button', { name: '配置渠道' }));
-    expect(screen.getByRole('tab', { name: '共享渠道' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('button', { name: '添加渠道' }));
-    fireEvent.click(screen.getByRole('button', { name: '返回实际模型' }));
+    expect(screen.queryByRole('tab', { name: '共享渠道' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '添加线路' }));
     expect(screen.getByRole('textbox', { name: '上游模型名' })).toHaveValue('coding-upstream');
+    fireEvent.change(screen.getByRole('textbox', { name: /Base URL/ }), { target: { value: 'https://relay.example/v1' } });
+    fireEvent.click(screen.getByRole('button', { name: /OpenAI OAuth/ }));
+    expect(screen.queryByRole('textbox', { name: /Base URL/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '添加请求别名' }));
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('coding-upstream');
     expect(screen.getByRole('button', { name: /首选实际模型$/ })).toHaveTextContent('coding-upstream');
@@ -226,7 +227,10 @@ describe('routing editor tabs', () => {
     expect(within(preview).getByRole('button', { name: /请求模型$/ })).toHaveTextContent('模型：coding-upstream');
     expect(within(preview).queryByRole('button', { name: '预览候选' })).not.toBeInTheDocument();
     expect(await within(preview).findByText('无合格凭证')).toBeInTheDocument();
-    expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.any(Object), 1, 'coding-upstream', '/v1/responses', '', expect.any(AbortSignal));
+    expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.objectContaining({ targets: [
+      expect.objectContaining({ platform: 'openai', execution_template: 'api_key', endpoint: 'https://relay.example/v1' }),
+      expect.objectContaining({ platform: 'openai', execution_template: 'oauth', upstream_model: 'coding-upstream' }),
+    ] }), 1, 'coding-upstream', '/v1/responses', '', expect.any(AbortSignal));
   });
 
   it('selects a single request, reorders fallback models and confirms widening to interface discovery', async () => {
@@ -302,7 +306,7 @@ describe('routing editor tabs', () => {
   it('edits a published model in memory and discards the temporary draft when reopened', async () => {
     const original = publishedConfig(22, 'Original bundle');
     const model = { ...newModel(), key: 'model-a', display_name: 'Original model' };
-    const response = { catalog: { ...emptyCatalog(), models: [model] }, state: 'published' };
+    const response = { ...original, catalog: { ...emptyCatalog(), models: [model] } };
     vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [original], next_before: 0 })
       .mockResolvedValueOnce({ items: [original], next_before: 0 });
     vi.mocked(routingApi.bundle).mockResolvedValueOnce(response).mockResolvedValueOnce(response);
@@ -315,7 +319,7 @@ describe('routing editor tabs', () => {
       await screen.findByRole('button', { name: /Original bundle.*#22/, pressed: true });
       fireEvent.click(screen.getByRole('tab', { name: '实际模型' }));
       fireEvent.change(screen.getByRole('textbox', { name: /^显示名称/ }), { target: { value: 'Temporary model' } });
-      expect(screen.getByText('临时草稿 · 关闭后不保留')).toBeInTheDocument();
+      expect(screen.getByText('保存后将同步更新所有已绑定分组')).toBeInTheDocument();
       expect(routingApi.create).not.toHaveBeenCalled();
       expect(routingApi.save).not.toHaveBeenCalled();
       expect(storageWrite).not.toHaveBeenCalled();
@@ -333,26 +337,37 @@ describe('routing editor tabs', () => {
     }
   });
 
-  it('explicit server save creates a separate draft based on the published bundle', async () => {
+  it('replaces the selected configuration in place, retaining edits on conflict and creating only on copy', async () => {
     const original = publishedConfig(22, 'Original bundle');
-    vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [original], next_before: 0 });
-    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), state: 'published' });
+    const updated = { ...original, title: 'Next version', revision: 4 };
+    vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [original], next_before: 0 })
+      .mockResolvedValueOnce({ items: [updated], next_before: 0 });
+    vi.mocked(routingApi.bindings).mockResolvedValueOnce({ items: [{ group_id: 1, bundle_id: 22, revision: 1 }] });
+    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...original, revision: 3 });
+    vi.mocked(routingApi.replace).mockClear().mockRejectedValueOnce(new Error('save failed')).mockResolvedValueOnce(updated);
     vi.mocked(routingApi.create).mockClear();
     vi.mocked(routingApi.save).mockClear();
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await screen.findByRole('button', { name: /Original bundle.*#22/, pressed: true });
     const name = screen.getByRole('textbox', { name: '配置名称' });
-    expect(within(name.parentElement!).getByText('已发布')).toBeInTheDocument();
-    expect(within(name.parentElement!).queryByText('配置名称')).not.toBeInTheDocument();
-    expect(screen.queryByText(/直接编辑会创建临时草稿/)).not.toBeInTheDocument();
+    const save = screen.getByRole('button', { name: '保存并生效' });
+    expect(save).toBeDisabled();
     fireEvent.change(name, { target: { value: 'Next version' } });
+    expect(screen.getByRole('button', { name: '放弃修改' })).toBeEnabled();
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('save failed');
+    expect(name).toHaveValue('Next version');
+    fireEvent.click(save);
+    expect(await screen.findByText(/配置 #22 已更新/)).toBeInTheDocument();
+    expect(routingApi.replace).toHaveBeenLastCalledWith(expect.objectContaining({ id: 22, revision: 3, title: 'Next version' }), expect.any(Object));
+    await screen.findByRole('button', { name: /Next version.*#22/, pressed: true });
+    expect(screen.getByText(/#22 · 修订 4/)).toBeInTheDocument();
     expect(routingApi.create).not.toHaveBeenCalled();
+    expect(routingApi.save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '复制为草稿' }));
     fireEvent.click(screen.getByRole('button', { name: '保存到服务器' }));
-    expect(await screen.findByText('草稿已保存到服务器，分组绑定不受影响。')).toBeInTheDocument();
-    expect(routingApi.create).toHaveBeenCalledOnce();
-    expect(routingApi.create).toHaveBeenCalledWith(22, expect.any(Object));
-    expect(routingApi.save).toHaveBeenCalledWith(expect.objectContaining({ id: 30, title: 'Next version' }), expect.any(Object));
-    expect(routingApi.save).not.toHaveBeenCalledWith(expect.objectContaining({ id: 22 }), expect.anything());
+    await waitFor(() => expect(routingApi.create).toHaveBeenCalledExactlyOnceWith(22, expect.any(Object)));
+    expect(routingApi.save).toHaveBeenCalledWith(expect.objectContaining({ id: 30, title: 'Next version 副本' }), expect.any(Object));
   });
 
   it('previews the sidebar catalog regardless of group binding and shows the credential and zero override', async () => {
@@ -362,10 +377,10 @@ describe('routing editor tabs', () => {
     const selected = publishedConfig(20, 'Selected catalog');
     const catalog = { ...emptyCatalog(), bundle_id: 0, requests: [{ key: 'coding', models: ['actual-model'] }] };
     vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [selected, publishedConfig(12, 'Bound catalog')], next_before: 0 });
-    vi.mocked(routingApi.bundle).mockClear().mockResolvedValueOnce({ state: 'published', catalog });
+    vi.mocked(routingApi.bundle).mockClear().mockResolvedValueOnce({ ...selected, catalog });
     const primary = {
       model: 'actual-model', target: 'responses-team', platform: 'openai', account_id: 42,
-      account_name: 'Team upstream', credential_type: 'oauth', channel: 'openai-oauth', upstream_protocol: 'responses', layer: 0, priority: 0, base_priority: 80, override: 0,
+      account_name: 'Team upstream', credential_type: 'oauth', upstream_protocol: 'responses', layer: 0, priority: 0, base_priority: 80, override: 0,
     };
     let finishFirst!: (value: { candidates: []; reason: string }) => void;
     vi.mocked(routingApi.preview).mockClear()
@@ -411,12 +426,12 @@ describe('routing editor tabs', () => {
     expect(table.getByText('回退 1')).toBeInTheDocument();
     const row = within(table.getByText('actual-model').closest('tr')!);
     expect(row.getByText('Team upstream')).toBeInTheDocument();
-    expect(row.getByText('openai / responses-team')).toBeInTheDocument();
-    expect(row.getByText(/openai-oauth → responses/)).toBeInTheDocument();
+    expect(row.getByText('openai')).toBeInTheDocument();
+    expect(row.getByText('responses-team → responses')).toBeInTheDocument();
     expect(row.getByText('#42 · oauth')).toBeInTheDocument();
     expect(row.getByText('0')).toBeInTheDocument();
     expect(row.getByText('覆盖默认值 80')).toBeInTheDocument();
-    expect(row.getByTitle('actual-model · 首选层 · openai / responses-team')).toBeInTheDocument();
+    expect(row.getByTitle('actual-model · 首选层 · openai')).toBeInTheDocument();
     expect(row.getByTitle('Team upstream · #42 · oauth')).toBeInTheDocument();
     expect(row.getByTitle('0 · 覆盖默认值 80')).toBeInTheDocument();
     expect(table.getByText('继承默认值')).toBeInTheDocument();
@@ -442,7 +457,7 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
   vi.mocked(routingApi.bindings).mockResolvedValueOnce({ items: [
     { group_id: 1, bundle_id: 10, revision: 5 }, { group_id: 3, bundle_id: 12, revision: 2 },
   ] });
-  vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), state: 'published' });
+  vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...publishedConfig(12, 'Published bundle') });
   const ready = { snapshot_loaded: true, generation_ingress_attached: true };
   vi.mocked(routingApi.saveBindings).mockClear()
     .mockResolvedValueOnce({ ...ready, items: [{ group_id: 1, bundle_id: 12, revision: 6 }] })
@@ -509,7 +524,7 @@ it('refreshes the overview bindings for the selected Bundle and does not offer b
   vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Group', platform: 'openai' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
   vi.mocked(routingApi.drafts).mockResolvedValueOnce({ items: [draft] });
   vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [publishedConfig(12, 'Published bundle')], next_before: 0 });
-  vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), state: 'published' });
+  vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...publishedConfig(12, 'Published bundle') });
   vi.mocked(routingApi.draft).mockResolvedValueOnce({ ...draft, payload: emptyCatalog() });
   render(<RoutingConfigEditor onClose={vi.fn()} />);
   await screen.findByRole('button', { name: /Published bundle.*#12/, pressed: true });

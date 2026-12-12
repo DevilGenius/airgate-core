@@ -26,7 +26,6 @@ type routingPreviewCandidate struct {
 	AccountID        int         `json:"account_id"`
 	AccountName      string      `json:"account_name"`
 	UpstreamProtocol protocol.ID `json:"upstream_protocol"`
-	Channel          string      `json:"channel"`
 	CredentialType   string      `json:"credential_type"`
 	Model            string      `json:"model"`
 	Platform         string      `json:"platform"`
@@ -37,7 +36,8 @@ type routingPreviewCandidate struct {
 	Priority         int         `json:"priority"`
 }
 
-// Publishing creates a selectable immutable bundle; binding is a separate transaction.
+// Publication seals an immutable execution version. Replacing a configuration
+// advances its head without editing any group bindings.
 // No standalone materialize/compile endpoints may leave frozen draft states.
 func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 	routes := admin.Group("/routing")
@@ -191,12 +191,34 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		if !ok {
 			return
 		}
-		catalog, err := s.routingCatalog.LoadPublished(c.Request.Context(), id)
+		item, catalog, err := s.routingCatalog.PublishedConfig(c.Request.Context(), id)
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"state": "published", "catalog": catalog})
+		response.Success(c, gin.H{"state": item.State, "revision": item.Revision, "title": item.Title, "catalog": catalog})
+	})
+	routes.PUT("/bundles/:id", func(c *gin.Context) {
+		id, ok := routingID(c)
+		if !ok {
+			return
+		}
+		var req routingbundle.Replacement
+		if err := c.ShouldBindJSON(&req); err != nil {
+			response.BindError(c, err)
+			return
+		}
+		if s.routingPublisher == nil {
+			response.Error(c, 503, 503, "publication service unavailable")
+			return
+		}
+		req.Actor = routingActor(c)
+		result, err := s.routingPublisher.ReplacePublished(c.Request.Context(), s.routingCatalog, id, req)
+		if err != nil {
+			routingCatalogError(c, err)
+			return
+		}
+		response.Success(c, gin.H{"id": id, "revision": req.Revision + 1, "title": req.Title, "state": "published", "event_id": result.EventID})
 	})
 	routes.POST("/bundles/:id/preview", func(c *gin.Context) {
 		id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -230,7 +252,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			catalog, err = routingbundle.DecodeCatalog(request.Catalog)
 			catalog.ID = max(1, id)
 		} else if id > 0 {
-			catalog, err = s.routingCatalog.LoadPublished(c.Request.Context(), id)
+			_, catalog, err = s.routingCatalog.PublishedConfig(c.Request.Context(), id)
 		} else {
 			response.BadRequest(c, "draft payload required")
 			return
@@ -277,7 +299,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 				if !ok {
 					continue
 				}
-				candidates = append(candidates, routingPreviewCandidate{UpstreamProtocol: endpoint.Protocol, Channel: binding.ChannelKey, AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
+				candidates = append(candidates, routingPreviewCandidate{UpstreamProtocol: endpoint.Protocol, AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
 			}
 		}
 		slices.SortStableFunc(candidates, func(left, right routingPreviewCandidate) int {

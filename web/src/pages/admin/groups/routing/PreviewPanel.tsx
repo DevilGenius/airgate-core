@@ -23,7 +23,7 @@ function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
         <Table.Content className={styles.candidateTable} aria-label="预览候选">
           <Table.Header>
             <Table.Column isRowHeader>实际模型</Table.Column>
-            <Table.Column>渠道 → 出站协议</Table.Column>
+            <Table.Column>线路 → 出站协议</Table.Column>
             <Table.Column>上游凭证</Table.Column>
             <Table.Column>有效优先级</Table.Column>
           </Table.Header>
@@ -34,15 +34,14 @@ function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
           )}>
           {candidates.map((item) => {
             const layer = item.layer ? `回退 ${item.layer}` : '首选层';
-            const target = `${item.platform} / ${item.target}`;
-            const outbound = `${item.channel} → ${item.upstream_protocol}`;
+            const outbound = `${item.target} → ${item.upstream_protocol}`;
             const credential = `#${item.account_id} · ${item.credential_type}`;
             const prioritySource = item.override == null ? '继承默认值' : `覆盖默认值 ${item.base_priority}`;
             const id = `${item.layer}:${item.model}:${item.target}:${item.account_id}`;
             return (
               <Table.Row key={id} id={id}>
-                <Table.Cell><span title={`${item.model} · ${layer} · ${target}`}>
-                  <strong>{item.model}</strong><small><span>{layer}</span> · <span>{target}</span></small>
+                <Table.Cell><span title={`${item.model} · ${layer} · ${item.platform}`}>
+                  <strong>{item.model}</strong><small><span>{layer}</span> · <span>{item.platform}</span></small>
                 </span></Table.Cell>
                 <Table.Cell><span title={outbound}>{outbound}</span></Table.Cell>
                 <Table.Cell><span title={`${item.account_name} · ${credential}`}>

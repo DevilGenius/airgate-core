@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Tabs, TextArea } from '@heroui/react';
-import { ArrowRight, Braces, Boxes, GitBranch, ListChecks, Network } from 'lucide-react';
+import { ArrowRight, Braces, Boxes, GitBranch, ListChecks } from 'lucide-react';
 import type { RoutingBinding, RoutingBindingChange, RoutingCatalog, RoutingDraftSummary } from '../../../../shared/api/routing';
 import { modelOrder, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
-import { ChannelsPanel } from './ChannelsPanel';
 import { ContractsPanel } from './ContractsPanel';
 import { GroupsPanel } from './GroupsPanel';
 import { ModelsPanel } from './ModelsPanel';
@@ -12,7 +11,7 @@ import { PreviewPanel } from './PreviewPanel';
 import { RequestsPanel } from './RequestsPanel';
 import type { RoutingGroupList } from './types';
 
-type Collection = 'models' | 'requests' | 'contracts' | 'channels';
+type Collection = 'models' | 'requests' | 'contracts';
 export type RoutingView = 'overview' | Collection | 'json';
 
 const tabs = [
@@ -20,7 +19,6 @@ const tabs = [
   { key: 'requests', label: '请求模型' },
   { key: 'models', label: '实际模型' },
   { key: 'contracts', label: '模型路由接口' },
-  { key: 'channels', label: '共享渠道' },
   { key: 'json', label: '高级 JSON' },
 ] as const;
 
@@ -34,14 +32,12 @@ function RoutingOverview({ catalog, onNavigate, onPreview, busy, published, bind
   previewPanel: ReactNode;
 }) {
   const activeLines = catalog.targets.filter((target) => target.enabled).length;
-  const next = !catalog.models.length ? 'models' : !catalog.channels.some((channel) => channel.enabled) ? 'channels'
-    : !activeLines ? 'models' : !catalog.requests.length ? 'requests' : null;
-  const nextLabel = next ? { models: catalog.models.length ? '配置执行线路' : '添加实际模型', channels: '配置共享渠道', requests: '配置请求模型' }[next] : '预览路由';
+  const next = !activeLines ? 'models' : !catalog.requests.length ? 'requests' : null;
+  const nextLabel = next ? { models: catalog.models.length ? '配置执行线路' : '添加实际模型', requests: '配置请求模型' }[next] : '预览路由';
   const steps = [
-    { key: 'requests', icon: GitBranch, title: '请求模型', count: `${catalog.requests.length} 个请求名`, description: '设置请求名、首选和回退模型。默认跟随渠道选号。' },
+    { key: 'requests', icon: GitBranch, title: '请求模型', count: `${catalog.requests.length} 个请求名`, description: '设置请求名、首选和回退模型，按分组优先级选号。' },
     { key: 'models', icon: Boxes, title: '实际模型', count: `${catalog.models.length} 个模型 · ${activeLines} 条启用线路`, description: '管理模型售价和接入线路。从模型详情可直接添加请求别名。' },
     { key: 'contracts', icon: ListChecks, title: '模型路由接口', count: `${catalog.contracts.length} 个接口`, description: '按能力、成功率和降智检测结果筛选上游。' },
-    { key: 'channels', icon: Network, title: '共享渠道', count: `${catalog.channels.length} 个渠道`, description: 'OAuth 按平台共享，API Key 按地址分池。三协议自动桥接。' },
   ] as const;
   return (
     <section className={styles.overview}>
@@ -168,13 +164,11 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
               <PreviewPanel catalog={catalog} requestOrder={requests} groupList={groupList} onRetryGroups={onRetryGroups} initialModel={previewModel} />
             </section>
           )} />}
-        {view === 'models' && <ModelsPanel {...panelProps('models')} onManageChannels={(index) => open('channels', index)}
+        {view === 'models' && <ModelsPanel {...panelProps('models')} platforms={platforms} platformName={platformName}
           onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
         {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models} onManageContracts={(index) => open('contracts', index)}
           onOpenModels={() => open('models')} onPreview={preview} />}
         {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
-        {view === 'channels' && <ChannelsPanel {...panelProps('channels')} platforms={platforms} platformName={platformName}
-          onOpenModel={(index) => open('models', index)} />}
         {view === 'json' && <label className={styles.editorDSL}>
           <strong>Bundle DSL（JSON）</strong>
           <p className={styles.hint}>用于批量导入或调整高级设置。返回图形界面或保存时会检查 JSON 格式，错误内容不会丢失。</p>

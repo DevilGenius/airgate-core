@@ -111,14 +111,14 @@ func (r *Repository) Drafts(ctx context.Context, limit int) ([]DraftSummary, err
 	return drafts, rows.Err()
 }
 
-// Bundles lists immutable versions using an ID cursor, independently of drafts.
+// Bundles pages stable configuration IDs, not their private execution versions.
 func (r *Repository) Bundles(ctx context.Context, before int64, limit int) ([]DraftSummary, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := r.DB.QueryContext(ctx, `SELECT id,base_bundle_id,revision,state,title,updated_at
-        FROM public.routing_bundles WHERE state='published' AND deleted_at IS NULL
-        AND ($1::bigint=0 OR id<$1) ORDER BY id DESC LIMIT $2`, before, limit)
+	rows, err := r.DB.QueryContext(ctx, `SELECT c.id,c.base_bundle_id,v.revision,v.state,v.title,v.updated_at
+        FROM public.routing_bundles c JOIN public.routing_bundles v ON v.id=c.active_version_id
+        WHERE c.deleted_at IS NULL AND ($1::bigint=0 OR c.id<$1) ORDER BY c.id DESC LIMIT $2`, before, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -213,12 +213,6 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 			return fmt.Errorf("models.%s: %w", m.Key, err)
 		}
 	}
-	for _, ch := range c.Channels {
-		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_channels(bundle_id,channel_key,display_name,enabled,platform,execution_template,endpoint_config,capability_overrides) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)`, id, ch.Key, name(ch.DisplayName, ch.Key), ch.Enabled, ch.Platform, ch.ExecutionTemplate, jsonObject(ch.EndpointConfig), jsonObject(ch.CapabilityOverrides))
-		if err != nil {
-			return fmt.Errorf("channels.%s: %w", ch.Key, err)
-		}
-	}
 	for _, t := range c.Targets {
 		protocol := string(t.Protocol)
 		if protocol == "" {
@@ -240,7 +234,8 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 				tiering = string(data)
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_targets(bundle_id,target_key,model_key,channel_key,upstream_model,protocol,enabled,actual_currency,actual_meter_scheme,actual_meter_scheme_version,actual_rates,actual_tiering,verified,max_effort) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14)`, id, t.Key, t.Model, t.Channel, t.UpstreamModel, protocol, t.Enabled, currency, scheme, version, rates, tiering, t.Verified, t.MaxEffort)
+		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_targets(bundle_id,target_key,model_key,platform,execution_template,endpoint,capability_overrides,upstream_model,protocol,enabled,actual_currency,actual_meter_scheme,actual_meter_scheme_version,actual_rates,actual_tiering,verified,max_effort)
+			VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14::jsonb,$15::jsonb,$16,$17)`, id, t.Key, t.Model, t.Platform, t.ExecutionTemplate, t.Endpoint, jsonObject(t.CapabilityOverrides), t.UpstreamModel, protocol, t.Enabled, currency, scheme, version, rates, tiering, t.Verified, t.MaxEffort)
 		if err != nil {
 			return fmt.Errorf("targets.%s: %w", t.Key, err)
 		}
@@ -262,7 +257,22 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 	return nil
 }
 
-// LoadPublished excludes editable and deleted configurations from routing reads.
+// PublishedConfig reads the editable identity, revision and content in one MVCC snapshot.
+func (r *Repository) PublishedConfig(ctx context.Context, id int64) (DraftSummary, Catalog, error) {
+	var d DraftSummary
+	var raw []byte
+	err := r.DB.QueryRowContext(ctx, `SELECT c.id,c.base_bundle_id,b.revision,b.state,b.title,b.updated_at,`+catalogJSON+`
+		FROM public.routing_bundles c JOIN public.routing_bundles b ON b.id=c.active_version_id
+		WHERE c.id=$1 AND c.deleted_at IS NULL`, id).Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.UpdatedAt, &raw)
+	if err != nil {
+		return d, Catalog{}, err
+	}
+	catalog, err := DecodeCatalog(raw)
+	catalog.ID = id
+	return d, catalog, err
+}
+
+// LoadPublished loads the exact execution version pinned by Bindings, never a moving head.
 func (r *Repository) LoadPublished(ctx context.Context, id int64) (Catalog, error) {
 	return readCatalog(r.DB.QueryRowContext(ctx, sourceQuery+` AND b.state='published' AND b.deleted_at IS NULL`, id))
 }
@@ -275,10 +285,11 @@ func readCatalog(row *sql.Row) (Catalog, error) {
 	return DecodeCatalog(data)
 }
 
-const sourceQuery = `SELECT jsonb_build_object(
+const sourceQuery = `SELECT ` + catalogJSON + ` FROM public.routing_bundles b WHERE b.id=$1`
+
+const catalogJSON = `jsonb_build_object(
  'bundle_id',b.id,
  'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'profile',profile,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'pricing',jsonb_build_object('currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering)) ORDER BY model_key) FROM public.routing_models WHERE bundle_id=b.id),'[]'::jsonb),
- 'channels',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',channel_key,'display_name',display_name,'enabled',enabled,'platform',platform,'execution_template',execution_template,'endpoint_config',endpoint_config,'capability_overrides',capability_overrides) ORDER BY channel_key) FROM public.routing_channels WHERE bundle_id=b.id),'[]'::jsonb),
- 'targets',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',target_key,'model_key',model_key,'channel_key',channel_key,'upstream_model',upstream_model,'protocol',protocol,'enabled',enabled,'verified',verified,'max_effort',max_effort,'actual_pricing',CASE WHEN actual_currency IS NULL THEN NULL ELSE jsonb_build_object('currency',actual_currency,'meter_scheme',actual_meter_scheme,'meter_scheme_version',actual_meter_scheme_version,'rates',actual_rates,'tiering',actual_tiering) END) ORDER BY target_key) FROM public.routing_targets WHERE bundle_id=b.id),'[]'::jsonb),
+ 'targets',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',target_key,'model_key',model_key,'platform',platform,'execution_template',execution_template,'endpoint',endpoint,'capability_overrides',capability_overrides,'upstream_model',upstream_model,'protocol',protocol,'enabled',enabled,'verified',verified,'max_effort',max_effort,'actual_pricing',CASE WHEN actual_currency IS NULL THEN NULL ELSE jsonb_build_object('currency',actual_currency,'meter_scheme',actual_meter_scheme,'meter_scheme_version',actual_meter_scheme_version,'rates',actual_rates,'tiering',actual_tiering) END) ORDER BY target_key) FROM public.routing_targets WHERE bundle_id=b.id),'[]'::jsonb),
  'requests',b.request_models,'contracts',b.capability_contracts,'policy_snapshot',b.policy_snapshot
-) FROM public.routing_bundles b WHERE b.id=$1`
+)`

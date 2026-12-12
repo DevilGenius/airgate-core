@@ -27,7 +27,7 @@ import (
 // A filter can narrow qualified candidates, never widen authorization.
 type UpstreamFacts struct {
 	GroupID, AccountID        int
-	Platform, Channel, Model  string
+	Platform, Target, Model   string
 	CognitionTested, Degraded bool
 	SuccessRate               float64
 	Samples                   uint64
@@ -86,7 +86,7 @@ func (r *NativeResolver) allows(b routingbundle.Binding, a *ent.Account) bool {
 		return true
 	}
 	degraded, tested := a.Extra["cognition_degraded"].(bool)
-	return r.Filter(UpstreamFacts{GroupID: r.GroupID, AccountID: a.ID, Platform: b.Platform, Channel: b.ChannelKey, Model: b.UpstreamModel, CognitionTested: tested, Degraded: degraded, SuccessRate: rate, Samples: samples})
+	return r.Filter(UpstreamFacts{GroupID: r.GroupID, AccountID: a.ID, Platform: b.Platform, Target: b.TargetKey, Model: b.UpstreamModel, CognitionTested: tested, Degraded: degraded, SuccessRate: rate, Samples: samples})
 }
 
 func (r *NativeResolver) EligibleAccounts(group *routegraph.GroupNode, b routingbundle.Binding) ([]*ent.Account, execution.Endpoint) {

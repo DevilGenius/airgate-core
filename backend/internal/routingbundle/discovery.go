@@ -25,18 +25,6 @@ type Discovery struct {
 	schemes   map[string]metering.Scheme
 }
 
-func (d *Discovery) AccountType(platform, template string) (string, error) {
-	p, ok := d.platforms[platform]
-	if !ok {
-		return "", fmt.Errorf("platform %s executor unavailable", platform)
-	}
-	t, ok := p.templates[template]
-	if !ok {
-		return "", fmt.Errorf("unknown execution template %s", template)
-	}
-	return t.AccountType, nil
-}
-
 func schemeKey(id string, version int) string { return fmt.Sprintf("%s/%d", id, version) }
 
 func NewDiscovery(descriptions map[string]execution.Description) (*Discovery, error) {
@@ -104,14 +92,14 @@ func (d *Discovery) MeterScheme(id string, version int) (metering.Scheme, error)
 }
 
 // Auto is the built-in HTTP generation bridge. Other tuples are opt-in.
-func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (string, []execution.Endpoint, error) {
-	template := channel.ExecutionTemplate
+func (d *Discovery) Interfaces(target Target, selected protocol.ID) (string, []execution.Endpoint, error) {
+	template := target.ExecutionTemplate
 	if template == "" {
-		return template, nil, fmt.Errorf("channel %s requires execution_template", channel.Key)
+		return template, nil, fmt.Errorf("target %s requires execution_template", target.Key)
 	}
-	p, ok := d.platforms[channel.Platform]
+	p, ok := d.platforms[target.Platform]
 	if !ok {
-		return template, nil, fmt.Errorf("platform %s executor unavailable", channel.Platform)
+		return template, nil, fmt.Errorf("platform %s executor unavailable", target.Platform)
 	}
 	t, ok := p.templates[template]
 	if !ok {
@@ -131,7 +119,7 @@ func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (string, [
 		endpoints = append(endpoints, e)
 	}
 	if len(endpoints) == 0 {
-		return template, nil, fmt.Errorf("channel %s has no implemented permitted interface", channel.Key)
+		return template, nil, fmt.Errorf("target %s has no implemented permitted interface", target.Key)
 	}
 	sort.Slice(endpoints, func(i, j int) bool {
 		a, b := endpoints[i], endpoints[j]
@@ -146,12 +134,13 @@ func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (string, [
 	return template, endpoints, nil
 }
 
-func (d *Discovery) ResolveBinding(_ Target, ch Channel, m Model, selected protocol.ID) (ExecutionProfile, metering.Scheme, error) {
-	template, endpoints, err := d.ModelInterfaces(ch, m, selected)
+func (d *Discovery) ResolveBinding(target Target, m Model) (ExecutionProfile, metering.Scheme, error) {
+	template, endpoints, err := d.ModelInterfaces(target, m, target.Protocol)
 	if err != nil {
 		return ExecutionProfile{}, metering.Scheme{}, err
 	}
-	endpoint, err := channelEndpoint(ch)
+	accountType := d.platforms[target.Platform].templates[template].AccountType
+	endpoint, err := targetEndpoint(target.Endpoint, accountType)
 	if err != nil {
 		return ExecutionProfile{}, metering.Scheme{}, err
 	}
@@ -165,13 +154,6 @@ func (d *Discovery) ResolveBinding(_ Target, ch Channel, m Model, selected proto
 	if err != nil {
 		return ExecutionProfile{}, metering.Scheme{}, err
 	}
-	accountType := d.platforms[ch.Platform].templates[template].AccountType
-	if accountType == "apikey" && endpoint != "" {
-		u, _ := url.Parse(endpoint)
-		if u.Scheme != "http" && u.Scheme != "https" {
-			return ExecutionProfile{}, metering.Scheme{}, errors.New("API channel requires HTTP(S) base URL")
-		}
-	}
 	signature, _, err := digest(struct {
 		Endpoint    string               `json:"endpoint"`
 		Template    string               `json:"execution_template"`
@@ -181,34 +163,25 @@ func (d *Discovery) ResolveBinding(_ Target, ch Channel, m Model, selected proto
 	return ExecutionProfile{Signature: signature, Endpoint: endpoint, AccountType: accountType, Endpoints: endpoints}, schema, err
 }
 
-func channelEndpoint(ch Channel) (string, error) {
-	if len(ch.EndpointConfig) == 0 {
+func targetEndpoint(endpoint, accountType string) (string, error) {
+	if endpoint == "" {
 		return "", nil
 	}
-	var config struct {
-		Endpoint string `json:"endpoint"`
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "ws" && u.Scheme != "wss") {
+		return "", errors.New("invalid endpoint or embedded credentials")
 	}
-	if bytes.Equal(bytes.TrimSpace(ch.EndpointConfig), []byte("null")) {
-		return "", errors.New("endpoint_config must be an object")
-	}
-	if err := decodeStrict(ch.EndpointConfig, &config); err != nil {
-		return "", fmt.Errorf("channel %s endpoint_config: %w", ch.Key, err)
-	}
-	if config.Endpoint == "" {
-		return "", nil
-	}
-	u, err := url.Parse(config.Endpoint)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "ws" && u.Scheme != "wss") {
-		return "", fmt.Errorf("channel %s: invalid endpoint or embedded credentials", ch.Key)
+	if accountType == "apikey" && u.Scheme != "http" && u.Scheme != "https" {
+		return "", errors.New("API Key requires HTTP(S) base URL")
 	}
 	return u.String(), nil
 }
 
-// ModelInterfaces applies fixed model limits and channel restrictions on the
+// ModelInterfaces applies fixed model limits and target restrictions on the
 // control plane. Unsupported feature combinations remove a candidate; they
 // never manufacture capabilities absent from the implementation template.
-func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (string, []execution.Endpoint, error) {
-	template, endpoints, err := d.Interfaces(ch, selected)
+func (d *Discovery) ModelInterfaces(target Target, m Model, selected protocol.ID) (string, []execution.Endpoint, error) {
+	template, endpoints, err := d.Interfaces(target, selected)
 	if err != nil {
 		return template, nil, err
 	}
@@ -216,7 +189,7 @@ func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (
 	for _, entry := range []struct {
 		raw json.RawMessage
 		dst *protocol.Capabilities
-	}{{m.Capabilities, &model}, {ch.CapabilityOverrides, &override}} {
+	}{{m.Capabilities, &model}, {target.CapabilityOverrides, &override}} {
 		if len(entry.raw) == 0 {
 			continue
 		}
@@ -258,7 +231,7 @@ func (d *Discovery) ModelInterfaces(ch Channel, m Model, selected protocol.ID) (
 		resolved = append(resolved, endpoint)
 	}
 	if len(resolved) == 0 {
-		return template, nil, errors.New("no interface satisfies model/channel capability constraints")
+		return template, nil, errors.New("no interface satisfies model/target capability constraints")
 	}
 	return template, resolved, nil
 }

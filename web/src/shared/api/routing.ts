@@ -29,21 +29,14 @@ export interface RoutingModel {
   pricing: RoutingPricing;
 }
 
-export interface RoutingChannel {
-  key: string;
-  display_name?: string;
-  enabled: boolean;
-  platform: string;
-  execution_template: string;
-  endpoint_config?: { endpoint?: string };
-  capability_overrides?: unknown;
-}
-
 export interface RoutingTarget {
   key: string;
   enabled: boolean;
   model_key: string;
-  channel_key: string;
+  platform: string;
+  execution_template: string;
+  endpoint?: string;
+  capability_overrides?: Record<string, unknown>;
   upstream_model: string;
   protocol?: string;
   verified?: boolean;
@@ -80,7 +73,6 @@ export interface PreviewCandidate {
   platform: string;
   credential_type: string;
   upstream_protocol: string;
-  channel: string;
   model: string;
   target: string;
   layer: number;
@@ -101,7 +93,6 @@ export interface RoutingBindingChange {
 export interface RoutingCatalog {
   bundle_id?: number;
   models: RoutingModel[];
-  channels: RoutingChannel[];
   targets: RoutingTarget[];
   requests: RoutingRequest[];
   contracts: RoutingContract[];
@@ -145,7 +136,13 @@ export const routingApi = {
       `${base}/bundles/${bundleID}/bindings`,
       { changes },
     ),
-  bundle: (id: number) => get<{ catalog: RoutingCatalog; state: string }>(`${base}/bundles/${id}`),
+  bundle: (id: number) => get<{ catalog: RoutingCatalog; state: string; title: string; revision: number }>(`${base}/bundles/${id}`),
+  replace: (bundle: RoutingDraft, payload: RoutingCatalog) =>
+    put<RoutingDraft>(`${base}/bundles/${bundle.id}`, {
+      revision: bundle.revision,
+      title: bundle.title ?? '',
+      payload: { ...payload, bundle_id: 0 },
+    }),
   bundles: (before?: number) =>
     get<{ items: RoutingDraftSummary[]; next_before: number }>(
       `${base}/bundles${before ? `?before=${before}` : ''}`,
