@@ -192,19 +192,12 @@ func (p Plan) Calculate(candidateIndex int, usage metering.Measurement) (BaseCos
 		return BaseCost{}, errors.New("invalid compiled pricing plan")
 	}
 	target := p.Candidates[candidateIndex]
-	if p.chargePrice == nil || target.actualPrice == nil {
-		return BaseCost{}, errors.New("missing compiled request or target price")
-	}
-	charge, err := p.chargePrice.Calculate(usage)
+	charge, actual, err := target.prices.Calculate(usage)
 	if err != nil {
 		return BaseCost{}, err
 	}
-	actual := charge
-	if target.actualPrice != p.chargePrice {
-		actual, err = target.actualPrice.Calculate(usage)
-		if err != nil {
-			return BaseCost{}, err
-		}
+	if charge.PriceKey != p.chargePriceKey || charge.MeterScheme != p.chargeMeter {
+		return BaseCost{}, errors.New("candidate does not belong to request price")
 	}
 	return BaseCost{BundleID: p.BundleID, TargetKey: target.TargetKey, EffectiveModel: target.RegisteredModel, Actual: actual, Charge: charge}, nil
 }

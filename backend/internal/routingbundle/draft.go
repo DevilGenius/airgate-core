@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 )
@@ -29,7 +30,25 @@ func DecodeCatalog(payload json.RawMessage) (Catalog, error) {
 	if catalog.Requests == nil {
 		return Catalog{}, &DraftError{errors.New("requests array is required")}
 	}
+	for i := range catalog.Models {
+		m := &catalog.Models[i]
+		if err := m.Pricing.normalizeMeter(); err != nil {
+			return Catalog{}, &DraftError{fmt.Errorf("models.%s.pricing: %w", m.Key, err)}
+		}
+	}
+	for _, target := range catalog.Targets {
+		if p := target.ActualPricing; p != nil {
+			if err := p.normalizeMeter(); err != nil {
+				return Catalog{}, &DraftError{fmt.Errorf("targets.%s.actual_pricing: %w", target.Key, err)}
+			}
+		}
+	}
 	for _, request := range catalog.Requests {
+		if p := request.Pricing; p != nil {
+			if err := p.normalizeMeter(); err != nil {
+				return Catalog{}, &DraftError{fmt.Errorf("requests.%s.pricing: %w", request.Key, err)}
+			}
+		}
 		if request.CredentialTypes != nil && len(request.CredentialTypes) == 0 {
 			return Catalog{}, &DraftError{errors.New("credential_types must be omitted or non-empty")}
 		}

@@ -43,7 +43,7 @@ function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
                 <Table.Cell><span title={`${item.model} · ${layer} · ${item.platform}`}>
                   <strong>{item.model}</strong><small><span>{layer}</span> · <span>{item.platform}</span></small>
                 </span></Table.Cell>
-                <Table.Cell><span title={outbound}>{outbound}</span></Table.Cell>
+                <Table.Cell><span title={outbound}>{outbound}{item.cost_meter && <small>成本：{item.cost_meter}</small>}</span></Table.Cell>
                 <Table.Cell><span title={`${item.account_name} · ${credential}`}>
                   <strong>{item.account_name}</strong><small>{credential}</small>
                 </span></Table.Cell>
@@ -125,6 +125,7 @@ export function PreviewPanel({ catalog, requestOrder, groupList, onRetryGroups, 
           <Button size="sm" variant="secondary" onPress={onRetryGroups}>重试</Button>
         </div>}
         {chargePrice && <span className={styles.hint}>售价来源：{chargePrice.startsWith('request:') ? '自定义售价' : chargePrice.slice('model:'.length)}</span>}
+        {current?.result?.charge_meter && <span className={styles.hint}>售价计量：{current.result.charge_meter}</span>}
         {current?.error && <p role="alert" className={styles.error}>{current.error}</p>}
       </div>
       <PreviewResults result={current?.result} busy={!!query && !current} />

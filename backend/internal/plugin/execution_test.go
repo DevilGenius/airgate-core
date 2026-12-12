@@ -82,6 +82,37 @@ func TestDiscoverExecutionDescriptionsRejectsInvalidOptionalDescription(t *testi
 	}
 }
 
+func TestPriceOnlyPlatformSuppliesMeterNotExecution(t *testing.T) {
+	instance := func(platform, meter string) *PluginInstance {
+		return &PluginInstance{Platform: platform, Gateway: &sdkgrpc.GatewayGRPCClient{}, executionSpec: &execution.Description{
+			ContractVersion: execution.ContractVersion,
+			MeterSchemes:    []metering.Scheme{{ID: meter, Version: 1, Dimensions: metering.TokenDimensions()}},
+			Templates:       []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, MeterScheme: meter, MeterVersion: 1}}}},
+		}}
+	}
+	m := &Manager{instances: map[string]*PluginInstance{"a": instance("a", "source"), "b": instance("b", "sale")}}
+	price := routingbundle.Price{Scheme: "sale", Version: 1}
+	for _, c := range []routingbundle.Catalog{
+		{Models: []routingbundle.Model{{Pricing: price}}},
+		{Targets: []routingbundle.Target{{ActualPricing: &price}}},
+		{Requests: []routingbundle.RequestModel{{Pricing: &price}}},
+	} {
+		c.Targets = append(c.Targets, routingbundle.Target{Platform: "a", Enabled: true})
+		d, executors, err := m.DiscoverExecution(t.Context(), c)
+		if err != nil || !d.CoversPrices(c) || len(executors) != 1 || executors["a"] != m.instances["a"] {
+			t.Fatal(executors, err)
+		}
+		if _, _, err := d.Interfaces(routingbundle.Target{Platform: "b", ExecutionTemplate: "key"}, "auto"); err == nil {
+			t.Fatal("price-only platform supplied an execution template")
+		}
+	}
+	c := routingbundle.Catalog{Models: []routingbundle.Model{{Pricing: price}}}
+	d, executors, err := m.DiscoverExecution(t.Context(), c)
+	if err != nil || !d.CoversPrices(c) || len(executors) != 0 {
+		t.Fatal(executors, err)
+	}
+}
+
 func TestExecutionPlatformsReturnsDistinctGatewayPlatforms(t *testing.T) {
 	m := &Manager{instances: map[string]*PluginInstance{
 		"openai-a": {Platform: "openai", Gateway: &sdkgrpc.GatewayGRPCClient{}},

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"regexp"
 	"sort"
@@ -57,38 +58,34 @@ type compiledBand struct {
 }
 
 type attribute struct {
-	name         string
-	values       map[string]int
-	defaultIndex int
-	stride       int
+	name   string
+	values map[string]int
+	stride int
 }
 
 // Plan holds no caller-owned mutable slices or maps.
 type Plan struct {
-	key, currency, scheme string
-	version               int
-	definition            metering.Scheme
-	schemaDigest          string
-	attributes            []attribute
-	observations          map[string]bool
-	dimensions            map[string]int
-	table                 [][]*big.Rat
-	tierDimensions        map[string]bool
-	bands                 []compiledBand
+	key, currency  string
+	meter          *meter
+	attributes     []attribute
+	selectors      map[string]bool
+	dimensions     map[string]int
+	table          [][]*big.Rat
+	tierDimensions map[string]bool
+	bands          []compiledBand
 }
 
 func (p *Plan) Key() string          { return p.key }
-func (p *Plan) Currency() string     { return p.currency }
-func (p *Plan) SchemaDigest() string { return p.schemaDigest }
+func (p *Plan) MeterID() string      { return p.meter.definition.ID }
+func (p *Plan) SchemaDigest() string { return p.meter.digest }
+
+// MeterDigest identifies the complete contract, not just its ID and version.
+func MeterDigest(s metering.Scheme) string { return canonicalDigest(s.Canonical()) }
 
 func canonicalDigest(s metering.Scheme) string {
 	b, _ := json.Marshal(s)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
-}
-
-func (p *Plan) Accepts(s metering.Scheme) bool {
-	return p.schemaDigest == canonicalDigest(s.Canonical())
 }
 
 func number(value string) (*big.Rat, error) {
@@ -108,30 +105,20 @@ func Compile(spec Spec, scheme metering.Scheme) (*Plan, error) {
 	if spec.Key == "" || !currency.MatchString(spec.Currency) || spec.Scheme == "" || spec.Version < 1 {
 		return nil, errors.New("invalid price identity, currency or meter scheme")
 	}
-	if err := scheme.Validate(); err != nil {
+	m, err := compileMeter(scheme)
+	if err != nil {
 		return nil, err
 	}
 	if spec.Scheme != scheme.ID || spec.Version != scheme.Version {
 		return nil, errors.New("price and metering schema mismatch")
 	}
-	frozen := scheme.Canonical()
-	p := &Plan{key: spec.Key, currency: spec.Currency, scheme: spec.Scheme, version: spec.Version,
-		definition: frozen, schemaDigest: canonicalDigest(frozen), dimensions: map[string]int{}, observations: map[string]bool{}}
-	for _, name := range frozen.Observations {
-		p.observations[name] = true
-	}
-	domains := map[string]metering.Attribute{}
-	for name, a := range frozen.Attributes {
-		domains[name] = a
-	}
-	if ttl := frozen.CacheTTL; ttl != nil {
-		values := make([]string, len(ttl.Values))
-		for i, v := range ttl.Values {
-			values[i] = strconv.FormatInt(v, 10)
-		}
-		def := strconv.FormatInt(ttl.Default, 10)
-		domains[metering.TTLAttribute] = metering.Attribute{Values: values, Default: &def}
-	}
+	return compileCard(spec, m)
+}
+
+func compileCard(spec Spec, m *meter) (*Plan, error) {
+	frozen := m.definition
+	p := &Plan{key: spec.Key, currency: spec.Currency, meter: m, dimensions: map[string]int{}, selectors: map[string]bool{}}
+	domains := m.domains
 	names := make([]string, 0, len(domains))
 	for name := range domains {
 		names = append(names, name)
@@ -144,7 +131,6 @@ func Compile(spec Spec, scheme metering.Scheme) (*Plan, error) {
 		for i, v := range a.Values {
 			compiled.values[v] = i
 		}
-		compiled.defaultIndex = compiled.values[*a.Default]
 		p.attributes = append(p.attributes, compiled)
 		// Bound the Cartesian product before multiplication or allocation.
 		if count > 4096/len(a.Values) {
@@ -177,6 +163,7 @@ func Compile(spec Spec, scheme metering.Scheme) (*Plan, error) {
 						return nil, fmt.Errorf("rates[%d]: %s value outside domain", i, name)
 					}
 					conditions[name] = index
+					p.selectors[name] = true
 					found = true
 					break
 				}
@@ -255,10 +242,11 @@ func Compile(spec Spec, scheme metering.Scheme) (*Plan, error) {
 			child := spec
 			child.Tiering = nil
 			child.Rates = b.Rates
-			plan, err := Compile(child, frozen)
+			plan, err := compileCard(child, m)
 			if err != nil {
 				return nil, fmt.Errorf("tiering.bands[%d]: %w", i, err)
 			}
+			maps.Copy(p.selectors, plan.selectors)
 			p.bands = append(p.bands, compiledBand{from: from, plan: plan})
 			previous = from
 		}
@@ -280,8 +268,10 @@ func (p *Plan) combination(slot int) string {
 }
 
 type Cost struct {
-	PriceKey string
-	Currency string
+	MeterScheme  string
+	MeterVersion int
+	PriceKey     string
+	Currency     string
 	// Amount is exact; rounding belongs to the ledger's currency policy.
 	Amount *big.Rat
 	// DimensionCosts maps each dimension to its exact cost at the selected tier, not its unit rate.
@@ -291,22 +281,15 @@ type Cost struct {
 	Provisional bool
 }
 
-// Compatible reports whether the same normalized usage can price both plans.
-func (p *Plan) Compatible(other *Plan) bool {
-	return p != nil && other != nil && p.schemaDigest == other.schemaDigest
-}
-
 func (p *Plan) Calculate(usage metering.Measurement) (Cost, error) {
-	if err := usage.ValidateCacheTTL(); err != nil {
+	if err := p.meter.validate(usage); err != nil {
 		return Cost{}, err
 	}
-	if usage.CacheTTLSeconds != nil && p.definition.CacheTTL == nil {
-		return Cost{}, ErrUnsupportedCacheTTL
-	}
+	return p.calculate(p.meter, usage)
+}
+
+func (p *Plan) calculate(source *meter, usage metering.Measurement) (Cost, error) {
 	provisional := !usage.Complete
-	if usage.Scheme != p.scheme || usage.Version != p.version {
-		return Cost{}, errors.New("measurement scheme does not match price")
-	}
 	if len(p.bands) > 0 {
 		sum := new(big.Rat)
 		// Select the band from known quantities; missing dimensions stay absent.
@@ -332,7 +315,7 @@ func (p *Plan) Calculate(usage metering.Measurement) (Cost, error) {
 			provisional = true
 			continue
 		}
-		slot, err := p.selectSlot(item.Attributes, usage.CacheTTLSeconds)
+		slot, err := p.selectSlot(source, item.Attributes, usage.CacheTTLSeconds)
 		if err != nil {
 			return Cost{}, fmt.Errorf("items[%d]: %w", i, err)
 		}
@@ -364,30 +347,27 @@ func (p *Plan) Calculate(usage metering.Measurement) (Cost, error) {
 	for _, amount := range dimensionCosts {
 		total.Add(total, amount)
 	}
-	return Cost{PriceKey: p.key, Currency: p.currency, Amount: total, DimensionCosts: dimensionCosts, Provisional: provisional}, nil
+	return Cost{MeterScheme: p.MeterID(), MeterVersion: p.meter.definition.Version, PriceKey: p.key, Currency: p.currency, Amount: total, DimensionCosts: dimensionCosts, Provisional: provisional}, nil
 }
 
-func (p *Plan) selectSlot(values map[string]string, ttl *int64) (int, error) {
-	for name := range values {
-		_, priced := p.definition.Attributes[name]
-		if !priced && !p.observations[name] {
-			return 0, fmt.Errorf("%w: %s", ErrUnsupportedAttributes, name)
-		}
-	}
+func (p *Plan) selectSlot(source *meter, values map[string]string, ttl *int64) (int, error) {
 	slot := 0
 	for _, a := range p.attributes {
+		if !p.selectors[a.name] {
+			// All prices in this table are invariant along this axis.
+			continue
+		}
 		value, present := values[a.name]
 		if a.name == metering.TTLAttribute && ttl != nil {
 			value = strconv.FormatInt(*ttl, 10)
 			present = true
 		}
-		index := a.defaultIndex
-		if present {
-			var ok bool
-			index, ok = a.values[value]
-			if !ok {
-				return 0, fmt.Errorf("attribute %s=%q violates metering domain", a.name, value)
-			}
+		if !present {
+			value = *source.domains[a.name].Default
+		}
+		index, ok := a.values[value]
+		if !ok {
+			return 0, fmt.Errorf("attribute %s=%q outside price domain", a.name, value)
 		}
 		slot += index * a.stride
 	}

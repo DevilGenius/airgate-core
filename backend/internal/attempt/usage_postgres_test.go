@@ -135,13 +135,14 @@ func TestPostgresRoutingUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assert := func(query string) {
+	assertStored := func(t *testing.T, query string) {
 		t.Helper()
 		var ok bool
 		if err := db.QueryRow(query).Scan(&ok); err != nil || !ok {
 			t.Fatal(query, err)
 		}
 	}
+	assert := func(query string) { t.Helper(); assertStored(t, query) }
 	assert(`SELECT count(*)=1 AND min(input_tokens)=2645 AND min(output_tokens)=89 AND min(reasoning_output_tokens)=50 AND min(input_price)=2 AND min(input_cost)=0.00529 AND min(actual_cost)=0.00618 AND min(billed_cost)=0 AND min(account_cost)=0.002734 FROM usage_logs`)
 	assert(`SELECT base_cost->'charge'->>'price_key'='model:gpt-6.2-sol' AND base_cost->'actual'->>'price_key'='model:qwen3.8-flash-next' FROM routing_execution_attempts WHERE request_id='charged'`)
 	assert(`SELECT balance=9.99382 FROM users WHERE id=1`)
@@ -350,4 +351,94 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	assert(`SELECT used_quota=100000000000.00000002 AND used_quota_actual=100000000000.00000001 FROM api_keys WHERE id=3`)
 	assert(`SELECT requests=1 AND first_event_ms=7 AND first_token_ms=13 AND actual_cost=0.00000001 FROM usage_hourly_rollups WHERE model='small'`)
 	assert(`SELECT requests=1 AND actual_cost=0.00000001 AND billed_cost=0.00000002 FROM usage_api_key_hourly_rollups WHERE model='small'`)
+
+	t.Run("cross platform sale and actual cost", func(t *testing.T) {
+		const requested = "gpt-6.2-astra"
+		physical := metering.Scheme{ID: "claude.messages.tokens", Version: 1, Dimensions: metering.TokenDimensions(), CacheTTL: &metering.CacheTTL{Values: []int64{300, 3600}, Default: 300}}
+		messages := execution.Endpoint{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, HTTPPaths: []string{"/v1/messages"}, MeterScheme: physical.ID, MeterVersion: 1}
+		d, err := routingbundle.NewDiscovery(map[string]execution.Description{
+			"openai": {ContractVersion: 1, MeterSchemes: []metering.Scheme{scheme}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}}}},
+			"claude": {ContractVersion: 1, MeterSchemes: []metering.Scheme{physical}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{messages}}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		card := func(id string, amounts ...string) routingbundle.Price {
+			p := routingbundle.Price{Scheme: id, Version: 1, Currency: "USD"}
+			for i, dim := range metering.TokenDimensions() {
+				p.Rates = append(p.Rates, pricing.Rate{Dimension: dim, Amount: amounts[i], Per: "1000000"})
+			}
+			return p
+		}
+		// Omitted scheme fields persist as the automatic rule, not a concrete
+		// platform. The published price is resolved again after loading.
+		sale := card("", "8", "40", "0.4", "10")
+		sale.Version = 0
+		actual := card("auto", "1", "2", "0.1", "1.25")
+		actual.Rates[3].When = map[string]string{metering.TTLAttribute: "300"}
+		actual.Rates = append(actual.Rates, pricing.Rate{Dimension: "cache_write", Amount: "2", Per: "1000000", When: map[string]string{metering.TTLAttribute: "3600"}})
+		c := routingbundle.Catalog{
+			Models:   []routingbundle.Model{{Key: requested, Enabled: true, Pricing: sale}, {Key: upstream, Enabled: true, Pricing: actual}},
+			Targets:  []routingbundle.Target{{Key: "line-1", Enabled: true, Model: upstream, Platform: "claude", ExecutionTemplate: "api_key", UpstreamModel: upstream}},
+			Requests: []routingbundle.RequestModel{{Key: requested, Models: []string{upstream}}},
+		}
+		payload, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := repo.CreateDraft(ctx, nil, payload, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		publisher := routingbundle.Publisher{Store: repo, Validation: d}
+		if _, err = publisher.PublishDraft(ctx, repo, id, 1, uuid.NewString()); err != nil {
+			t.Fatal(err)
+		}
+		published, err := repo.LoadPublished(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, model := range published.Models {
+			if model.Pricing.Scheme != "auto" || model.Pricing.Version != 1 {
+				t.Fatal("materialized a concrete meter", model.Pricing)
+			}
+		}
+		receipt, err := repo.Artifact(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := routingbundle.Verify(published, receipt, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := snapshot.Resolve(routingbundle.Request{Model: requested, Operation: "generate", Protocol: "responses", Method: "POST", Path: "/v1/responses"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := metering.Measurement{Scheme: physical.ID, Version: 1, Complete: true, CacheTTLSeconds: new(int64(3600)), Items: []metering.Item{{Dimensions: map[string]string{"input": "1000", "output": "100", "cache_read": "10", "cache_write": "10"}}}}
+		price, err := p.Calculate(0, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		credential := client.Account.Create().SetName("cross-meter").SetPlatform("claude").SetType("apikey").AddGroups(group).SaveX(ctx)
+		r := billing.RequestRecord{RequestID: "cross", BundleID: id, GroupID: 19, UserID: 1, APIKeyID: 3, RequestedModel: requested, ChargePriceKey: p.ChargePriceKey(), RuntimeDigest: p.RuntimeDigest, SellRate: "1", Policy: p.Policy}
+		a := attempt.AttemptRecord{RequestID: r.RequestID, AttemptID: "cross-1", BundleID: id, TargetKey: price.TargetKey, Platform: "claude", RequestedModel: requested, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: strconv.Itoa(credential.ID), Interface: messages.Interface}
+		if err := j.BeginRequest(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Begin(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Finish(ctx, a, execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: &u}, &price, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.FinishRequest(ctx, r, []string{a.AttemptID}, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		assertStored(t, `SELECT outcome->'usage'->>'scheme'='claude.messages.tokens' AND outcome->'usage'->>'cache_ttl_seconds'='3600' AND base_cost->'charge'->>'price_key'='model:gpt-6.2-astra' AND base_cost->'actual'->>'price_key'='model:qwen3.8-flash-next' FROM routing_execution_attempts WHERE request_id='cross'`)
+		assertStored(t, `SELECT base_cost->'charge'->>'meter_scheme'='openai.api.tokens' AND base_cost->'actual'->>'meter_scheme'='claude.messages.tokens' FROM routing_execution_attempts WHERE request_id='cross'`)
+		assertStored(t, `SELECT actual_cost=0.012104 AND billed_cost=0.012104 AND account_cost=0.001221 AND usage_metadata->>'routing.charge_meter'='openai.api.tokens' AND usage_metadata->>'routing.actual_meter'='claude.messages.tokens' FROM usage_logs WHERE billing_event_id='routing:cross'`)
+		assertStored(t, `SELECT balance=9.94699599 FROM users WHERE id=1`)
+		assertStored(t, `SELECT used_quota=100000000000.01210402 AND used_quota_actual=100000000000.01210401 FROM api_keys WHERE id=3`)
+	})
 }

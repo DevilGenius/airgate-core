@@ -214,6 +214,8 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 		if wanted[id] {
 			if last {
 				summary.record.UsageMetadata["routing.actual_price_key"] = c.Actual.PriceKey
+				summary.record.UsageMetadata["routing.charge_meter"] = c.Charge.MeterScheme
+				summary.record.UsageMetadata["routing.actual_meter"] = c.Actual.MeterScheme
 			}
 			summary.addCost(c, actual)
 			selectedCosts[id] = cost

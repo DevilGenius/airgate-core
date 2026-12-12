@@ -232,7 +232,17 @@ describe('routing editor tabs', () => {
     fireEvent.change(key, { target: { value: 'coding-upstream' } });
     fireEvent.blur(key);
     expect(screen.queryByRole('tab', { name: '共享渠道' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '能力与用量限制' }));
+    expect(screen.getByText('USD · 自动计量')).toBeInTheDocument();
+    const user = userEvent.setup();
+    expect(screen.getByRole('button', { name: /高级计价设置/ })).toHaveAttribute('aria-expanded', 'true');
+    const meter = await screen.findByRole('button', { name: /计量绑定$/ });
+    expect(meter).toHaveTextContent('自动');
+    await selectOption(user, meter, '手动绑定');
+    fireEvent.change(screen.getByRole('textbox', { name: '计量方案' }), { target: { value: 'custom.tokens' } });
+    expect(screen.getByText('USD · custom.tokens v1')).toBeInTheDocument();
+    await selectOption(user, meter, '自动');
+    expect(screen.queryByRole('textbox', { name: '计量方案' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '能力与用量限制' })).toHaveAttribute('aria-expanded', 'true');
     expect(await screen.findByTitle('不限制')).toHaveTextContent('不限制');
     fireEvent.click(screen.getByRole('button', { name: '添加线路' }));
     expect(await screen.findByTitle('继承模型')).toHaveTextContent('继承模型');
@@ -241,7 +251,14 @@ describe('routing editor tabs', () => {
     expect(screen.queryByText(/留空自动桥接/)).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: /Base URL/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /OpenAI OAuth/ }));
+    expect(screen.getAllByRole('textbox', { name: '上游模型' })).toHaveLength(2);
+    const firstLine = screen.getByRole('button', { name: /line-1/ });
+    expect(firstLine).toHaveAttribute('aria-expanded', 'true');
+    await user.click(firstLine);
+    expect(firstLine).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: /line-2/ })).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(screen.getByRole('button', { name: '添加请求别名' }));
+    expect(screen.getByText(/凭证限制 ·/).closest('details')).toHaveAttribute('open');
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('coding-upstream');
     expect(screen.getByRole('button', { name: /售价来源$/ })).toHaveTextContent('同名模型 · coding-upstream');
     expect(screen.getByRole('button', { name: /首选实际模型$/ })).toHaveTextContent('coding-upstream');
@@ -291,6 +308,7 @@ describe('routing editor tabs', () => {
     expect(priceSource).toHaveTextContent('primary');
     await selectOption(user, priceSource, '自定义售价');
     expect(screen.getByText('请求售价')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /高级计价设置/ })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByRole('button', { name: /添加回退模型$/ })).not.toBeInTheDocument();
     const routeInterface = screen.getByRole('button', { name: / 模型路由接口$/ });
     await selectOption(user, routeInterface, '无额外条件');
@@ -417,8 +435,8 @@ describe('routing editor tabs', () => {
     let finishFirst!: (value: { candidates: []; reason: string }) => void;
     vi.mocked(routingApi.preview).mockClear()
       .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
-      .mockResolvedValueOnce({ charge_price: 'model:retail', candidates: [primary, {
-      ...primary, model: 'backup-model', target: 'responses-backup', account_id: 43,
+      .mockResolvedValueOnce({ charge_price: 'model:retail', charge_meter: 'openai.api.tokens', candidates: [{ ...primary, cost_meter: 'openai.api.tokens' }, {
+      ...primary, cost_meter: 'claude.messages.tokens', model: 'backup-model', target: 'responses-backup', account_id: 43,
       account_name: 'Backup upstream', layer: 1, priority: 5, base_priority: 5, override: null,
     }] }).mockResolvedValueOnce({ candidates: [], reason: '没有符合要求的凭证' });
     render(<RoutingConfigEditor onClose={vi.fn()} />);
@@ -449,6 +467,8 @@ describe('routing editor tabs', () => {
     fireEvent.change(custom, { target: { value: '/responses' } });
     expect(await table.findByText('首选层')).toBeInTheDocument();
     expect(preview.getByText('售价来源：retail')).toBeInTheDocument();
+    expect(preview.getByText('售价计量：openai.api.tokens')).toBeInTheDocument();
+    expect(table.getByText('成本：claude.messages.tokens')).toBeInTheDocument();
     expect(routingApi.preview).toHaveBeenCalledTimes(2);
     await act(async () => finishFirst({ candidates: [], reason: '过期结果' }));
     expect(table.queryByText('过期结果')).not.toBeInTheDocument();

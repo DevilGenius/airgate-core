@@ -49,47 +49,60 @@ func (m *Manager) ExecutionPlatforms() []string {
 // DiscoverExecution captures both the validator and the exact process handles
 // it describes. Callers must retain them together; platform lookup at each
 // attempt would bypass capability checks after a plugin reload.
-func (m *Manager) DiscoverExecution(ctx context.Context, platforms []string) (*routingbundle.Discovery, map[string]execution.Executor, error) {
-
-	// An empty selection discovers metering providers before targets exist.
-	// Explicit dependencies must never silently skip an unsupported executor.
-	optional := len(platforms) == 0
-	if optional {
-		platforms = m.ExecutionPlatforms()
+func (m *Manager) DiscoverExecution(ctx context.Context, catalog routingbundle.Catalog) (*routingbundle.Discovery, map[string]execution.Executor, error) {
+	platforms := catalog.ExecutionPlatforms()
+	// Capture the active executors first. A price-only model may reference a
+	// meter supplied by another loaded plugin with no target in this bundle.
+	candidates, err := m.executionCandidates(platforms)
+	if err != nil {
+		return nil, nil, err
 	}
-	instances := make(map[string]*PluginInstance, len(platforms))
-	m.mu.RLock()
-	for _, platform := range platforms {
-		if _, seen := instances[platform]; seen {
-			continue
+	descriptions, executors, err := discoverExecutionDescriptions(ctx, candidates, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	discovery, err := routingbundle.NewDiscovery(descriptions)
+	if err != nil || discovery.CoversPrices(catalog) {
+		return discovery, executors, err
+	}
+	var additional []string
+	for _, platform := range m.ExecutionPlatforms() {
+		if candidates[platform] == nil {
+			additional = append(additional, platform)
 		}
+	}
+	sources, err := m.executionCandidates(additional)
+	if err != nil {
+		return nil, nil, err
+	}
+	meters, _, err := discoverExecutionDescriptions(ctx, sources, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	discovery, err = discovery.WithPriceMeters(meters)
+	return discovery, executors, err
+}
+
+func (m *Manager) executionCandidates(platforms []string) (map[string]execution.Executor, error) {
+	instances := make(map[string]execution.Executor, len(platforms))
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, platform := range platforms {
 		var found *PluginInstance
 		for _, inst := range m.instances {
 			if inst.Platform == platform && inst.Gateway != nil {
 				if found != nil {
-					m.mu.RUnlock()
-					return nil, nil, fmt.Errorf("multiple executors for platform %s", platform)
+					return nil, fmt.Errorf("multiple executors for platform %s", platform)
 				}
 				found = inst
 			}
 		}
 		if found == nil {
-			m.mu.RUnlock()
-			return nil, nil, fmt.Errorf("executor unavailable for platform %s", platform)
+			return nil, fmt.Errorf("executor unavailable for platform %s", platform)
 		}
 		instances[platform] = found
 	}
-	m.mu.RUnlock()
-	candidates := make(map[string]execution.Executor, len(instances))
-	for platform, inst := range instances {
-		candidates[platform] = inst
-	}
-	descriptions, executors, err := discoverExecutionDescriptions(ctx, candidates, optional)
-	if err != nil {
-		return nil, nil, err
-	}
-	discovery, err := routingbundle.NewDiscovery(descriptions)
-	return discovery, executors, err
+	return instances, nil
 }
 
 func discoverExecutionDescriptions(ctx context.Context, candidates map[string]execution.Executor, optional bool) (map[string]execution.Description, map[string]execution.Executor, error) {

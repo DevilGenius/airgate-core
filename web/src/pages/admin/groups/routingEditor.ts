@@ -44,7 +44,7 @@ export function timestampConfigName(now = new Date()) {
 }
 export const defaultPricing = (amount = '0'): RoutingPricing => ({
   currency: 'USD',
-  meter_scheme: 'openai.api.tokens',
+  meter_scheme: 'auto',
   meter_scheme_version: 1,
   rates: priceDimensions.map(({ id }) => ({ dimension: id, amount, per: '1000000' })),
 });
@@ -75,8 +75,12 @@ const strings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 const optionalStrings = (...values: unknown[]) => values.every((value) => value === undefined || typeof value === 'string');
 const isPricing = (value: unknown): value is RoutingPricing =>
-  object(value) && typeof value.currency === 'string' && typeof value.meter_scheme === 'string' &&
-  typeof value.meter_scheme_version === 'number' && Array.isArray(value.rates) && value.rates.every((rate) =>
+  object(value) && typeof value.currency === 'string' &&
+  ((value.meter_scheme === undefined && value.meter_scheme_version === undefined) ||
+    (value.meter_scheme === 'auto' && (value.meter_scheme_version === undefined || value.meter_scheme_version === 1)) ||
+    (typeof value.meter_scheme === 'string' && value.meter_scheme !== 'auto' && !!value.meter_scheme.trim() &&
+      typeof value.meter_scheme_version === 'number' && Number.isInteger(value.meter_scheme_version) && value.meter_scheme_version > 0)) &&
+  Array.isArray(value.rates) && value.rates.every((rate) =>
     object(rate) && typeof rate.dimension === 'string' && typeof rate.amount === 'string' && typeof rate.per === 'string' &&
     (rate.when === undefined || object(rate.when) && Object.values(rate.when).every((entry) => typeof entry === 'string')),
   );

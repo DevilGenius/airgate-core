@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -27,11 +28,12 @@ type Artifact struct {
 }
 
 type artifactPlan struct {
-	Policy      Policy            `json:"policy"`
-	ChargePrice string            `json:"charge_price"`
-	Requested   string            `json:"requested"`
-	MinEffort   string            `json:"min_effort,omitempty"`
-	Candidates  []artifactBinding `json:"candidates"`
+	Policy       Policy                 `json:"policy"`
+	ChargeMeters map[protocol.ID]string `json:"charge_meters"`
+	ChargePrice  string                 `json:"charge_price"`
+	Requested    string                 `json:"requested"`
+	MinEffort    string                 `json:"min_effort,omitempty"`
+	Candidates   []artifactBinding      `json:"candidates"`
 }
 
 type artifactBinding struct {
@@ -43,6 +45,8 @@ type artifactBinding struct {
 	Protocol          protocol.ID `json:"protocol"`
 	Layer             int         `json:"layer"`
 	ActualPrice       string      `json:"actual_price"`
+	ActualMeter       string      `json:"actual_meter"`
+	ExecutionMeter    string      `json:"execution_meter_digest"`
 }
 
 // Canonical JSON survives PostgreSQL jsonb whitespace and object-key rewriting.
@@ -74,8 +78,9 @@ func plansArtifact(plans map[string]Plan) map[string]artifactPlan {
 	result := make(map[string]artifactPlan, len(plans))
 	for key, p := range plans {
 		x := artifactPlan{ChargePrice: p.ChargePriceKey(), Policy: clonePolicy(p.Policy), Requested: p.RequestedModel, MinEffort: p.MinEffort}
+		x.ChargeMeters = maps.Clone(p.saleMeters)
 		for _, b := range p.Candidates {
-			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, Target: b.TargetKey, Model: b.RegisteredModel, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ActualPrice: b.actualPrice.Key()})
+			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, Target: b.TargetKey, Model: b.RegisteredModel, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ActualPrice: b.prices.ActualKey(), ActualMeter: b.CostMeter(), ExecutionMeter: b.prices.MeterDigest()})
 		}
 		result[key] = x
 	}

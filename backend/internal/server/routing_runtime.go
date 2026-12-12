@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"sort"
 
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
@@ -20,26 +19,11 @@ func (s *Server) initRoutingRuntime() {
 			if s.pluginMgr == nil {
 				return nil, nil, errors.New("plugin manager unavailable")
 			}
-			return s.pluginMgr.DiscoverExecution(ctx, catalogPlatforms(catalog))
+			return s.pluginMgr.DiscoverExecution(ctx, catalog)
 		},
 	}
 	if s.pluginMgr != nil {
 		s.pluginMgr.SetRoutingRuntime(s.routingRuntime)
 		s.routingPublisher.ExecutionChanges = s.pluginMgr.ExecutionChanges()
 	}
-}
-
-func catalogPlatforms(catalog routingbundle.Catalog) []string {
-	seen := make(map[string]bool)
-	for _, target := range catalog.Targets {
-		if target.Enabled {
-			seen[target.Platform] = true
-		}
-	}
-	platforms := make([]string, 0, len(seen))
-	for platform := range seen {
-		platforms = append(platforms, platform)
-	}
-	sort.Strings(platforms)
-	return platforms
 }

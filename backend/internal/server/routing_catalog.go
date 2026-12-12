@@ -26,6 +26,7 @@ import (
 type routingPreviewCandidate struct {
 	AccountID        int         `json:"account_id"`
 	AccountName      string      `json:"account_name"`
+	CostMeter        string      `json:"cost_meter"`
 	UpstreamProtocol protocol.ID `json:"upstream_protocol"`
 	Effort           string      `json:"effort,omitempty"`
 	CredentialType   string      `json:"credential_type"`
@@ -305,7 +306,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 				if !ok {
 					continue
 				}
-				candidates = append(candidates, routingPreviewCandidate{UpstreamProtocol: endpoint.Protocol, Effort: binding.Effort, AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
+				candidates = append(candidates, routingPreviewCandidate{CostMeter: binding.CostMeter(), UpstreamProtocol: endpoint.Protocol, Effort: binding.Effort, AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
 			}
 		}
 		slices.SortStableFunc(candidates, func(left, right routingPreviewCandidate) int {
@@ -314,7 +315,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			}
 			return cmp.Compare(right.Priority, left.Priority)
 		})
-		response.Success(c, gin.H{"bundle_id": id, "requested_model": plan.RequestedModel, "charge_price": plan.ChargePriceKey(), "candidates": candidates, "scope": "group_candidates_without_admission"})
+		response.Success(c, gin.H{"bundle_id": id, "requested_model": plan.RequestedModel, "charge_price": plan.ChargePriceKey(), "charge_meter": plan.ChargeMeter(), "candidates": candidates, "scope": "group_candidates_without_admission"})
 	})
 	routes.POST("/drafts", func(c *gin.Context) {
 		var req struct {
@@ -432,7 +433,7 @@ func (s *Server) routingValidation(c *gin.Context, catalog routingbundle.Catalog
 		response.Error(c, 503, 503, "plugin discovery unavailable")
 		return nil, false
 	}
-	discovery, _, err := s.pluginMgr.DiscoverExecution(c.Request.Context(), catalogPlatforms(catalog))
+	discovery, _, err := s.pluginMgr.DiscoverExecution(c.Request.Context(), catalog)
 	if err != nil {
 		// Diagnostics contain object/platform identities, never account secrets.
 		slog.Warn("routing_discovery_failed", "error", err)

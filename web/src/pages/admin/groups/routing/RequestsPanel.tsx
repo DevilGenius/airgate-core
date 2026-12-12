@@ -99,7 +99,7 @@ export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, 
             </Field>
           </div>
           {request.pricing && <PriceFields label="请求售价" pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
-          <details open={!!request.credential_types}>
+          <details open>
             <summary>凭证限制 · {request.credential_types?.join(' / ') ?? '跟随执行线路'}</summary>
             <div className={styles.row}>
               {kinds.map((type) => {

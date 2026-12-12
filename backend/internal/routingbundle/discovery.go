@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -15,7 +17,6 @@ import (
 
 type discoveredPlatform struct {
 	templates map[string]execution.Template
-	schemes   map[string]metering.Scheme
 }
 
 // Discovery is immutable and created from a single control-plane handshake
@@ -44,18 +45,9 @@ func NewDiscovery(descriptions map[string]execution.Description) (*Discovery, er
 		if err := json.Unmarshal(data, &frozen); err != nil {
 			return nil, err
 		}
-		p := discoveredPlatform{templates: map[string]execution.Template{}, schemes: map[string]metering.Scheme{}}
-		for _, s := range frozen.MeterSchemes {
-			s = s.Canonical()
-			key := schemeKey(s.ID, s.Version)
-			if previous, ok := d.schemes[key]; ok {
-				a, _, _ := digest(previous)
-				b, _, _ := digest(s)
-				if a != b {
-					return nil, fmt.Errorf("platform %s: conflicting metering definition %s", platform, key)
-				}
-			}
-			p.schemes[key], d.schemes[key] = s, s
+		p := discoveredPlatform{templates: map[string]execution.Template{}}
+		if err := d.registerMeters(platform, frozen.MeterSchemes); err != nil {
+			return nil, err
 		}
 		for _, t := range frozen.Templates {
 			p.templates[t.ID] = t
@@ -63,6 +55,64 @@ func NewDiscovery(descriptions map[string]execution.Description) (*Discovery, er
 		d.platforms[platform] = p
 	}
 	return d, nil
+}
+
+func (d *Discovery) registerMeters(platform string, schemes []metering.Scheme) error {
+	for _, s := range schemes {
+		s = s.Canonical()
+		key := schemeKey(s.ID, s.Version)
+		if previous, ok := d.schemes[key]; ok {
+			a, _, _ := digest(previous)
+			b, _, _ := digest(s)
+			if a != b {
+				return fmt.Errorf("platform %s: conflicting metering definition %s", platform, key)
+			}
+		}
+		d.schemes[key] = s
+	}
+	return nil
+}
+
+// WithPriceMeters extends the frozen scheme registry without importing
+// execution templates or modifying the original discovery.
+func (d *Discovery) WithPriceMeters(providers map[string]execution.Description) (*Discovery, error) {
+	result := &Discovery{platforms: d.platforms, schemes: maps.Clone(d.schemes)}
+	for platform, desc := range providers {
+		if err := desc.Validate(); err != nil {
+			return nil, fmt.Errorf("platform %s: %w", platform, err)
+		}
+		if err := result.registerMeters(platform, desc.MeterSchemes); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// ExecutionPlatforms excludes price-only models: declaring a rate card
+// does not grant access to the gateway that defines its meter.
+func (c Catalog) ExecutionPlatforms() []string {
+	seen := make(map[string]bool)
+	for _, target := range c.Targets {
+		if target.Enabled {
+			seen[target.Platform] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// CoversPrices checks discovery completeness, not rate coverage. Compile
+// remains the only place that validates a price against its execution meter.
+func (d *Discovery) CoversPrices(c Catalog) bool {
+	missing := func(p *Price) bool {
+		if p == nil || p.automatic() {
+			return false
+		}
+		_, ok := d.schemes[schemeKey(p.Scheme, p.Version)]
+		return !ok
+	}
+	return !slices.ContainsFunc(c.Models, func(m Model) bool { return missing(&m.Pricing) }) &&
+		!slices.ContainsFunc(c.Targets, func(t Target) bool { return missing(t.ActualPricing) }) &&
+		!slices.ContainsFunc(c.Requests, func(r RequestModel) bool { return missing(r.Pricing) })
 }
 
 func (d *Discovery) MeterScheme(id string, version int) (metering.Scheme, error) {

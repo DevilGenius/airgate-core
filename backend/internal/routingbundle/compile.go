@@ -173,19 +173,30 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		return nil, err
 	}
 	snapshot := &Snapshot{id: catalog.ID, plans: map[string]Plan{}, priceSchemas: map[string]string{}, nativeHTTP: map[string]protocol.Interface{}, byIngress: map[ingressKey][]int{}}
-	price := func(key string, spec Price) (*pricing.Plan, error) {
-		schema, err := validation.MeterScheme(spec.Scheme, spec.Version)
-		if err != nil {
+	var cards []*priceCard
+	price := func(key string, spec Price) (*priceCard, error) {
+		if err := spec.normalizeMeter(); err != nil {
 			return nil, err
 		}
-		plan, err := pricing.Compile(pricing.Spec{Key: key, Currency: spec.Currency, Scheme: spec.Scheme, Version: spec.Version, Rates: spec.Rates, Tiering: spec.Tiering}, schema)
-		if err == nil {
-			snapshot.priceSchemas[key] = plan.SchemaDigest()
+		card := &priceCard{key: key, spec: spec, compiled: map[string]*pricing.Plan{}, schemas: snapshot.priceSchemas}
+		cards = append(cards, card)
+		if !spec.automatic() {
+			schema, err := validation.MeterScheme(spec.Scheme, spec.Version)
+			if err != nil {
+				return nil, err
+			}
+			if schema.ID != spec.Scheme || schema.Version != spec.Version {
+				return nil, errors.New("manual meter does not match its definition")
+			}
+			card.manual, err = card.compile(schema)
+			if err != nil {
+				return nil, err
+			}
 		}
-		return plan, err
+		return card, nil
 	}
 	models := map[string]Model{}
-	prices := map[string]*pricing.Plan{}
+	prices := map[string]*priceCard{}
 	paths := map[string][]Binding{}
 	targets := make(map[string]*Target, len(catalog.Targets))
 	contracts := map[string]Contract{}
@@ -231,11 +242,16 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		if profile.Signature == "" {
 			return nil, fmt.Errorf("targets.%s: missing execution signature", target.Key)
 		}
-		if !actual.Accepts(schema) || !prices[model.Key].Compatible(actual) {
-			return nil, fmt.Errorf("targets.%s: incompatible prices or meter scheme", target.Key)
+		cost, err := actual.compile(schema)
+		if err != nil {
+			return nil, fmt.Errorf("targets.%s: cost: %w", target.Key, err)
+		}
+		bound, err := pricing.BindCost(schema, cost)
+		if err != nil {
+			return nil, fmt.Errorf("targets.%s: cost %s: %w", target.Key, cost.Key(), err)
 		}
 		ceiling := effortCeiling(model.Profile.MaxEffort, target.MaxEffort)
-		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, effortMask: effortMask(profile, ceiling), actualPrice: actual})
+		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, effortMask: effortMask(profile, ceiling), prices: bound})
 	}
 	for _, contract := range catalog.Contracts {
 		_, exists := contracts[contract.Key]
@@ -262,7 +278,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		}
 		// Resolve once per request, including contract-only pools and requests
 		// with no eligible lines. A failed selection can never change this card.
-		var charge *pricing.Plan
+		var charge *priceCard
 		if request.Pricing != nil {
 			if request.PriceModel != "" {
 				return nil, fmt.Errorf("requests.%s: specify only one of pricing or price_model", request.Key)
@@ -281,7 +297,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				return nil, fmt.Errorf("requests.%s: price model %q not found; set price_model or pricing", request.Key, key)
 			}
 		}
-		if charge.Currency() != "USD" {
+		if charge.spec.Currency != "USD" {
 			return nil, fmt.Errorf("requests.%s: user ledger requires a USD sale price", request.Key)
 		}
 		keys := request.Models
@@ -295,7 +311,14 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 			}
 			slices.Sort(keys)
 		}
-		plan := Plan{chargePrice: charge, BundleID: catalog.ID, RequestedModel: request.Key, Policy: policy, MinEffort: contract.MinEffort}
+		sales, err := charge.sales()
+		if err != nil {
+			return nil, fmt.Errorf("requests.%s: %w", request.Key, err)
+		}
+		plan := Plan{chargePriceKey: charge.key, saleMeters: map[protocol.ID]string{}, BundleID: catalog.ID, RequestedModel: request.Key, Policy: policy, MinEffort: contract.MinEffort}
+		for id, card := range sales {
+			plan.saleMeters[id] = card.MeterID()
+		}
 		for index, key := range keys {
 			model, ok := models[key]
 			if !ok {
@@ -312,8 +335,8 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 					contract.Verified && !target.Verified || EffortLevel(target.MaxEffort) < EffortLevel(contract.MinEffort) {
 					continue
 				}
-				if !charge.Compatible(binding.actualPrice) {
-					return nil, fmt.Errorf("requests.%s: price %s and target %s require different metering schemes", request.Key, charge.Key(), binding.TargetKey)
+				if err := sales.bind(&binding); err != nil {
+					return nil, fmt.Errorf("requests.%s: target %s: %w", request.Key, binding.TargetKey, err)
 				}
 				if ordered {
 					binding.Layer = index
@@ -333,6 +356,11 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		}
 		snapshot.plans[request.Key] = plan
 	}
+	for _, card := range cards {
+		if err := card.validateUnused(); err != nil {
+			return nil, err
+		}
+	}
 	return snapshot, nil
 }
 
@@ -341,6 +369,13 @@ func (s *Snapshot) Resolve(request Request) (Plan, error) {
 	requestedLevel := EffortLevel(request.Effort)
 	if !ok || !plan.Policy.Allows(request.Operation) || requestedLevel < 0 {
 		return Plan{}, ErrDenied
+	}
+	plan.chargeMeter = plan.saleMeters[""]
+	if plan.chargeMeter == "" {
+		plan.chargeMeter = plan.saleMeters[request.Protocol]
+		if plan.chargeMeter == "" {
+			return Plan{}, ErrDenied
+		}
 	}
 	pool := plan.Candidates
 	var indices []int
@@ -361,6 +396,14 @@ func (s *Snapshot) Resolve(request Request) (Plan, error) {
 			i = indices[i]
 		}
 		binding := pool[i]
+		if binding.ingressPrices != nil {
+			selected, ok := binding.ingressPrices[request.Protocol]
+			if !ok {
+				continue
+			}
+			binding.prices = selected
+			binding.ingressPrices = nil
+		}
 		if !binding.resolveEffort(preferred, floor) {
 			continue
 		}

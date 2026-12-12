@@ -245,9 +245,10 @@ export function SuggestedInput({ value, onChange, options, disabled, placeholder
 }
 
 export function Collapsible({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <Accordion hideSeparator>
-      <Accordion.Item className={styles.details}>
+    <Accordion hideSeparator defaultExpandedKeys={[id]}>
+      <Accordion.Item id={id} className={styles.details}>
         <Accordion.Heading>
           <Accordion.Trigger className={styles.detailsTrigger}>{title}<Accordion.Indicator /></Accordion.Trigger>
         </Accordion.Heading>
@@ -264,19 +265,23 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
   label?: string;
 }) {
   const conditional = conditionalRateCount(pricing);
+  const automatic = (pricing.meter_scheme ?? 'auto') === 'auto';
+  const tokenRates = pricing.rates.every((rate) => priceDimensions.some(({ id }) => id === rate.dimension));
+  const dimensions = tokenRates ? priceDimensions : [...new Set(pricing.rates.map((rate) => rate.dimension))].map((id) => ({ id, label: id }));
   return (
     <div className={styles.priceBlock}>
       <div className={styles.priceHead}>
         <strong>{label}</strong>
-        <span className={styles.hint}>{pricing.currency} · {pricing.meter_scheme} v{pricing.meter_scheme_version}</span>
+        <span className={styles.hint}>{pricing.currency} · {automatic ? '自动计量' : `${pricing.meter_scheme} v${pricing.meter_scheme_version}`}</span>
       </div>
       <div className={styles.priceGrid}>
-        {priceDimensions.map(dimension => {
+        {dimensions.map(dimension => {
           const rate = baseRate(pricing, dimension.id);
+          const conditionalOnly = !rate && pricing.rates.some((row) => row.dimension === dimension.id && row.when);
           const per = rate?.per ?? '1000000';
           return (
-            <Field key={dimension.id} label={dimension.label} hint={`/ ${per === '1000000' ? '百万' : per} tokens`}>
-              <TextInput inputMode="decimal" value={rate?.amount ?? ''} placeholder="0" disabled={disabled}
+            <Field key={dimension.id} label={dimension.label} hint={conditionalOnly ? '按条件计价' : tokenRates ? `/ ${per === '1000000' ? '百万' : per} tokens` : `/ ${per}`}>
+              <TextInput inputMode="decimal" value={rate?.amount ?? ''} placeholder={conditionalOnly ? '条件价' : '0'} disabled={disabled || conditionalOnly}
                 onChange={(amount) => onChange(setBaseRate(pricing, dimension.id, amount))} />
             </Field>
           );
@@ -287,14 +292,21 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
           <Field label="货币">
             <TextInput value={pricing.currency} disabled={disabled} onChange={currency => onChange({ ...pricing, currency })} />
           </Field>
-          <Field label="计量方案">
-            <TextInput value={pricing.meter_scheme} disabled={disabled} onChange={meter_scheme => onChange({ ...pricing, meter_scheme })} />
+          <Field label="计量绑定">
+            <Select value={automatic ? 'auto' : 'manual'} disabled={disabled}
+              options={[{ value: 'auto', label: '自动' }, { value: 'manual', label: '手动绑定' }]}
+              onChange={(mode) => onChange({ ...pricing, meter_scheme: mode === 'auto' ? 'auto' : '', meter_scheme_version: 1 })} />
           </Field>
-          <Field label="版本">
-            <NumberInput value={pricing.meter_scheme_version} disabled={disabled} onChange={version => onChange({ ...pricing, meter_scheme_version: version ?? 1 })} />
-          </Field>
+          {!automatic && <>
+            <Field label="计量方案">
+              <TextInput value={pricing.meter_scheme ?? ''} placeholder="输入方案 ID" disabled={disabled} onChange={meter_scheme => onChange({ ...pricing, meter_scheme })} />
+            </Field>
+            <Field label="版本">
+              <NumberInput value={pricing.meter_scheme_version} disabled={disabled} onChange={version => onChange({ ...pricing, meter_scheme_version: version ?? 1 })} />
+            </Field>
+          </>}
         </div>
-        <p className={styles.hint}>这里只改四条基础价；带 service_tier 的条件价和长上下文阶梯价会在保存时原样保留，需要时到“高级 JSON”里维护。</p>
+        <p className={styles.hint}>{automatic ? '售价按入站协议自动计量，成本按上游平台和执行协议自动计量。' : '手动绑定优先于自动计量。'} 条件价、阶梯价在高级 JSON 中维护。</p>
       </Collapsible>
     </div>
   );

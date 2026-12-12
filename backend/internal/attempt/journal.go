@@ -42,10 +42,12 @@ func (j DurableJournal) WithUsage(meta UsageContext) *DurableJournal {
 }
 
 type exactCost struct {
-	PriceKey    string `json:"price_key"`
-	Currency    string `json:"currency"`
-	Numerator   string `json:"numerator"`
-	Denominator string `json:"denominator"`
+	MeterScheme  string `json:"meter_scheme"`
+	MeterVersion int    `json:"meter_scheme_version"`
+	PriceKey     string `json:"price_key"`
+	Currency     string `json:"currency"`
+	Numerator    string `json:"numerator"`
+	Denominator  string `json:"denominator"`
 }
 
 type recordedCost struct {
@@ -133,6 +135,8 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 		if err != nil {
 			return c, err
 		}
+		actual.MeterScheme, actual.MeterVersion = cost.Actual.MeterScheme, cost.Actual.MeterVersion
+		charge.MeterScheme, charge.MeterVersion = cost.Charge.MeterScheme, cost.Charge.MeterVersion
 		dimensionCosts := make(map[string]string, len(cost.Charge.DimensionCosts))
 		for name, amount := range cost.Charge.DimensionCosts {
 			dimensionCosts[name] = amount.RatString()

@@ -18,7 +18,7 @@ export function TargetsPanel({ model, catalog, onChange, disabled, platforms, pl
   platformName: (platform: string) => string;
 }) {
   const confirm = useRoutingConfirmation();
-  const [open, setOpen] = useState<string>();
+  const [collapsed, setCollapsed] = useState<string[]>([]);
   const targets = catalog.targets.flatMap((target, index) => target.model_key === model.key ? [{ target, index }] : []);
   const platformOptions = [...new Set([...platforms, ...targets.map(({ target }) => target.platform), 'openai'])]
     .filter(Boolean).map((value) => ({ value, label: platformName(value) }));
@@ -32,7 +32,7 @@ export function TargetsPanel({ model, catalog, onChange, disabled, platforms, pl
       enabled: model.enabled,
     };
     onChange({ ...catalog, targets: [...catalog.targets, target] });
-    setOpen(target.key);
+    setCollapsed((keys) => keys.filter((key) => key !== target.key));
   }
   return (
     <section className={styles.card}>
@@ -51,10 +51,11 @@ export function TargetsPanel({ model, catalog, onChange, disabled, platforms, pl
         const identity = `${platformName(target.platform)} · ${template}`;
         const detail = `${target.upstream_model || '未设置上游模型'} · ${target.key}`;
         const protocolLabel = target.protocol && target.protocol !== 'auto' ? target.protocol : '自动桥接';
-        const expanded = open === target.key;
+        const expanded = !collapsed.includes(target.key);
         return (
-          <article key={index} className={styles.routeLine}>
-            <Button variant="ghost" className={styles.lineSummary} aria-expanded={expanded} onPress={() => setOpen(expanded ? undefined : target.key)}>
+          <article key={target.key} className={styles.routeLine}>
+            <Button variant="ghost" className={styles.lineSummary} aria-expanded={expanded}
+              onPress={() => setCollapsed((keys) => expanded ? [...keys, target.key] : keys.filter((key) => key !== target.key))}>
               <span className={styles.lineIdentity} title={`${identity} · ${detail}`}><strong>{identity}</strong><small>{detail}</small></span>
               <span className={styles.badge} title={protocolLabel}>{protocolLabel}</span>
               {!target.enabled && <span className={styles.badge}>已停用</span>}

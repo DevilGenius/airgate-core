@@ -11,8 +11,9 @@ export interface RoutingRate {
 /** Model-owned rate card: a model cannot be stored without one. */
 export interface RoutingPricing {
   currency: string;
-  meter_scheme: string;
-  meter_scheme_version: number;
+  /** Omitted or auto: client protocol for sales, execution endpoint for costs. */
+  meter_scheme?: string;
+  meter_scheme_version?: number;
   rates: RoutingRate[];
   tiering?: unknown;
 }
@@ -75,6 +76,7 @@ export interface PreviewCandidate {
   platform: string;
   credential_type: string;
   upstream_protocol: string;
+  cost_meter?: string;
   effort?: string;
   model: string;
   target: string;
@@ -128,7 +130,7 @@ export const routingApi = {
   saveGroupPriority: (groupID: number, accountID: number, priority: number | null) =>
     put<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/priorities`, { changes: [{ account_id: accountID, priority }] }),
   preview: (id: number, catalog: RoutingCatalog | undefined, group_id: number, model: string, path: string, effort: string, signal?: AbortSignal) =>
-    post<{ candidates: PreviewCandidate[]; reason?: string; charge_price?: string }>(`${base}/bundles/${id}/preview`, {
+    post<{ candidates: PreviewCandidate[]; reason?: string; charge_price?: string; charge_meter?: string }>(`${base}/bundles/${id}/preview`, {
       catalog,
       group_id,
       model,

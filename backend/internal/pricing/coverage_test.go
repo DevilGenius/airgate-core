@@ -59,8 +59,8 @@ func TestEveryDeclaredCombinationIsPriced(t *testing.T) {
 	tierAttribute.Values = []string{"priority", "standard"}
 	reordered.Attributes["service_tier"] = tierAttribute
 	reordered.CacheTTL.Values = []int64{3600, 300}
-	if !p.Accepts(reordered) {
-		t.Fatal("equivalent domain order treated as schema drift")
+	if _, err := BindCost(reordered, p); err != nil {
+		t.Fatal("equivalent domain order treated as schema drift", err)
 	}
 	for i, tier := range []string{"standard", "priority"} {
 		for j, ttl := range []int64{300, 3600} {

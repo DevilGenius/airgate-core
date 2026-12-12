@@ -14,8 +14,8 @@ import (
 // and can be referenced by requests; inline request/target cards are private.
 type Price struct {
 	Currency string           `json:"currency"`
-	Scheme   string           `json:"meter_scheme"`
-	Version  int              `json:"meter_scheme_version"`
+	Scheme   string           `json:"meter_scheme,omitempty"`
+	Version  int              `json:"meter_scheme_version,omitempty"`
 	Rates    []pricing.Rate   `json:"rates"`
 	Tiering  *pricing.Tiering `json:"tiering,omitempty"`
 }
@@ -84,7 +84,7 @@ type RequestModel struct {
 	CredentialTypes []string `json:"credential_types,omitempty"`
 }
 
-// Binding contains only execution facts and the private upstream cost card.
+// Binding freezes the physical execution meter and the two prices it feeds.
 type Binding struct {
 	executor               execution.Executor
 	profile                ExecutionProfile
@@ -100,9 +100,11 @@ type Binding struct {
 	MinSuccessRate         float64
 	Effort                 string
 	MaxEffort              string
-	actualPrice            *pricing.Plan
+	prices                 pricing.Binding
+	ingressPrices          map[protocol.ID]pricing.Binding
 }
 
+func (b Binding) CostMeter() string            { return b.prices.ActualMeter() }
 func (b Binding) Executor() execution.Executor { return b.executor }
 
 func (b Binding) AllowsCredential(extra map[string]any) bool {
@@ -132,7 +134,9 @@ func (b Binding) ExecutionProfile() ExecutionProfile { return cloneProfile(b.pro
 
 type Plan struct {
 	RuntimeDigest  string
-	chargePrice    *pricing.Plan
+	chargePriceKey string
+	chargeMeter    string
+	saleMeters     map[protocol.ID]string
 	Policy         Policy
 	BundleID       int64
 	RequestedModel string
@@ -142,11 +146,11 @@ type Plan struct {
 
 // ChargePriceKey identifies the frozen sale card in this execution version.
 func (p Plan) ChargePriceKey() string {
-	if p.chargePrice == nil {
-		return ""
-	}
-	return p.chargePrice.Key()
+	return p.chargePriceKey
 }
+
+// ChargeMeter is fixed by the ingress, regardless of which candidate runs.
+func (p Plan) ChargeMeter() string { return p.chargeMeter }
 
 type Request struct {
 	Operation protocol.Operation
