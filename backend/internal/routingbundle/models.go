@@ -15,7 +15,8 @@ func (s *Snapshot) NativeModels() []string {
 		if !s.plans[index.model].Policy.Allows(s.nativeHTTP[index.path].Operation) {
 			continue
 		}
-		for _, binding := range candidates {
+		for _, i := range candidates {
+			binding := s.plans[index.model].Candidates[i]
 			if s.executors[binding.Platform] != nil {
 				visible[index.model] = true
 				break

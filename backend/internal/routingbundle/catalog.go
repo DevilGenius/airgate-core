@@ -41,7 +41,6 @@ type Channel struct {
 	Key                 string          `json:"key"`
 	Enabled             bool            `json:"enabled"`
 	Platform            string          `json:"platform"`
-	AllowedProtocols    []protocol.ID   `json:"allowed_protocols"`
 }
 
 type Target struct {
@@ -50,7 +49,7 @@ type Target struct {
 	Model         string      `json:"model_key"`
 	Channel       string      `json:"channel_key"`
 	UpstreamModel string      `json:"upstream_model"`
-	Protocol      protocol.ID `json:"protocol"`
+	Protocol      protocol.ID `json:"protocol,omitempty"`
 	Verified      bool        `json:"verified,omitempty"`
 	MaxEffort     string      `json:"max_effort,omitempty"`
 	// ActualPricing optionally overrides the actual cost of this execution
@@ -81,13 +80,14 @@ type Contract struct {
 	MinEffort       string   `json:"min_effort,omitempty"`
 	Tags            []string `json:"tags,omitempty"`
 	Verified        bool     `json:"verified,omitempty"`
+	MinSuccessRate  float64  `json:"min_success_rate,omitempty"`
 	CognitionPassed bool     `json:"cognition_passed,omitempty"`
 }
 type RequestModel struct {
 	Key             string   `json:"key"`
 	Contract        string   `json:"contract,omitempty"`
 	Models          []string `json:"models,omitempty"`
-	CredentialTypes []string `json:"credential_types"`
+	CredentialTypes []string `json:"credential_types,omitempty"`
 }
 
 // Binding contains resolved, same-bundle references. Price pointers are opaque
@@ -104,6 +104,8 @@ type Binding struct {
 	Layer                  int
 	RequireVerified        bool
 	RequireCognitionPassed bool
+	MinSuccessRate         float64
+	Effort                 string
 	MaxEffort              string
 	ChargePrice            *pricing.Plan
 	ActualPrice            *pricing.Plan
@@ -161,7 +163,7 @@ type Snapshot struct {
 	id           int64
 	priorities   map[int]int
 	plans        map[string]Plan
-	byIngress    map[ingressKey][]Binding
+	byIngress    map[ingressKey][]int
 }
 
 func (s *Snapshot) ID() int64 { return s.id }

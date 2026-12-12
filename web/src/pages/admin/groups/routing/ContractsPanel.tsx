@@ -4,7 +4,7 @@ import type { RoutingContract } from '../../../../shared/api/routing';
 import { uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
-import { EffortInput, Field, KeyField, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
+import { EffortInput, Field, KeyField, NumberInput, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
 export function ContractsPanel({ catalog, onChange, disabled, selectedIndex, onSelect, onOpenRequest }: CatalogPanelProps & {
@@ -50,7 +50,14 @@ export function ContractsPanel({ catalog, onChange, disabled, selectedIndex, onS
           <div><h4>线路与凭证条件</h4><p className={styles.hint}>管理员核验与账号降智检测是两项独立条件。</p></div>
           <Toggle label="仅允许核验过的线路和凭证" checked={!!contract.verified} disabled={disabled} onChange={(verified) => update({ verified })} />
           <Toggle label="账号必须已通过降智检测" checked={!!contract.cognition_passed} disabled={disabled} onChange={(cognition_passed) => update({ cognition_passed })} />
-          {!contract.series && !contract.edition && !contract.min_effort && !contract.tags?.length && !contract.verified && !contract.cognition_passed && (
+          <Field label="最低成功率（%）" hint="按账号和上游模型统计，当前 30 分钟桶满 10 次有效请求后生效">
+            <NumberInput value={contract.min_success_rate ? Number((contract.min_success_rate * 100).toFixed(6)) : undefined}
+              disabled={disabled} placeholder="不限" onChange={(value) => {
+                if (!value) update({ min_success_rate: undefined });
+                else if (value > 0 && value <= 100) update({ min_success_rate: value / 100 });
+              }} />
+          </Field>
+          {!contract.min_success_rate && !contract.series && !contract.edition && !contract.min_effort && !contract.tags?.length && !contract.verified && !contract.cognition_passed && (
             <p className={styles.hint}>至少设置一项条件，才能发布此接口。</p>
           )}
         </section>

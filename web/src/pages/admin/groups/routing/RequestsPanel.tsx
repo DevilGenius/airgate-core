@@ -14,15 +14,18 @@ function modeLabel(request: RoutingRequest) {
   return request.contract ? '按接口匹配' : '未指定目标';
 }
 
-export function RequestsPanel({ catalog, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onPreview }: CatalogPanelProps & {
+export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onPreview }: CatalogPanelProps & {
+  modelOrder: number[];
   onManageContracts: (index?: number) => void;
   onOpenModels: () => void;
   onPreview: (model: string) => void;
 }) {
   const confirm = useRoutingConfirmation();
   const request = catalog.requests[selectedIndex];
+  const kinds = ['apikey', 'oauth', 'session_key'] as const;
+  const allowedTypes = request?.credential_types ?? [...kinds];
   const models = request?.models ?? [];
-  const modelOptions = catalog.models.map((item) => ({
+  const modelOptions = modelOrder.map((index) => catalog.models[index]!).map((item) => ({
     value: item.key, label: `${item.display_name && item.display_name !== item.key ? `${item.display_name} · ` : ''}${item.key}${item.enabled ? '' : '（已停用）'}`,
   }));
   const contractIndex = catalog.contracts.findIndex((item) => item.key === request?.contract);
@@ -54,11 +57,11 @@ export function RequestsPanel({ catalog, onChange, disabled, selectedIndex, onSe
   if (models[0] && !primaryOptions.some((item) => item.value === models[0])) primaryOptions.push({ value: models[0], label: `${models[0]}（不存在）` });
 
   return (
-    <CatalogSection title="请求模型" description="客户端只看到这里定义的请求名。显式目标按顺序回退；不指定目标时，按模型路由接口筛选。"
+    <CatalogSection singleLine order={order} title="请求模型" description="客户端只看到这里定义的请求名。显式目标按顺序回退；不指定目标时，按模型路由接口筛选。"
       entries={catalog.requests.map((item) => ({ key: item.key, summary: `${modeLabel(item)}${item.models?.length ? ` · ${item.models[0]}` : ''}` }))}
       selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加请求模型" onAdd={disabled ? undefined : () => {
         const key = uniqueKey('request', catalog.requests.map((item) => item.key));
-        onChange({ ...catalog, requests: [...catalog.requests, { key, credential_types: ['apikey', 'oauth'] }] });
+        onChange({ ...catalog, requests: [...catalog.requests, { key }] });
         onSelect(catalog.requests.length);
       }} empty="尚无对外公开的请求名。可直接添加请求模型，也可以从实际模型添加别名。">
       {request && <>
@@ -70,19 +73,20 @@ export function RequestsPanel({ catalog, onChange, disabled, selectedIndex, onSe
           <Field label="请求名">
             <KeyField value={request.key} ariaLabel="请求名" taken={catalog.requests.map((item) => item.key)} disabled={disabled} onCommit={(key) => update({ key })} />
           </Field>
-          <fieldset className={styles.choiceGroup} disabled={disabled}>
-            <legend>允许的凭证类型</legend>
+          <details open={!!request.credential_types}>
+            <summary>凭证限制 · {request.credential_types?.join(' / ') ?? '跟随渠道'}</summary>
             <div className={styles.row}>
-              {(['apikey', 'oauth'] as const).map((type) => {
-                const checked = request.credential_types.includes(type);
-                return <Toggle key={type} label={type === 'apikey' ? 'API Key' : 'OAuth'} checked={checked}
-                  disabled={disabled || checked && request.credential_types.length === 1} onChange={(allowed) => update({
-                    credential_types: allowed ? [...request.credential_types, type] : request.credential_types.filter((item) => item !== type),
-                  })} />;
+              {kinds.map((type) => {
+                const checked = allowedTypes.includes(type);
+                return <Toggle key={type} label={{ apikey: 'API Key', oauth: 'OAuth', session_key: 'Session Key' }[type]} checked={checked}
+                  disabled={disabled || checked && allowedTypes.length === 1} onChange={(allowed) => {
+                    const next = allowed ? [...allowedTypes, type] : allowedTypes.filter((item) => item !== type);
+                    update({ credential_types: next.length === kinds.length ? undefined : next });
+                  }} />;
               })}
             </div>
-            <p className={styles.hint}>至少启用一种；同层候选仍按分组有效凭证优先级选择。</p>
-          </fieldset>
+            <p className={styles.hint}>默认使用所选渠道的分组凭证；同层按分组有效优先级选号。</p>
+          </details>
         </section>
         <section className={styles.card}>
           <div className={styles.sectionHead}>

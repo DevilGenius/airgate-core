@@ -8,6 +8,7 @@ export interface CatalogPanelProps {
   catalog: RoutingCatalog;
   onChange: (next: RoutingCatalog) => void;
   disabled: boolean;
+  order?: number[];
   selectedIndex: number;
   onSelect: (index: number) => void;
 }
@@ -19,22 +20,27 @@ interface Entry {
   inactive?: boolean;
 }
 
-export function CatalogSection({ title, description, entries, selectedIndex, onSelect, addLabel, onAdd, empty, children }: {
+export function CatalogSection({ title, description, entries, order, singleLine = false, selectedIndex, onSelect, addLabel, onAdd, shortcut, empty, children }: {
   title: string;
   description: string;
   entries: Entry[];
+  order?: number[];
+  singleLine?: boolean;
   selectedIndex: number;
   onSelect: (index: number) => void;
   addLabel: string;
+  shortcut?: { label: string; onPress: () => void };
   onAdd?: () => void;
   empty: string;
   children: ReactNode;
 }) {
   const [filter, setFilter] = useState('');
   const term = filter.trim().toLowerCase();
-  const visible = entries.map((entry, index) => ({ ...entry, index })).filter((entry) =>
-    `${entry.key} ${entry.title ?? ''} ${entry.summary}`.toLowerCase().includes(term),
-  );
+  const visible = (order ?? entries.map((_, index) => index)).filter((index) => {
+    if (!term) return true;
+    const entry = entries[index]!;
+    return `${entry.key} ${entry.title ?? ''} ${entry.summary}`.toLowerCase().includes(term);
+  });
 
   return (
     <section className={styles.section}>
@@ -43,11 +49,14 @@ export function CatalogSection({ title, description, entries, selectedIndex, onS
           <h3>{title} <span className={styles.badge}>{entries.length}</span></h3>
           <p className={styles.hint}>{description}</p>
         </div>
-        {onAdd && (
+        {onAdd && <div className={styles.row}>
+          {shortcut && <Button size="sm" variant="ghost" onPress={() => { setFilter(''); shortcut.onPress(); }}>
+            <Plus aria-hidden="true" size={16} /> {shortcut.label}
+          </Button>}
           <Button size="sm" variant="secondary" onPress={() => { setFilter(''); onAdd(); }}>
             <Plus aria-hidden="true" size={16} /> {addLabel}
           </Button>
-        )}
+        </div>}
       </div>
       {!entries.length ? <p className={styles.empty}>{empty}</p> : (
         <div className={styles.catalogLayout}>
@@ -60,18 +69,24 @@ export function CatalogSection({ title, description, entries, selectedIndex, onS
               </SearchField.Group>
             </SearchField>
             <ul className={styles.catalogList} aria-label={`${title}列表`}>
-              {visible.map((entry) => (
-                <li key={entry.index}>
-                  <Button variant="ghost" className={styles.catalogItem} aria-pressed={entry.index === selectedIndex}
-                    data-inactive={entry.inactive || undefined} onPress={() => onSelect(entry.index)}>
-                    <strong>{entry.title || entry.key || '未命名'}</strong>
-                    <span className={styles.catalogMeta}>
-                      {entry.title && entry.title !== entry.key && <code>{entry.key}</code>}
-                      <small>{entry.summary}</small>
-                    </span>
-                  </Button>
-                </li>
-              ))}
+              {visible.map((index) => {
+                const entry = entries[index]!;
+                const name = entry.title || entry.key || '未命名';
+                const details = singleLine ? [name, entry.key !== name && entry.key, entry.summary].filter(Boolean).join(' · ') : undefined;
+                return (
+                  <li key={index} title={details}>
+                    <Button variant="ghost" className={styles.catalogItem} aria-pressed={index === selectedIndex}
+                      data-single-line={singleLine || undefined} aria-label={details}
+                      data-inactive={entry.inactive || undefined} onPress={() => onSelect(index)}>
+                      <strong>{name}</strong>
+                      {!singleLine && <span className={styles.catalogMeta}>
+                        {entry.title && entry.title !== entry.key && <code>{entry.key}</code>}
+                        <small>{entry.summary}</small>
+                      </span>}
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
             {!visible.length && <p className={styles.hint}>没有匹配项。</p>}
           </div>

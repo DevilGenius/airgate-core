@@ -26,13 +26,24 @@ describe('channel editor', () => {
     expect(panelProps.onSelect).toHaveBeenCalledWith(1);
   });
 
-  it('edits allowed protocols with checkboxes', () => {
+  it('creates one shared OpenAI OAuth pool without account IDs or protocols', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<ChannelsPanel catalog={emptyCatalog()} {...panelProps} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '添加 OpenAI OAuth' }));
+    const next = onChange.mock.lastCall?.[0];
+    expect(next.channels).toEqual([{ key: 'openai-oauth', display_name: 'OpenAI OAuth', platform: 'openai', execution_template: 'oauth', enabled: true }]);
+    rerender(<ChannelsPanel catalog={next} {...panelProps} onChange={onChange} />);
+    expect(screen.queryByRole('button', { name: '添加 OpenAI OAuth' })).not.toBeInTheDocument();
+  });
+
+  it('isolates API key pools by address without protocol switches', () => {
     const catalog = emptyCatalog();
     catalog.channels = [{ ...newChannel(), key: 'api' }];
     const onChange = vi.fn();
     render(<ChannelsPanel catalog={catalog} {...panelProps} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'responses' }));
-    expect(onChange.mock.calls[0]?.[0].channels[0].allowed_protocols).toEqual(['responses']);
+    expect(screen.queryByRole('checkbox', { name: 'responses' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: '渠道 Base URL' }), { target: { value: 'https://relay.example/v1' } });
+    expect(onChange.mock.calls[0]?.[0].channels[0].endpoint_config).toEqual({ endpoint: 'https://relay.example/v1' });
   });
 
   it('selects a known execution template without restricting custom template names', async () => {
@@ -48,6 +59,7 @@ describe('channel editor', () => {
     }));
     rerender(<ChannelsPanel catalog={onChange.mock.lastCall?.[0]} {...panelProps} onChange={onChange} />);
     const template = screen.getByRole('combobox', { name: '执行模板' });
+    expect(screen.queryByRole('textbox', { name: '渠道 Base URL' })).not.toBeInTheDocument();
     expect(template).toHaveValue('oauth');
     fireEvent.change(template, { target: { value: 'plugin-custom-template' } });
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({

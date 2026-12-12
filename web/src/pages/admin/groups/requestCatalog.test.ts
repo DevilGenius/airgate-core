@@ -40,8 +40,14 @@ describe('request-model catalog', () => {
     expect(setBaseRate(price, 'input', '3').rates[price.rates.length - 1]?.amount).toBe('9');
   });
   it('reopens an unfinished template without treating it as published configuration', () => {
-    const catalog = { ...emptyCatalog(), channels: [{ key: 'channel', platform: 'openai', enabled: true, execution_template: '', allowed_protocols: null }] };
+    const catalog = { ...emptyCatalog(), channels: [{ key: 'channel', platform: 'openai', enabled: true, execution_template: '' }] };
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
+  });
+  it('accepts automatic routing and rejects retired protocol lists or invalid rates', () => {
+    const catalog = { ...emptyCatalog(), requests: [{ key: 'a', contract: 'q' }], contracts: [{ key: 'q', min_success_rate: 0.95 }] };
+    expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
+    expect(() => parseCatalog(formatRouting({ ...catalog, channels: [{ key: 'c', allowed_protocols: ['chat'] }] }))).toThrow();
+    expect(() => parseCatalog(formatRouting({ ...catalog, contracts: [{ key: 'q', min_success_rate: 95 }] }))).toThrow();
   });
   it('rejects malformed nested fields before mounting the form', () => {
     const model = { ...newModel(), key: 'broken', pricing: { ...defaultPricing(), rates: [null] } };

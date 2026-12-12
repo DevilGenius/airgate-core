@@ -55,6 +55,7 @@ type Runner struct {
 	Controller *Controller
 	Resolver   Resolver
 	Journal    Journal
+	Observe    func(execution.Request, execution.Result)
 }
 
 type RunRequest struct {
@@ -161,6 +162,9 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		// the selected account/interface/Target; it is never passed to Select.
 		control := Control{RemainingRepairs: req.MaxRepairs - repairs, AllowCommittedContinuation: selected.AllowCommittedContinuation}
 		result, err = r.Controller.Execute(ctx, selected.Executor, attempt, sink, control)
+		if r.Observe != nil && ctx.Err() == nil {
+			r.Observe(attempt, result)
+		}
 		if continuing {
 			repairs++
 		}

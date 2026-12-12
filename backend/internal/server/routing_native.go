@@ -14,6 +14,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/auth"
+	"github.com/DevilGenius/airgate-core/internal/generation"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
@@ -73,12 +74,22 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 		nativeHTTPError(c, 413, "request body exceeds limit")
 		return
 	}
-	model, stream, requirements, err := inspectNativeJSON(body)
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		nativeHTTPError(c, 400, "invalid JSON request")
+		return
+	}
+	body, err = generation.Normalize(iface.Protocol, body, fields)
 	if err != nil {
 		nativeHTTPError(c, 400, err.Error())
 		return
 	}
-	effort, err := nativeEffort(body, iface.Protocol)
+	model, stream, requirements, err := inspectNativeJSON(fields)
+	if err != nil {
+		nativeHTTPError(c, 400, err.Error())
+		return
+	}
+	effort, err := nativeEffort(fields, iface.Protocol)
 	if err != nil {
 		nativeHTTPError(c, 400, err.Error())
 		return
@@ -123,44 +134,64 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 			headers[name] = value
 		}
 	}
-	resolver := &attempt.NativeResolver{Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
-	runner := attempt.Runner{Resolver: resolver,
+	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
+	runner := attempt.Runner{Resolver: resolver, Observe: resolver.Observe,
 		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
 		Journal:    &attempt.SQLJournal{DB: s.routingCatalog.DB}}
 	c.Header("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	c.Header("X-Request-ID", id)
-	sink := &nativeHTTPSink{writer: c.Writer, stream: stream, model: plan.RequestedModel}
+	sink := &nativeHTTPSink{writer: c.Writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
 	result, err := runner.Run(ctx, plan, attempt.RunRequest{RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink)
 	if err != nil {
-		slog.ErrorContext(ctx, "native_execution_failed", "request_id", id, "bundle_id", snapshot.ID(), "error", err)
-		if errors.Is(err, attempt.ErrNoCandidate) {
-			nativeHTTPError(c, 503, "no eligible upstream credential for this route")
-		} else if result.Failure != nil && result.Failure.Class == execution.InvalidRequest && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
-			nativeHTTPError(c, 400, result.Failure.Message)
-		} else {
-			nativeHTTPError(c, 502, "native execution failed; inspect request diagnostics")
-		}
+		slog.ErrorContext(ctx, "native_execution_failed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "requested_model", model, "output_limit_set", requirements.MaxOutputTokens != nil, "error", err)
+		writeNativeFailure(c, result, err, resolver.BridgeError)
 	} else {
 		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model)
 	}
 }
 
-func nativeEffort(body []byte, id protocol.ID) (string, error) {
-	var fields struct {
-		Reasoning struct {
-			Effort string `json:"effort"`
-		} `json:"reasoning"`
-		Effort string `json:"reasoning_effort"`
+func writeNativeFailure(c *gin.Context, result execution.Result, err, bridgeErr error) {
+	if errors.Is(err, attempt.ErrNoCandidate) {
+		switch {
+		case attempt.UnsupportedParameter(result):
+			nativeHTTPError(c, http.StatusBadRequest, result.Failure.Message)
+		case bridgeErr != nil && result.Failure == nil:
+			nativeHTTPError(c, http.StatusBadRequest, bridgeErr.Error())
+		default:
+			nativeHTTPError(c, http.StatusServiceUnavailable, "no eligible upstream credential for this route")
+		}
+		return
 	}
-	if id != "responses" && id != "chat" {
-		return "", nil
+	if result.Failure != nil && result.Failure.Class == execution.InvalidRequest && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
+		nativeHTTPError(c, http.StatusBadRequest, result.Failure.Message)
+		return
 	}
-	if err := json.Unmarshal(body, &fields); err != nil {
+	nativeHTTPError(c, http.StatusBadGateway, "native execution failed; inspect request diagnostics")
+}
+
+func nativeEffort(fields map[string]json.RawMessage, id protocol.ID) (string, error) {
+	var value string
+	var err error
+	switch id {
+	case "responses", "messages":
+		key := "reasoning"
+		if id == "messages" {
+			key = "output_config"
+		}
+		if raw := fields[key]; raw != nil {
+			var opts struct {
+				Effort string `json:"effort"`
+			}
+			err = json.Unmarshal(raw, &opts)
+			value = opts.Effort
+		}
+	case "chat":
+		if raw := fields["reasoning_effort"]; raw != nil {
+			err = json.Unmarshal(raw, &value)
+		}
+	}
+	if err != nil {
 		return "", errors.New("invalid reasoning options")
-	}
-	value := fields.Effort
-	if id == "responses" {
-		value = fields.Reasoning.Effort
 	}
 	if routingbundle.EffortLevel(value) < 0 {
 		return "", errors.New("unknown reasoning effort")
@@ -174,15 +205,19 @@ func applyNativeEffort(body []byte, id protocol.ID, effort string) ([]byte, erro
 	}
 	value, _ := json.Marshal(effort)
 	switch id {
-	case "responses":
+	case "responses", "messages":
+		key := "reasoning"
+		if id == "messages" {
+			key = "output_config"
+		}
 		reasoning := map[string]json.RawMessage{}
-		if raw := fields["reasoning"]; len(raw) > 0 && string(raw) != "null" {
+		if raw := fields[key]; len(raw) > 0 && string(raw) != "null" {
 			if err := json.Unmarshal(raw, &reasoning); err != nil {
 				return nil, err
 			}
 		}
 		reasoning["effort"] = value
-		fields["reasoning"], _ = json.Marshal(reasoning)
+		fields[key], _ = json.Marshal(reasoning)
 	case "chat":
 		fields["reasoning_effort"] = value
 	default:
@@ -221,22 +256,21 @@ func (s *Server) acquireNativeRoot(ctx context.Context, info *auth.APIKeyInfo, i
 	return lease, func() { stop(); release() }, nil
 }
 
-func inspectNativeJSON(body []byte) (string, bool, protocol.Requirements, error) {
-	var fields map[string]json.RawMessage
+func inspectNativeJSON(fields map[string]json.RawMessage) (string, bool, protocol.Requirements, error) {
 	var model string
 	var stream bool
 	r := protocol.Requirements{}
-	if json.Unmarshal(body, &fields) != nil || fields == nil || json.Unmarshal(fields["model"], &model) != nil || model == "" {
+	if fields == nil || json.Unmarshal(fields["model"], &model) != nil || model == "" {
 		return "", false, r, errors.New("request requires a model and JSON object")
 	}
 	if v, ok := fields["stream"]; ok && json.Unmarshal(v, &stream) != nil {
 		return "", false, r, errors.New("invalid stream flag")
 	}
 	for _, key := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
-		if v, ok := fields[key]; ok {
+		if v, ok := fields[key]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			var n int64
-			if json.Unmarshal(v, &n) != nil || n < 0 {
-				return "", false, r, errors.New("invalid output token limit")
+			if json.Unmarshal(v, &n) != nil || n <= 0 {
+				return "", false, r, errors.New("output token limit must be a positive integer")
 			}
 			r.MaxOutputTokens = &n
 		}
@@ -252,16 +286,21 @@ func inspectNativeJSON(body []byte) (string, bool, protocol.Requirements, error)
 }
 
 type nativeHTTPSink struct {
-	writer  gin.ResponseWriter
-	stream  bool
-	model   string
-	pending []byte
+	resolver *attempt.NativeResolver
+	bridge   *generation.Response
+	writer   gin.ResponseWriter
+	stream   bool
+	model    string
+	pending  []byte
 }
 
 func (s *nativeHTTPSink) Committed() bool { return s.writer.Written() }
 func (s *nativeHTTPSink) Complete() error {
 	if len(s.pending) != 0 || !s.Committed() {
 		return errors.New("native response incomplete")
+	}
+	if s.bridge != nil && s.stream {
+		return s.bridge.Complete()
 	}
 	return nil
 }
@@ -271,6 +310,9 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 	}
 	if out.Native == nil || out.Semantic != nil {
 		return errors.New("native output required")
+	}
+	if s.resolver != nil && s.bridge == nil && s.resolver.Upstream != s.resolver.Interface.Protocol {
+		s.bridge = &generation.Response{From: s.resolver.Upstream, To: s.resolver.Interface.Protocol, Model: s.model}
 	}
 	if !s.stream {
 		if s.Committed() {
@@ -284,7 +326,13 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 		if !json.Valid(s.pending) {
 			return nil
 		}
-		data, err := rewriteNativeModel(s.pending, s.model)
+		var data []byte
+		var err error
+		if s.bridge != nil {
+			data, err = s.bridge.JSON(s.pending)
+		} else {
+			data, err = rewriteNativeModel(s.pending, s.model)
+		}
 		if err != nil {
 			return err
 		}
@@ -307,9 +355,19 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 			return nil
 		}
 		frame := s.pending[:end+width]
-		data, err := rewriteNativeSSE(frame, s.model)
+		s.pending = s.pending[end+width:]
+		var data []byte
+		var err error
+		if s.bridge != nil {
+			data, err = s.bridge.Frame(frame)
+		} else {
+			data, err = rewriteNativeSSE(frame, s.model)
+		}
 		if err != nil {
 			return err
+		}
+		if len(data) == 0 {
+			continue
 		}
 		s.writer.Header().Set("Content-Type", "text/event-stream")
 		s.writer.Header().Set("Cache-Control", "no-cache")
@@ -318,7 +376,6 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 			return err
 		}
 		s.writer.Flush()
-		s.pending = s.pending[end+width:]
 	}
 }
 

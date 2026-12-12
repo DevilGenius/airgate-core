@@ -23,6 +23,7 @@ const (
 	modelSuccessRatePersistInterval        = 10 * time.Second
 	modelSuccessRatePruneInterval          = 30 * time.Minute
 	modelSuccessRateMinBucketValidRequests = 10
+	MinRateSamples                         = modelSuccessRateMinBucketValidRequests
 	modelSuccessRateRestoreBatch           = 100
 	modelSuccessRateShardCount             = 32
 	modelSuccessRateBucketSpreadMultiplier = 997
@@ -385,24 +386,35 @@ func (t *ModelSuccessRateTracker) isDemotedAt(accountID int, normalizedModel str
 	if t == nil || accountID <= 0 || normalizedModel == "" || threshold <= 0 || threshold > 1 {
 		return false
 	}
+	rate, valid := t.currentRate(accountID, normalizedModel, now)
+	return valid >= MinRateSamples && rate < threshold
+}
+
+// CurrentRate is an allocation-free, local snapshot for programmable routing.
+func (s *Scheduler) CurrentRate(id int, model string) (float64, uint64) {
+	if s == nil || s.modelSuccessRate == nil {
+		return 0, 0
+	}
+	t := s.modelSuccessRate
+	return t.currentRate(id, normalizeSuccessRateModel(model), t.now())
+}
+
+func (t *ModelSuccessRateTracker) currentRate(accountID int, normalizedModel string, now time.Time) (float64, uint64) {
 	bucketID := modelSuccessRateBucketID(accountID, now)
 	_, shard := t.shardFor(accountID)
 	shard.mu.RLock()
 	series := shard.series[accountID][normalizedModel]
 	if series == nil {
 		shard.mu.RUnlock()
-		return false
+		return 0, 0
 	}
 	bucket := series.buckets[int(bucketID%int64(modelSuccessRateBucketCount))]
 	shard.mu.RUnlock()
-	if bucket.bucket != bucketID {
-		return false
-	}
 	valid := bucket.success + bucket.failure
-	if valid < modelSuccessRateMinBucketValidRequests {
-		return false
+	if bucket.bucket != bucketID || valid == 0 {
+		return 0, 0
 	}
-	return float64(bucket.success)/float64(valid) < threshold
+	return float64(bucket.success) / float64(valid), valid
 }
 
 // ModelDemotion describes one scheduling model whose current fixed 30-minute
@@ -431,7 +443,7 @@ func (t *ModelSuccessRateTracker) DemotedModels(accountID int, threshold float64
 			continue
 		}
 		valid := bucket.success + bucket.failure
-		if valid < modelSuccessRateMinBucketValidRequests {
+		if valid < MinRateSamples {
 			continue
 		}
 		rate := float64(bucket.success) / float64(valid)

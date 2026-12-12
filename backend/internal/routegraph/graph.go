@@ -49,7 +49,8 @@ type GroupNode struct {
 	Accounts                 []*AccountNode
 
 	accountRefs         []*ent.Account
-	credentials         map[[2]string][]*AccountNode
+	credentialByID      map[int]*AccountNode
+	credentials         map[[3]string][]*AccountNode
 	modelPolicy         modelpolicy.Compiled
 	accountTypePolicies []compiledAccountTypePolicy
 	hasModelConstraints bool
@@ -63,16 +64,33 @@ type AccountNode struct {
 	categoryKeys []string
 }
 
+// Never redirect an API key from one provider to another. The two built-in
+// API executors append /v1 if omitted. OAuth pools are platform/type scoped.
+func credentialScope(platform, kind, endpoint string) [3]string {
+	base := ""
+	if kind == "apikey" {
+		base = strings.TrimRight(endpoint, "/")
+		if platform == "openai" || platform == "claude" {
+			base = strings.TrimSuffix(base, "/v1")
+			if platform == "openai" && base == "https://api.openai.com" || platform == "claude" && base == "https://api.anthropic.com" {
+				base = ""
+			}
+		}
+	}
+	return [3]string{platform, kind, base}
+}
+
 // CredentialAccounts is the live authorization view for bundle routing. It
 // deliberately excludes obsolete group model rules and platform restrictions;
 // account-local restrictions and current membership still narrow access.
 // Returned accounts are immutable cache objects; callers must not mutate them.
-func (g *GroupNode) CredentialAccounts(platform, accountType, model string) []*ent.Account {
+func (g *GroupNode) CredentialAccounts(platform, accountType, model, endpoint string) []*ent.Account {
 	if g == nil {
 		return nil
 	}
-	var result []*ent.Account
-	for _, node := range g.credentials[[2]string{platform, accountType}] {
+	pool := g.credentials[credentialScope(platform, accountType, endpoint)]
+	result := make([]*ent.Account, 0, len(pool))
+	for _, node := range pool {
 		if node.Account.DeletedAt == nil && node.modelPolicy.Allows(model) {
 			result = append(result, node.Account)
 		}
@@ -80,15 +98,19 @@ func (g *GroupNode) CredentialAccounts(platform, accountType, model string) []*e
 	return result
 }
 
-func (g *GroupNode) CredentialAccount(id int, platform, accountType, model string) *ent.Account {
-	if g != nil {
-		for _, node := range g.credentials[[2]string{platform, accountType}] {
-			if node.Account.ID == id && node.Account.DeletedAt == nil && node.modelPolicy.Allows(model) {
-				return node.Account
-			}
-		}
+func (g *GroupNode) CredentialAccount(id int, platform, accountType, model, endpoint string) *ent.Account {
+	if g == nil {
+		return nil
 	}
-	return nil
+	node := g.credentialByID[id]
+	if node == nil || node.Account.DeletedAt != nil || !node.modelPolicy.Allows(model) {
+		return nil
+	}
+	a := node.Account
+	if credentialScope(platform, accountType, endpoint) != credentialScope(a.Platform, a.Type, a.Credentials["base_url"]) {
+		return nil
+	}
+	return a
 }
 
 type compiledAccountTypePolicy struct {
@@ -680,7 +702,8 @@ func compileAccountTypePolicies(input map[string]modelpolicy.Policy) []compiledA
 
 func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 	next := *group
-	next.credentials = make(map[[2]string][]*AccountNode)
+	next.credentialByID = make(map[int]*AccountNode, len(accounts))
+	next.credentials = make(map[[3]string][]*AccountNode)
 	next.Accounts = make([]*AccountNode, 0, len(accounts))
 	next.accountRefs = make([]*ent.Account, 0, len(accounts))
 	next.hasModelConstraints = len(next.ModelRouting) > 0 ||
@@ -693,7 +716,8 @@ func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 		}
 		next.Accounts = append(next.Accounts, account)
 		next.accountRefs = append(next.accountRefs, account.Account)
-		scope := [2]string{account.Account.Platform, account.Account.Type}
+		scope := credentialScope(account.Account.Platform, account.Account.Type, account.Account.Credentials["base_url"])
+		next.credentialByID[account.Account.ID] = account
 		next.credentials[scope] = append(next.credentials[scope], account)
 		if account.modelPolicy.Restricts() {
 			next.hasModelConstraints = true

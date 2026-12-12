@@ -11,7 +11,7 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
-const CompilerVersion = "request-catalog-v2"
+const CompilerVersion = "request-catalog-v1"
 
 type Requirements struct {
 	ExecutionContract int `json:"execution_contract"`

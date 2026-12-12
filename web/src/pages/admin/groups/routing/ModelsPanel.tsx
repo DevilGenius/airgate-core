@@ -9,7 +9,7 @@ import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, Ta
 import { useRoutingConfirmation } from './Confirmation';
 import { TargetsPanel } from './TargetsPanel';
 
-export function ModelsPanel({ catalog, onChange, disabled, selectedIndex, onSelect, onManageChannels, onOpenRequest, onAddAlias }: CatalogPanelProps & {
+export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex, onSelect, onManageChannels, onOpenRequest, onAddAlias }: CatalogPanelProps & {
   onManageChannels: (index?: number) => void;
   onOpenRequest: (index: number) => void;
   onAddAlias: (modelKey: string) => void;
@@ -52,7 +52,7 @@ export function ModelsPanel({ catalog, onChange, disabled, selectedIndex, onSele
   }
 
   return (
-    <CatalogSection title="实际模型" description="一个实际模型维护一套售价，可以通过多条线路接入，也可以有多个请求名。"
+    <CatalogSection singleLine order={order} title="实际模型" description="一个实际模型维护一套售价，可以通过多条线路接入，也可以有多个请求名。"
       entries={catalog.models.map((item) => ({
         key: item.key, title: item.display_name, inactive: !item.enabled,
         summary: `${lineCounts.get(item.key) ?? 0} 条线路${item.enabled ? '' : ' · 已停用'}`,

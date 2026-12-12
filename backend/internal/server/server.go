@@ -19,6 +19,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/adminevents"
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
 	appsettings "github.com/DevilGenius/airgate-core/internal/app/settings"
+	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/auth"
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/bootstrap"
@@ -51,15 +52,17 @@ type Server struct {
 	extensionProxy *plugin.ExtensionProxy
 
 	// 核心服务组件
-	scheduler        *scheduler.Scheduler
-	concurrency      *scheduler.ConcurrencyManager
-	calculator       *billing.Calculator
-	recorder         *billing.Recorder
-	monitor          *appmonitor.Service
-	runtime          *appmonitor.RuntimeSampler
-	runtimeFeatures  *runtimefeatures.Controller
-	events           *adminevents.Service
-	handlers         *bootstrap.HTTPHandlers
+	scheduler       *scheduler.Scheduler
+	concurrency     *scheduler.ConcurrencyManager
+	calculator      *billing.Calculator
+	recorder        *billing.Recorder
+	monitor         *appmonitor.Service
+	runtime         *appmonitor.RuntimeSampler
+	runtimeFeatures *runtimefeatures.Controller
+	events          *adminevents.Service
+	handlers        *bootstrap.HTTPHandlers
+	// Optional in-process predicate; set before serving. Must be concurrency-safe and nonblocking.
+	UpstreamFilter   func(attempt.UpstreamFacts) bool
 	routingCatalog   *routingbundle.Repository
 	routingRuntime   *routingbundle.Runtime
 	routingPublisher *routingbundle.Publisher

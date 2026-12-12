@@ -35,10 +35,8 @@ export interface RoutingChannel {
   enabled: boolean;
   platform: string;
   execution_template: string;
-  endpoint_config?: unknown;
+  endpoint_config?: { endpoint?: string };
   capability_overrides?: unknown;
-  /** Null or omitted means every protocol implemented by the platform is allowed. */
-  allowed_protocols?: string[] | null;
 }
 
 export interface RoutingTarget {
@@ -47,21 +45,22 @@ export interface RoutingTarget {
   model_key: string;
   channel_key: string;
   upstream_model: string;
-  protocol: string;
+  protocol?: string;
   verified?: boolean;
   max_effort?: string;
   /** Omitted means the target is priced by the model it executes. */
   actual_pricing?: RoutingPricing;
 }
 
-export type CredentialType = 'apikey' | 'oauth';
+export type CredentialType = 'apikey' | 'oauth' | 'session_key';
 export interface RoutingRequest {
   key: string;
   contract?: string;
   models?: string[];
-  credential_types: CredentialType[];
+  credential_types?: CredentialType[];
 }
 export interface RoutingContract {
+  min_success_rate?: number;
   cognition_passed?: boolean;
   key: string;
   series?: string;
@@ -80,6 +79,8 @@ export interface PreviewCandidate {
   account_name: string;
   platform: string;
   credential_type: string;
+  upstream_protocol: string;
+  channel: string;
   model: string;
   target: string;
   layer: number;
@@ -130,14 +131,14 @@ export const routingApi = {
   groupPriorities: (groupID: number) => get<{ items: GroupCredentialPriority[] }>(`${base}/groups/${groupID}/priorities`),
   saveGroupPriority: (groupID: number, accountID: number, priority: number | null) =>
     put<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/priorities`, { changes: [{ account_id: accountID, priority }] }),
-  preview: (id: number, catalog: RoutingCatalog | undefined, group_id: number, model: string, path: string, effort: string) =>
+  preview: (id: number, catalog: RoutingCatalog | undefined, group_id: number, model: string, path: string, effort: string, signal?: AbortSignal) =>
     post<{ candidates: PreviewCandidate[]; reason?: string }>(`${base}/bundles/${id}/preview`, {
       catalog,
       group_id,
       model,
       path,
       effort,
-    }),
+    }, { signal }),
   bindings: () => get<{ items: RoutingBinding[] }>(`${base}/bindings`),
   saveBindings: (bundleID: number, changes: RoutingBindingChange[]) =>
     put<{ items: RoutingBinding[]; snapshot_loaded: boolean; generation_ingress_attached: boolean }>(

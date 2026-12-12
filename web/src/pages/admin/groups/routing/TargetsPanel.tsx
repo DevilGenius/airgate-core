@@ -4,10 +4,8 @@ import { ArrowUpRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import type { RoutingCatalog, RoutingModel, RoutingTarget } from '../../../../shared/api/routing';
 import { newTarget, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
-import { EffortInput, Field, PriceFields, Select, TextInput, Toggle, replaceAt } from './Fields';
+import { EffortInput, Field, PriceFields, Select, SuggestedInput, TextInput, Toggle, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
-
-const commonProtocols = ['chat', 'responses', 'messages'];
 
 export function TargetsPanel({ model, catalog, onChange, disabled, onManageChannels }: {
   model: RoutingModel;
@@ -48,13 +46,12 @@ export function TargetsPanel({ model, catalog, onChange, disabled, onManageChann
         const channel = catalog.channels[channelIndex];
         const update = (patch: Partial<RoutingTarget>) =>
           onChange({ ...catalog, targets: replaceAt(catalog.targets, index, { ...target, ...patch }) });
-        const protocols = [...new Set([...(channel?.allowed_protocols ?? commonProtocols), target.protocol])].filter((protocol) => protocol && protocol !== 'auto');
         const expanded = open === target.key;
         return (
           <article key={index} className={styles.routeLine}>
             <Button variant="ghost" className={styles.lineSummary} aria-expanded={expanded} onPress={() => setOpen(expanded ? undefined : target.key)}>
               <span className={styles.lineIdentity}><strong>{channel?.display_name || channel?.key || '未选择渠道'}</strong><small>{target.upstream_model || '未设置上游模型'} · {target.key}</small></span>
-              <span className={styles.badge}>{target.protocol && target.protocol !== 'auto' ? target.protocol : '自动匹配协议'}</span>
+              <span className={styles.badge}>{target.protocol && target.protocol !== 'auto' ? target.protocol : '三协议自动桥接'}</span>
               {!target.enabled && <span className={styles.badge}>已停用</span>}
               <ChevronDown aria-hidden="true" size={16} />
             </Button>
@@ -63,12 +60,13 @@ export function TargetsPanel({ model, catalog, onChange, disabled, onManageChann
                 <Field label="线路渠道">
                   <Select value={target.channel_key} disabled={disabled} placeholder="选择渠道"
                     options={catalog.channels.map((item) => ({ value: item.key, label: `${item.display_name || item.key}${item.enabled ? '' : '（已停用）'}` }))}
-                    onChange={(channel_key) => update({ channel_key, protocol: 'auto', verified: false, enabled: target.enabled && !!catalog.channels.find((item) => item.key === channel_key)?.enabled })} />
+                    onChange={(channel_key) => update({ channel_key, protocol: undefined, verified: false, enabled: target.enabled && !!catalog.channels.find((item) => item.key === channel_key)?.enabled })} />
                 </Field>
                 <Field label="上游模型名"><TextInput value={target.upstream_model} disabled={disabled} onChange={(upstream_model) => update({ upstream_model, verified: false })} /></Field>
-                <Field label="线路协议"><Select value={target.protocol || 'auto'} disabled={disabled}
-                  options={[{ value: 'auto', label: '自动（使用渠道允许的协议）' }, ...protocols.map((protocol) => ({ value: protocol, label: protocol }))]}
-                  onChange={(protocol) => update({ protocol, verified: false })} /></Field>
+                <Field label="特殊出站协议" hint="留空自动桥接；需插件支持">
+                  <SuggestedInput value={target.protocol === 'auto' ? '' : target.protocol ?? ''} disabled={disabled}
+                    options={[{ value: 'bps', label: 'BPS' }]} onChange={(protocol) => update({ protocol: protocol || undefined, verified: false })} />
+                </Field>
                 <Field label="线路推理上限"><EffortInput value={target.max_effort} emptyLabel="未登记" disabled={disabled}
                   onChange={(max_effort) => update({ max_effort, verified: false })} /></Field>
               </div>

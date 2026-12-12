@@ -3,8 +3,8 @@
     {"key":"gpt-6.1-sol","enabled":true,"profile":{"series":"gpt-6","tags":["coding"]},"pricing":{"currency":"USD","meter_scheme":"openai.api.tokens","meter_scheme_version":1,"rates":[{"dimension":"input","amount":"2","per":"1000000"},{"dimension":"output","amount":"10","per":"1000000"},{"dimension":"cache_read","amount":"0.1","per":"1000000"},{"dimension":"cache_write","amount":"2.5","per":"1000000"}]}},
     {"key":"gpt-6-astra","enabled":true,"profile":{"series":"gpt-6","tags":["coding"]},"pricing":{"currency":"USD","meter_scheme":"openai.api.tokens","meter_scheme_version":1,"rates":[{"dimension":"input","amount":"10","per":"1000000"},{"dimension":"output","amount":"50","per":"1000000"},{"dimension":"cache_read","amount":"1","per":"1000000"},{"dimension":"cache_write","amount":"12.5","per":"1000000"}]}}
   ],
-  "channels":[{"key":"direct","platform":"openai","enabled":true,"execution_template":"api_key","allowed_protocols":["responses"]},{"key":"team","platform":"openai","enabled":true,"execution_template":"oauth","allowed_protocols":["responses"]}],
-  "targets":[{"key":"sol-direct","enabled":true,"model_key":"gpt-6.1-sol","channel_key":"direct","upstream_model":"gpt-6.1-sol","protocol":"responses"},{"key":"astra-team","enabled":true,"model_key":"gpt-6-astra","channel_key":"team","upstream_model":"gpt-6-astra","protocol":"responses"}],
-  "contracts":[{"key":"coding-capable","tags":["coding"]}],
-  "requests":[{"key":"coding","contract":"coding-capable","credential_types":["apikey","oauth"]},{"key":"coding-fallback","models":["gpt-6.1-sol","gpt-6-astra"],"credential_types":["apikey","oauth"]}]
+  "channels":[{"key":"direct","platform":"openai","enabled":true,"execution_template":"api_key"},{"key":"team","platform":"openai","enabled":true,"execution_template":"oauth"}],
+  "targets":[{"key":"sol-direct","enabled":true,"model_key":"gpt-6.1-sol","channel_key":"direct","upstream_model":"gpt-6.1-sol"},{"key":"astra-team","enabled":true,"model_key":"gpt-6-astra","channel_key":"team","upstream_model":"gpt-6-astra"}],
+  "contracts":[{"key":"coding-capable","tags":["coding"],"min_success_rate":0.95}],
+  "requests":[{"key":"coding","contract":"coding-capable"},{"key":"coding-fallback","models":["gpt-6.1-sol","gpt-6-astra"]}]
 }

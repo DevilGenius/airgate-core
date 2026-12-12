@@ -108,6 +108,31 @@ func runnerUsage() *metering.Measurement {
 	return &metering.Measurement{Scheme: "test", Version: 1, Complete: true, Items: []metering.Item{{Dimensions: map[string]string{"input": "2"}}}}
 }
 
+func TestEndpointParameterFallbackPreservesFinalRejection(t *testing.T) {
+	for _, compatibleBackup := range []bool{false, true} {
+		provider := &runnerProvider{run: func(req execution.Request) execution.Result {
+			if req.Model == "second" && compatibleBackup {
+				return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
+			}
+			return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{
+				Class: execution.Unsupported, Scope: "endpoint_parameter", Message: "unsupported max_output_tokens",
+			}}
+		}}
+		r, journal, _, plan, req := runnerFixture(t, provider)
+		result, err := r.Run(context.Background(), plan, req, fakeSink{})
+		if len(journal.records) != 2 || journal.costs[0] != nil {
+			t.Fatal("unexpected attempt count or cost for an unsent request")
+		}
+		if compatibleBackup {
+			if err != nil || !journal.completed || len(journal.delivered) != 1 || journal.delivered[0] != journal.records[1].AttemptID {
+				t.Fatal("compatible fallback not delivered", err)
+			}
+		} else if !errors.Is(err, ErrNoCandidate) || !UnsupportedParameter(result) || len(journal.delivered) != 0 {
+			t.Fatal("lost endpoint rejection or charged an unsent request", result, err)
+		}
+	}
+}
+
 func TestRunnerFallbackKeepsChargeIdentity(t *testing.T) {
 	p := &runnerProvider{run: func(r execution.Request) execution.Result {
 		if r.Model == "first" {

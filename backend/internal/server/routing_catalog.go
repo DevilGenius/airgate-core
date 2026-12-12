@@ -23,16 +23,18 @@ import (
 )
 
 type routingPreviewCandidate struct {
-	AccountID      int    `json:"account_id"`
-	AccountName    string `json:"account_name"`
-	CredentialType string `json:"credential_type"`
-	Model          string `json:"model"`
-	Platform       string `json:"platform"`
-	Target         string `json:"target"`
-	Layer          int    `json:"layer"`
-	BasePriority   int    `json:"base_priority"`
-	Override       *int   `json:"override"`
-	Priority       int    `json:"priority"`
+	AccountID        int         `json:"account_id"`
+	AccountName      string      `json:"account_name"`
+	UpstreamProtocol protocol.ID `json:"upstream_protocol"`
+	Channel          string      `json:"channel"`
+	CredentialType   string      `json:"credential_type"`
+	Model            string      `json:"model"`
+	Platform         string      `json:"platform"`
+	Target           string      `json:"target"`
+	Layer            int         `json:"layer"`
+	BasePriority     int         `json:"base_priority"`
+	Override         *int        `json:"override"`
+	Priority         int         `json:"priority"`
 }
 
 // Publishing creates a selectable immutable bundle; binding is a separate transaction.
@@ -249,7 +251,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		iface, found := snapshot.NativeHTTP(request.Path)
 		candidates := []routingPreviewCandidate{}
 		if !found {
-			response.Success(c, gin.H{"candidates": candidates, "reason": "此配置未注册该原生入口"})
+			response.Success(c, gin.H{"candidates": candidates, "reason": "此配置没有可用的协议入口"})
 			return
 		}
 		plan, err := snapshot.Resolve(routingbundle.Request{Operation: iface.Operation, Model: request.Model, Protocol: iface.Protocol, Method: http.MethodPost, Path: request.Path, Effort: request.Effort})
@@ -267,14 +269,15 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			byID[item.ID] = item
 		}
 		group := routegraph.Group(int(request.GroupID))
+		resolver := attempt.NativeResolver{Filter: s.UpstreamFilter, GroupID: int(request.GroupID), Scheduler: s.scheduler, Interface: iface, Requirements: &request.Requirements}
 		for _, binding := range plan.Candidates {
-			accounts, _ := attempt.EligibleAccounts(group, binding, iface, request.Requirements)
+			accounts, endpoint := resolver.EligibleAccounts(group, binding)
 			for _, account := range accounts {
 				item, ok := byID[account.ID]
 				if !ok {
 					continue
 				}
-				candidates = append(candidates, routingPreviewCandidate{AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
+				candidates = append(candidates, routingPreviewCandidate{UpstreamProtocol: endpoint.Protocol, Channel: binding.ChannelKey, AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
 			}
 		}
 		slices.SortStableFunc(candidates, func(left, right routingPreviewCandidate) int {
@@ -283,7 +286,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			}
 			return cmp.Compare(right.Priority, left.Priority)
 		})
-		response.Success(c, gin.H{"bundle_id": id, "requested_model": plan.RequestedModel, "candidates": candidates, "scope": "static_group_candidates_without_admission"})
+		response.Success(c, gin.H{"bundle_id": id, "requested_model": plan.RequestedModel, "candidates": candidates, "scope": "group_candidates_without_admission"})
 	})
 	routes.POST("/drafts", func(c *gin.Context) {
 		var req struct {

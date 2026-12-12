@@ -66,15 +66,6 @@ CREATE TABLE public.routing_models (
     PRIMARY KEY (bundle_id, model_key),
     CHECK (model_key <> '' AND model_key = btrim(model_key) AND model_key = lower(model_key) AND length(model_key) <= 256)
 );
-CREATE FUNCTION public.routing_valid_protocols(p text[]) RETURNS boolean
-LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
-    SELECT p IS NULL OR (
-        cardinality(p) > 0 AND array_ndims(p) = 1 AND
-        NOT EXISTS (SELECT 1 FROM unnest(p) AS x(v)
-                    WHERE v IS NULL OR v = '' OR v <> btrim(v) OR v = 'auto') AND
-        cardinality(p) = (SELECT count(DISTINCT v) FROM unnest(p) AS x(v))
-    );
-$$;
 CREATE TABLE public.routing_channels (
     bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
     channel_key text COLLATE "C" NOT NULL,
@@ -83,7 +74,6 @@ CREATE TABLE public.routing_channels (
     platform text NOT NULL CHECK (platform <> '' AND platform = btrim(platform)),
     execution_template text NOT NULL CHECK (execution_template <> '' AND execution_template = btrim(execution_template)),
     endpoint_config jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(endpoint_config) = 'object'),
-    allowed_protocols text[] CHECK (public.routing_valid_protocols(allowed_protocols)),
     capability_overrides jsonb NOT NULL DEFAULT '{}'::jsonb
         CHECK (jsonb_typeof(capability_overrides) = 'object'),
     PRIMARY KEY (bundle_id, channel_key),
@@ -374,8 +364,7 @@ CREATE INDEX routing_execution_attempts_reconciliation_idx ON public.routing_exe
 -- Grant only reviewed per-role privileges; never app ownership/TRUNCATE/DDL.
 REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_channels, public.routing_targets, public.routing_group_bindings, public.routing_group_account_priorities, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
 REVOKE ALL ON SEQUENCE public.routing_bundles_id_seq, public.routing_outbox_event_id_seq FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.routing_valid_protocols(text[]),
-    public.routing_check_committed_draft(),
+REVOKE ALL ON FUNCTION public.routing_check_committed_draft(),
     public.routing_guard_bundle_content(),
     public.routing_create_draft(bigint, jsonb, text),
     public.routing_save_draft(bigint, bigint, jsonb, text, text),
@@ -390,5 +379,6 @@ COMMENT ON TABLE public.routing_outbox IS 'Transactional release log, idempotenc
 COMMENT ON TABLE public.routing_execution_attempts IS 'Operational execution audit; priced records are not settled user charges.';
 COMMENT ON COLUMN public.routing_bundles.draft_payload IS 'Editable draft input, cleared atomically on publication.';
 COMMENT ON COLUMN public.routing_models.rates IS 'Structured rate array with decimal strings; validated and compiled by the SDK pricing scheme.';
-COMMENT ON COLUMN public.routing_channels.endpoint_config IS 'Non-secret settings only; account credentials remain outside bundles.';
+COMMENT ON COLUMN public.routing_targets.protocol IS 'auto selects only standard generation interfaces. Special protocols require an explicit target.';
+COMMENT ON COLUMN public.routing_channels.endpoint_config IS 'API key pools match the credential base URL; secrets remain outside bundles.';
 COMMIT;

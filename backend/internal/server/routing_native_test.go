@@ -2,17 +2,75 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/DevilGenius/airgate-core/internal/attempt"
+	"github.com/DevilGenius/airgate-core/internal/generation"
+	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 	"github.com/gin-gonic/gin"
 )
 
+func TestNativeOutputLimitAliases(t *testing.T) {
+	for _, key := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
+		for _, value := range []string{"null", "32", "0", "-1", "1.5", `"32"`} {
+			body := []byte(`{"model":"gpt-6.2-sol","input":"hi","` + key + `":` + value + `}`)
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(body, &fields); err != nil {
+				t.Fatal(err)
+			}
+			wire, err := generation.Normalize("responses", body, fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, req, err := inspectNativeJSON(fields)
+			switch value {
+			case "null":
+				if err != nil || req.MaxOutputTokens != nil || strings.Contains(string(wire), "max_") {
+					t.Fatal(key, string(wire), err)
+				}
+			case "32":
+				if err != nil || req.MaxOutputTokens == nil || *req.MaxOutputTokens != 32 || !strings.Contains(string(wire), `"max_output_tokens":32`) {
+					t.Fatal(key, string(wire), err)
+				}
+			default:
+				if err == nil {
+					t.Fatal("invalid token limit accepted", key, value)
+				}
+			}
+		}
+	}
+}
+
+func TestNativeFailureDistinguishesLimitsFromCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		result execution.Result
+		status int
+		want   string
+	}{
+		{execution.Result{}, 503, "no eligible"},
+		{execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: "endpoint_parameter", Message: "unsupported max_output_tokens"}}, 400, "max_output_tokens"},
+		{execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.RateLimited}}, 503, "no eligible"},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		writeNativeFailure(c, tc.result, attempt.ErrNoCandidate, nil)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestNativeInspectionPreservesProviderFields(t *testing.T) {
 	body := []byte(`{"model":"claude","max_tokens":1024,"thinking":{"type":"adaptive"},"system":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}],"vendor_option":true}`)
-	model, stream, requirements, err := inspectNativeJSON(body)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatal(err)
+	}
+	model, stream, requirements, err := inspectNativeJSON(fields)
 	if err != nil || model != "claude" || stream || requirements.InputTokens != nil || requirements.MaxOutputTokens == nil || *requirements.MaxOutputTokens != 1024 {
 		t.Fatal(model, stream, requirements, err)
 	}
@@ -66,6 +124,32 @@ func TestNativeJSONAcceptsTransportFragments(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `"model":"visible"`) || len(sink.pending) != 0 {
 		t.Fatal(w.Body.String())
+	}
+}
+
+func TestBridgeReframesFragmentedUpstreamSSE(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	resolver := &attempt.NativeResolver{Interface: protocol.Interface{Protocol: "chat"}, Upstream: "responses"}
+	sink := &nativeHTTPSink{writer: c.Writer, stream: true, model: "visible", resolver: resolver}
+	emit := func(s string) {
+		t.Helper()
+		if err := sink.Emit(context.Background(), protocol.Output{Native: &protocol.RawChunk{Data: []byte(s)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit("data: {\"type\":\"response.created\",\"response\":{\"model\":\"private\",\"id\":\"r\"}}\n\ndata: {\"type\":\"response.output_text.")
+	if sink.Committed() {
+		t.Fatal("premature SSE commit")
+	}
+	emit("delta\",\"delta\":\"hello\"}\r\n\r\n")
+	if !strings.Contains(w.Body.String(), "hello") || sink.Complete() == nil {
+		t.Fatal(w.Body.String())
+	}
+	emit("data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n")
+	got := w.Body.String()
+	if err := sink.Complete(); err != nil || strings.Contains(got, "private") || !strings.Contains(got, `"model":"visible"`) || !strings.HasSuffix(got, "data: [DONE]\n\n") {
+		t.Fatal(got, err)
 	}
 }
 

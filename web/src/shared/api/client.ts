@@ -315,8 +315,8 @@ export function get<T>(path: string, params?: QueryParams, options?: RequestOpti
   return request<T>('GET', path, undefined, params, options);
 }
 
-export function post<T>(path: string, body?: unknown): Promise<T> {
-  return request<T>('POST', path, body);
+export function post<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
+  return request<T>('POST', path, body, undefined, options);
 }
 
 export function put<T>(path: string, body?: unknown): Promise<T> {

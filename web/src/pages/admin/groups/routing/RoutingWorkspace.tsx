@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Tabs, TextArea } from '@heroui/react';
 import { ArrowRight, Braces, Boxes, GitBranch, ListChecks, Network } from 'lucide-react';
 import type { RoutingBinding, RoutingBindingChange, RoutingCatalog, RoutingDraftSummary } from '../../../../shared/api/routing';
-import { uniqueKey } from '../routingEditor';
+import { modelOrder, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { ChannelsPanel } from './ChannelsPanel';
 import { ContractsPanel } from './ContractsPanel';
@@ -17,8 +17,8 @@ export type RoutingView = 'overview' | Collection | 'json';
 
 const tabs = [
   { key: 'overview', label: '概览' },
-  { key: 'models', label: '实际模型' },
   { key: 'requests', label: '请求模型' },
+  { key: 'models', label: '实际模型' },
   { key: 'contracts', label: '模型路由接口' },
   { key: 'channels', label: '共享渠道' },
   { key: 'json', label: '高级 JSON' },
@@ -38,10 +38,10 @@ function RoutingOverview({ catalog, onNavigate, onPreview, busy, published, bind
     : !activeLines ? 'models' : !catalog.requests.length ? 'requests' : null;
   const nextLabel = next ? { models: catalog.models.length ? '配置执行线路' : '添加实际模型', channels: '配置共享渠道', requests: '配置请求模型' }[next] : '预览路由';
   const steps = [
+    { key: 'requests', icon: GitBranch, title: '请求模型', count: `${catalog.requests.length} 个请求名`, description: '设置请求名、首选和回退模型。默认跟随渠道选号。' },
     { key: 'models', icon: Boxes, title: '实际模型', count: `${catalog.models.length} 个模型 · ${activeLines} 条启用线路`, description: '管理模型售价和接入线路。从模型详情可直接添加请求别名。' },
-    { key: 'requests', icon: GitBranch, title: '请求模型', count: `${catalog.requests.length} 个请求名`, description: '设置客户端使用的名称、首选和回退模型，以及允许的凭证类型。' },
-    { key: 'contracts', icon: ListChecks, title: '模型路由接口', count: `${catalog.contracts.length} 个接口`, description: '设置可复用的路由资格条件。仅做模型别名时可以不配。' },
-    { key: 'channels', icon: Network, title: '共享渠道', count: `${catalog.channels.length} 个渠道`, description: '定义平台、执行模板和允许协议，供不同模型的线路复用。' },
+    { key: 'contracts', icon: ListChecks, title: '模型路由接口', count: `${catalog.contracts.length} 个接口`, description: '按能力、成功率和降智检测结果筛选上游。' },
+    { key: 'channels', icon: Network, title: '共享渠道', count: `${catalog.channels.length} 个渠道`, description: 'OAuth 按平台共享，API Key 按地址分池。三协议自动桥接。' },
   ] as const;
   return (
     <section className={styles.overview}>
@@ -91,7 +91,9 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
   platforms: string[];
   platformName: (platform: string) => string;
 }) {
-  const [selected, setSelected] = useState<Record<Collection, number>>({ models: 0, requests: 0, contracts: 0, channels: 0 });
+  const [selected, setSelected] = useState<Partial<Record<Collection, number>>>({});
+  const models = useMemo(() => modelOrder(catalog.models), [catalog.models]);
+  const requests = useMemo(() => modelOrder(catalog.requests), [catalog.requests]);
   const [previewModel, setPreviewModel] = useState('');
   const previewSection = useRef<HTMLElement>(null);
   const jumpToPreview = useRef(false);
@@ -125,14 +127,20 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
   function addAlias(model: string) {
     const keys = new Set(catalog.requests.map((item) => item.key));
     const key = keys.has(model) ? uniqueKey(model, keys) : model;
-    onChange({ ...catalog, requests: [...catalog.requests, { key, models: [model], credential_types: ['apikey', 'oauth'] }] });
+    onChange({ ...catalog, requests: [...catalog.requests, { key, models: [model] }] });
     open('requests', catalog.requests.length);
   }
 
   function panelProps(collection: Collection) {
+    const order = collection === 'models' ? models : collection === 'requests' ? requests : undefined;
+    const selectedIndex = Math.min(selected[collection] ?? order?.[0] ?? 0, Math.max(0, catalog[collection].length - 1));
     return {
-      catalog, onChange, disabled: busy,
-      selectedIndex: Math.min(selected[collection], Math.max(0, catalog[collection].length - 1)),
+      catalog, disabled: busy, selectedIndex, order,
+      onChange: (next: RoutingCatalog) => {
+        // Pin the first selection before a rename can move it down the list.
+        if (order && selected[collection] === undefined) select(collection, selectedIndex);
+        onChange(next);
+      },
       onSelect: (index: number) => select(collection, index),
     };
   }
@@ -157,13 +165,12 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
               platformName={platformName} disabled={busy} onBind={onBind} />
           ) : null} previewPanel={(
             <section ref={previewSection} tabIndex={-1} aria-label="路由预览" className={styles.previewCard}>
-              <PreviewPanel catalog={catalog} bindings={bindings} groupList={groupList} onRetryGroups={onRetryGroups}
-                initialModel={previewModel} readOnly={published} />
+              <PreviewPanel catalog={catalog} requestOrder={requests} groupList={groupList} onRetryGroups={onRetryGroups} initialModel={previewModel} />
             </section>
           )} />}
         {view === 'models' && <ModelsPanel {...panelProps('models')} onManageChannels={(index) => open('channels', index)}
           onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
-        {view === 'requests' && <RequestsPanel {...panelProps('requests')} onManageContracts={(index) => open('contracts', index)}
+        {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models} onManageContracts={(index) => open('contracts', index)}
           onOpenModels={() => open('models')} onPreview={preview} />}
         {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
         {view === 'channels' && <ChannelsPanel {...panelProps('channels')} platforms={platforms} platformName={platformName}

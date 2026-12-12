@@ -1,7 +1,6 @@
 package routingbundle
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -79,21 +78,21 @@ func TestRequestCatalogRoutesAcrossNativePlatformsWithoutLoweringEffort(t *testi
 	}
 	request := Request{Model: "coding", Path: "/v1/responses", Method: "POST", Operation: "generate", Protocol: "responses"}
 	plan, err := snapshot.Resolve(request)
-	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[0].Platform == plan.Candidates[1].Platform || plan.Candidates[1].Layer != 0 {
+	if err != nil || len(plan.Candidates) != 3 || plan.Candidates[0].Platform == plan.Candidates[1].Platform || plan.Candidates[1].Layer != 0 {
 		t.Fatalf("expected one Responses pool across both platforms: %+v, %v", plan, err)
 	}
 	request.Model = "alias"
 	plan, err = snapshot.Resolve(request)
-	if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].RegisteredModel != "c" {
+	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[0].RegisteredModel != "c" {
 		t.Fatalf("alias changed actual model: %+v, %v", plan, err)
 	}
 	request.Model, request.Effort = "coding", "high"
 	plan, err = snapshot.Resolve(request)
-	if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].TargetKey != "primary" {
+	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[0].TargetKey != "primary" {
 		t.Fatalf("expected only the path that supports high effort: %+v, %v", plan, err)
 	}
 	request.Model, request.Effort, request.Path, request.Protocol = "strict", "", "/v1/messages", "messages"
-	if _, err = snapshot.Resolve(request); !errors.Is(err, ErrDenied) {
-		t.Fatalf("native Messages cannot enforce this contract floor: %v", err)
+	if plan, err = snapshot.Resolve(request); err != nil || len(plan.Candidates) != 2 || plan.MinEffort != "high" {
+		t.Fatalf("expected both reasoning-capable paths: %+v %v", plan, err)
 	}
 }

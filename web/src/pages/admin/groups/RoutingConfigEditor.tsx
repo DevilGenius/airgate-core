@@ -57,7 +57,7 @@ async function loadIndex() {
 export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const [document, setDocument] = useState(makeDocument);
   const [index, setIndex] = useState<{ rows: RoutingDraftSummary[]; bindings: RoutingBinding[] }>({ rows: [], bindings: [] });
-  const [view, setView] = useState<RoutingView>('overview');
+  const [view, setView] = useState<RoutingView>('requests');
   const [groupList, setGroupList] = useState<RoutingGroupList>();
   const [workspaceID, setWorkspaceID] = useState(0);
   const [busy, setBusy] = useState(true);
@@ -138,7 +138,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   function install(next: EditorDocument) {
     setDocument(next);
-    setView('overview');
+    setView('requests');
     setWorkspaceID((current) => current + 1);
     setError('');
     setNotice('');

@@ -73,6 +73,7 @@ func TestDiscoveryRejectsUnknownExecutionTemplates(t *testing.T) {
 func TestChannelRejectsAccountSelectorAndAccountIDs(t *testing.T) {
 	for _, raw := range []string{
 		`{"key":"c","execution_template":"oauth","account_selector":{"template":"oauth","account_ids":["1"]}}`,
+		`{"key":"c","allowed_protocols":["chat"]}`,
 		`{"key":"c","execution_template":"oauth","account_ids":["1"]}`,
 	} {
 		var channel Channel
@@ -89,13 +90,15 @@ func TestDiscoveryIntersectsInterfacesAndRejectsMeterConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := c.Channels[0]
-	ch.AllowedProtocols = []protocol.ID{"protocol-b"}
-	_, endpoints, err := d.Interfaces(ch, "auto")
+	if _, _, err := d.Interfaces(ch, "auto"); err == nil {
+		t.Fatal("special protocols selected automatically")
+	}
+	_, endpoints, err := d.Interfaces(ch, "protocol-b")
 	if err != nil || len(endpoints) != 1 || endpoints[0].Protocol != "protocol-b" {
 		t.Fatalf("%+v %v", endpoints, err)
 	}
-	if _, _, err := d.Interfaces(ch, "protocol-a"); err == nil {
-		t.Fatal("fixed protocol bypassed channel")
+	if _, _, err := d.Interfaces(ch, "unknown"); err == nil {
+		t.Fatal("unknown protocol accepted")
 	}
 	other := descriptions["openai"]
 	other.MeterSchemes = []metering.Scheme{{ID: "tokens", Version: 1, Dimensions: []string{"different"}}}
@@ -143,7 +146,7 @@ func TestModelCapabilitiesFilterInterfacesAndFreezeLimits(t *testing.T) {
 	m.Capabilities = []byte(`{"features":["image"]}`)
 	ch := c.Channels[0]
 	ch.CapabilityOverrides = []byte(`{"max_output_tokens":20}`)
-	_, endpoints, err := d.ModelInterfaces(ch, m, "auto")
+	_, endpoints, err := d.ModelInterfaces(ch, m, "protocol-a")
 	if err != nil || len(endpoints) != 1 {
 		t.Fatalf("%+v %v", endpoints, err)
 	}
@@ -154,7 +157,7 @@ func TestModelCapabilitiesFilterInterfacesAndFreezeLimits(t *testing.T) {
 		t.Fatal("fixed incompatible protocol accepted")
 	}
 	ch.CapabilityOverrides = []byte(`{"features":["video"]}`)
-	if _, _, err := d.ModelInterfaces(ch, m, "auto"); err == nil {
+	if _, _, err := d.ModelInterfaces(ch, m, "protocol-a"); err == nil {
 		t.Fatal("channel invented implementation support")
 	}
 }
@@ -168,7 +171,7 @@ func TestCapabilityConfigurationRejectsUnknownFieldsAndDuplicateLimits(t *testin
 	for _, raw := range []string{`{"images":true}`, `{"context_window":100}`, `{"features":["tools","tools"]}`, `null`} {
 		m := c.Models[0]
 		m.Capabilities = []byte(raw)
-		if _, _, err := d.ModelInterfaces(c.Channels[0], m, "auto"); err == nil {
+		if _, _, err := d.ModelInterfaces(c.Channels[0], m, "protocol-a"); err == nil {
 			t.Fatal("invalid capability config accepted", raw)
 		}
 	}
@@ -182,13 +185,13 @@ func TestEndpointConfigIsFrozenAndRejectsSecrets(t *testing.T) {
 	}
 	ch := c.Channels[0]
 	ch.EndpointConfig = []byte(`{"endpoint":"https://upstream.example/v1"}`)
-	profile, _, err := d.ResolveBinding(c.Targets[0], ch, c.Models[0], "auto")
+	profile, _, err := d.ResolveBinding(c.Targets[0], ch, c.Models[0], "protocol-a")
 	if err != nil || profile.Endpoint != "https://upstream.example/v1" {
 		t.Fatal(profile, err)
 	}
 	for _, raw := range []string{`{"endpoint":"https://user:secret@example.test"}`, `{"endpoint":"https://example.test?token=secret"}`, `{"headers":{"Authorization":"secret"}}`, `null`} {
 		ch.EndpointConfig = []byte(raw)
-		if _, _, err := d.ResolveBinding(c.Targets[0], ch, c.Models[0], "auto"); err == nil {
+		if _, _, err := d.ResolveBinding(c.Targets[0], ch, c.Models[0], "protocol-a"); err == nil {
 			t.Fatal("invalid endpoint accepted", raw)
 		}
 	}

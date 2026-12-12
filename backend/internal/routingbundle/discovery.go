@@ -103,8 +103,7 @@ func (d *Discovery) MeterScheme(id string, version int) (metering.Scheme, error)
 	return result, err
 }
 
-// Interfaces intersects channel restrictions with actually implemented tuples.
-// Auto does not mean every protocol string or a Cartesian product of transports.
+// Auto is the built-in HTTP generation bridge. Other tuples are opt-in.
 func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (string, []execution.Endpoint, error) {
 	template := channel.ExecutionTemplate
 	if template == "" {
@@ -126,16 +125,10 @@ func (d *Discovery) Interfaces(channel Channel, selected protocol.ID) (string, [
 		e.HTTPPaths = append([]string(nil), e.HTTPPaths...)
 		e.Capabilities.Features = append([]string(nil), e.Capabilities.Features...)
 		sort.Strings(e.Capabilities.Features)
-		if selected != "auto" && e.Protocol != selected {
+		if selected == "auto" && !standard(e.Interface) || selected != "auto" && e.Protocol != selected {
 			continue
 		}
-		allowed := channel.AllowedProtocols == nil
-		for _, id := range channel.AllowedProtocols {
-			allowed = allowed || id == e.Protocol
-		}
-		if allowed {
-			endpoints = append(endpoints, e)
-		}
+		endpoints = append(endpoints, e)
 	}
 	if len(endpoints) == 0 {
 		return template, nil, fmt.Errorf("channel %s has no implemented permitted interface", channel.Key)
@@ -173,6 +166,12 @@ func (d *Discovery) ResolveBinding(_ Target, ch Channel, m Model, selected proto
 		return ExecutionProfile{}, metering.Scheme{}, err
 	}
 	accountType := d.platforms[ch.Platform].templates[template].AccountType
+	if accountType == "apikey" && endpoint != "" {
+		u, _ := url.Parse(endpoint)
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return ExecutionProfile{}, metering.Scheme{}, errors.New("API channel requires HTTP(S) base URL")
+		}
+	}
 	signature, _, err := digest(struct {
 		Endpoint    string               `json:"endpoint"`
 		Template    string               `json:"execution_template"`

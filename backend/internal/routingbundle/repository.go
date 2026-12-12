@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 // Repository operates only on routing's versioned schema. It never creates
@@ -37,6 +35,11 @@ func DecodeCatalog(payload json.RawMessage) (Catalog, error) {
 	}
 	if catalog.Requests == nil {
 		return Catalog{}, &DraftError{errors.New("requests array is required")}
+	}
+	for _, request := range catalog.Requests {
+		if request.CredentialTypes != nil && len(request.CredentialTypes) == 0 {
+			return Catalog{}, &DraftError{errors.New("credential_types must be omitted or non-empty")}
+		}
 	}
 	return catalog, nil
 }
@@ -211,14 +214,7 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 		}
 	}
 	for _, ch := range c.Channels {
-		protocols := make([]string, len(ch.AllowedProtocols))
-		for i, p := range ch.AllowedProtocols {
-			protocols[i] = string(p)
-		}
-		if ch.AllowedProtocols == nil {
-			protocols = nil
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_channels(bundle_id,channel_key,display_name,enabled,platform,execution_template,endpoint_config,allowed_protocols,capability_overrides) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb)`, id, ch.Key, name(ch.DisplayName, ch.Key), ch.Enabled, ch.Platform, ch.ExecutionTemplate, jsonObject(ch.EndpointConfig), pq.Array(protocols), jsonObject(ch.CapabilityOverrides))
+		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_channels(bundle_id,channel_key,display_name,enabled,platform,execution_template,endpoint_config,capability_overrides) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)`, id, ch.Key, name(ch.DisplayName, ch.Key), ch.Enabled, ch.Platform, ch.ExecutionTemplate, jsonObject(ch.EndpointConfig), jsonObject(ch.CapabilityOverrides))
 		if err != nil {
 			return fmt.Errorf("channels.%s: %w", ch.Key, err)
 		}
@@ -282,7 +278,7 @@ func readCatalog(row *sql.Row) (Catalog, error) {
 const sourceQuery = `SELECT jsonb_build_object(
  'bundle_id',b.id,
  'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'profile',profile,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'pricing',jsonb_build_object('currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering)) ORDER BY model_key) FROM public.routing_models WHERE bundle_id=b.id),'[]'::jsonb),
- 'channels',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',channel_key,'display_name',display_name,'enabled',enabled,'platform',platform,'execution_template',execution_template,'endpoint_config',endpoint_config,'allowed_protocols',allowed_protocols,'capability_overrides',capability_overrides) ORDER BY channel_key) FROM public.routing_channels WHERE bundle_id=b.id),'[]'::jsonb),
+ 'channels',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',channel_key,'display_name',display_name,'enabled',enabled,'platform',platform,'execution_template',execution_template,'endpoint_config',endpoint_config,'capability_overrides',capability_overrides) ORDER BY channel_key) FROM public.routing_channels WHERE bundle_id=b.id),'[]'::jsonb),
  'targets',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',target_key,'model_key',model_key,'channel_key',channel_key,'upstream_model',upstream_model,'protocol',protocol,'enabled',enabled,'verified',verified,'max_effort',max_effort,'actual_pricing',CASE WHEN actual_currency IS NULL THEN NULL ELSE jsonb_build_object('currency',actual_currency,'meter_scheme',actual_meter_scheme,'meter_scheme_version',actual_meter_scheme_version,'rates',actual_rates,'tiering',actual_tiering) END) ORDER BY target_key) FROM public.routing_targets WHERE bundle_id=b.id),'[]'::jsonb),
  'requests',b.request_models,'contracts',b.capability_contracts,'policy_snapshot',b.policy_snapshot
 ) FROM public.routing_bundles b WHERE b.id=$1`

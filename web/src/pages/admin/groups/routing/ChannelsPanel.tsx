@@ -4,11 +4,10 @@ import type { RoutingChannel } from '../../../../shared/api/routing';
 import { newChannel, removeChannel, renameChannel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
-import { Field, KeyField, Select, SuggestedInput, TextInput, Toggle, replaceAt } from './Fields';
+import { Field, KeyField, Select, SuggestedInput, TextInput, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-const commonProtocols = ['chat', 'responses', 'messages', 'bps'];
-const templates = [{ value: 'api_key', label: 'API Key' }, { value: 'oauth', label: 'OAuth' }];
+const templates = [{ value: 'api_key', label: 'API Key' }, { value: 'oauth', label: 'OAuth' }, { value: 'session_key', label: 'Session Key' }];
 
 export function ChannelsPanel({ catalog, platforms, platformName, onChange, disabled, selectedIndex, onSelect, onOpenModel }: CatalogPanelProps & {
   platforms: string[];
@@ -21,9 +20,20 @@ export function ChannelsPanel({ catalog, platforms, platformName, onChange, disa
   const platformOptions = [...new Set([...platforms, ...catalog.channels.map((item) => item.platform), 'openai'])]
     .filter(Boolean).map((platform) => ({ value: platform, label: platformName(platform) }));
 
+  const add = (oauth = false) => {
+    const keys = catalog.channels.map((item) => item.key);
+    const key = oauth && !keys.includes('openai-oauth') ? 'openai-oauth' : uniqueKey('channel', keys);
+    const next = oauth
+      ? { ...newChannel('openai'), key, execution_template: 'oauth', display_name: 'OpenAI OAuth' }
+      : { ...newChannel(platforms[0] ?? 'openai'), key };
+    onChange({ ...catalog, channels: [...catalog.channels, next] });
+    onSelect(catalog.channels.length);
+  };
+  const hasOpenAIOAuth = catalog.channels.some((item) => item.platform === 'openai' && item.execution_template === 'oauth');
+
   function update(patch: Partial<RoutingChannel>) {
     if (!channel) return;
-    const invalidatesVerification = patch.platform !== undefined || patch.execution_template !== undefined || 'allowed_protocols' in patch;
+    const invalidatesVerification = patch.platform !== undefined || patch.execution_template !== undefined || 'endpoint_config' in patch;
     onChange({
       ...catalog,
       channels: replaceAt(catalog.channels, selectedIndex, { ...channel, ...patch }),
@@ -32,14 +42,12 @@ export function ChannelsPanel({ catalog, platforms, platformName, onChange, disa
   }
 
   return (
-    <CatalogSection title="共享渠道" description="渠道决定如何接入平台；哪些账号能使用由分组管理。一个渠道可以被多个模型的线路复用。"
+    <CatalogSection title="共享渠道" description="OAuth 按平台共用分组账号池；API Key 按平台与 Base URL 区分渠道。模型线路可复用渠道。"
       entries={catalog.channels.map((item) => ({ key: item.key, title: item.display_name, inactive: !item.enabled,
-        summary: `${platformName(item.platform)} · ${item.execution_template}${item.enabled ? '' : ' · 已停用'}` }))}
-      selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加渠道" onAdd={disabled ? undefined : () => {
-        const key = uniqueKey('channel', catalog.channels.map((item) => item.key));
-        onChange({ ...catalog, channels: [...catalog.channels, { ...newChannel(platforms[0] ?? 'openai'), key }] });
-        onSelect(catalog.channels.length);
-      }} empty="尚无共享渠道。先创建渠道，然后在实际模型里添加执行线路。">
+        summary: `${platformName(item.platform)} · ${templates.find((t) => t.value === item.execution_template)?.label ?? item.execution_template}${item.execution_template === 'api_key' ? ` · ${item.endpoint_config?.endpoint || '官方'}` : ''}${item.enabled ? '' : ' · 已停用'}` }))}
+      selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加渠道" onAdd={disabled ? undefined : () => add()}
+      shortcut={!hasOpenAIOAuth && !disabled ? { label: '添加 OpenAI OAuth', onPress: () => add(true) } : undefined}
+      empty="可一键添加 OpenAI OAuth，或添加 API Key 渠道。然后在实际模型里添加执行线路。">
       {channel && <>
         <section className={styles.card}>
           <div className={styles.sectionHead}>
@@ -51,26 +59,19 @@ export function ChannelsPanel({ catalog, platforms, platformName, onChange, disa
             <Field label="显示名称"><TextInput value={channel.display_name ?? ''} disabled={disabled} onChange={(display_name) => update({ display_name })} /></Field>
             <Field label="渠道标识"><KeyField ariaLabel="渠道标识" value={channel.key} disabled={disabled}
               taken={catalog.channels.map((item) => item.key)} onCommit={(key) => onChange(renameChannel(catalog, selectedIndex, key))} /></Field>
-            <Field label="平台"><Select value={channel.platform} options={platformOptions} disabled={disabled} onChange={(platform) => update({ platform })} /></Field>
+            <Field label="平台"><Select value={channel.platform} options={platformOptions} disabled={disabled} onChange={(platform) => update({ platform, endpoint_config: undefined })} /></Field>
             <Field label="执行模板" hint="由平台插件提供">
               <SuggestedInput value={channel.execution_template} options={templates} disabled={disabled}
-                onChange={(execution_template) => update({ execution_template })} />
+                onChange={(execution_template) => update({ execution_template, endpoint_config: undefined })} />
             </Field>
           </div>
-          <fieldset className={styles.choiceGroup} disabled={disabled}>
-            <legend>允许协议</legend>
-            <p className={styles.hint}>全不勾选时使用模板支持的全部协议；已指定协议的线路仍须符合此限制。</p>
-            <div className={styles.row}>
-              {[...new Set([...commonProtocols, ...(channel.allowed_protocols ?? [])])].map((protocol) => (
-                <Toggle key={protocol} checked={!!channel.allowed_protocols?.includes(protocol)} label={protocol} disabled={disabled} onChange={(checked) => {
-                  const current = channel.allowed_protocols ?? [];
-                  const next = checked ? [...current, protocol] : current.filter((item) => item !== protocol);
-                  update({ allowed_protocols: next.length ? next : undefined });
-                }} />
-              ))}
-            </div>
-          </fieldset>
-          {Boolean(channel.endpoint_config || channel.capability_overrides) && <p className={styles.hint}>高级端点与能力限制原样保留，可在高级 JSON 中维护。</p>}
+          {channel.execution_template === 'api_key' ? (
+            <Field label="渠道 Base URL" hint="留空仅匹配官方地址；自定义地址须与凭证一致">
+              <TextInput value={channel.endpoint_config?.endpoint ?? ''} disabled={disabled} placeholder="https://api.example.com/v1"
+                onChange={(endpoint) => update({ endpoint_config: endpoint.trim() ? { endpoint: endpoint.trim() } : undefined })} />
+            </Field>
+          ) : <p className={styles.hint}>自动使用分组内匹配该平台和模板的凭证，无需登记账号。{channel.endpoint_config?.endpoint && '已在高级 JSON 中指定执行端点。'}</p>}
+          <p className={styles.hint}>Chat、Responses、Messages 自动桥接，优先使用同协议。BPS 等特殊协议只在线路上指定。</p>
         </section>
         <section className={styles.card}>
           <div className={styles.sectionHead}>

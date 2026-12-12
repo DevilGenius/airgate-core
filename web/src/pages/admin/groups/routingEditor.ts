@@ -20,6 +20,17 @@ export const emptyCatalog = (): RoutingCatalog => ({
   requests: [],
   contracts: [],
 });
+const modelKeys = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+
+// Sort the view, not the DSL. Editors and cross-tab links use the original indices.
+export function modelOrder(items: readonly { key: string }[]) {
+  return items.map((_, index) => index).sort((a, b) => {
+    const left = items[a]!.key;
+    const right = items[b]!.key;
+    return modelKeys.compare(right, left) || (left > right ? -1 : left < right ? 1 : 0);
+  });
+}
+
 export const canonicalKey = (value: string) => value.trim().toLowerCase();
 export const formatRouting = (value: unknown) => JSON.stringify(value, null, 2);
 export const uniqueKey = (prefix: string, used: Iterable<string>) => {
@@ -51,7 +62,6 @@ export const newTarget = (): RoutingTarget => ({
   channel_key: '',
   enabled: true,
   upstream_model: '',
-  protocol: 'auto',
 });
 export const baseRate = (price: RoutingPricing, dimension: string) =>
   price.rates.find((rate) => rate.dimension === dimension && !rate.when);
@@ -104,14 +114,14 @@ export function parseCatalog(text: string): RoutingCatalog {
           'platform',
           'display_name',
           'execution_template',
-          'allowed_protocols',
           'endpoint_config',
           'capability_overrides',
         ].includes(key)
       )
         throw Error(`渠道字段 ${key} 无效；账号授权仅由分组管理`);
     if (typeof channel.execution_template !== 'string' || typeof channel.platform !== 'string' ||
-      !optionalStrings(channel.display_name) || (channel.allowed_protocols != null && !strings(channel.allowed_protocols)))
+      !optionalStrings(channel.display_name) || (channel.endpoint_config !== undefined &&
+        (!object(channel.endpoint_config) || !optionalStrings(channel.endpoint_config.endpoint) || Object.keys(channel.endpoint_config).some((k) => k !== 'endpoint'))))
       throw Error(`渠道 ${channel.key} 的接入设置格式无效`);
   }
   for (const target of catalog.targets) {
@@ -121,10 +131,11 @@ export function parseCatalog(text: string): RoutingCatalog {
       throw Error(`线路 ${target.key} 的成本价格式无效`);
   }
   for (const request of catalog.requests)
-    if (!strings(request.credential_types) || (request.models !== undefined && !strings(request.models)) || !optionalStrings(request.contract))
+    if ((request.credential_types !== undefined && (!strings(request.credential_types) || !request.credential_types.length || request.credential_types.some((type) => !['apikey', 'oauth', 'session_key'].includes(type)))) || (request.models !== undefined && !strings(request.models)) || !optionalStrings(request.contract))
       throw Error(`请求模型 ${request.key} 的路由设置格式无效`);
   for (const contract of catalog.contracts)
-    if (!optionalStrings(contract.series, contract.edition, contract.min_effort) || (contract.tags !== undefined && !strings(contract.tags)))
+    if ((contract.min_success_rate !== undefined && (typeof contract.min_success_rate !== 'number' || contract.min_success_rate < 0 || contract.min_success_rate > 1)) ||
+      !optionalStrings(contract.series, contract.edition, contract.min_effort) || (contract.tags !== undefined && !strings(contract.tags)))
       throw Error(`接口 ${contract.key} 的模型条件格式无效`);
   return catalog;
 }

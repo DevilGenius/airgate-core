@@ -26,9 +26,104 @@ var efforts = []string{"", "none", "minimal", "low", "medium", "high", "xhigh", 
 func EffortLevel(value string) int       { return slices.Index(efforts, value) }
 func canonicalModel(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
 
-func nativeEffortAllowed(endpoint execution.Endpoint, effort string) bool {
-	return effort == "" || (endpoint.Protocol == "responses" || endpoint.Protocol == "chat") &&
-		(effort == "none" || slices.Contains(endpoint.Capabilities.Features, "reasoning"))
+var standardPaths = map[string]protocol.ID{
+	"/v1/chat/completions": "chat", "/v1/responses": "responses", "/responses": "responses", "/v1/messages": "messages",
+}
+
+func standard(i protocol.Interface) bool {
+	return i.Operation == "generate" && i.Transport == "http" && (i.Protocol == "chat" || i.Protocol == "responses" || i.Protocol == "messages")
+}
+
+func supportsEffort(endpoint execution.Endpoint, effort string) bool {
+	if effort == "" {
+		return true
+	}
+	if !standard(endpoint.Interface) || effort != "none" && !slices.Contains(endpoint.Capabilities.Features, "reasoning") {
+		return false
+	}
+	return endpoint.Protocol != "messages" || slices.Contains([]string{"low", "medium", "high", "max"}, effort)
+}
+
+// An exact match wins. Otherwise prefer Responses (including OAuth) over
+// Chat, but only if the concrete endpoint can carry this request.
+func (b Binding) EndpointFor(in protocol.Interface, req protocol.Requirements) (execution.Endpoint, bool) {
+	var best execution.Endpoint
+	for _, e := range b.profile.Endpoints {
+		compatible := e.Interface == in || standard(in) && standard(e.Interface)
+		if !compatible || !supportsEffort(e, b.Effort) {
+			continue
+		}
+		if !supportsRequest(e.Capabilities, req) {
+			continue
+		}
+		if e.Interface == in {
+			best = e
+			break
+		}
+		if best.Protocol == "" || e.Protocol == "responses" {
+			best = e
+		}
+	}
+	best.HTTPPaths = nil
+	best.Capabilities.Features = nil // Never export snapshot-owned slices.
+	return best, best.Protocol != ""
+}
+
+// Requirements have already been validated at ingress. Unknown token counts
+// are not fabricated bounds; the provider retains its own tokenizer.
+func supportsRequest(c protocol.Capabilities, r protocol.Requirements) bool {
+	if r.MaxOutputTokens != nil && c.MaxOutputTokens > 0 && *r.MaxOutputTokens > c.MaxOutputTokens {
+		return false
+	}
+	if c.ContextWindow > 0 && r.InputTokens != nil && (*r.InputTokens > c.ContextWindow || r.MaxOutputTokens != nil && *r.MaxOutputTokens > c.ContextWindow-*r.InputTokens) {
+		return false
+	}
+	for _, feature := range r.Features {
+		if !slices.Contains(c.Features, feature) {
+			return false
+		}
+	}
+	return true
+}
+
+func (b Binding) AccountType() string { return b.profile.AccountType }
+func (b Binding) EndpointURL() string { return b.profile.Endpoint }
+
+func (s *Snapshot) indexBinding(plan Plan, binding Binding) error {
+	i := len(plan.Candidates) - 1
+	register := func(path string, iface protocol.Interface, allowed bool) error {
+		if prev, ok := s.nativeHTTP[path]; ok && prev != iface {
+			return fmt.Errorf("conflicting interfaces for %s", path)
+		}
+		s.nativeHTTP[path] = iface
+		if allowed {
+			key := ingressKey{plan.RequestedModel, path}
+			indices := s.byIngress[key]
+			if len(indices) == 0 || indices[len(indices)-1] != i {
+				s.byIngress[key] = append(indices, i)
+			}
+		}
+		return nil
+	}
+	for _, e := range binding.profile.Endpoints {
+		allowed := supportsEffort(e, plan.MinEffort)
+		if standard(e.Interface) {
+			for path, id := range standardPaths {
+				if err := register(path, protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, allowed); err != nil {
+					return err
+				}
+			}
+		}
+		for _, path := range e.HTTPPaths {
+			if id, reserved := standardPaths[path]; reserved && (!standard(e.Interface) || id != e.Protocol) {
+				return fmt.Errorf("reserved interface for %s", path)
+			}
+			if err := register(path, e.Interface, allowed); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func validKey(value string) bool {
@@ -71,7 +166,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	snapshot := &Snapshot{id: catalog.ID, plans: map[string]Plan{}, priceSchemas: map[string]string{}, nativeHTTP: map[string]protocol.Interface{}, byIngress: map[ingressKey][]Binding{}}
+	snapshot := &Snapshot{id: catalog.ID, plans: map[string]Plan{}, priceSchemas: map[string]string{}, nativeHTTP: map[string]protocol.Interface{}, byIngress: map[ingressKey][]int{}}
 	price := func(key string, spec Price) (*pricing.Plan, error) {
 		schema, err := validation.MeterScheme(spec.Scheme, spec.Version)
 		if err != nil {
@@ -99,15 +194,8 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	}
 	for _, channel := range catalog.Channels {
 		_, exists := channels[channel.Key]
-		if channel.Key == "" || exists || channel.Platform == "" || channel.AllowedProtocols != nil && len(channel.AllowedProtocols) == 0 {
+		if channel.Key == "" || exists || channel.Platform == "" {
 			return nil, fmt.Errorf("invalid channel %q", channel.Key)
-		}
-		seen := map[protocol.ID]bool{}
-		for _, id := range channel.AllowedProtocols {
-			if id == "" || id == "auto" || seen[id] {
-				return nil, fmt.Errorf("invalid channel protocol %s", id)
-			}
-			seen[id] = true
 		}
 		channels[channel.Key] = channel
 	}
@@ -140,9 +228,6 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		if id == "" {
 			id = "auto"
 		}
-		if id != "auto" && channel.AllowedProtocols != nil && !slices.Contains(channel.AllowedProtocols, id) {
-			return nil, fmt.Errorf("protocol %s forbidden by channel %s", id, channel.Key)
-		}
 		profile, schema, err := validation.ResolveBinding(target, channel, model, id)
 		if err != nil {
 			return nil, fmt.Errorf("targets.%s: %w", target.Key, err)
@@ -158,7 +243,8 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	}
 	for _, contract := range catalog.Contracts {
 		_, exists := contracts[contract.Key]
-		if !validKey(contract.Key) || exists || EffortLevel(contract.MinEffort) < 0 || !validSet(contract.Tags) || contract.Series == "" && contract.Edition == "" && len(contract.Tags) == 0 && contract.MinEffort == "" && !contract.Verified && !contract.CognitionPassed {
+		empty := contract.MinSuccessRate == 0 && contract.Series == "" && contract.Edition == "" && len(contract.Tags) == 0 && contract.MinEffort == "" && !contract.Verified && !contract.CognitionPassed
+		if empty || !validKey(contract.Key) || exists || EffortLevel(contract.MinEffort) < 0 || !validSet(contract.Tags) || !(contract.MinSuccessRate >= 0 && contract.MinSuccessRate <= 1) {
 			return nil, fmt.Errorf("invalid or empty capability contract %q", contract.Key)
 		}
 		contracts[contract.Key] = contract
@@ -166,11 +252,11 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	const maxCompiledBindings = 65536
 	size := 0
 	for _, request := range catalog.Requests {
-		if _, exists := snapshot.plans[request.Key]; exists || !validKey(request.Key) || len(request.CredentialTypes) == 0 || !validSet(request.CredentialTypes) || !validSet(request.Models) {
+		if _, exists := snapshot.plans[request.Key]; exists || !validKey(request.Key) || request.CredentialTypes != nil && len(request.CredentialTypes) == 0 || !validSet(request.CredentialTypes) || !validSet(request.Models) {
 			return nil, fmt.Errorf("invalid or duplicate request model %q", request.Key)
 		}
 		for _, kind := range request.CredentialTypes {
-			if kind != "apikey" && kind != "oauth" {
+			if kind != "apikey" && kind != "oauth" && kind != "session_key" {
 				return nil, fmt.Errorf("unknown credential type %q", kind)
 			}
 		}
@@ -199,7 +285,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				continue
 			}
 			for _, binding := range paths[key] {
-				if !slices.Contains(request.CredentialTypes, binding.profile.AccountType) || contract.Verified && !targets[binding.TargetKey].Verified || EffortLevel(binding.MaxEffort) < EffortLevel(contract.MinEffort) {
+				if request.CredentialTypes != nil && !slices.Contains(request.CredentialTypes, binding.profile.AccountType) || contract.Verified && !targets[binding.TargetKey].Verified || EffortLevel(binding.MaxEffort) < EffortLevel(contract.MinEffort) {
 					continue
 				}
 				if ordered {
@@ -207,24 +293,14 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				}
 				binding.RequireVerified = contract.Verified
 				binding.RequireCognitionPassed = contract.CognitionPassed
+				binding.MinSuccessRate = contract.MinSuccessRate
 				plan.Candidates = append(plan.Candidates, binding)
 				size++
 				if size > maxCompiledBindings {
 					return nil, errors.New("compiled routing catalog too large")
 				}
-				seenPaths := map[string]bool{}
-				for _, endpoint := range binding.profile.Endpoints {
-					for _, path := range endpoint.HTTPPaths {
-						if prev, ok := snapshot.nativeHTTP[path]; ok && prev != endpoint.Interface {
-							return nil, fmt.Errorf("conflicting native interfaces for %s", path)
-						}
-						snapshot.nativeHTTP[path] = endpoint.Interface
-						if !seenPaths[path] && nativeEffortAllowed(endpoint, plan.MinEffort) {
-							index := ingressKey{request.Key, path}
-							snapshot.byIngress[index] = append(snapshot.byIngress[index], binding)
-							seenPaths[path] = true
-						}
-					}
+				if err := snapshot.indexBinding(plan, binding); err != nil {
+					return nil, err
 				}
 			}
 		}
@@ -239,26 +315,32 @@ func (s *Snapshot) Resolve(request Request) (Plan, error) {
 		return Plan{}, ErrDenied
 	}
 	pool := plan.Candidates
-	var iface protocol.Interface
+	var indices []int
+	n := len(pool)
 	if request.Path != "" {
-		var found bool
-		iface, found = s.nativeHTTP[request.Path]
+		iface, found := s.nativeHTTP[request.Path]
 		if !found || request.Method != "POST" || request.Protocol != iface.Protocol || request.Operation != iface.Operation {
 			return Plan{}, ErrDenied
 		}
-		pool = s.byIngress[ingressKey{plan.RequestedModel, request.Path}]
+		indices = s.byIngress[ingressKey{plan.RequestedModel, request.Path}]
+		n = len(indices)
 	}
 	raised := EffortLevel(request.Effort) > EffortLevel(plan.MinEffort)
 	if raised {
 		plan.MinEffort = request.Effort
 	}
-	plan.Candidates = make([]Binding, 0, len(pool))
-	for _, binding := range pool {
+	plan.Candidates = make([]Binding, 0, n)
+	for i := range n {
+		if indices != nil {
+			i = indices[i]
+		}
+		binding := pool[i]
+		binding.Effort = plan.MinEffort
 		if EffortLevel(binding.MaxEffort) < EffortLevel(plan.MinEffort) {
 			continue
 		}
 		if raised && request.Path != "" && !slices.ContainsFunc(binding.profile.Endpoints, func(endpoint execution.Endpoint) bool {
-			return endpoint.Interface == iface && nativeEffortAllowed(endpoint, plan.MinEffort)
+			return supportsEffort(endpoint, plan.MinEffort)
 		}) {
 			continue
 		}
