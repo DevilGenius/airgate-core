@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
@@ -22,7 +23,11 @@ var ErrJournalConflict = errors.New("attempt journal identity or completion conf
 // SQLJournal is the durable attempt log. Priced means exact base prices have
 // been recorded, NOT that a user was charged. Root settlement must select the
 // delivered chain and apply request-level fees only once.
-type SQLJournal struct{ DB *sql.DB }
+type SQLJournal struct {
+	DB         *sql.DB
+	Recorder   *billing.Recorder
+	LogContext UsageContext
+}
 
 var _ Journal = (*SQLJournal)(nil)
 
@@ -34,8 +39,10 @@ type exactCost struct {
 }
 
 type recordedCost struct {
-	Actual exactCost `json:"actual"`
-	Charge exactCost `json:"charge"`
+	Actual         exactCost         `json:"actual"`
+	Charge         exactCost         `json:"charge"`
+	DimensionCosts map[string]string `json:"charge_dimension_costs,omitempty"`
+	Provisional    bool              `json:"provisional,omitempty"`
 }
 
 type recordedOutcome struct {
@@ -115,7 +122,7 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 		return c, errors.New("attempt usage exceeds journal limit")
 	}
 	if cost != nil {
-		if cost.BundleID != record.BundleID || cost.TargetKey != record.TargetKey || cost.EffectiveModel != record.EffectiveModel || result.Usage == nil || !result.Usage.Complete {
+		if cost.BundleID != record.BundleID || cost.TargetKey != record.TargetKey || cost.EffectiveModel != record.EffectiveModel || result.Usage == nil || cost.Actual.Provisional != cost.Charge.Provisional || (!result.Usage.Complete && !cost.Charge.Provisional) {
 			return c, errors.New("base cost does not belong to completed attempt measurement")
 		}
 		actual, err := encodeCost(cost.Actual.PriceKey, cost.Actual.Currency, cost.Actual.Amount)
@@ -126,11 +133,17 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 		if err != nil {
 			return c, err
 		}
-		c.cost, err = json.Marshal(recordedCost{Actual: actual, Charge: charge})
+		dimensionCosts := make(map[string]string, len(cost.Charge.DimensionCosts))
+		for name, amount := range cost.Charge.DimensionCosts {
+			dimensionCosts[name] = amount.RatString()
+		}
+		c.cost, err = json.Marshal(recordedCost{Actual: actual, Charge: charge, DimensionCosts: dimensionCosts, Provisional: cost.Charge.Provisional})
 		if err != nil {
 			return c, err
 		}
-		c.state = "priced"
+		if !cost.Charge.Provisional {
+			c.state = "priced"
+		}
 	} else if result.Usage == nil && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
 		c.state = "not_executed"
 	}

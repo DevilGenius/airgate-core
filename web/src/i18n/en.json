@@ -1071,6 +1071,7 @@
     "account_billed": "Upstream Billing",
     "account_cost": "Upstream Billing",
     "cost_detail": "Cost Details",
+    "pending_reconciliation": "Pending reconciliation",
     "cost_actual_short": "Cost",
     "account_rate": "Upstream Rate",
     "sell_rate": "Sell Rate",

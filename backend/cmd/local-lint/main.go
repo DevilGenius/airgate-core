@@ -31,7 +31,7 @@ func main() {
 	if err != nil {
 		exitError(err)
 	}
-	fmt.Printf("Go lint state: %s (concurrent checks in this repo wait for the lock)\n", filepath.Join(repoRoot, ".tools", "golangci-lint"))
+	fmt.Printf("Go lint cache: %s (concurrent checks in this repo wait for the lock)\n", lintCache(repoRoot))
 	if err := cmd.Run(); err != nil {
 		exitError(err)
 	}
@@ -43,9 +43,8 @@ func main() {
 }
 
 func lintCommand(linter, repoRoot, backendDir string, unusedOnly bool) (*exec.Cmd, error) {
-	stateDir := filepath.Join(repoRoot, ".tools", "golangci-lint")
-	tmpDir := filepath.Join(stateDir, "tmp")
-	cacheDir := filepath.Join(stateDir, "cache")
+	tmpDir := filepath.Join(repoRoot, ".tools", "golangci-lint", "tmp")
+	cacheDir := lintCache(repoRoot)
 	goCacheDir := goBuildCache(repoRoot)
 	for _, dir := range []string{tmpDir, cacheDir, goCacheDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -74,15 +73,23 @@ func lintCommand(linter, repoRoot, backendDir string, unusedOnly bool) (*exec.Cm
 	return cmd, nil
 }
 
+func lintCache(repoRoot string) string {
+	return workspaceCache(repoRoot, "GOLANGCI_LINT_CACHE", ".golangci-cache")
+}
+
 func goBuildCache(repoRoot string) string {
+	return workspaceCache(repoRoot, "GOCACHE", ".gocache")
+}
+
+func workspaceCache(repoRoot, envKey, name string) string {
 	parent := filepath.Dir(repoRoot)
 	if fileExists(filepath.Join(parent, "go.work")) {
-		return filepath.Join(parent, ".gocache")
+		return filepath.Join(parent, name)
 	}
-	if dir := os.Getenv("GOCACHE"); dir != "" {
+	if dir := os.Getenv(envKey); dir != "" {
 		return dir
 	}
-	return filepath.Join(repoRoot, ".gocache")
+	return filepath.Join(repoRoot, name)
 }
 
 func findRepoDirs() (string, string, error) {

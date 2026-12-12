@@ -63,6 +63,12 @@ func TestAttemptJournalRejectsCrossIdentityCost(t *testing.T) {
 	cost.EffectiveModel = r.EffectiveModel
 	result.Usage.Complete = false
 	if _, err := prepareCompletion(r, result, cost, nil); err == nil {
-		t.Fatal("incomplete usage was priced")
+		t.Fatal("incomplete measurement accepted as final")
+	}
+	cost.Charge.Provisional = true
+	cost.Actual.Provisional = true
+	c, err := prepareCompletion(r, result, cost, nil)
+	if err != nil || c.state != "pending_reconciliation" || !strings.Contains(string(c.cost), `"provisional":true`) {
+		t.Fatal(c, err)
 	}
 }

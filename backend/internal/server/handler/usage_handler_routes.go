@@ -65,7 +65,7 @@ func (h *UsageHandler) UserUsage(c *gin.Context) {
 	if scoped {
 		list := make([]dto.CustomerUsageLogResp, 0, len(result.List))
 		for _, item := range result.List {
-			list = append(list, toCustomerUsageLogResp(item))
+			list = append(list, toCustomerUsageLogResp(userVisibleUsage(item)))
 		}
 		response.Success(c, response.CursorPagedData(list, result.Total, result.Page, result.PageSize, result.HasMore, result.NextCursor, result.TotalExact))
 		return
@@ -75,7 +75,7 @@ func (h *UsageHandler) UserUsage(c *gin.Context) {
 	// 仅管理端 AdminUsage 才返回。
 	list := make([]dto.UsageLogResp, 0, len(result.List))
 	for _, item := range result.List {
-		resp := toUsageLogResp(item)
+		resp := toUsageLogResp(userVisibleUsage(item))
 		resp.AccountCost = 0
 		resp.AccountRateMultiplier = 0
 		list = append(list, resp)

@@ -106,7 +106,7 @@ func TestNativeUnavailableDoesNotFallBack(t *testing.T) {
 
 func TestNativeSSEMultilineAndCRLF(t *testing.T) {
 	for _, frame := range []string{"event: response\r\ndata: {\r\ndata: \"model\":\"actual\"}\r\n\r\n", "event: response\ndata: {\ndata: \"model\":\"actual\"}\n\n"} {
-		got, err := rewriteNativeSSE([]byte(frame), "visible")
+		got, _, err := rewriteNativeSSE([]byte(frame), "visible")
 		if err != nil || !strings.Contains(string(got), `"model":"visible"`) || !strings.HasPrefix(string(got), "event: response") {
 			t.Fatal(string(got), err)
 		}
@@ -121,6 +121,12 @@ func TestNativeJSONAcceptsTransportFragments(t *testing.T) {
 		if err := sink.Emit(context.Background(), protocol.Output{Native: &protocol.RawChunk{Data: []byte(fragment)}}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if c.Writer.Written() || !sink.Committed() || sink.Complete() != nil {
+		t.Fatal("document exposed before settlement or replay allowed")
+	}
+	if err := sink.ReleaseSuccess(); err != nil {
+		t.Fatal(err)
 	}
 	if !strings.Contains(w.Body.String(), `"model":"visible"`) || len(sink.pending) != 0 {
 		t.Fatal(w.Body.String())
@@ -147,9 +153,34 @@ func TestBridgeReframesFragmentedUpstreamSSE(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	emit("data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n")
+	if strings.Contains(w.Body.String(), "[DONE]") {
+		t.Fatal("bridged terminal exposed before settlement")
+	}
+	if err := sink.ReleaseSuccess(); err != nil {
+		t.Fatal(err)
+	}
 	got := w.Body.String()
 	if err := sink.Complete(); err != nil || strings.Contains(got, "private") || !strings.Contains(got, `"model":"visible"`) || !strings.HasSuffix(got, "data: [DONE]\n\n") {
 		t.Fatal(got, err)
+	}
+}
+
+func TestNativeTerminalWaitsForUsageCommit(t *testing.T) {
+	for _, frame := range []string{`{"type":"response.completed"}`, `{"type":"response.incomplete"}`, `{"type":"message_stop"}`, `{"choices":[{"finish_reason":"stop"}]}`, `[DONE]`} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		s := &nativeHTTPSink{writer: c.Writer, stream: true, model: "m"}
+		for _, payload := range []string{`{"type":"response.output_text.delta","delta":"response.completed"}`, frame} {
+			if err := s.Emit(t.Context(), protocol.Output{Native: &protocol.RawChunk{Data: []byte("data: " + payload + "\n\n")}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !strings.Contains(w.Body.String(), "output_text.delta") || strings.Contains(w.Body.String(), frame) || s.Complete() != nil {
+			t.Fatal(frame, w.Body.String())
+		}
+		if err := s.ReleaseSuccess(); err != nil || !strings.Contains(w.Body.String(), frame) {
+			t.Fatal(err, w.Body.String())
+		}
 	}
 }
 
@@ -163,6 +194,9 @@ func TestNativeOutputOverridesNoRouteStatus(t *testing.T) {
 				body = append(append([]byte("data: "), body...), '\n', '\n')
 			}
 			if err := sink.Emit(c.Request.Context(), protocol.Output{Native: &protocol.RawChunk{Data: body}}); err != nil {
+				t.Error(err)
+			}
+			if err := sink.ReleaseSuccess(); err != nil {
 				t.Error(err)
 			}
 		})

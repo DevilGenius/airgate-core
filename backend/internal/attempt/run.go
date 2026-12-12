@@ -10,6 +10,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/pricing"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
@@ -33,6 +34,7 @@ type AttemptRecord struct {
 	AttemptID      string
 	BundleID       int64
 	TargetKey      string
+	Platform       string
 	RequestedModel string
 	EffectiveModel string
 	ExecutionModel string
@@ -98,8 +100,22 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	defer func() {
 		persistCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer stop()
-		if err := r.Journal.FinishRequest(persistCtx, root, delivered, completed, runErr); err != nil {
-			runErr = errors.Join(runErr, err)
+		finishErr := r.Journal.FinishRequest(persistCtx, root, delivered, completed, runErr)
+		if finishErr != nil {
+			runErr = errors.Join(runErr, finishErr)
+			if !errors.Is(finishErr, ErrPendingSettlement) {
+				return
+			}
+		}
+		if completed {
+			if runErr != nil {
+				runErr = errors.Join(ErrPendingSettlement, runErr)
+			}
+			if finalizer, ok := sink.(interface{ ReleaseSuccess() error }); ok {
+				if err := finalizer.ReleaseSuccess(); err != nil {
+					runErr = errors.Join(runErr, err)
+				}
+			}
 		}
 	}()
 	var selected Selection
@@ -149,7 +165,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		attempt.Model = binding.UpstreamModel
 		record := AttemptRecord{
 			RequestID: req.RequestID, AttemptID: attempt.AttemptID, BundleID: plan.BundleID,
-			TargetKey:      binding.TargetKey,
+			TargetKey: binding.TargetKey, Platform: binding.Platform,
 			RequestedModel: plan.RequestedModel, EffectiveModel: binding.RegisteredModel,
 			ExecutionModel: binding.UpstreamModel, AccountID: attempt.Account.ID, Interface: attempt.Interface,
 		}
@@ -176,7 +192,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 				cost = &value
 			}
 		} else if result.Evidence != execution.NotSent && result.Evidence != execution.Rejected {
-			priceErr = errors.New("missing usage requires reconciliation")
+			priceErr = pricing.ErrIncompleteUsage
 		}
 		// Settlement bookkeeping must survive client cancellation, but remains
 		// bounded. It does not authorize further upstream execution.
@@ -189,24 +205,30 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			lastErr = err
 			continue
 		}
-		if persistErr != nil || err != nil || priceErr != nil {
+		// Delivery and priceability are independent. Even a completed response
+		// with no usage must be identifiable in the root usage log. Never replay it.
+		if result.Status == execution.Completed && result.Evidence == execution.Executed && err == nil {
+			delivered = append(delivered, record.AttemptID)
+			if finalizer, ok := sink.(interface{ Complete() error }); ok {
+				if finalErr := finalizer.Complete(); finalErr != nil {
+					return result, errors.Join(finalErr, priceErr, persistErr)
+				}
+			}
+			completed = true
+			return result, errors.Join(priceErr, persistErr)
+		}
+		// Missing counters cannot justify replay. They also need not abort an
+		// explicitly requested continuation of the same confirmed execution.
+		unmeteredRepair := result.Status == execution.RepairRequired && result.Evidence == execution.Executed && errors.Is(priceErr, pricing.ErrIncompleteUsage)
+		if persistErr != nil || err != nil || (priceErr != nil && !unmeteredRepair) {
 			var upstreamErr error
 			if result.Failure != nil {
 				upstreamErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
 			}
 			return result, errors.Join(upstreamErr, err, priceErr, persistErr)
 		}
-		if cost != nil {
+		if cost != nil || unmeteredRepair {
 			delivered = append(delivered, record.AttemptID)
-		}
-		if result.Status == execution.Completed {
-			if finalizer, ok := sink.(interface{ Complete() error }); ok {
-				if err := finalizer.Complete(); err != nil {
-					return result, err
-				}
-			}
-			completed = true
-			return result, nil
 		}
 		if result.Status == execution.RepairRequired {
 			if repairs >= req.MaxRepairs || (sink.Committed() && !selected.AllowCommittedContinuation) {

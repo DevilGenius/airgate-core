@@ -1,9 +1,24 @@
 package handler
 
 import (
+	"maps"
+
 	appusage "github.com/DevilGenius/airgate-core/internal/app/usage"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
 )
+
+// Only admins see the registered model and provider-specific execution name.
+// Keep the source record intact for admin responses and accounting.
+func userVisibleUsage(record appusage.LogRecord) appusage.LogRecord {
+	if requested := record.UsageMetadata["routing.requested_model"]; requested != "" {
+		record.Model = requested
+	}
+	if _, ok := record.UsageMetadata["routing.execution_model"]; ok {
+		record.UsageMetadata = maps.Clone(record.UsageMetadata)
+		delete(record.UsageMetadata, "routing.execution_model")
+	}
+	return record
+}
 
 // toUsageLogResp 转换为 reseller / admin 视角的完整响应（包含 actual_cost、billed_cost 等所有字段）。
 func toUsageLogResp(record appusage.LogRecord) dto.UsageLogResp {

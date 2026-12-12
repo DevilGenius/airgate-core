@@ -231,6 +231,9 @@ func (r *Response) JSON(data []byte) ([]byte, error) {
 	return json.Marshal(doc)
 }
 
+// Finished reports whether the last converted frame terminates the response.
+func (r *Response) Finished() bool { return r.done }
+
 func (r *Response) Complete() error {
 	if !r.done {
 		return errors.New("incomplete generation stream")

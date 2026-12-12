@@ -823,6 +823,18 @@ function FallbackCostDetail({ row, t, adminView }: { row: UsageRow; t: TFunction
   );
 }
 
+function provisionalSettlement(row: UsageRow, t: TFunction) {
+  return row.usage_metadata?.['routing.billing_state'] === 'provisional'
+    ? <span className="mt-1 text-xs text-warning">{t('usage.pending_reconciliation', '待对账')}</span>
+    : null;
+}
+
+function pendingSettlement(row: UsageRow, t: TFunction) {
+  return row.usage_metadata?.['routing.billing_state'] === 'pending_reconciliation'
+    ? <span className="text-xs text-warning">{t('usage.pending_reconciliation', '待对账')}</span>
+    : null;
+}
+
 /** 管理端保留完整成本分析；普通用户使用详细明细并仅展示最终倍率。 */
 function buildResellerCostColumn(t: TFunction, adminView: boolean): UsageColumnConfig<UsageRow> {
   return {
@@ -830,6 +842,8 @@ function buildResellerCostColumn(t: TFunction, adminView: boolean): UsageColumnC
     title: t('usage.cost'),
     width: '140px',
     render: (raw) => {
+      const pending = pendingSettlement(raw, t);
+      if (pending) return pending;
       const row = raw as UsageLogResp;
       const PluginUsageCostDetail = getPluginUsageCostDetail(row.platform);
       return (
@@ -847,15 +861,10 @@ function buildResellerCostColumn(t: TFunction, adminView: boolean): UsageColumnC
           )}
         >
           <div className="flex w-full flex-col items-center font-mono text-center text-xs">
-            {row.billed_cost !== row.actual_cost ? (
-              <div className="text-[15px] font-semibold leading-none text-text">
-                <CostValue value={row.billed_cost} decimals={6} tone="warning" />
-              </div>
-            ) : (
-              <div className="text-[15px] font-semibold leading-none text-text">
-                <CostValue value={row.actual_cost} decimals={6} tone="warning" />
-              </div>
-            )}
+            <div className="text-[15px] font-semibold leading-none text-text">
+              <CostValue value={row.billed_cost} decimals={6} tone="warning" />
+            </div>
+            {provisionalSettlement(raw, t)}
           </div>
         </RichTooltip>
       );
@@ -870,6 +879,8 @@ function buildCustomerCostColumn(t: TFunction): UsageColumnConfig<UsageRow> {
     title: t('usage.cost'),
     width: '140px',
     render: (raw) => {
+      const pending = pendingSettlement(raw, t);
+      if (pending) return pending;
       const cost = userVisibleCost(raw);
       const PluginUsageCostDetail = getPluginUsageCostDetail(raw.platform);
       return (
@@ -890,6 +901,7 @@ function buildCustomerCostColumn(t: TFunction): UsageColumnConfig<UsageRow> {
             <div className="text-[15px] font-semibold leading-none text-text">
               <CostValue value={cost} decimals={6} tone="warning" />
             </div>
+            {provisionalSettlement(raw, t)}
           </div>
         </RichTooltip>
       );
@@ -1006,6 +1018,8 @@ export function useUsageColumns(opts?: { customerScope?: boolean; adminView?: bo
       title: t('usage.model'),
       width: '204px',
       render: (row) => {
+        const requestedModel = firstText(row.usage_metadata?.['routing.requested_model']) || row.model;
+        const showMapping = adminView && !customerScope && row.model && row.model !== requestedModel;
         const PluginUsageModelMeta = getPluginUsageModelMeta(row.platform);
         const metaContext = buildUsageRecordContext(row, customerScope);
         const fallbackMeta = (() => {
@@ -1058,8 +1072,15 @@ export function useUsageColumns(opts?: { customerScope?: boolean; adminView?: bo
                 />
               ) : null)}
             </div>
-            <span className="min-w-0 truncate text-sm font-medium leading-normal py-0.5 text-text" title={row.model}>
-              {row.model}
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-medium leading-5 text-text" title={requestedModel}>
+                {requestedModel}
+              </span>
+              {showMapping && (
+                <span className="block truncate pl-2 text-xs leading-4 text-muted" title={row.model}>
+                  ↳ {row.model}
+                </span>
+              )}
             </span>
           </div>
         );

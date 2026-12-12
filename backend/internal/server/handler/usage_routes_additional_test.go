@@ -159,6 +159,24 @@ func usageRouteSummary() appusage.Summary {
 	return appusage.Summary{TotalRequests: 3, TotalTokens: 30, TotalCost: 1.25, TotalActualCost: 1.1, TotalBilledCost: 1.8}
 }
 
+func TestUsageModelVisibility(t *testing.T) {
+	record := usageRouteLogRecord()
+	if got := userVisibleUsage(record).Model; got != record.Model {
+		t.Fatal("lost unmapped model", got)
+	}
+	record.UsageMetadata["routing.requested_model"] = "gpt-6.2-sol"
+	record.UsageMetadata["routing.execution_model"] = "private-upstream"
+	record.UsageMetadata["routing.billing_state"] = "provisional"
+	visible := userVisibleUsage(record)
+	if visible.Model != "gpt-6.2-sol" || visible.UsageMetadata["routing.execution_model"] != "" || visible.UsageMetadata["routing.billing_state"] != "provisional" {
+		t.Fatalf("unexpected user model: %s, metadata: %v", visible.Model, visible.UsageMetadata)
+	}
+	admin := toUsageLogResp(record)
+	if admin.Model != "gpt-4.1" || admin.UsageMetadata["routing.execution_model"] != "private-upstream" {
+		t.Fatal("admin model mapping mutated")
+	}
+}
+
 func TestUsageResponseIncludesAccountTypeWithoutChangingTimings(t *testing.T) {
 	record := usageRouteLogRecord()
 	record.AccountType = "apikey"

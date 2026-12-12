@@ -28,12 +28,13 @@ WEBDIST := $(BACKEND_DIR)/internal/web/webdist
 GO := GOTOOLCHAIN=local go
 ifneq ($(wildcard ../go.work),)
 export GOCACHE := $(abspath ..)/.gocache
+export GOLANGCI_LINT_CACHE := $(abspath ..)/.golangci-cache
 endif
 GOLANGCI_LINT_VERSION := v2.15.0
 TOOLS_DIR := $(CURDIR)/.tools
 TOOLS_BIN := $(TOOLS_DIR)/bin
-# Keep the linter's own cache and lock local to this checkout.
-LINT_CACHE := $(TOOLS_DIR)/golangci-cache
+# Share cached results across the workspace, but keep the lock local.
+LINT_CACHE := $(or $(GOLANGCI_LINT_CACHE),$(CURDIR)/.golangci-cache)
 LINT_TEMP := $(TOOLS_DIR)/lint-temp
 LINT_ENV := GOLANGCI_LINT_CACHE="$(LINT_CACHE)" TMPDIR="$(LINT_TEMP)" TMP="$(LINT_TEMP)" TEMP="$(LINT_TEMP)"
 ifeq ($(OS),Windows_NT)

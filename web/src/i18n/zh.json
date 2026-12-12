@@ -1070,6 +1070,7 @@
     "account_billed": "上游计费",
     "account_cost": "上游计费",
     "cost_detail": "费用明细",
+    "pending_reconciliation": "待对账",
     "cost_actual_short": "成本",
     "account_rate": "上游倍率",
     "sell_rate": "销售倍率",

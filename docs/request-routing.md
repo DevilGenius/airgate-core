@@ -12,6 +12,15 @@ Bundle 只公开 `requests[].key`。`models` 是实际模型与售价，`targets
 - 同协议保留厂商扩展，仅在必要时整理输出上限别名、Responses 的 `messages` 输入等。跨协议按需转换文本、系统指令、函数工具和调用历史、JSON 与 SSE；流式文本增量交付，工具参数组装完整后交付。转换不改插件原始计量。跨协议不支持的图片、私有状态、缓存控制、签名等不做猜测转换。
 - `max_tokens`、`max_completion_tokens`、`max_output_tokens` 的 `null` 视为未指定；显式上限必须是正整数，只能指定一项。协议桥转换字段名，不移除有效上限。内置 Codex OAuth 的 WebSocket 和 SSE 均由 OpenAI 插件在发送前移除不支持的参数（包括输出上限、`temperature`、`top_p`），不保证按客户端指定的上限截断，按实际用量计费。需要严格限制输出时，应选择支持上限的 API Key 或自定义 Responses 端点，插件会向这些端点传递上限。遇到端点明确不支持的参数时，Core 在当前请求内跳过相同端点、凭证类型及协议的其他账号，在尝试预算内回退。没有兼容线路时返回 400；没有可用凭证时返回 503。遇到 `response.incomplete` 且原因是 `max_output_tokens` 的正常截断时，按上游实际用量计费，不重发。
 
+## 用量与结算
+
+- 一次成功的逻辑请求对应一条 `usage_logs`，以 `routing:<request_id>` 幂等。只汇总交付链，重试和修复不重复扣款。扣款、密钥用量、明细和两种小时汇总在同一事务内提交。普通 JSON 和流式成功结束帧等待使用记录提交，流式增量仍实时转发。
+- 每个定价条件都必须由计量方案声明合法的默认值，发布时校验并编译。OpenAI 缺失 `service_tier` 时按 `default` 正常结算，Claude 缺失缓存 TTL 时按 300 秒计价。显式的域外值不是缺省值，不擅自改价。默认值属于计量契约摘要，变更后需原地重新发布涉及的配置。
+- 用量不完整时按已知维度和已知数量选阶梯、计费并扣款。OpenAI 普通输入 = 输入总量减已知缓存用量；缓存明细缺失时暂按普通输入收费，推理 Token 不重复累加。未知计数不会写成已观测到的零。完全没有用量时，仍收取已配置的每请求固定费。
+- `routing.billing_state` 为 `settled` 表示正常结算，`provisional` 表示按已有数据入账、金额待核对，`pending_reconciliation` 表示仅留痕、尚未入账。后两种请求都进入对账队列。执行审计中的 `settlement.user_debit` 和 `settlement.key_billed` 是已入账金额，不能再次全额扣款。
+- 对已暂结的请求，`SQLJournal.PreviewAdjustment` 使用原请求倍率、固定费和密钥销售倍率，分别计算最终扣费与密钥计费，按账本精度舍入后减去对应已入账金额。差额为正表示应补扣，为负表示应退还。预览不修改余额和额度，不重新执行上游请求。
+- `actual_cost` 是用户余额扣费，`billed_cost` 是 API Key 客户账面费用。`sell_rate=0` 仅让后者为零。使用记录按实际模型归集，请求别名和请求 ID 保存在 `usage_metadata` 中。
+
 ## 上游筛选
 
 模型路由接口（`contracts`）定义候选必须满足的条件。请求模型默认跟随线路的凭证类型，`credential_types` 仅用于进一步收窄。例如，在已有实际模型和线路的 Bundle 中添加：

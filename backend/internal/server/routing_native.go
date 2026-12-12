@@ -137,12 +137,17 @@ func (s *Server) handleNativeGeneration(c *gin.Context) {
 	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
 	runner := attempt.Runner{Resolver: resolver, Observe: resolver.Observe,
 		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
-		Journal:    &attempt.SQLJournal{DB: s.routingCatalog.DB}}
+		Journal: &attempt.SQLJournal{DB: s.routingCatalog.DB, Recorder: s.recorder, LogContext: attempt.UsageContext{
+			UserEmail: info.UserEmail, Stream: stream, Endpoint: c.Request.URL.Path, Effort: plan.MinEffort,
+			UserAgent: c.Request.UserAgent(), IPAddress: c.ClientIP(),
+		}}}
 	c.Header("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	c.Header("X-Request-ID", id)
 	sink := &nativeHTTPSink{writer: c.Writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
 	result, err := runner.Run(ctx, plan, attempt.RunRequest{RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink)
-	if err != nil {
+	if errors.Is(err, attempt.ErrPendingSettlement) {
+		slog.WarnContext(ctx, "native_usage_pending_reconciliation", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "requested_model", model, "error", err)
+	} else if err != nil {
 		slog.ErrorContext(ctx, "native_execution_failed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "requested_model", model, "output_limit_set", requirements.MaxOutputTokens != nil, "error", err)
 		writeNativeFailure(c, result, err, resolver.BridgeError)
 	} else {
@@ -292,9 +297,38 @@ type nativeHTTPSink struct {
 	stream   bool
 	model    string
 	pending  []byte
+	terminal []byte
 }
 
-func (s *nativeHTTPSink) Committed() bool { return s.writer.Written() }
+// A prepared document or terminal frame also forbids replay, even though it
+// stays private until the usage log commits. Token deltas still stream live.
+func (s *nativeHTTPSink) Committed() bool { return s.writer.Written() || len(s.terminal) > 0 }
+
+func (s *nativeHTTPSink) ReleaseSuccess() error {
+	if len(s.terminal) == 0 {
+		return nil
+	}
+	data := s.terminal
+	s.terminal = nil
+	return s.write(data)
+}
+
+func (s *nativeHTTPSink) write(data []byte) error {
+	if !s.writer.Written() {
+		if s.stream {
+			s.writer.Header().Set("Content-Type", "text/event-stream")
+			s.writer.Header().Set("Cache-Control", "no-cache")
+		} else {
+			s.writer.Header().Set("Content-Type", "application/json")
+		}
+		s.writer.WriteHeader(http.StatusOK)
+	}
+	_, err := s.writer.Write(data)
+	if err == nil && s.stream {
+		s.writer.Flush()
+	}
+	return err
+}
 func (s *nativeHTTPSink) Complete() error {
 	if len(s.pending) != 0 || !s.Committed() {
 		return errors.New("native response incomplete")
@@ -337,10 +371,8 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 			return err
 		}
 		s.pending = nil
-		s.writer.Header().Set("Content-Type", "application/json")
-		s.writer.WriteHeader(http.StatusOK)
-		_, err = s.writer.Write(data)
-		return err
+		s.terminal = data
+		return nil
 	}
 	s.pending = append(s.pending, out.Native.Data...)
 	if len(s.pending) > 4<<20 {
@@ -358,10 +390,12 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 		s.pending = s.pending[end+width:]
 		var data []byte
 		var err error
+		var terminal bool
 		if s.bridge != nil {
 			data, err = s.bridge.Frame(frame)
+			terminal = s.bridge.Finished()
 		} else {
-			data, err = rewriteNativeSSE(frame, s.model)
+			data, terminal, err = rewriteNativeSSE(frame, s.model)
 		}
 		if err != nil {
 			return err
@@ -369,13 +403,16 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 		if len(data) == 0 {
 			continue
 		}
-		s.writer.Header().Set("Content-Type", "text/event-stream")
-		s.writer.Header().Set("Cache-Control", "no-cache")
-		s.writer.WriteHeader(http.StatusOK)
-		if _, err := s.writer.Write(data); err != nil {
+		if terminal || len(s.terminal) != 0 {
+			if len(s.terminal)+len(data) > 40<<20 {
+				return errors.New("native terminal output exceeds limit")
+			}
+			s.terminal = append(s.terminal, data...)
+			continue
+		}
+		if err := s.write(data); err != nil {
 			return err
 		}
-		s.writer.Flush()
 	}
 }
 
@@ -384,9 +421,12 @@ func rewriteNativeModel(data []byte, model string) ([]byte, error) {
 	if err := json.Unmarshal(data, &object); err != nil || object == nil {
 		return nil, errors.New("invalid native response object")
 	}
-	encoded, _ := json.Marshal(model)
+	return rewriteModelFields(object, model)
+}
+
+func rewriteModelFields(object map[string]json.RawMessage, model string) ([]byte, error) {
 	if _, exists := object["model"]; exists {
-		object["model"] = encoded
+		object["model"], _ = json.Marshal(model)
 	}
 	for _, key := range []string{"response", "message"} {
 		if nested := object[key]; len(nested) > 0 && nested[0] == '{' {
@@ -400,7 +440,7 @@ func rewriteNativeModel(data []byte, model string) ([]byte, error) {
 	return json.Marshal(object)
 }
 
-func rewriteNativeSSE(frame []byte, model string) ([]byte, error) {
+func rewriteNativeSSE(frame []byte, model string) ([]byte, bool, error) {
 	lines := bytes.Split(frame, []byte("\n"))
 	var payload [][]byte
 	first := -1
@@ -414,15 +454,34 @@ func rewriteNativeSSE(frame []byte, model string) ([]byte, error) {
 		}
 	}
 	if first < 0 {
-		return frame, nil
+		return frame, false, nil
 	}
 	data := bytes.Join(payload, []byte("\n"))
 	if bytes.Equal(data, []byte("[DONE]")) {
-		return frame, nil
+		return frame, true, nil
 	}
-	patched, err := rewriteNativeModel(data, model)
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil || object == nil {
+		return nil, false, errors.New("invalid native SSE event")
+	}
+	patched, err := rewriteModelFields(object, model)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	var kind string
+	if raw := object["type"]; len(raw) > 0 {
+		_ = json.Unmarshal(raw, &kind)
+	}
+	terminal := kind == "response.completed" || kind == "response.incomplete" || kind == "message_stop"
+	if choices := object["choices"]; len(choices) > 0 && bytes.Contains(choices, []byte("finish_reason")) {
+		var items []struct {
+			Reason string `json:"finish_reason"`
+		}
+		if json.Unmarshal(choices, &items) == nil {
+			for _, choice := range items {
+				terminal = terminal || choice.Reason != ""
+			}
+		}
 	}
 	lines[first] = append([]byte("data: "), patched...)
 	var result bytes.Buffer
@@ -435,5 +494,5 @@ func rewriteNativeSSE(frame []byte, model string) ([]byte, error) {
 			result.WriteByte('\n')
 		}
 	}
-	return result.Bytes(), nil
+	return result.Bytes(), terminal, nil
 }

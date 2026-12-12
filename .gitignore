@@ -15,6 +15,7 @@ backend/tmp/
 backend/.gocache/
 backend/.gocache-test/
 .gocache/
+/.golangci-cache/
 .gocache-tests/
 backend/web
 

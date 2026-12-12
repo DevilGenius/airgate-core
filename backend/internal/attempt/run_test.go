@@ -155,11 +155,18 @@ func TestRunnerFallbackKeepsChargeIdentity(t *testing.T) {
 }
 
 func TestRunnerRepairRetainsSelectionAndReleasesPermit(t *testing.T) {
+	for _, usage := range []*metering.Measurement{runnerUsage(), nil} {
+		testRunnerRepair(t, usage)
+	}
+}
+
+func testRunnerRepair(t *testing.T, usage *metering.Measurement) {
+	t.Helper()
 	calls := 0
 	p := &runnerProvider{run: func(r execution.Request) execution.Result {
 		calls++
 		if calls == 1 {
-			return execution.Result{Status: execution.RepairRequired, Evidence: execution.Executed, Usage: runnerUsage(), Continuation: &execution.Continuation{RequestID: r.RequestID, AccountID: r.Account.ID, Model: r.Model, AdapterVersion: r.AdapterVersion, Interface: r.Interface, Mode: protocol.Native, ExpiresAt: time.Now().Add(time.Minute)}}
+			return execution.Result{Status: execution.RepairRequired, Evidence: execution.Executed, Usage: usage, Continuation: &execution.Continuation{RequestID: r.RequestID, AccountID: r.Account.ID, Model: r.Model, AdapterVersion: r.AdapterVersion, Interface: r.Interface, Mode: protocol.Native, ExpiresAt: time.Now().Add(time.Minute)}}
 		}
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
@@ -175,6 +182,75 @@ func TestRunnerRepairRetainsSelectionAndReleasesPermit(t *testing.T) {
 	}
 	if !j.completed || j.rootFinishes != 1 || len(j.delivered) != 2 {
 		t.Fatal("necessary repair missing from settlement")
+	}
+}
+
+type gatedSink struct {
+	fakeSink
+	journal  *runnerJournal
+	released bool
+}
+
+func (s *gatedSink) ReleaseSuccess() error {
+	s.released = s.journal.rootFinishes == 1 && s.journal.completed
+	return nil
+}
+
+type failingFinishJournal struct{ *runnerJournal }
+
+func (j failingFinishJournal) FinishRequest(context.Context, RequestRecord, []string, bool, error) error {
+	return errors.New("commit failed")
+}
+
+func TestRunnerReleasesSuccessOnlyAfterUsageCommit(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		provider := &runnerProvider{run: func(execution.Request) execution.Result {
+			return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
+		}}
+		r, j, _, plan, req := runnerFixture(t, provider)
+		sink := &gatedSink{journal: j}
+		if fail {
+			r.Journal = failingFinishJournal{j}
+		}
+		_, err := r.Run(t.Context(), plan, req, sink)
+		if (err != nil) != fail || sink.released == fail {
+			t.Fatal(err, sink.released)
+		}
+	}
+}
+
+func TestRunnerRecordsSuccessfulDeliveryEvenWhenUnpriceable(t *testing.T) {
+	incomplete := runnerUsage()
+	incomplete.Complete = false
+	incomplete.Items = nil
+	for _, u := range []*metering.Measurement{nil, incomplete} {
+		calls := 0
+		provider := &runnerProvider{run: func(execution.Request) execution.Result {
+			calls++
+			return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: u}
+		}}
+		r, j, _, plan, req := runnerFixture(t, provider)
+		sink := &gatedSink{journal: j}
+		result, err := r.Run(t.Context(), plan, req, sink)
+		if !errors.Is(err, ErrPendingSettlement) || !sink.released || result.Status != execution.Completed || calls != 1 || !j.completed || len(j.delivered) != 1 || j.delivered[0] != j.records[0].AttemptID || j.costs[0] != nil || j.records[0].Platform != "test" {
+			t.Fatalf("lost delivery or replayed: %+v %v", j, err)
+		}
+	}
+}
+
+func TestRunnerPricesKnownQuantitiesWithoutReplay(t *testing.T) {
+	u := runnerUsage()
+	u.Complete = false
+	calls := 0
+	provider := &runnerProvider{run: func(execution.Request) execution.Result {
+		calls++
+		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: u}
+	}}
+	r, j, _, plan, req := runnerFixture(t, provider)
+	sink := &gatedSink{journal: j}
+	_, err := r.Run(t.Context(), plan, req, sink)
+	if err != nil || !sink.released || calls != 1 || len(j.costs) != 1 || j.costs[0] == nil || !j.costs[0].Charge.Provisional || j.costs[0].Charge.Amount.RatString() != "2" {
+		t.Fatal(j, err)
 	}
 }
 

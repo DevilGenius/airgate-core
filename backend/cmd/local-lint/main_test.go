@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestLintCommandUsesWorkspaceGoCache(t *testing.T) {
+func TestLintCommandUsesWorkspaceCaches(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, "go.work"), []byte("go 1.25.0\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -50,6 +50,19 @@ func TestLintCommandUsesWorkspaceGoCache(t *testing.T) {
 	linter, err := lintCommand(goPath, repoRoot, backendDir, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	wantLintCache := filepath.Join(workspace, ".golangci-cache")
+	var gotLintCache string
+	for _, entry := range linter.Environ() {
+		if value, ok := strings.CutPrefix(entry, "GOLANGCI_LINT_CACHE="); ok {
+			gotLintCache = value
+		}
+	}
+	if gotLintCache != wantLintCache {
+		t.Fatalf("lint cache = %q, want %q", gotLintCache, wantLintCache)
+	}
+	if info, err := os.Stat(wantLintCache); err != nil || !info.IsDir() {
+		t.Fatalf("missing workspace lint cache: %v", err)
 	}
 	// Exercise actual package loading and export generation using exactly the
 	// working directory and environment inherited by the linter's go subprocess.

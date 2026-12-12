@@ -144,7 +144,7 @@ type BaseCost struct {
 }
 
 // Calculate uses one resolved plan and one selected candidate. Provider amounts
-// cannot enter this API. Missing usage yields reconciliation, never zero cost.
+// cannot enter this API. Missing counters yield a provisional cost for known usage.
 func (p Plan) Calculate(candidateIndex int, usage metering.Measurement) (BaseCost, error) {
 	if candidateIndex < 0 || candidateIndex >= len(p.Candidates) {
 		return BaseCost{}, errors.New("invalid compiled pricing plan")
@@ -157,9 +157,12 @@ func (p Plan) Calculate(candidateIndex int, usage metering.Measurement) (BaseCos
 	if err != nil {
 		return BaseCost{}, err
 	}
-	charge, err := target.ChargePrice.Calculate(usage)
-	if err != nil {
-		return BaseCost{}, err
+	charge := actual
+	if target.ChargePrice != target.ActualPrice {
+		charge, err = target.ChargePrice.Calculate(usage)
+		if err != nil {
+			return BaseCost{}, err
+		}
 	}
 	return BaseCost{BundleID: p.BundleID, TargetKey: target.TargetKey, EffectiveModel: target.RegisteredModel, Actual: actual, Charge: charge}, nil
 }

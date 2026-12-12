@@ -852,7 +852,11 @@ func upsertUsageHourlyRollups(ctx context.Context, tx *ent.Tx, inserted []insert
 
 	query := `WITH batch (
 ` + usageHourlyRollupBatchColumnList() + `
-) AS (VALUES ` + strings.Join(valueRows, ",") + `)
+) AS (VALUES ` + strings.Join(valueRows, ",") + `)` + usageHourlyUpsert
+	return execRollup(ctx, tx, query, args)
+}
+
+const usageHourlyUpsert = `
 INSERT INTO public.usage_hourly_rollups (
 	bucket_start,
 	user_id,
@@ -921,6 +925,7 @@ ON CONFLICT (bucket_start, user_id, model) DO UPDATE SET
 	image_duration_ms = public.usage_hourly_rollups.image_duration_ms + EXCLUDED.image_duration_ms,
 	updated_at = now()`
 
+func execRollup(ctx context.Context, tx *ent.Tx, query string, args []any) error {
 	var result entsql.Result
 	if err := tx.Driver().Exec(ctx, query, args, &result); err != nil {
 		if isUsageHourlyRollupMissing(err) {
@@ -972,7 +977,11 @@ func upsertUsageAPIKeyHourlyRollups(ctx context.Context, tx *ent.Tx, inserted []
 	created_at, api_key_id, user_id, group_id, account_id, platform, model,
 	input_tokens, output_tokens, cached_input_tokens, cache_creation_tokens,
 	total_cost, actual_cost, billed_cost
-) AS (VALUES ` + strings.Join(rows, ",") + `)
+) AS (VALUES ` + strings.Join(rows, ",") + `)` + usageKeyHourlyUpsert
+	return execRollup(ctx, tx, query, args)
+}
+
+const usageKeyHourlyUpsert = `
 INSERT INTO public.usage_api_key_hourly_rollups (
 	bucket_start, api_key_id, user_id, group_id, account_id, platform, model,
 	requests, input_tokens, output_tokens, cached_input_tokens, cache_creation_tokens,
@@ -1002,16 +1011,6 @@ ON CONFLICT (bucket_start, api_key_id, user_id, group_id, account_id, platform, 
 	actual_cost = public.usage_api_key_hourly_rollups.actual_cost + EXCLUDED.actual_cost,
 	billed_cost = public.usage_api_key_hourly_rollups.billed_cost + EXCLUDED.billed_cost,
 	updated_at = now()`
-
-	var result entsql.Result
-	if err := tx.Driver().Exec(ctx, query, args, &result); err != nil {
-		if isUsageHourlyRollupMissing(err) {
-			return nil
-		}
-		return err
-	}
-	return nil
-}
 
 func rollupID(value int) int {
 	if value < 0 {
