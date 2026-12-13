@@ -235,7 +235,6 @@ export function useMonitorRequestColumns(): MonitorRequestColumnConfig[] {
           primaryClass="text-text-secondary"
           primaryTitle={requestEndpointLabel(row)}
           secondary={requestEndpointContext(row) || undefined}
-          secondaryTitle={requestEndpointContext(row) || undefined}
         />
       ),
     },

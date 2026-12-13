@@ -49,6 +49,24 @@ describe('monitor table columns (v0.2.123 layout)', () => {
     );
   });
 
+  it.each([
+    ['model-a', 'model-b', 'model-a -> model-b'],
+    ['model-a', 'model-a', 'model-a'],
+    ['model-a', undefined, 'model-a'],
+    [undefined, 'model-b', 'model-b'],
+  ])('shows the endpoint model mapping for %s and %s without a tooltip', (model, actual, expected) => {
+    const row: MonitorRequestEventResp = {
+      id: 3, type: 'succeeded', severity: 'info', source: 'http', hash: 'h3', title: '', message: '',
+      method: 'POST', endpoint: '/v1/responses', plugin_id: 'openai', model,
+      detail: { execution_model: actual }, created_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-02T00:00:00Z',
+    };
+    render(<RenderRequestRow row={row} />);
+    const endpoint = screen.getByTestId('col-locator');
+    expect(endpoint).toHaveTextContent('POST /v1/responses');
+    expect(endpoint).toContainElement(screen.getByText(expected));
+    expect(screen.getByText(expected)).not.toHaveAttribute('title');
+  });
+
   it('renders request event title, error message, detail entries, and subject snapshots', () => {
     const row: MonitorRequestEventResp = {
       id: 2,

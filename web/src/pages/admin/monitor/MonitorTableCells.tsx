@@ -99,7 +99,10 @@ export function RequestEndpointPrimary({ event }: { event: MonitorRequestEventRe
 }
 
 export function requestEndpointContext(event: MonitorRequestEventResp): string {
-  return [event.model, event.plugin_id].filter(Boolean).join(' › ');
+  const requested = event.model?.trim();
+  const actual = detailString(event.detail, 'execution_model');
+  if (requested && actual && requested !== actual) return `${requested} -> ${actual}`;
+  return requested || actual || event.plugin_id || '';
 }
 
 export function requestStatusLabel(event: MonitorRequestEventResp): string {
