@@ -103,6 +103,25 @@ func familyCooldownDurationKey(accountID int, family string) string {
 	return fmt.Sprintf("ag:cooldown:family:%d:duration:%s", accountID, family)
 }
 
+func familyBackoffStepKey(accountID int, family string) string {
+	return fmt.Sprintf("ag:cooldown:family:%d:backoff_step:%s", accountID, family)
+}
+
+// Provider-defined escalation is independent of the transient error counter.
+func (fc *FamilyCooldown) nextBackoffStep(ctx context.Context, accountID int, family string) int64 {
+	if fc.rdb == nil {
+		return 1
+	}
+	key := familyBackoffStepKey(accountID, family)
+	pipe := fc.rdb.TxPipeline()
+	step := pipe.Incr(ctx, key)
+	pipe.Expire(ctx, key, familyTransientStepTTL)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return 1
+	}
+	return step.Val()
+}
+
 func familyCooldownTransientStepKey(accountID int, family string) string {
 	return fmt.Sprintf("ag:cooldown:family:%d:transient_step:%s", accountID, family)
 }
@@ -181,12 +200,12 @@ func (fc *FamilyCooldown) TransientStep(ctx context.Context, accountID int, fami
 	return step
 }
 
-// ClearTransientStep 清除 (account, family) 的瞬时退避升级 step，不影响仍在生效的冷却。
-func (fc *FamilyCooldown) ClearTransientStep(ctx context.Context, accountID int, family string) {
+// ClearBackoffSteps resets both counters without shortening a live cooldown.
+func (fc *FamilyCooldown) ClearBackoffSteps(ctx context.Context, accountID int, family string) {
 	if fc == nil || fc.rdb == nil || family == "" {
 		return
 	}
-	_ = fc.rdb.Del(ctx, familyCooldownTransientStepKey(accountID, family)).Err()
+	_ = fc.rdb.Del(ctx, familyCooldownTransientStepKey(accountID, family), familyBackoffStepKey(accountID, family)).Err()
 }
 
 // Until 查询 (account, family) 的冷却到期时间。
@@ -239,7 +258,7 @@ func (fc *FamilyCooldown) Clear(ctx context.Context, accountID int, family strin
 	pipe := fc.rdb.Pipeline()
 	pipe.Del(ctx, familyCooldownReasonKey(accountID, family))
 	pipe.Del(ctx, familyCooldownDurationKey(accountID, family))
-	pipe.Del(ctx, familyCooldownTransientStepKey(accountID, family))
+	pipe.Del(ctx, familyCooldownTransientStepKey(accountID, family), familyBackoffStepKey(accountID, family))
 	pipe.ZRem(ctx, familyCooldownIndexKey(accountID), family)
 	_, _ = pipe.Exec(ctx)
 }
@@ -256,11 +275,11 @@ func (fc *FamilyCooldown) ClearAccount(ctx context.Context, accountID int) int {
 	}
 	pipe := fc.rdb.Pipeline()
 	if len(families) > 0 {
-		keys := make([]string, 0, len(families)*3)
+		keys := make([]string, 0, len(families)*4)
 		for _, family := range families {
 			keys = append(keys, familyCooldownReasonKey(accountID, family))
 			keys = append(keys, familyCooldownDurationKey(accountID, family))
-			keys = append(keys, familyCooldownTransientStepKey(accountID, family))
+			keys = append(keys, familyCooldownTransientStepKey(accountID, family), familyBackoffStepKey(accountID, family))
 		}
 		pipe.Del(ctx, keys...)
 	}

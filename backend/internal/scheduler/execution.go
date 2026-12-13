@@ -14,13 +14,11 @@ import (
 // ObserveExecution runs once per validated physical result, independent of
 // replay eligibility, priceability and the final outcome of the root request.
 func (s *Scheduler) ObserveExecution(ctx context.Context, accountID int, platform, accountType, model string, isPool bool, result execution.Result) {
+	if accountType == "oauth" && result.Status == execution.Failed && result.Evidence == execution.NotSent {
+		s.recordOAuthFailure(ctx, accountID, platform, model, result)
+	}
 	j, ok := ExecutionJudgment(result, ModelFamily(platform, model))
 	if !ok {
-		// A pre-send OAuth error is actionable even when another credential
-		// succeeds. It isn't a generation 401 and must not disable the account.
-		if accountType == "oauth" && result.Status == execution.Failed && result.Evidence == execution.NotSent {
-			s.recordOAuthFailure(ctx, accountID, platform, model, result)
-		}
 		return
 	}
 	j.IsPool = isPool
@@ -35,7 +33,7 @@ func (s *Scheduler) recordOAuthFailure(ctx context.Context, accountID int, platf
 		return
 	}
 	f := result.Failure
-	if f == nil || f.Class != execution.Authentication || f.HTTPStatus != 0 {
+	if f == nil || (f.Class != execution.Authentication && f.Class != execution.AccountDisabled) || f.HTTPStatus != 0 {
 		return
 	}
 	problem := httperrors.ParseProblem(0, result.UpstreamErrorBody())
@@ -68,7 +66,7 @@ func ExecutionJudgment(result execution.Result, family string) (Judgment, bool) 
 	}
 	// A rejected HTTP upgrade is a real upstream observation even though
 	// generation was never sent. Local validation and admission are not.
-	if result.Evidence == execution.NotSent && f.HTTPStatus < 400 {
+	if result.Evidence == execution.NotSent && f.HTTPStatus < 400 && f.Class != execution.AccountDisabled {
 		return Judgment{}, false
 	}
 	j.UpstreamStatus = f.HTTPStatus
@@ -78,6 +76,16 @@ func ExecutionJudgment(result execution.Result, family string) (Judgment, bool) 
 		j.Reason += " (HTTP " + strconv.Itoa(f.HTTPStatus) + ")"
 	}
 	switch f.Class {
+	case execution.AccountDisabled:
+		j.Kind, j.confirmedDisabled = sdk.OutcomeAccountDead, true
+	case execution.ModelAccessDenied, execution.RateLimited:
+		j.Kind, j.RetryAfter, j.backoff = sdk.OutcomeAccountRateLimited, f.RetryAfter, f.Backoff
+		if f.Scope == execution.ScopeAccount {
+			j.Family = ""
+		}
+	case execution.RefreshRequired:
+		// A rejected bearer is not proof the underlying credential is dead.
+		return Judgment{}, false
 	case execution.Authentication:
 		j.Kind = sdk.OutcomeAccountUnavailable
 		if f.HTTPStatus == http.StatusUnauthorized {
@@ -85,11 +93,6 @@ func ExecutionJudgment(result execution.Result, family string) (Judgment, bool) 
 		}
 	case execution.QuotaExhausted:
 		j.Kind = sdk.OutcomeAccountQuotaExhausted
-	case execution.RateLimited:
-		j.Kind, j.RetryAfter = sdk.OutcomeAccountRateLimited, f.RetryAfter
-		if f.Scope == execution.ScopeAccount {
-			j.Family = ""
-		}
 	case execution.Transient:
 		j.Kind = sdk.OutcomeUpstreamTransient
 		if f.Scope == execution.ScopeModelFamily {

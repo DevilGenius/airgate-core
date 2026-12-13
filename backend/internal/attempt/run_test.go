@@ -181,6 +181,33 @@ func TestRunnerFeedbackPrecedesSettlementAndDoesNotDelayFallback(t *testing.T) {
 	}
 }
 
+func TestRunnerRefreshIsOneFreshBudgetedAttempt(t *testing.T) {
+	for _, budget := range []int{1, 2, 3} {
+		var calls []execution.Request
+		provider := &runnerProvider{run: func(req execution.Request) execution.Result {
+			calls = append(calls, req)
+			if req.Account.ID == "2" {
+				return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
+			}
+			failure := execution.HTTPFailure(401, nil)
+			failure.Failure.Class, failure.Failure.Scope = execution.RefreshRequired, execution.ScopeAccount
+			return failure
+		}}
+		r, journal, resolver, plan, req := runnerFixture(t, provider)
+		req.MaxAttempts, req.MaxRepairs = budget, 0
+		resolver.accounts = []execution.Account{{ID: "1", Type: "oauth"}, {ID: "2", Type: "oauth"}}
+		_, err := r.Run(t.Context(), plan, req, fakeSink{}, nil)
+		if (err == nil) != (budget == 3) || len(calls) != budget || len(journal.records) != budget {
+			t.Fatalf("budget=%d calls=%d err=%v", budget, len(calls), err)
+		}
+		for i, call := range calls {
+			if call.RefreshCredentials != (i == 1) || (call.Account.ID == "1") != (i < 2) || i > 0 && call.AttemptID == calls[i-1].AttemptID {
+				t.Fatalf("unexpected attempt %d: %+v", i, call)
+			}
+		}
+	}
+}
+
 func TestRunnerRotatesCredentialsWithinLayerWithoutChangingPlan(t *testing.T) {
 	provider := &runnerProvider{run: func(req execution.Request) execution.Result {
 		if req.Account.ID != "3" {

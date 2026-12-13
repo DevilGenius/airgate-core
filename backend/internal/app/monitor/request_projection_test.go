@@ -19,10 +19,33 @@ func terminalFixture() rm.EventInput {
 	return e
 }
 
+func TestTerminalSuccessPolicy(t *testing.T) {
+	s := NewService(&traceLifecycleRepo{}, WithQueueSize(2), WithRequestTrace(true))
+	event := terminalFixture()
+	event.Report.Blocked = 2
+	s.RecordRequest(t.Context(), event)
+	if s.RecordRequestTrace(t.Context(), event, rm.TraceInput{RequestBody: []byte(`{}`)}) || len(s.queue) != 0 || len(s.traceQueue) != 0 || s.RuntimeStats().DroppedTotal != 0 || s.RuntimeStats().QueuedTotal != 0 {
+		t.Fatal("first-pass success consumed monitor capacity")
+	}
+	for _, kind := range []string{"retry", "repair"} {
+		e := event
+		e.Report.Last.Completed = false
+		e.Report.Append(rm.Dispatch{AttemptRef: rm.AttemptRef{ID: "final", Kind: kind, Completed: true}})
+		if s.RecordRequestTrace(t.Context(), e, rm.TraceInput{RequestBody: []byte(`{}`)}) || len(s.traceQueue) != 0 || s.traceQueuedBytes.Load() != 0 || len(s.queue) != 1 {
+			t.Fatalf("%s should produce only one ordinary event", kind)
+		}
+		row := s.normalizeRequestInput((<-s.queue).Request)
+		if row.Type != rm.TypeSucceeded || row.Detail["attempt_count"] != 2 || row.Detail[kind+"_count"] != 1 || row.Detail["trace_dropped"] != nil {
+			t.Fatalf("%s: %+v", kind, row)
+		}
+	}
+}
+
 func TestTerminalProducerAllocationBudget(t *testing.T) {
 	ctx := t.Context()
 	s := NewService(&traceLifecycleRepo{}, WithQueueSize(1), WithRequestTrace(true))
 	event := terminalFixture()
+	event.Type, event.HTTPStatus = rm.TypeFailed, 502
 	const runs = 1000
 	if got := testing.AllocsPerRun(runs, func() {
 		s.RecordRequest(ctx, event)
@@ -39,7 +62,6 @@ func TestTerminalProducerAllocationBudget(t *testing.T) {
 	}
 	<-s.queue
 	trace := rm.TraceInput{RequestBody: []byte(`{"input":"fixture"}`)}
-	event.Type = rm.TypeFailed
 	if got := testing.AllocsPerRun(runs, func() {
 		if !s.RecordRequestTrace(ctx, event, trace) {
 			panic("trace rejected")
@@ -104,6 +126,7 @@ func TestTerminalTailDrainAndBatchOwnership(t *testing.T) {
 	s := NewService(repo, WithQueueSize(8), WithFlushBatchSize(2))
 	ctx, cancel := context.WithCancel(t.Context())
 	event := terminalFixture()
+	event.Type, event.HTTPStatus = rm.TypeFailed, 502
 	for i := 1; i <= 7; i++ {
 		event.UserID = i
 		s.RecordRequest(ctx, event)
@@ -152,6 +175,7 @@ func TestTerminalTraceUsesSameSanitizedProjection(t *testing.T) {
 func BenchmarkMonitorTerminalProducer(b *testing.B) {
 	s := NewService(nil, WithQueueSize(1))
 	e := terminalFixture()
+	e.Type, e.HTTPStatus = rm.TypeFailed, 502
 	b.ReportAllocs()
 	for b.Loop() {
 		e.ObservedAt = time.Now()

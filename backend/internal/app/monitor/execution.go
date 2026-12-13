@@ -5,8 +5,8 @@ import (
 	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
-// RequestSummary covers completed ingress calls in the last hour. Cancellation
-// is separate from rejection and failure. Repairs are not fresh retries.
+// RequestSummary covers recorded terminal events in the last hour, not all
+// ingress calls. Repairs are not fresh retries.
 type RequestSummary struct {
 	Requests  int64 `json:"requests"`
 	Succeeded int64 `json:"succeeded"`

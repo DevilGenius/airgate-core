@@ -57,6 +57,11 @@ func (r *Report) Count() int {
 	return len(r.Prior) + 1
 }
 
+// RetriedOrRepaired counts actual dispatches, not blocked account selections.
+func (r *Report) RetriedOrRepaired() bool {
+	return r.Count() > 1 || r.Last.Kind == "retry" || r.Last.Kind == "repair"
+}
+
 func (r *Report) Append(d Dispatch) {
 	if r.Last.ID != "" {
 		r.Prior = append(r.Prior, r.Last)

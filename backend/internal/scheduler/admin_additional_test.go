@@ -9,7 +9,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/accountscope"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 func TestSchedulerAdminStateWriteEntrypoints(t *testing.T) {
@@ -35,7 +35,7 @@ func TestSchedulerAdminStateWriteEntrypoints(t *testing.T) {
 		t.Fatal("health probe should update last_probe_at")
 	}
 	lastProbeAt := *fresh.LastProbeAt
-	s.ApplyAccountTestOutcome(ctx, probeAccount.ID, "openai", "gpt-5", sdk.ForwardOutcome{Kind: sdk.OutcomeClientError}, false)
+	s.ObserveExecution(ctx, probeAccount.ID, "openai", "oauth", "gpt-5", false, execution.HTTPFailure(400, nil))
 	fresh = db.Account.GetX(ctx, probeAccount.ID)
 	if fresh.LastProbeAt == nil || !fresh.LastProbeAt.Equal(lastProbeAt) {
 		t.Fatalf("account test changed last_probe_at: before %v after %v", lastProbeAt, fresh.LastProbeAt)
@@ -160,10 +160,10 @@ func TestSchedulerAdminStateWriteEntrypoints(t *testing.T) {
 	}
 }
 
-func TestSchedulerApplyAccountTestOutcomeRecordsModelSuccessRate(t *testing.T) {
+func TestSchedulerObservationRecordsModelSuccessRate(t *testing.T) {
 	s := &Scheduler{modelSuccessRate: NewModelSuccessRateTracker(nil)}
-	s.ApplyAccountTestOutcome(context.Background(), 7, "openai", "gpt-5", sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess}, false)
-	s.ApplyAccountTestOutcome(context.Background(), 7, "openai", "gpt-5", sdk.ForwardOutcome{Kind: sdk.OutcomeUpstreamTransient}, false)
+	s.ObserveExecution(context.Background(), 7, "openai", "oauth", "gpt-5", false, execution.Result{Status: execution.Completed, Evidence: execution.Executed})
+	s.ObserveExecution(context.Background(), 7, "openai", "oauth", "gpt-5", false, execution.HTTPFailure(503, nil))
 
 	rates, _ := s.ModelSuccessRateSnapshot(7)
 	var stats ModelSuccessRateStats

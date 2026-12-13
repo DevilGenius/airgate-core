@@ -137,7 +137,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	var lastErr error
 	var excluded []string
 	start, index, repairs, layerAttempts := 0, 0, 0, 0
-	continuing := false
+	continuing, refresh := false, false
 	for count := 0; count < req.MaxAttempts; {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -148,7 +148,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			}
 			start = 0
 		}
-		if !continuing {
+		if !continuing && !refresh {
 			end := start + 1
 			for end < len(plan.Candidates) && plan.Candidates[start].Layer == plan.Candidates[end].Layer {
 				end++
@@ -178,6 +178,8 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		}
 		binding := plan.Candidates[index]
 		attempt := selected.Request
+		attempt.RefreshCredentials = refresh
+		refresh = false
 		if !plan.Policy.Allows(attempt.Operation) {
 			return result, routingbundle.ErrDenied
 		}
@@ -299,10 +301,15 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		}
 		continuing = false
 		delivered = nil
-		excluded = append(excluded, attempt.Account.ID)
-		// Retry-After cools the affected credential or family through Observe;
-		// it is not a delay on another credential or the entire request.
 		lastErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
+		// Pin one fresh OAuth attempt only after validation, settlement and
+		// CanReplay. It consumes both budgets, a new permit and a journal ID.
+		if result.Failure.Class == execution.RefreshRequired && attempt.Account.Type == "oauth" &&
+			!attempt.RefreshCredentials && attempt.Continuation == nil && layerAttempts < binding.LayerAttempts {
+			refresh = true
+			continue
+		}
+		excluded = append(excluded, attempt.Account.ID)
 	}
 	return result, errors.Join(ErrNoCandidate, lastErr)
 }

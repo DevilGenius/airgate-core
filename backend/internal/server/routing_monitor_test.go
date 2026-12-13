@@ -8,6 +8,7 @@ import (
 	"time"
 
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,63 @@ func TestOversizedMonitorLabelsDoNotRetainIngress(t *testing.T) {
 	value := strings.Repeat("测", 4096)
 	if got := boundedLabel(value, 128); got != strings.Repeat("测", 128) {
 		t.Fatalf("bad label length: %d", len(got))
+	}
+}
+
+type successObserver struct {
+	traces     int
+	events     []rm.EventInput
+	recoveries []monitoring.RecoverySuccess
+}
+
+func (s *successObserver) RecordRecoverySuccess(_ context.Context, r monitoring.RecoverySuccess) {
+	s.recoveries = append(s.recoveries, r)
+}
+
+func (s *successObserver) RecordRequest(_ context.Context, e rm.EventInput) {
+	s.events = append(s.events, e)
+}
+
+func (*successObserver) RequestTraceEnabled() bool { return true }
+func (s *successObserver) RecordRequestTrace(context.Context, rm.EventInput, rm.TraceInput) bool {
+	s.traces++
+	return true
+}
+
+func TestNativeSuccessMonitoring(t *testing.T) {
+	for _, tc := range []struct {
+		source, kind          string
+		status, blocked, want int
+	}{
+		{rm.SourceHTTP, "initial", 0, 0, 0},
+		{rm.SourceHost, "initial", 200, 2, 0},
+		{rm.SourceHTTP, "retry", 0, 0, 1},
+		{rm.SourceHost, "repair", 201, 0, 1},
+	} {
+		t.Run(tc.source+"/"+tc.kind, func(t *testing.T) {
+			var recorder successObserver
+			o := (&Server{}).observeNative(tc.source, "POST", "/v1/responses")
+			o.recorder = &recorder
+			r := &o.event.Report
+			r.Platform, r.ExecutionModel, r.Blocked = "openai", "wire", tc.blocked
+			if tc.kind != "initial" {
+				r.Append(rm.Dispatch{AttemptRef: rm.AttemptRef{ID: "first", Kind: "initial"}})
+			}
+			r.Append(rm.Dispatch{AttemptRef: rm.AttemptRef{ID: "last", Kind: tc.kind, Completed: true}})
+			o.finish(t.Context(), tc.status)
+			if len(recorder.recoveries) != 1 || recorder.recoveries[0].Platform != "openai" || recorder.recoveries[0].Model != "wire" {
+				t.Fatalf("recovery: %+v", recorder.recoveries)
+			}
+			if recorder.traces != 0 || len(recorder.events) != tc.want {
+				t.Fatalf("traces: %d events: %+v", recorder.traces, recorder.events)
+			}
+			if tc.want != 0 {
+				e := recorder.events[0]
+				if e.Type != rm.TypeSucceeded || e.HTTPStatus != max(200, tc.status) || e.Report.Count() != 2 || e.Report.Last.Kind != tc.kind {
+					t.Fatalf("missing successful attempt history: %+v", e)
+				}
+			}
+		})
 	}
 }
 

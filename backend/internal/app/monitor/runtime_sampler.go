@@ -305,6 +305,8 @@ func (s *RuntimeSampler) queryLatencyWindows(parent context.Context) (RuntimeLat
 	return short.stats(), long.stats(), nil
 }
 
+// First-pass successes have no monitor row. Sample usage once per request
+// (including successful retries), excluding unsuccessful terminal outcomes.
 func (s *RuntimeSampler) querySuccessfulRequests(
 	parent context.Context,
 	longSince time.Time,
@@ -350,8 +352,13 @@ SELECT
 			FILTER (WHERE duration_ms > 0 AND model LIKE $3),
 		ARRAY[0, 0, 0]::double precision[]
 	)
-FROM (SELECT created_at,model,duration_ms,(detail->>'first_event_ms')::bigint AS first_event_ms
-      FROM monitor_request_events WHERE created_at >= $1 AND type='succeeded') AS successes
+FROM usage_logs u
+WHERE u.created_at >= $1 AND u.billing_event_id LIKE 'routing:%'
+  AND NOT EXISTS (
+    SELECT 1 FROM monitor_request_events e
+    WHERE e.created_at >= $1 AND e.type IN ('failed','rejected','canceled')
+      AND 'routing:' || e.request_id = u.billing_event_id
+  )
 `, longSince, shortSince, imageModelPattern).Scan(
 		&short.sampleCount,
 		&short.textSampleCount,

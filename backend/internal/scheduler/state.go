@@ -12,7 +12,7 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/accountscope"
 	"github.com/DevilGenius/airgate-core/internal/monitoring"
-	"github.com/DevilGenius/airgate-core/internal/pkg/httperrors"
+	"github.com/DevilGenius/airgate-sdk/execution"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -46,14 +46,16 @@ const (
 // Judgment forwarder 对一次调用的判决，交给状态机做状态转移。
 type Judgment struct {
 	// Display only. Never use provider text for scheduling, account state or logs.
-	monitorMessage string
-	Kind           sdk.OutcomeKind
-	RetryAfter     time.Duration
-	Reason         string
-	Duration       time.Duration // 仅用于日志 / 指标
-	IsPool         bool          // 池账号（upstream_is_pool）仅在确定性账号死亡时保留部分豁免。
-	Family         string        // 模型家族键（见 ModelFamily）。非空时 RateLimited 走 Redis 家族冷却而非账号级 DB state，避免 gpt-image 限流误伤 chat。
-	UpstreamStatus int           // 上游 HTTP 状态码，用于池账号区分 401（自身凭证无效）和 403（透传上游错误）。
+	monitorMessage    string
+	backoff           *execution.Backoff
+	confirmedDisabled bool
+	Kind              sdk.OutcomeKind
+	RetryAfter        time.Duration
+	Reason            string
+	Duration          time.Duration // 仅用于日志 / 指标
+	IsPool            bool          // 池账号（upstream_is_pool）仅在确定性账号死亡时保留部分豁免。
+	Family            string        // 模型家族键（见 ModelFamily）。非空时 RateLimited 走 Redis 家族冷却而非账号级 DB state，避免 gpt-image 限流误伤 chat。
+	UpstreamStatus    int           // 上游 HTTP 状态码，用于池账号区分 401（自身凭证无效）和 403（透传上游错误）。
 }
 
 // StateMachine 账号状态机。所有状态转移必须通过 Apply 入口。
@@ -144,6 +146,13 @@ func (sm *StateMachine) Apply(ctx context.Context, accountID int, j Judgment) {
 
 	case sdk.OutcomeAccountRateLimited:
 		dur := j.RetryAfter
+		if j.backoff != nil {
+			if j.Family == "" || sm.familyCooldown == nil {
+				return
+			}
+			dur = j.backoff.Delay(sm.familyCooldown.nextBackoffStep(ctx, accountID, j.Family))
+			j.RetryAfter = dur
+		}
 		if dur <= 0 {
 			dur = rateLimitedDefault
 		}
@@ -171,7 +180,7 @@ func (sm *StateMachine) Apply(ctx context.Context, accountID int, j Judgment) {
 		sm.transition(ctx, accountID, account.StateRateLimited, &until, j)
 
 	case sdk.OutcomeAccountDead:
-		if httperrors.IsForbiddenError(j.Reason, j.UpstreamStatus) && !httperrors.IsInactiveWorkspaceMemberError(j.Reason) {
+		if !j.confirmedDisabled && j.UpstreamStatus == http.StatusForbidden {
 			sm.applyTransientAvoidance(ctx, accountID, j, transientKindUnavailable)
 			return
 		}
@@ -222,7 +231,7 @@ func (sm *StateMachine) applyConfiguredFamilyTransientAvoidance(ctx context.Cont
 
 func (sm *StateMachine) applySuccess(ctx context.Context, accountID int, j Judgment) {
 	if j.Family != "" && sm.familyCooldown != nil {
-		sm.familyCooldown.ClearTransientStep(ctx, accountID, j.Family)
+		sm.familyCooldown.ClearBackoffSteps(ctx, accountID, j.Family)
 	}
 	sm.transitionActive(ctx, accountID, false)
 }

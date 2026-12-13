@@ -69,6 +69,9 @@ func TestRuntimeSamplerQueryLatencyWindowsSplitsModelKinds(t *testing.T) {
 		t.Fatalf("query count = %d, want 2", len(fixture.queries))
 	}
 	usageQuery := fixture.queries[0]
+	if !strings.Contains(usageQuery, "u.billing_event_id LIKE 'routing:%'") || !strings.Contains(usageQuery, "NOT EXISTS") || !strings.Contains(usageQuery, "'routing:' || e.request_id = u.billing_event_id") || !strings.Contains(usageQuery, "e.type IN ('failed','rejected','canceled')") {
+		t.Fatal("usage samples must exclude unsuccessful terminal requests")
+	}
 	if !strings.Contains(usageQuery, "first_event_ms > 0 AND model NOT LIKE $3") {
 		t.Fatal("text FRT query does not exclude image models")
 	}
@@ -183,7 +186,7 @@ func (c *runtimeLatencyTestConn) QueryContext(_ context.Context, query string, a
 	c.fixture.mu.Unlock()
 
 	switch {
-	case strings.Contains(query, "type='succeeded'"):
+	case strings.Contains(query, "FROM usage_logs"):
 		return &runtimeLatencyTestRows{
 			columns: []string{
 				"sample_count", "text_sample_count", "image_sample_count",

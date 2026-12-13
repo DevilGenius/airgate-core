@@ -189,10 +189,10 @@ func (s *Service) Record(ctx context.Context, input monitoring.EventInput) {
 	}
 }
 
-// RecordRequest implements requestmonitoring.Recorder. It is intentionally
-// async and best-effort so request forwarding does not depend on monitor storage.
+// RecordRequest skips first-pass successes without consuming queue capacity
+// or counting a drop. Successful retries and repairs keep their diagnostics.
 func (s *Service) RecordRequest(ctx context.Context, input requestmonitoring.EventInput) {
-	if s == nil {
+	if s == nil || (strings.TrimSpace(input.Type) == requestmonitoring.TypeSucceeded && !input.Report.RetriedOrRepaired()) {
 		return
 	}
 	s.enqueueRequestEvent(input)
@@ -223,6 +223,10 @@ func (s *Service) enqueueRequestEvent(event requestmonitoring.EventInput) bool {
 // the dedicated trace worker.
 func (s *Service) RecordRequestTrace(ctx context.Context, event requestmonitoring.EventInput, trace requestmonitoring.TraceInput) bool {
 	if s == nil {
+		return false
+	}
+	if strings.TrimSpace(event.Type) == requestmonitoring.TypeSucceeded {
+		s.RecordRequest(ctx, event)
 		return false
 	}
 	if event.ObservedAt.IsZero() {

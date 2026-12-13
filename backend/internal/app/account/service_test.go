@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DevilGenius/airgate-core/internal/pkg/httperrors"
+	"github.com/DevilGenius/airgate-sdk/execution"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
@@ -776,7 +778,7 @@ type accountTestOutcomeCall struct {
 	accountID int
 	platform  string
 	model     string
-	outcome   sdk.ForwardOutcome
+	outcome   execution.Result
 	isPool    bool
 }
 
@@ -791,7 +793,7 @@ func newStubStateWriter() *stubStateWriter {
 	}
 }
 
-func (s *stubStateWriter) ApplyAccountTestOutcome(_ context.Context, accountID int, platform, model string, outcome sdk.ForwardOutcome, isPool bool) {
+func (s *stubStateWriter) ObserveExecution(_ context.Context, accountID int, platform, _ string, model string, isPool bool, outcome execution.Result) {
 	s.accountTestOutcomes = append(s.accountTestOutcomes, accountTestOutcomeCall{
 		accountID: accountID,
 		platform:  platform,
@@ -1603,7 +1605,9 @@ func TestConnectivityTestErrorMessage(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := connectivityTestErrorMessage(c.outcome); got != c.want {
+			up := c.outcome.Upstream
+			f := execution.Failure{HTTPStatus: up.StatusCode, Message: c.outcome.Reason, RetryAfter: c.outcome.RetryAfter}
+			if got := connectivityTestErrorMessage(&f, httperrors.ParseProblem(up.StatusCode, up.Body)); got != c.want {
 				t.Fatalf("connectivityTestErrorMessage() = %q, want %q", got, c.want)
 			}
 		})

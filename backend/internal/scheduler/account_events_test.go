@@ -8,6 +8,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/adminevents"
 
 	"github.com/DevilGenius/airgate-core/ent/account"
+	"github.com/DevilGenius/airgate-sdk/execution"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -76,7 +77,7 @@ func TestModelOutcomeBurstDoesNotPublishAccountEvents(t *testing.T) {
 	scheduler.SetAccountEventPublisher(publisher)
 	for id := 1; id <= 300; id++ {
 		for range 100 {
-			scheduler.RecordModelOutcome(id, "gpt", sdk.ForwardOutcome{Kind: sdk.OutcomeUpstreamTransient})
+			scheduler.RecordModelExecution(id, "gpt", execution.HTTPFailure(503, nil))
 		}
 		if len(scheduler.ListModelDemotions(id, .9)) != 1 {
 			t.Fatalf("account %d lost its model statistics", id)

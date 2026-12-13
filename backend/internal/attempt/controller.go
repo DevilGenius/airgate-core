@@ -173,7 +173,7 @@ func CanReplay(result execution.Result, committed bool) bool {
 		return false
 	}
 	switch result.Failure.Class {
-	case execution.Authentication, execution.RateLimited, execution.QuotaExhausted, execution.Transient, execution.Unsupported, execution.ContextExceeded:
+	case execution.Authentication, execution.AccountDisabled, execution.RefreshRequired, execution.ModelAccessDenied, execution.RateLimited, execution.QuotaExhausted, execution.Transient, execution.Unsupported, execution.ContextExceeded:
 		return true
 	default:
 		return false

@@ -1,5 +1,7 @@
 # 请求监控性能对照
 
+当前只记录失败、拒绝、取消和重试或修复后的成功请求。`BenchmarkNativeMonitorPipeline/Success` 检查首次成功零入队、零丢弃；`TwoRetries` 仍等待每批 128 条写入内存仓储。下文为策略调整前的历史测试，首次成功的仓储成本不再适用。
+
 ## 同步路径优化（以 `dec96b43` 为基线）
 
 下表比较已完成 Request / Attempt 重构的上一版本和本轮实现。Windows amd64、i7-12700KF、Go 1.27.3，交替顺序 5 轮，每项 300 ms 取中位数。测试程序和 SDK 在同一环境构建。除并发项外使用 `GOMAXPROCS=1`。

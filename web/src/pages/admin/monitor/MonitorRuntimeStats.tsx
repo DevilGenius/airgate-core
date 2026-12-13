@@ -373,20 +373,19 @@ function SummaryMiniStat({
 
 function RequestSummaryCard({ data }: { data?: MonitorRequestSummary }) {
   const { t } = useTranslation();
-  const rate = (n: number, total: number) => total ? `${(100 * n / total).toFixed(1)}%` : '—';
   return (
     <SummaryCard title={t('monitor.request_summary')} icon={<AlertTriangle className="h-5 w-5" />} tone="warning">
       <SummaryMiniStat label={t('monitor.metric_requests')} tone="info" value={data ? fmtNum(data.requests) : '—'} />
       <SummaryMiniStat label={t('monitor.metric_attempts')} tone="info" value={data ? fmtNum(data.attempts) : '—'} />
       <SummaryMiniStat
-        label={t('monitor.metric_request_rate')}
+        label={t('monitor.metric_recovered')}
         tone="success"
-        value={data ? rate(data.succeeded, data.requests - data.canceled) : '—'}
+        value={data ? fmtNum(data.succeeded) : '—'}
       />
       <SummaryMiniStat
-        label={t('monitor.metric_attempt_rate')}
+        label={t('monitor.metric_completed')}
         tone="success"
-        value={data ? rate(data.completed, data.attempts) : '—'}
+        value={data ? fmtNum(data.completed) : '—'}
       />
       <SummaryMiniStat
         label={t('monitor.metric_failures')}

@@ -46,6 +46,45 @@ func TestUsageLimitMonitorUsesMessageWithoutChangingAccountReason(t *testing.T) 
 	}
 }
 
+func TestProviderPolicyIsIndependentOfDiagnosticAndReplay(t *testing.T) {
+	ctx := t.Context()
+	db := openStateMachineTestDB(t, "execution_provider_policy")
+	s := NewScheduler(db, nil)
+	s.state.onCriticalTransition = nil
+	recorder := &captureMonitorRecorder{}
+	s.SetMonitorRecorder(recorder)
+	a := createStateMachineAccount(ctx, db, "policy", false)
+	observe := func(r execution.Result) {
+		if err := r.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		s.ObserveExecution(ctx, a.ID, a.Platform, a.Type, "model-a", false, r)
+	}
+	access := execution.HTTPFailure(400, nil).WithUpstreamError([]byte(`{"error":{"message":"account disabled"}}`))
+	observe(access)
+	if len(recorder.events) != 0 {
+		t.Fatal("diagnostic changed an ordinary client error")
+	}
+	access.Failure.Class, access.Failure.Scope = execution.ModelAccessDenied, execution.ScopeModelFamily
+	access.Failure.Backoff = &execution.Backoff{StepsMS: []int64{81000, 93000}}
+	observe(access)
+	if len(recorder.events) != 1 || recorder.events[0].Detail["retry_after_ms"] != int64(81000) || recorder.events[0].Detail["family"] != "model-a" || db.Account.GetX(ctx, a.ID).State != account.StateActive {
+		t.Fatalf("family policy: %+v", recorder.events)
+	}
+	refresh := execution.HTTPFailure(401, nil)
+	refresh.Failure.Class, refresh.Failure.Scope = execution.RefreshRequired, execution.ScopeAccount
+	observe(refresh)
+	if db.Account.GetX(ctx, a.ID).State != account.StateActive {
+		t.Fatal("bearer rejection disabled account")
+	}
+	dead := execution.HTTPFailure(403, nil)
+	dead.Failure.Class, dead.Failure.Scope = execution.AccountDisabled, execution.ScopeAccount
+	observe(dead)
+	if db.Account.GetX(ctx, a.ID).State != account.StateDisabled {
+		t.Fatal("confirmed disablement ignored")
+	}
+}
+
 func TestExecutionBackoffBlocksExistingRoutingPool(t *testing.T) {
 	ctx := t.Context()
 	db := openStateMachineTestDB(t, "execution_feedback")

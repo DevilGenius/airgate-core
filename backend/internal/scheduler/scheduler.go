@@ -14,7 +14,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/infra/accountcache"
 	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 var (
@@ -126,12 +126,14 @@ func (s *Scheduler) StartModelSuccessRateSync(ctx context.Context) {
 	s.modelSuccessRate.Run(ctx)
 }
 
-// RecordModelOutcome records one upstream attempt for account × scheduling model.
-func (s *Scheduler) RecordModelOutcome(accountID int, model string, outcome sdk.ForwardOutcome) {
+// RecordModelExecution updates background probe statistics without degrading a credential.
+func (s *Scheduler) RecordModelExecution(accountID int, model string, result execution.Result) {
 	if s == nil || s.modelSuccessRate == nil {
 		return
 	}
-	s.modelSuccessRate.Record(accountID, model, outcome)
+	if j, ok := ExecutionJudgment(result, ""); ok {
+		s.modelSuccessRate.record(accountID, model, classifyModelResult(j.Kind, j.UpstreamStatus, j.Reason))
+	}
 }
 
 // OnAccountsDeleted removes scheduler-owned in-memory state for deleted

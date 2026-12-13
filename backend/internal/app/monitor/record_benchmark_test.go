@@ -25,7 +25,14 @@ func BenchmarkMonitorRecord(b *testing.B) {
 					"stream": false, "journal_started": false, "blocked_count": 0, "output_written": false},
 			}
 			// Decode the same fixture on both revisions, outside the timed loop.
-			ids := map[string]int{"UserID": 42, "APIKeyID": 55, "GroupID": 7, "HTTPStatus": tc.status}
+			ids := map[string]any{"UserID": 42, "APIKeyID": 55, "GroupID": 7, "HTTPStatus": tc.status}
+			if tc.status == 200 {
+				// Only a recovered success is queued. Older revisions ignore Report.
+				ids["Report"] = map[string]any{
+					"Prior": []map[string]any{{"attempt_id": "first", "kind": "initial"}},
+					"Last":  map[string]any{"attempt_id": "final", "kind": "retry", "completed": true},
+				}
+			}
 			if tc.status != 429 {
 				ids["AccountID"] = 123
 				e.Platform = "openai"

@@ -102,9 +102,10 @@ func TestStateMachineAccountDead403InactiveWorkspaceMemberDisables(t *testing.T)
 	acc := createStateMachineAccount(ctx, db, "account dead inactive workspace", false)
 
 	sm.Apply(ctx, acc.ID, Judgment{
-		Kind:           sdk.OutcomeAccountDead,
-		Reason:         "HTTP 403: Personal access token owner is not an active member of the selected workspace.",
-		UpstreamStatus: http.StatusForbidden,
+		Kind:              sdk.OutcomeAccountDead,
+		confirmedDisabled: true,
+		Reason:            "account_disabled (HTTP 403)",
+		UpstreamStatus:    http.StatusForbidden,
 	})
 
 	fresh := db.Account.GetX(ctx, acc.ID)
@@ -128,9 +129,10 @@ func TestStateMachineAccountDead403InactiveOwnerDisables(t *testing.T) {
 	acc := createStateMachineAccount(ctx, db, "account dead inactive owner", false)
 
 	sm.Apply(ctx, acc.ID, Judgment{
-		Kind:           sdk.OutcomeAccountDead,
-		Reason:         "HTTP 403: Personal access token owner is inactive.",
-		UpstreamStatus: http.StatusForbidden,
+		Kind:              sdk.OutcomeAccountDead,
+		confirmedDisabled: true,
+		Reason:            "account_disabled (HTTP 403)",
+		UpstreamStatus:    http.StatusForbidden,
 	})
 
 	fresh := db.Account.GetX(ctx, acc.ID)
@@ -370,7 +372,7 @@ func TestStateMachineSuccessClearsFamilyTransientStep(t *testing.T) {
 	sm := NewStateMachine(db, NewFamilyCooldown(rdb))
 	acc := createStateMachineAccount(ctx, db, "family success", false)
 
-	mock.ExpectDel(familyCooldownTransientStepKey(acc.ID, "openai:gpt-5")).SetVal(1)
+	mock.ExpectDel(familyCooldownTransientStepKey(acc.ID, "openai:gpt-5"), familyBackoffStepKey(acc.ID, "openai:gpt-5")).SetVal(1)
 	sm.Apply(ctx, acc.ID, Judgment{Kind: sdk.OutcomeSuccess, Family: "openai:gpt-5"})
 
 	if err := mock.ExpectationsWereMet(); err != nil {

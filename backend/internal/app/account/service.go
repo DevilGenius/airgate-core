@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
@@ -54,9 +55,7 @@ const bannedAccountReason = "Banned"
 // StateWriter 管理员巡检场景下对账号状态的写入口。
 // 由 scheduler 包实现；让 account service 不直接依赖 scheduler。
 type StateWriter interface {
-	// ApplyAccountTestOutcome 使用与调度请求相同的状态机规则处理账号测试结果。
-	// 账号测试不占用调度 RPM，因此实现方不应执行调度请求专用的 RPM 回退。
-	ApplyAccountTestOutcome(ctx context.Context, accountID int, platform, model string, outcome sdk.ForwardOutcome, isPool bool)
+	ObserveExecution(ctx context.Context, accountID int, platform, accountType, model string, isPool bool, result execution.Result)
 	// MarkRateLimited 把账号打入 rate_limited 状态直到 until。
 	MarkRateLimited(ctx context.Context, accountID int, until time.Time, reason string)
 	// ClearRateLimited 账号已从限流中恢复，回到 active。
@@ -1153,6 +1152,9 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 			started := time.Now()
 			outcome, forwardErr := inst.RunProbe(runCtx, account, modelID, prompt, writer)
 			timing := connectivityTestTiming(outcome)
+			if forwardErr == nil && runCtx.Err() == nil && s.stateWriter != nil {
+				s.stateWriter.ObserveExecution(runCtx, item.ID, item.Platform, item.Type, modelID, item.UpstreamIsPool, outcome.Execution)
+			}
 			// Settle confirmed consumption before cognition checks or downstream cancellation.
 			if s.testBilling != nil && outcome.Usage != nil {
 				recordCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 10*time.Second)
@@ -1177,32 +1179,27 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 				}
 			}
 			if forwardErr != nil {
-				s.applyConnectivityTestOutcome(runCtx, item, modelID, outcome, forwardErr)
 				s.recordConnectivityTestFailure(runCtx, item, modelID, "probe_execution_error", forwardErr)
 				return timing, forwardErr
 			}
 			// 测试路径严格判定：只有 OutcomeSuccess 算通过；任何其它 Kind 都报告失败。
 			// 这是管理员工具，失败原因要保留真实上游诊断，方便直接排查账号态 / 上游态问题。
 			if outcome.Kind == sdk.OutcomeSuccess {
-				s.applyConnectivityTestOutcome(runCtx, item, modelID, outcome, nil)
 				s.resolveAccountMonitorEvents(runCtx, item.ID)
 				if timing.CognitionDegraded != nil && *timing.CognitionDegraded {
 					return timing, errors.New("降智检测未命中正常回复正则，已标记降智")
 				}
 				return timing, nil
 			}
-			msg := connectivityTestErrorMessage(outcome)
-			if msg == "" && outcome.Upstream.StatusCode > 0 {
-				msg = fmt.Sprintf("upstream returned HTTP %d", outcome.Upstream.StatusCode)
+			f := outcome.Execution.Failure
+			if f == nil {
+				return timing, fmt.Errorf("unexpected probe result: %s", outcome.Execution.Status)
 			}
-			if msg == "" {
-				msg = fmt.Sprintf("plugin returned %s", outcome.Kind)
-			}
-			err := errors.New(msg)
-			s.applyConnectivityTestOutcome(runCtx, item, modelID, outcome, err)
+			problem := httperrors.ParseProblem(f.HTTPStatus, outcome.Execution.UpstreamErrorBody())
+			err := errors.New(connectivityTestErrorMessage(f, problem))
 			monitorErr := err
-			if reason := httperrors.ParseProblem(outcome.Upstream.StatusCode, outcome.Upstream.Body).Message; reason != "" {
-				monitorErr = errors.New(reason)
+			if problem.Message != "" {
+				monitorErr = errors.New(problem.Message)
 			}
 			s.recordConnectivityTestFailure(runCtx, item, modelID, outcome.Kind.String(), monitorErr)
 			return timing, err
@@ -1210,7 +1207,7 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 	}, nil
 }
 
-func connectivityTestTiming(outcome sdk.ForwardOutcome) ConnectivityTestTiming {
+func connectivityTestTiming(outcome plugin.ProbeResult) ConnectivityTestTiming {
 	timing := ConnectivityTestTiming{DurationMs: outcome.Duration.Milliseconds()}
 	if outcome.Usage != nil {
 		timing.FirstEventMs = outcome.Usage.FirstEventMs
@@ -1218,24 +1215,13 @@ func connectivityTestTiming(outcome sdk.ForwardOutcome) ConnectivityTestTiming {
 	return timing
 }
 
-func (s *Service) applyConnectivityTestOutcome(ctx context.Context, item Account, modelID string, outcome sdk.ForwardOutcome, forwardErr error) {
-	if s == nil || s.stateWriter == nil || item.ID <= 0 {
-		return
-	}
-	if strings.TrimSpace(outcome.Reason) == "" && forwardErr != nil {
-		outcome.Reason = forwardErr.Error()
-	}
-	s.stateWriter.ApplyAccountTestOutcome(ctx, item.ID, item.Platform, modelID, outcome, item.UpstreamIsPool)
-}
-
-func connectivityTestErrorMessage(outcome sdk.ForwardOutcome) string {
-	if msg := plugin.UpstreamDiagnostic(outcome.Upstream); msg != "" {
+func connectivityTestErrorMessage(f *execution.Failure, problem httperrors.Problem) string {
+	if msg := problem.Diagnostic(); msg != "" {
 		return msg
 	}
-
-	reason := strings.TrimSpace(outcome.Reason)
+	reason := strings.TrimSpace(f.Message)
 	if reason != "" && !isConnectivityInternalDiagnostic(reason) {
-		status := outcome.Upstream.StatusCode
+		status := f.HTTPStatus
 		if status >= 400 && reason == fmt.Sprintf("upstream HTTP %d", status) {
 			return fmt.Sprintf("HTTP %d", status)
 		}
@@ -1243,26 +1229,20 @@ func connectivityTestErrorMessage(outcome sdk.ForwardOutcome) string {
 	}
 
 	// Only use category-specific hints when no upstream diagnostic is available.
-	switch outcome.Kind {
-	case sdk.OutcomeClientError:
-		return formatConnectivityHTTPMessage(outcome.Upstream.StatusCode, "请求参数或测试模型不被上游接受")
-	case sdk.OutcomeAccountRateLimited:
-		if outcome.RetryAfter > 0 {
-			return fmt.Sprintf("上游账号当前被限流，请在 %s 后重试", outcome.RetryAfter)
+	switch f.Class {
+	case execution.InvalidRequest, execution.Unsupported, execution.ModelAccessDenied, execution.ContextExceeded:
+		return formatConnectivityHTTPMessage(f.HTTPStatus, "请求参数或测试模型不被上游接受")
+	case execution.RateLimited:
+		if f.RetryAfter > 0 {
+			return fmt.Sprintf("上游账号当前被限流，请在 %s 后重试", f.RetryAfter)
 		}
 		return "上游账号当前被限流，请稍后重试"
-	case sdk.OutcomeAccountDead:
+	case execution.Authentication, execution.AccountDisabled, execution.RefreshRequired:
 		return "上游账号不可用，请检查凭证或账号状态"
-	case sdk.OutcomeAccountQuotaExhausted:
+	case execution.QuotaExhausted:
 		return "上游账号额度不足，请充值或更换账号"
-	case sdk.OutcomeAccountUnavailable:
-		return "上游账号403暂不可用，请稍后重试"
-	case sdk.OutcomeStreamAborted:
-		return "上游响应流中断，请稍后重试或查看上游日志"
-	case sdk.OutcomeUpstreamTransient:
-		return "上游未返回有效响应，请检查测试模型是否被该上游账号支持或查看上游日志"
 	default:
-		return ""
+		return "上游未返回有效响应，请检查测试模型是否被该上游账号支持或查看上游日志"
 	}
 }
 

@@ -53,14 +53,29 @@ func (r *pipelineRepo) InsertRequestBatch(_ context.Context, batch []appmonitor.
 	return nil
 }
 
-// Wait for the actual worker to consume all 128 records and verify projections.
-// Neither filling a queue nor moving work off the producer can hide costs here.
+// The first success must skip the queue. For retried requests wait for the
+// worker to consume all 128 records and verify their projections.
 func BenchmarkNativeMonitorPipeline(b *testing.B) {
 	for _, tc := range []struct {
 		name string
 		n    int
 	}{{"Success", 1}, {"TwoRetries", 3}} {
 		b.Run(tc.name, func(b *testing.B) {
+			if tc.n == 1 {
+				// No worker is needed: a first-pass success must never reach it.
+				s := &Server{monitor: appmonitor.NewService(nil, appmonitor.WithQueueSize(1))}
+				b.ReportAllocs()
+				for b.Loop() {
+					for range 128 {
+						benchmarkIngress(b.Context(), s, tc.n)
+					}
+				}
+				if stats := s.monitor.RuntimeStats(); stats.QueuedTotal != 0 || stats.DroppedTotal != 0 {
+					b.Fatalf("unexpected event: %+v", stats)
+				}
+				b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*128), "ns/request")
+				return
+			}
 			repo := &pipelineRepo{size: tc.n, ready: make(chan bool, 1)}
 			s := &Server{monitor: appmonitor.NewService(repo, appmonitor.WithQueueSize(256), appmonitor.WithFlushBatchSize(128), appmonitor.WithFlushInterval(time.Hour))}
 			ctx, cancel := context.WithCancel(b.Context())

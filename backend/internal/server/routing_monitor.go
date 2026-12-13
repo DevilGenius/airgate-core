@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/DevilGenius/airgate-core/internal/auth"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
@@ -65,15 +66,21 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 		}
 	}()
 	e := &o.event
-	e.ObservedAt = time.Now()
-	e.DurationMS = e.ObservedAt.Sub(o.started).Milliseconds()
-	e.Model = boundedLabel(e.Model, 128)
-	e.Method = boundedLabel(e.Method, 64)
-	e.Platform = e.Report.Platform
+	// First-pass successes only resolve alerts. A retry or repair retains one
+	// terminal event with its attempt history, never a success trace.
 	switch {
 	case status == 0 || status >= 200 && status < 300:
+		if recovery, ok := o.recorder.(monitoring.RecoveryRecorder); ok && e.Report.Last.Completed {
+			recovery.RecordRecoverySuccess(ctx, monitoring.RecoverySuccess{
+				Type: monitoring.TypeSchedulerError, SubjectType: monitoring.SubjectScheduler,
+				GroupID: e.GroupID, Platform: e.Report.Platform, PluginID: e.PluginID, Model: e.Report.ExecutionModel,
+			})
+		}
+		if !e.Report.RetriedOrRepaired() {
+			return
+		}
 		if status == 0 {
-			status = 200
+			status = http.StatusOK
 		}
 		e.Type, e.Severity = rm.TypeSucceeded, rm.SeverityInfo
 	case status == 499 || errors.Is(ctx.Err(), context.Canceled):
@@ -86,6 +93,11 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 	default:
 		e.Type, e.Severity, e.ErrorCode = rm.TypeFailed, rm.SeverityWarning, e.Report.FailureClass
 	}
+	e.ObservedAt = time.Now()
+	e.DurationMS = e.ObservedAt.Sub(o.started).Milliseconds()
+	e.Model = boundedLabel(e.Model, 128)
+	e.Method = boundedLabel(e.Method, 64)
+	e.Platform = e.Report.Platform
 	e.HTTPStatus = status
 	// No map construction, sanitization, hashing, logging or I/O in the normal
 	// path. The service accepts terminal observations even after cancellation.

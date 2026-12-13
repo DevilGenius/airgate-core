@@ -614,10 +614,16 @@ func (h *HostService) probeForward(ctx context.Context, req hostProbeForwardRequ
 	defer cancel()
 	outcome, fwdErr := inst.RunProbe(fwdCtx, hostSDKAccount(accFull), plan.UpstreamModel(), "hi", nil)
 	latency := time.Since(start)
-	h.scheduler.RecordModelOutcome(acc.ID, schedulingModel, outcome)
 	h.scheduler.RecordHealthProbeResult(ctx, acc.ID)
 	resp["latency_ms"] = latency.Milliseconds()
-	resp["status_code"] = int64(outcome.Upstream.StatusCode)
+	var reason string
+	var code int
+	if f := outcome.Execution.Failure; f != nil {
+		code, reason = f.HTTPStatus, f.Message
+	} else if outcome.Kind.IsSuccess() {
+		code = http.StatusOK
+	}
+	resp["status_code"] = int64(code)
 
 	// 插件自身故障（进程异常等）—— 不经过状态机，仅记录。
 	if fwdErr != nil {
@@ -627,6 +633,7 @@ func (h *HostService) probeForward(ctx context.Context, req hostProbeForwardRequ
 		return resp, nil
 	}
 
+	h.scheduler.RecordModelExecution(acc.ID, schedulingModel, outcome.Execution)
 	// 探测成功时通知状态机，让降级账号有机会恢复；探测失败时不触发降级，
 	// 避免探测模型不可用（如上游缺通道）误伤整个账号的可调度性。
 	// 失败信号由 health 插件自行记录到 group_health_probes，不经过账号状态机。
@@ -639,33 +646,24 @@ func (h *HostService) probeForward(ctx context.Context, req hostProbeForwardRequ
 		})
 	}
 
+	resp["success"] = outcome.Kind.IsSuccess()
+	if !outcome.Kind.IsSuccess() {
+		resp["error_msg"] = truncateProbeErr(reason)
+	}
 	switch outcome.Kind {
 	case sdk.OutcomeSuccess:
-		resp["success"] = true
 	case sdk.OutcomeAccountRateLimited:
-		resp["success"] = false
 		resp["error_kind"] = "rate_limited"
-		resp["error_msg"] = truncateProbeErr(outcome.Reason)
 	case sdk.OutcomeAccountDead, sdk.OutcomeAccountQuotaExhausted:
-		resp["success"] = false
 		resp["error_kind"] = "account_error"
-		resp["error_msg"] = truncateProbeErr(outcome.Reason)
 	case sdk.OutcomeAccountUnavailable:
-		resp["success"] = false
 		resp["error_kind"] = "account_unavailable"
-		resp["error_msg"] = truncateProbeErr(outcome.Reason)
 	case sdk.OutcomeUpstreamTransient, sdk.OutcomeFamilyTransient, sdk.OutcomeStreamAborted:
-		resp["success"] = false
 		resp["error_kind"] = "upstream_5xx"
-		resp["error_msg"] = truncateProbeErr(outcome.Reason)
 	case sdk.OutcomeClientError:
-		resp["success"] = false
 		resp["error_kind"] = "client_error"
-		resp["error_msg"] = truncateProbeErr(outcome.Reason)
 	default:
-		resp["success"] = false
 		resp["error_kind"] = "unknown"
-		resp["error_msg"] = truncateProbeErr(outcome.Reason)
 	}
 	return resp, nil
 }

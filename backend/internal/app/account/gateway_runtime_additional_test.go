@@ -492,7 +492,7 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 		t.Fatalf("recorder code=%d body=%q", rr.Code, rr.Body.String())
 	}
 	if len(stateWriter.accountTestOutcomes) != 1 || stateWriter.accountTestOutcomes[0].accountID != 11 ||
-		stateWriter.accountTestOutcomes[0].outcome.Kind != sdk.OutcomeSuccess {
+		stateWriter.accountTestOutcomes[0].outcome.Status != execution.Completed {
 		t.Fatalf("success state outcome = %+v", stateWriter.accountTestOutcomes)
 	}
 	if len(recorder.resolved) != 1 || recorder.resolved[0].SubjectID != "11" {
@@ -504,7 +504,10 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 		platform: "openai",
 		models:   []sdk.ModelInfo{{ID: "gpt-test"}},
 		execute: func(context.Context, execution.Request, execution.Sink) (execution.Result, error) {
-			return execution.HTTPFailure(400, nil).WithUpstreamError([]byte(`{"error":{"type":"invalid_request_error","message":"bad model"}}`)), nil
+			result := execution.HTTPFailure(400, nil).WithUpstreamError([]byte(`{"error":{"type":"invalid_request_error","message":"bad model"}}`))
+			result.Failure.Class, result.Failure.Scope = execution.ModelAccessDenied, execution.ScopeModelFamily
+			result.Failure.Backoff = &execution.Backoff{StepsMS: []int64{60000, 180000}}
+			return result, nil
 		},
 	})
 	defer runtime.cleanup()
@@ -530,7 +533,9 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 		t.Fatalf("ConnectivityTest.Run failure error = %v", err)
 	}
 	if len(stateWriter.accountTestOutcomes) != 1 || stateWriter.accountTestOutcomes[0].accountID != 12 ||
-		stateWriter.accountTestOutcomes[0].outcome.Kind != sdk.OutcomeClientError {
+		stateWriter.accountTestOutcomes[0].outcome.Failure.Class != execution.ModelAccessDenied ||
+		stateWriter.accountTestOutcomes[0].outcome.Failure.Scope != execution.ScopeModelFamily ||
+		stateWriter.accountTestOutcomes[0].outcome.Failure.Backoff.Delay(2) != 3*time.Minute {
 		t.Fatalf("failure state outcome = %+v", stateWriter.accountTestOutcomes)
 	}
 	if len(recorder.records) == 0 || recorder.records[len(recorder.records)-1].SubjectID != "12" || recorder.records[len(recorder.records)-1].Message != "bad model" {

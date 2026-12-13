@@ -156,7 +156,7 @@ func TestAdditionalNormalizeAndSanitizeBranches(t *testing.T) {
 
 func TestAdditionalQueueRecoveryAndRedisBranches(t *testing.T) {
 	service := NewService(nil, WithQueueSize(1))
-	service.RecordRequest(t.Context(), requestmonitoring.EventInput{Type: requestmonitoring.TypeSucceeded})
+	service.RecordRequest(t.Context(), requestmonitoring.EventInput{Type: requestmonitoring.TypeFailed})
 	if service.queuedEvents.Load() != 1 {
 		t.Fatalf("RecordRequest queued = %d, want 1", service.queuedEvents.Load())
 	}

@@ -7,27 +7,11 @@ import (
 
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/accountscope"
-	"github.com/DevilGenius/airgate-core/internal/pkg/httperrors"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 // 管理员 / 配额巡检的状态写入口。这些调用不经过 Apply —— 它们是"外部已知事实"
 // 的直接落库，不需要 RPM 回退、失败计数等逻辑。
-
-// ApplyAccountTestOutcome 使用与正常调度请求相同的账号状态机判定处理管理员账号测试结果。
-// 账号测试没有先递增调度 RPM，因此直接进入 StateMachine，不能调用 Scheduler.Apply 的 RPM 回退。
-func (s *Scheduler) ApplyAccountTestOutcome(ctx context.Context, accountID int, platform, model string, outcome sdk.ForwardOutcome, isPool bool) {
-	s.observeJudgment(ctx, accountID, model, Judgment{
-		monitorMessage: httperrors.ParseProblem(outcome.Upstream.StatusCode, outcome.Upstream.Body).Message,
-		Kind:           outcome.Kind,
-		RetryAfter:     outcome.RetryAfter,
-		Reason:         outcome.Reason,
-		Duration:       outcome.Duration,
-		IsPool:         isPool,
-		UpstreamStatus: outcome.Upstream.StatusCode,
-		Family:         ModelFamily(platform, model),
-	})
-}
 
 // RecordHealthProbeResult 记录健康探测完成时间。
 // 该字段只服务账号管理页展示，不包含管理员账号测试或 scheduler 状态回报。

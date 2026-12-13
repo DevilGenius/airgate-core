@@ -38,9 +38,10 @@ func TestBindingSelectsFromExecutionFacts(t *testing.T) {
 		{Dimensions: map[string]string{"input": "2"}, Attributes: map[string]string{"extra": "no", "observed": "raw"}},
 		{Dimensions: map[string]string{"input": "3"}, Attributes: map[string]string{"service_tier": "standard"}},
 	}}
-	before, _ := json.Marshal(usage)
+	// Compare content, not the randomized iteration order of attribute maps.
+	before, _ := json.Marshal(usage, json.Deterministic(true))
 	charge, cost, err := bound.Calculate(usage)
-	after, _ := json.Marshal(usage)
+	after, _ := json.Marshal(usage, json.Deterministic(true))
 	if err != nil || charge.Amount.RatString() != "14" || cost.Amount.RatString() != "5" || charge.Provisional || cost.Provisional || string(before) != string(after) {
 		t.Fatalf("%+v %+v %v", charge, cost, err)
 	}

@@ -18,21 +18,28 @@ import (
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
+type ProbeResult struct {
+	Execution execution.Result
+	Duration  time.Duration
+	Usage     *sdk.Usage
+	Kind      sdk.OutcomeKind
+}
+
 // RunProbe performs a single diagnostic on the selected physical model. Never
 // select another process, credential or model after a rejection.
-func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, model, prompt string, writer http.ResponseWriter) (sdk.ForwardOutcome, error) {
+func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, model, prompt string, writer http.ResponseWriter) (ProbeResult, error) {
 	if account == nil || account.ID <= 0 || model == "" {
-		return sdk.ForwardOutcome{}, errors.New("missing probe account or model")
+		return ProbeResult{}, errors.New("missing probe account or model")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	description, err := inst.Describe(ctx)
 	if err != nil {
-		return sdk.ForwardOutcome{}, err
+		return ProbeResult{}, err
 	}
 	iface, err := probeInterface(description, account.Type)
 	if err != nil {
-		return sdk.ForwardOutcome{}, err
+		return ProbeResult{}, err
 	}
 	body := map[string]any{"model": model, "stream": writer != nil}
 	if iface.Protocol == "responses" {
@@ -50,7 +57,7 @@ func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, 
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
-		return sdk.ForwardOutcome{}, err
+		return ProbeResult{}, err
 	}
 	deadline, _ := ctx.Deadline()
 	id := sdk.ExtractOrGenerateRequestID(nil)
@@ -61,7 +68,7 @@ func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, 
 	start := time.Now()
 	sink := &probeSink{writer: writer}
 	result, err := inst.Execute(ctx, req, sink)
-	out := sdk.ForwardOutcome{Duration: time.Since(start)}
+	out := ProbeResult{Execution: result, Duration: time.Since(start)}
 	if err == nil {
 		err = result.Validate()
 	}
@@ -71,12 +78,6 @@ func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, 
 		out.Kind = judgment.Kind
 	} else {
 		out.Kind = sdk.OutcomeClientError
-	}
-	if f := result.Failure; f != nil {
-		out.Upstream.Body = result.UpstreamErrorBody()
-		out.Reason, out.RetryAfter, out.Upstream.StatusCode = f.Message, f.RetryAfter, f.HTTPStatus
-	} else if out.Kind == sdk.OutcomeSuccess {
-		out.Upstream.StatusCode = http.StatusOK
 	}
 	if result.Usage != nil && (result.Evidence == execution.Executed || result.Evidence == execution.PossiblyExecuted) {
 		// Diagnostic records carry observed quantities only, never invented

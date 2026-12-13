@@ -13,6 +13,28 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/account"
 )
 
+func TestProviderBackoffCounterIsFamilyScoped(t *testing.T) {
+	rdb, mock := redismock.NewClientMock()
+	fc := NewFamilyCooldown(rdb)
+	for _, tc := range []struct {
+		id    int
+		model string
+		step  int64
+	}{{1, "a", 1}, {1, "a", 2}, {2, "a", 1}, {1, "b", 1}} {
+		key := familyBackoffStepKey(tc.id, tc.model)
+		mock.ExpectTxPipeline()
+		mock.ExpectIncr(key).SetVal(tc.step)
+		mock.ExpectExpire(key, familyTransientStepTTL).SetVal(true)
+		mock.ExpectTxPipelineExec()
+		if got := fc.nextBackoffStep(t.Context(), tc.id, tc.model); got != tc.step {
+			t.Fatalf("got %d want %d", got, tc.step)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFamilyCooldownRedisPaths(t *testing.T) {
 	ctx := context.Background()
 	rdb, mock := redismock.NewClientMock()
@@ -39,8 +61,8 @@ func TestFamilyCooldownRedisPaths(t *testing.T) {
 	if got := fc.TransientStep(ctx, 7, "gpt"); got != 0 {
 		t.Fatalf("TransientStep nil = %d, want 0", got)
 	}
-	mock.ExpectDel(familyCooldownTransientStepKey(7, "gpt")).SetVal(1)
-	fc.ClearTransientStep(ctx, 7, "gpt")
+	mock.ExpectDel(familyCooldownTransientStepKey(7, "gpt"), familyBackoffStepKey(7, "gpt")).SetVal(1)
+	fc.ClearBackoffSteps(ctx, 7, "gpt")
 	mock.ExpectSet(familyCooldownTransientStepKey(7, "gpt"), "1", familyTransientStepTTL).SetVal("OK")
 	fc.SetTransientStep(ctx, 7, "gpt", 1)
 
@@ -78,15 +100,15 @@ func TestFamilyCooldownRedisPaths(t *testing.T) {
 
 	mock.ExpectDel(reasonKey).SetVal(1)
 	mock.ExpectDel(familyCooldownDurationKey(7, "gpt")).SetVal(1)
-	mock.ExpectDel(familyCooldownTransientStepKey(7, "gpt")).SetVal(1)
+	mock.ExpectDel(familyCooldownTransientStepKey(7, "gpt"), familyBackoffStepKey(7, "gpt")).SetVal(1)
 	mock.ExpectZRem(indexKey, "gpt").SetVal(1)
 	fc.Clear(ctx, 7, "gpt")
 
 	mock.ExpectZRange(indexKey, 0, -1).SetVal([]string{"gpt", "img"})
 	mock.ExpectDel(
-		familyCooldownReasonKey(7, "gpt"), familyCooldownDurationKey(7, "gpt"), familyCooldownTransientStepKey(7, "gpt"),
-		familyCooldownReasonKey(7, "img"), familyCooldownDurationKey(7, "img"), familyCooldownTransientStepKey(7, "img"),
-	).SetVal(6)
+		familyCooldownReasonKey(7, "gpt"), familyCooldownDurationKey(7, "gpt"), familyCooldownTransientStepKey(7, "gpt"), familyBackoffStepKey(7, "gpt"),
+		familyCooldownReasonKey(7, "img"), familyCooldownDurationKey(7, "img"), familyCooldownTransientStepKey(7, "img"), familyBackoffStepKey(7, "img"),
+	).SetVal(8)
 	mock.ExpectDel(indexKey).SetVal(1)
 	mock.ExpectDel(activeKey).SetVal(1)
 	if got := fc.ClearAccount(ctx, 7); got != 2 {
