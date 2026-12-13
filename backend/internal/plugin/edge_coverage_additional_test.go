@@ -19,32 +19,6 @@ import (
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
-func TestContinuationRecoveryAdditionalEdges(t *testing.T) {
-	t.Parallel()
-
-	if recovered, err := recoverContinuationAffinityMissing(nil); recovered || err != nil {
-		t.Fatalf("nil recover = %v/%v, want false nil", recovered, err)
-	}
-	if recovered, err := recoverContinuationAffinityMissing(&forwardState{continuationRecoveryApplied: true}); recovered || err != nil {
-		t.Fatalf("already-applied recover = %v/%v, want false nil", recovered, err)
-	}
-	if recovered, err := recoverContinuationAffinityMissing(&forwardState{body: []byte(`{"model":`)}); recovered || err == nil {
-		t.Fatalf("invalid JSON recover = %v/%v, want false error", recovered, err)
-	}
-	if recovered, err := recoverContinuationAffinityMissing(&forwardState{body: []byte(`{"model":"gpt-4.1"}`)}); recovered || err != nil {
-		t.Fatalf("unchanged recover = %v/%v, want false nil", recovered, err)
-	}
-
-	state := &forwardState{
-		body:               []byte(`{"model":"gpt-4.1","previous_response_id":"resp_old","reasoning_effort":"x-high"}`),
-		previousResponseID: "resp_old",
-	}
-	recovered, err := recoverContinuationAffinityMissing(state)
-	if err != nil || !recovered || state.reasoningEffort != "" {
-		t.Fatalf("reasoning recover = recovered %v effort %q err %v", recovered, state.reasoningEffort, err)
-	}
-}
-
 func TestDispatchChainBoundaryBranches(t *testing.T) {
 	t.Parallel()
 

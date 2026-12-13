@@ -57,7 +57,25 @@ type Journal interface {
 	Finish(context.Context, AttemptRecord, execution.Result, *routingbundle.BaseCost, error) error
 }
 
+// Report is a request-local observation buffer. It has no callbacks, credentials,
+// request bodies or continuation data, and cannot participate in retry decisions.
+type Report struct {
+	Started  bool
+	Blocked  int
+	Attempts []Observation
+}
+
+type Observation struct {
+	Record                       AttemptRecord
+	Repair, Committed, Completed bool
+	DurationMS                   int64
+	Timing                       execution.Timing
+	FailureClass                 execution.FailureClass
+	HTTPStatus                   int
+}
+
 type Runner struct {
+	Report     *Report
 	Controller *Controller
 	Resolver   Resolver
 	Journal    Journal
@@ -99,6 +117,9 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	root := billing.RequestRecord{HostPlugin: req.HostPlugin, RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, RuntimeDigest: plan.RuntimeDigest, ChargePriceKey: plan.ChargePriceKey(), Policy: plan.Policy, SellRate: req.SellRate}
 	if err := r.Journal.BeginRequest(ctx, root); err != nil {
 		return result, err
+	}
+	if r.Report != nil {
+		r.Report.Started = true
 	}
 	var delivered []string
 	completed := false
@@ -191,8 +212,23 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		}
 		// A continuation consumes one repair from the same root budget. It keeps
 		// the selected account/interface/route; it is never passed to Select.
-		control := Control{RemainingRepairs: req.MaxRepairs - repairs, AllowCommittedContinuation: selected.AllowCommittedContinuation}
+		var dispatched bool
+		started := time.Now()
+		control := Control{dispatched: &dispatched, RemainingRepairs: req.MaxRepairs - repairs, AllowCommittedContinuation: selected.AllowCommittedContinuation}
 		result, err = r.Controller.Execute(ctx, selected.Executor, attempt, sink, control)
+		if r.Report != nil {
+			if !dispatched {
+				r.Report.Blocked++
+			} else {
+				o := Observation{Record: record, Repair: continuing, Committed: sink.Committed(),
+					Completed:  err == nil && result.Status == execution.Completed && result.Evidence == execution.Executed,
+					DurationMS: time.Since(started).Milliseconds(), Timing: result.Timing}
+				if result.Failure != nil {
+					o.FailureClass, o.HTTPStatus = result.Failure.Class, result.Failure.HTTPStatus
+				}
+				r.Report.Attempts = append(r.Report.Attempts, o)
+			}
+		}
 		// Only validated terminal facts describe credential health. Admission,
 		// local output/transport errors and cancelled calls are not verdicts.
 		if err == nil && ctx.Err() == nil {

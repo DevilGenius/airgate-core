@@ -78,9 +78,9 @@ func RequestLogger() gin.HandlerFunc {
 			sdk.LogFieldUserID, userID,
 			"ip", AuditClientIP(c),
 			"bytes_out", c.Writer.Size(),
-			sdk.LogFieldRequestID, rid,
+			sdk.LogFieldRequestID, RequestIDFromGinContext(c),
 		}
-		// 业务层（如 forwarder）已写回的转发上下文，合并进 http_request 那一行
+		// Native generation associates the access log with its server-owned journal key.
 		if v, ok := c.Get(CtxKeyAccessModel); ok {
 			if s, ok := v.(string); ok && s != "" {
 				attrs = append(attrs, sdk.LogFieldModel, s)

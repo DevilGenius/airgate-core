@@ -20,8 +20,8 @@ func TestMonitorRouteSuccessBranches(t *testing.T) {
 		summary: func(context.Context) (appmonitor.Summary, error) {
 			return appmonitor.Summary{ActiveTotal: 2}, nil
 		},
-		requestSummary: func(context.Context) (appmonitor.Summary, error) {
-			return appmonitor.Summary{WarningTotal: 3}, nil
+		requestSummary: func(context.Context) (appmonitor.RequestSummary, error) {
+			return appmonitor.RequestSummary{Requests: 3}, nil
 		},
 		list: func(_ context.Context, filter appmonitor.ListFilter) (appmonitor.ListResult, error) {
 			if filter.Limit != 25 || filter.Status != "active" || filter.Cursor == nil || filter.Cursor.ID != 9 {
@@ -65,7 +65,7 @@ func TestMonitorRouteSuccessBranches(t *testing.T) {
 		contains string
 	}{
 		{name: "summary", method: http.MethodGet, target: "/monitor/summary", fn: h.MonitorSummary, contains: `"active_total":2`},
-		{name: "request summary", method: http.MethodGet, target: "/monitor/requests/summary", fn: h.MonitorRequestSummary, contains: `"warning_total":3`},
+		{name: "request summary", method: http.MethodGet, target: "/monitor/requests/summary", fn: h.MonitorRequestSummary, contains: `"requests":3`},
 		{name: "list", method: http.MethodGet, target: "/monitor?status=active&limit=25&cursor=2026-06-20T00:00:00Z&cursor_id=9", fn: h.ListMonitorEvents, contains: `"id":1`},
 		{name: "request list", method: http.MethodGet, target: "/monitor/requests?limit=20&cursor=2026-06-20T00:00:00Z&cursor_id=8", fn: h.ListMonitorRequestEvents, contains: `"id":2`},
 		{name: "clear requests", method: http.MethodDelete, target: "/monitor/requests?before=2026-06-20", fn: h.ClearMonitorRequestEvents, contains: `"deleted":4`},
@@ -90,7 +90,7 @@ func TestMonitorRouteErrorBranches(t *testing.T) {
 	errBoom := errors.New("boom")
 	h := NewMonitorHandler(appmonitor.NewService(&handlerMonitorRepoStub{
 		summary:        func(context.Context) (appmonitor.Summary, error) { return appmonitor.Summary{}, errBoom },
-		requestSummary: func(context.Context) (appmonitor.Summary, error) { return appmonitor.Summary{}, errBoom },
+		requestSummary: func(context.Context) (appmonitor.RequestSummary, error) { return appmonitor.RequestSummary{}, errBoom },
 		list: func(context.Context, appmonitor.ListFilter) (appmonitor.ListResult, error) {
 			return appmonitor.ListResult{}, errBoom
 		},
@@ -152,7 +152,7 @@ func ginParamsFromMap(values map[string]string) gin.Params {
 
 type handlerMonitorRepoStub struct {
 	summary            func(context.Context) (appmonitor.Summary, error)
-	requestSummary     func(context.Context) (appmonitor.Summary, error)
+	requestSummary     func(context.Context) (appmonitor.RequestSummary, error)
 	list               func(context.Context, appmonitor.ListFilter) (appmonitor.ListResult, error)
 	listRequests       func(context.Context, appmonitor.RequestListFilter) (appmonitor.RequestListResult, error)
 	clearRequestEvents func(context.Context, *time.Time) (int, error)
@@ -214,11 +214,11 @@ func (h *handlerMonitorRepoStub) Summary(ctx context.Context) (appmonitor.Summar
 	return appmonitor.Summary{}, nil
 }
 
-func (h *handlerMonitorRepoStub) RequestSummary(ctx context.Context) (appmonitor.Summary, error) {
+func (h *handlerMonitorRepoStub) RequestSummary(ctx context.Context) (appmonitor.RequestSummary, error) {
 	if h.requestSummary != nil {
 		return h.requestSummary(ctx)
 	}
-	return appmonitor.Summary{}, nil
+	return appmonitor.RequestSummary{}, nil
 }
 
 func (h *handlerMonitorRepoStub) CleanupExpired(context.Context, time.Time, int) (int, error) {

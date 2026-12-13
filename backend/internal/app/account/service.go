@@ -1175,7 +1175,7 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 			}
 			if forwardErr != nil {
 				s.applyConnectivityTestOutcome(runCtx, item, modelID, outcome, forwardErr)
-				s.recordConnectivityTestFailure(runCtx, item, modelID, "plugin_forward_error", forwardErr)
+				s.recordConnectivityTestFailure(runCtx, item, modelID, "probe_execution_error", forwardErr)
 				return timing, forwardErr
 			}
 			// 测试路径严格判定：只有 OutcomeSuccess 算通过；任何其它 Kind 都报告失败。

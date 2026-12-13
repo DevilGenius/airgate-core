@@ -521,7 +521,7 @@ func testMonitorRequestStore(t *testing.T, store *MonitorStore, now time.Time) {
 	requests := []appmonitor.QueuedRequestEvent{
 		{},
 		{RequestEvent: appmonitor.RequestEvent{
-			Type: "api_request_error", Severity: "warning", Source: "forwarder", Hash: "req-hash-1",
+			Type: "rejected", Severity: "warning", Source: "http", Hash: "req-hash-1",
 			Fingerprint: "fingerprint-1", Title: "Rate limited", Message: "rate limited", RequestID: "req-1",
 			APIKeyID: &apiKeyID, APIKeyNameSnapshot: "request-key", UserID: &userID, UserEmailSnapshot: "request-user@example.com",
 			GroupID: &groupID, AccountID: &accountID, AccountNameSnapshot: "request-account", Platform: "openai",
@@ -531,7 +531,7 @@ func testMonitorRequestStore(t *testing.T, store *MonitorStore, now time.Time) {
 			Detail: map[string]interface{}{"retry": float64(1)},
 		}},
 		{RequestEvent: appmonitor.RequestEvent{
-			Type: "client_closed_request", Severity: "info", Source: "forwarder", Hash: "req-hash-2",
+			Type: "canceled", Severity: "info", Source: "http", Hash: "req-hash-2",
 			Title: "Client closed", Message: "closed", RequestID: "req-2", Platform: "openai",
 			Method: "GET", Endpoint: "/v1/models", CreatedAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour),
 		}},
@@ -540,7 +540,7 @@ func testMonitorRequestStore(t *testing.T, store *MonitorStore, now time.Time) {
 		t.Fatalf("InsertRequestBatch returned error: %v", err)
 	}
 	filtered, err := store.ListRequests(ctx, appmonitor.RequestListFilter{
-		Severity: "warning info", Type: "api_request_error client_closed_request", Source: "forwarder", APIKeyID: &apiKeyID,
+		Severity: "warning info", Type: "rejected canceled", Source: "http", APIKeyID: &apiKeyID,
 		GroupID: &groupID, AccountID: &accountID, Platform: "openai", PluginID: "openai",
 		Method: "POST", Endpoint: "/v1/chat/completions", Model: "gpt-5",
 		HTTPStatus: "4* !404", UpstreamStatus: &upstreamStatus, ErrorCode: "rate_limit",
@@ -592,7 +592,7 @@ func testMonitorRequestStore(t *testing.T, store *MonitorStore, now time.Time) {
 	if err != nil {
 		t.Fatalf("RequestSummary returned error: %v", err)
 	}
-	if requestSummary.WarningTotal != 1 || requestSummary.InfoTotal != 1 {
+	if requestSummary.Requests != 0 {
 		t.Fatalf("RequestSummary = %+v", requestSummary)
 	}
 	deletedBefore, err := store.ClearRequestEvents(ctx, storePtr(now.Add(-90*time.Minute)))
@@ -611,7 +611,7 @@ func testMonitorRequestStore(t *testing.T, store *MonitorStore, now time.Time) {
 	}
 	if err := store.InsertRequestBatch(ctx, []appmonitor.QueuedRequestEvent{{
 		RequestEvent: appmonitor.RequestEvent{
-			Type: "api_request_error", Severity: "warning", Source: "forwarder", Hash: "req-hash-3",
+			Type: "rejected", Severity: "warning", Source: "http", Hash: "req-hash-3",
 			Title: "Expired request", Message: "expired request", CreatedAt: now, ExpiresAt: now.Add(-time.Minute),
 		},
 	}}); err != nil {

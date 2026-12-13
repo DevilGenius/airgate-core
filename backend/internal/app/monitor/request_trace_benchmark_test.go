@@ -17,9 +17,9 @@ func BenchmarkRequestTraceEncode(b *testing.B) {
 	for _, size := range []int{4 << 10, 64 << 10, 1 << 20, 8 << 20} {
 		b.Run(fmt.Sprintf("%dKiB", size>>10), func(b *testing.B) {
 			body := []byte(`{"input":"` + strings.Repeat("history context ", size/16) + `"}`)
-			input := requestmonitoring.TraceInput{ObservedAt: time.Unix(1700000000, 0), Method: "POST", Path: "/v1/responses", RequestBody: body, RequestHeaders: http.Header{"Content-Type": {"application/json"}}, Attempts: []requestmonitoring.TraceAttempt{{Number: 1, OutboundRequests: []requestmonitoring.TraceOutboundRequest{{Transport: "http", Method: "POST", URL: "https://fixture.invalid/responses", Headers: http.Header{"Content-Type": {"application/json"}}, Body: body}}}}, Final: requestmonitoring.TraceFinalError{HTTPStatus: 422}}
+			input := requestmonitoring.TraceInput{ObservedAt: time.Unix(1700000000, 0), Method: "POST", Path: "/v1/responses", RequestBody: body, RequestHeaders: http.Header{"Content-Type": {"application/json"}}, Attempts: []requestmonitoring.AttemptRef{{ID: "attempt", Kind: "initial"}}, Final: requestmonitoring.TraceFinalError{HTTPStatus: 422}}
 			b.ReportAllocs()
-			b.SetBytes(int64(len(body) * 2))
+			b.SetBytes(int64(len(body)))
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				stored, err := encodeRequestTrace(input)

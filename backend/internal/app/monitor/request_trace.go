@@ -19,10 +19,10 @@ import (
 )
 
 const (
-	requestTraceSchemaVersion = 2
+	requestTraceSchemaVersion = 3
 	requestTraceEncoding      = "gzip-json"
 	requestTraceHashAlgorithm = traceredaction.HashAlgorithm
-	maxRequestTraceRawBytes   = 256 << 20
+	maxRequestTraceRawBytes   = 32 << 20
 )
 
 // Reuse codec workspace, never a trace payload or request-owned buffer.
@@ -35,62 +35,24 @@ var requestTraceCompressors = sync.Pool{New: func() any {
 }}
 
 type requestTracePayload struct {
-	SchemaVersion int                      `json:"schema_version"`
-	HashAlgorithm string                   `json:"hash_algorithm"`
-	Request       requestTraceRequest      `json:"request"`
-	Continuation  requestTraceContinuation `json:"continuation"`
-	Attempts      []requestTraceAttempt    `json:"attempts,omitempty"`
-	Final         requestTraceFinal        `json:"final"`
+	SchemaVersion int                            `json:"schema_version"`
+	HashAlgorithm string                         `json:"hash_algorithm"`
+	Request       requestTraceRequest            `json:"request"`
+	Attempts      []requestmonitoring.AttemptRef `json:"attempts,omitempty"`
+	Final         requestTraceFinal              `json:"final"`
 }
 
 type requestTraceRequest struct {
-	Method   string              `json:"method,omitempty"`
-	Path     string              `json:"path,omitempty"`
-	Platform string              `json:"platform,omitempty"`
-	PluginID string              `json:"plugin_id,omitempty"`
-	Model    string              `json:"model,omitempty"`
-	Stream   bool                `json:"stream"`
-	Headers  map[string][]string `json:"headers,omitempty"`
-	Body     requestTraceBody    `json:"body"`
-}
-
-type requestTraceContinuation struct {
-	PreviousResponseID          string `json:"previous_response_id,omitempty"`
-	RequireContinuationAffinity bool   `json:"require_continuation_affinity"`
-	RecoveryApplied             bool   `json:"recovery_applied"`
-}
-
-type requestTraceAttempt struct {
-	Number      int    `json:"number"`
-	AccountID   int    `json:"account_id,omitempty"`
-	AccountType string `json:"account_type,omitempty"`
-
-	ClientModel     string `json:"client_model,omitempty"`
-	SchedulingModel string `json:"scheduling_model,omitempty"`
-	WireModel       string `json:"wire_model,omitempty"`
-	RuleID          string `json:"rule_id,omitempty"`
-	Operation       string `json:"operation,omitempty"`
-	TimeoutProfile  string `json:"timeout_profile,omitempty"`
-
-	OutcomeKind   string `json:"outcome_kind,omitempty"`
-	FailoverScope string `json:"failover_scope,omitempty"`
-	Reason        string `json:"reason,omitempty"`
-	PluginError   string `json:"plugin_error,omitempty"`
-
-	UpstreamStatus  int                    `json:"upstream_status,omitempty"`
-	UpstreamHeaders map[string][]string    `json:"upstream_headers,omitempty"`
-	UpstreamBody    requestTraceBody       `json:"upstream_body"`
-	Outbound        []requestTraceOutbound `json:"outbound_requests,omitempty"`
-	RawError        requestTraceBody       `json:"raw_upstream_error"`
-}
-
-type requestTraceOutbound struct {
-	Transport  string              `json:"transport,omitempty"`
-	Method     string              `json:"method,omitempty"`
-	URL        string              `json:"url,omitempty"`
-	Headers    map[string][]string `json:"headers,omitempty"`
-	Body       requestTraceBody    `json:"body"`
-	StatusCode int                 `json:"status_code,omitempty"`
+	RequestID string              `json:"request_id"`
+	Protocol  string              `json:"protocol,omitempty"`
+	Method    string              `json:"method,omitempty"`
+	Path      string              `json:"path,omitempty"`
+	Platform  string              `json:"platform,omitempty"`
+	PluginID  string              `json:"plugin_id,omitempty"`
+	Model     string              `json:"model,omitempty"`
+	Stream    bool                `json:"stream"`
+	Headers   map[string][]string `json:"headers,omitempty"`
+	Body      requestTraceBody    `json:"body"`
 }
 
 type requestTraceFinal struct {
@@ -140,6 +102,7 @@ func encodeRequestTrace(input requestmonitoring.TraceInput) (StoredRequestTrace,
 		SchemaVersion: requestTraceSchemaVersion,
 		HashAlgorithm: requestTraceHashAlgorithm,
 		Request: requestTraceRequest{
+			RequestID: input.RequestID, Protocol: input.Protocol,
 			Method:   input.Method,
 			Path:     input.Path,
 			Platform: input.Platform,
@@ -149,11 +112,7 @@ func encodeRequestTrace(input requestmonitoring.TraceInput) (StoredRequestTrace,
 			Headers:  storedTraceHeadersForBody(input.RequestHeaders, requestBody),
 			Body:     requestBody,
 		},
-		Continuation: requestTraceContinuation{
-			PreviousResponseID:          input.PreviousResponseID,
-			RequireContinuationAffinity: input.RequireContinuationAffinity,
-			RecoveryApplied:             input.ContinuationRecoveryApplied,
-		},
+		Attempts: input.Attempts,
 		Final: requestTraceFinal{
 			Stage:      input.Final.Stage,
 			HTTPStatus: input.Final.HTTPStatus,
@@ -161,49 +120,6 @@ func encodeRequestTrace(input requestmonitoring.TraceInput) (StoredRequestTrace,
 			ErrorCode:  input.Final.ErrorCode,
 			Message:    traceredaction.SanitizeText(input.Final.Message),
 		},
-	}
-	if len(input.Attempts) > 0 {
-		payload.Attempts = make([]requestTraceAttempt, 0, len(input.Attempts))
-	}
-	for _, attempt := range input.Attempts {
-		upstreamBody := buildRequestTraceBody(attempt.UpstreamBody, headerContentType(attempt.UpstreamHeaders), requestTraceBodyOptions{})
-		storedAttempt := requestTraceAttempt{
-			Number:          attempt.Number,
-			AccountID:       attempt.AccountID,
-			AccountType:     attempt.AccountType,
-			ClientModel:     attempt.ClientModel,
-			SchedulingModel: attempt.SchedulingModel,
-			WireModel:       attempt.WireModel,
-			RuleID:          attempt.RuleID,
-			Operation:       attempt.Operation,
-			TimeoutProfile:  attempt.TimeoutProfile,
-			OutcomeKind:     attempt.OutcomeKind,
-			FailoverScope:   attempt.FailoverScope,
-			Reason:          traceredaction.SanitizeText(attempt.Reason),
-			PluginError:     traceredaction.SanitizeText(attempt.PluginError),
-			UpstreamStatus:  attempt.UpstreamStatus,
-			UpstreamHeaders: storedTraceHeadersForBody(attempt.UpstreamHeaders, upstreamBody),
-			UpstreamBody:    upstreamBody,
-			RawError:        buildRequestTraceBody(attempt.UpstreamErrorBody, "application/json", requestTraceBodyOptions{}),
-		}
-		if len(attempt.OutboundRequests) > 0 {
-			storedAttempt.Outbound = make([]requestTraceOutbound, 0, len(attempt.OutboundRequests))
-		}
-		for _, outbound := range attempt.OutboundRequests {
-			outboundBody := buildRequestTraceBody(outbound.Body, headerContentType(outbound.Headers), requestTraceBodyOptions{
-				ForceImageRequest: traceredaction.IsImageURL(outbound.URL),
-				OriginalSize:      outbound.BodyOriginalSize,
-			})
-			storedAttempt.Outbound = append(storedAttempt.Outbound, requestTraceOutbound{
-				Transport:  outbound.Transport,
-				Method:     outbound.Method,
-				URL:        traceredaction.SanitizeURL(outbound.URL),
-				Headers:    storedTraceHeadersForBody(outbound.Headers, outboundBody),
-				Body:       outboundBody,
-				StatusCode: outbound.StatusCode,
-			})
-		}
-		payload.Attempts = append(payload.Attempts, storedAttempt)
 	}
 
 	raw, err := json.Marshal(payload)
@@ -244,18 +160,11 @@ func encodeRequestTrace(input requestmonitoring.TraceInput) (StoredRequestTrace,
 }
 
 func requestTraceReferencedBytes(input requestmonitoring.TraceInput) int64 {
-	total := int64(len(input.RequestBody))
-	for _, attempt := range input.Attempts {
-		total += int64(len(attempt.UpstreamBody) + len(attempt.UpstreamErrorBody))
-		for _, outbound := range attempt.OutboundRequests {
-			total += int64(len(outbound.Body))
-		}
-	}
-	return total
+	return int64(len(input.RequestBody))
 }
 
 func decodeStoredRequestTrace(stored StoredRequestTrace) (RequestTrace, error) {
-	if stored.Encoding != requestTraceEncoding || stored.RawSize < 0 || stored.RawSize > maxRequestTraceRawBytes {
+	if stored.SchemaVersion != requestTraceSchemaVersion || stored.Encoding != requestTraceEncoding || stored.RawSize < 0 || stored.RawSize > maxRequestTraceRawBytes {
 		return RequestTrace{}, fmt.Errorf("unsupported or invalid request trace encoding")
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(stored.Payload))
@@ -318,7 +227,12 @@ func buildRequestTraceBody(body []byte, contentType string, options requestTrace
 }
 
 func encryptedContentFingerprints(body []byte) []encryptedContentTraceFingerprint {
-	if len(body) == 0 || !json.Valid(body) {
+	// A JSON key decoding to encrypted_content is either literal or contains
+	// a Unicode escape. Avoid a second full JSON decode of ordinary prompts.
+	if !bytes.Contains(body, []byte(`"encrypted_content"`)) && !bytes.Contains(body, []byte(`\u`)) {
+		return nil
+	}
+	if !json.Valid(body) {
 		return nil
 	}
 	var value interface{}

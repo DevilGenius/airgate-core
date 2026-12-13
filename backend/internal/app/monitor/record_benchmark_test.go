@@ -1,0 +1,72 @@
+package monitor
+
+import (
+	"runtime"
+	"testing"
+	"time"
+
+	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
+)
+
+// BenchmarkMonitorRecord measures the producer, draining after each send so a
+// saturated queue cannot accidentally improve the score. No database or I/O.
+func BenchmarkMonitorRecord(b *testing.B) {
+	for _, tc := range []struct {
+		name, kind string
+		status     int
+	}{{"Success", "succeeded", 200}, {"Rejected", "rejected", 429}, {"Failed", "failed", 502}} {
+		b.Run(tc.name, func(b *testing.B) {
+			s := NewService(nil, WithQueueSize(1))
+			account, user, key, group := 123, 42, 55, 7
+			e := rm.EventInput{
+				RequestID: "01MANYREQUESTSBENCHMARK", Type: tc.kind, Severity: "info", Source: "http",
+				Method: "POST", Endpoint: "/v1/responses", Model: "gpt-test", UserID: &user,
+				APIKeyID: &key, GroupID: &group, HTTPStatus: &tc.status, ObservedAt: time.Unix(1700000000, 0),
+				Detail: map[string]any{"stage": "rpm", "protocol": "responses", "wire_status": tc.status,
+					"stream": false, "journal_started": false, "blocked_count": 0, "output_written": false},
+			}
+			if tc.status != 429 {
+				e.AccountID = &account
+				e.Platform = "openai"
+				e.DurationMS = 1530
+				e.Detail["stage"] = "execution"
+				e.Detail["journal_started"] = true
+				e.Detail["effective_model"] = "gpt-test"
+				e.Detail["execution_model"] = "gpt-test"
+				e.Detail["first_event_ms"] = 107
+				e.Detail["operation"] = "generate"
+				e.Detail["bundle_id"] = int64(76)
+			}
+			if tc.status >= 400 {
+				e.Severity = "warning"
+				e.ErrorCode = "rate_limited"
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				s.RecordRequest(b.Context(), e)
+				<-s.queue
+			}
+			if s.queuedEvents.Load() != int64(b.N) || s.droppedEvents.Load() != 0 {
+				b.Fatal("lost request observation")
+			}
+		})
+	}
+}
+
+// Each producer drains one item after each send. At most GOMAXPROCS events
+// are outstanding. Verify both counters, including under channel contention.
+func BenchmarkMonitorParallel(b *testing.B) {
+	s := NewService(nil, WithQueueSize(runtime.GOMAXPROCS(0)))
+	e := rm.EventInput{Type: "failed", Source: "http", Severity: "warning", RequestID: "r", Method: "POST", Endpoint: "/v1/responses", Model: "gpt-test", Detail: map[string]any{"stage": "execution", "protocol": "responses", "stream": true, "wire_status": 502, "execution_model": "gpt-test"}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			s.RecordRequest(b.Context(), e)
+			<-s.queue
+		}
+	})
+	if s.queuedEvents.Load() != int64(b.N) || s.droppedEvents.Load() != 0 || len(s.queue) != 0 {
+		b.Fatal("request queue imbalance")
+	}
+}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"entgo.io/ent/dialect/sql/schema"
 	"google.golang.org/grpc/codes"
@@ -16,32 +15,6 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/testdb"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
-
-func TestHostForwardTimeout(t *testing.T) {
-	cases := []struct {
-		name   string
-		routes []routing.Candidate
-		want   time.Duration
-	}{
-		{name: "empty request", routes: nil, want: defaultHostForwardTimeout},
-		{name: "chat request", routes: []routing.Candidate{{DispatchPlans: []sdk.DispatchPlan{{Operation: "chat.generate"}}}}, want: defaultHostForwardTimeout},
-		{name: "images API request", routes: []routing.Candidate{{DispatchPlans: []sdk.DispatchPlan{{Operation: "images.generate", TimeoutProfile: "image"}}}}, want: imageHostForwardTimeout},
-		{name: "image model request", routes: []routing.Candidate{{DispatchPlans: []sdk.DispatchPlan{{Operation: "responses.image_generation", TimeoutProfile: "image"}}}}, want: imageHostForwardTimeout},
-		{
-			name:   "responses image tool request",
-			routes: []routing.Candidate{{DispatchPlans: []sdk.DispatchPlan{{Operation: "responses.image_generation", TimeoutProfile: "image"}}}},
-			want:   imageHostForwardTimeout,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := hostForwardTimeout(tc.routes); got != tc.want {
-				t.Fatalf("hostForwardTimeout() = %s, want %s", got, tc.want)
-			}
-		})
-	}
-}
 
 func TestHostForwardReasoningEffort(t *testing.T) {
 	t.Parallel()

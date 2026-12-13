@@ -85,7 +85,7 @@ func TestServiceOptionsRecordAndNormalize(t *testing.T) {
 	}
 
 	request := service.normalizeRequestInput(requestmonitoring.EventInput{
-		Type:           requestmonitoring.TypeClientClosed,
+		Type:           requestmonitoring.TypeCanceled,
 		Severity:       "bad",
 		Source:         "",
 		Method:         " post ",
@@ -98,8 +98,8 @@ func TestServiceOptionsRecordAndNormalize(t *testing.T) {
 		UpstreamStatus: &accountID,
 		Detail:         map[string]interface{}{"cookie": "session=secret"},
 	}).RequestEvent
-	if request.Type != requestmonitoring.TypeClientClosed || request.Severity != requestmonitoring.SeverityInfo ||
-		request.Source != monitoring.SourceForwarder || request.Method != "POST" || request.DurationMS != 0 ||
+	if request.Type != requestmonitoring.TypeCanceled || request.Severity != requestmonitoring.SeverityInfo ||
+		request.Source != requestmonitoring.SourceHTTP || request.Method != "POST" || request.DurationMS != 0 ||
 		request.Model != "gpt-image-1" || request.Detail["cookie"] != "[REDACTED]" || request.Detail["request_path"] != "/actual/request/path" {
 		t.Fatalf("normalized request = %+v detail=%+v", request, request.Detail)
 	}
@@ -115,7 +115,7 @@ func TestServiceOptionsRecordAndNormalize(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	service.Record(canceled, monitoring.EventInput{Type: monitoring.TypeSystemError})
-	service.RecordRequest(canceled, requestmonitoring.EventInput{Type: requestmonitoring.TypeAPIRequestError})
+	service.RecordRequest(canceled, requestmonitoring.EventInput{Type: requestmonitoring.TypeRejected})
 	service.ResolveBySubject(canceled, monitoring.ResolveQuery{Hash: "hash"})
 	if got := service.queuedEvents.Load(); got != 1 {
 		t.Fatalf("queued events after canceled calls = %d, want 1", got)
@@ -141,7 +141,7 @@ func TestRepositoryPassthroughResolveAndFlush(t *testing.T) {
 		},
 		clearRequestEvents: func(context.Context, *time.Time) (int, error) { return 3, nil },
 		summary:            func(context.Context) (Summary, error) { return Summary{ActiveTotal: 4}, nil },
-		requestSummary:     func(context.Context) (Summary, error) { return Summary{ActiveTotal: 5}, nil },
+		requestSummary:     func(context.Context) (RequestSummary, error) { return RequestSummary{Requests: 5}, nil },
 	}
 	broadcaster := &monitorChangeBroadcasterStub{}
 	service := NewService(repo, WithMonitorChangeBroadcaster(broadcaster))
@@ -161,7 +161,7 @@ func TestRepositoryPassthroughResolveAndFlush(t *testing.T) {
 	if summary, err := service.Summary(t.Context()); err != nil || summary.ActiveTotal != 4 {
 		t.Fatalf("Summary = %+v err=%v", summary, err)
 	}
-	if summary, err := service.RequestSummary(t.Context()); err != nil || summary.ActiveTotal != 5 {
+	if summary, err := service.RequestSummary(t.Context()); err != nil || summary.Requests != 5 {
 		t.Fatalf("RequestSummary = %+v err=%v", summary, err)
 	}
 	if err := service.Resolve(t.Context(), 7); err != nil {
@@ -294,7 +294,7 @@ type monitorRepoStub struct {
 	listRequests       func(context.Context, RequestListFilter) (RequestListResult, error)
 	clearRequestEvents func(context.Context, *time.Time) (int, error)
 	summary            func(context.Context) (Summary, error)
-	requestSummary     func(context.Context) (Summary, error)
+	requestSummary     func(context.Context) (RequestSummary, error)
 
 	autoResolve      []int
 	autoResolveErr   error
@@ -365,11 +365,11 @@ func (m *monitorRepoStub) Summary(ctx context.Context) (Summary, error) {
 	return Summary{}, nil
 }
 
-func (m *monitorRepoStub) RequestSummary(ctx context.Context) (Summary, error) {
+func (m *monitorRepoStub) RequestSummary(ctx context.Context) (RequestSummary, error) {
 	if m.requestSummary != nil {
 		return m.requestSummary(ctx)
 	}
-	return Summary{}, nil
+	return RequestSummary{}, nil
 }
 
 func (m *monitorRepoStub) CleanupExpired(context.Context, time.Time, int) (int, error) {

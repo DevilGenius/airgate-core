@@ -24,7 +24,35 @@ type HostGeneration struct {
 
 type HostGenerator func(context.Context, HostGeneration, func(http.Header, []byte) error) (int, string)
 
-func (h *HostService) generate(ctx context.Context, pluginID string, req hostForwardRequest, stream pb.CoreInvokeService_InvokeStreamServer) (map[string]any, error) {
+func (h *HostService) generate(ctx context.Context, pluginID string, payload []byte, stream pb.CoreInvokeService_InvokeStreamServer) (_ map[string]any, finalErr error) {
+	var generate HostGenerator
+	var code int
+	if h.BeginGeneration != nil {
+		var finish func(int)
+		generate, finish = h.BeginGeneration(ctx, pluginID)
+		defer func() {
+			if code == 0 && finalErr != nil {
+				switch status.Code(finalErr) {
+				case codes.InvalidArgument:
+					code = 400
+				case codes.PermissionDenied:
+					code = 403
+				case codes.Canceled:
+					code = 499
+				default:
+					code = 502
+				}
+			}
+			finish(code)
+		}()
+	}
+	var req hostForwardRequest
+	if err := decodeHostPayload(payload, &req); err != nil {
+		return nil, err
+	}
+	if stream != nil {
+		req.Stream = true
+	}
 	if pluginID == "" || req.UserID <= 0 || req.GroupID < 0 || req.APIKeyID < 0 || req.TaskID < 0 || req.TaskID == 0 && req.APIKeyID != 0 || req.UpstreamTaskID != "" || req.Method != http.MethodPost || req.Stream != (stream != nil) || req.Model == "" || req.Path == "" {
 		return nil, status.Error(codes.InvalidArgument, "invalid generation envelope")
 	}
@@ -32,7 +60,7 @@ func (h *HostService) generate(ctx context.Context, pluginID string, req hostFor
 	if len(body) == 0 || len(body) > 16<<20 {
 		return nil, status.Error(codes.InvalidArgument, "invalid generation payload size")
 	}
-	if h.Generate == nil {
+	if generate == nil {
 		return nil, status.Error(codes.Unavailable, "generation unavailable")
 	}
 	operation := "generate"
@@ -58,7 +86,7 @@ func (h *HostService) generate(ctx context.Context, pluginID string, req hostFor
 	var reply map[string]any
 	var sent bool
 	var sendErr error
-	code, message := h.Generate(ctx, HostGeneration{Plugin: pluginID, Operation: operation, TaskID: req.TaskID, APIKeyID: req.APIKeyID, UserID: req.UserID, GroupID: req.GroupID, Path: req.Path, Model: req.Model, Body: body, Stream: req.Stream}, func(headers http.Header, data []byte) error {
+	code, message := generate(ctx, HostGeneration{Plugin: pluginID, Operation: operation, TaskID: req.TaskID, APIKeyID: req.APIKeyID, UserID: req.UserID, GroupID: req.GroupID, Path: req.Path, Model: req.Model, Body: body, Stream: req.Stream}, func(headers http.Header, data []byte) error {
 		if sendErr != nil {
 			return sendErr
 		}

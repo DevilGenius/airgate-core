@@ -148,6 +148,14 @@ func TestSharedURLAndSummaryRedaction(t *testing.T) {
 	}
 }
 
+func TestShortDiagnosticTextStillRedactsAllIntroducers(t *testing.T) {
+	for _, text := range []string{"sk-12345678", "Bearer\t12345678", "bEaReR\f12345678", "secret:12345678", "api_key=12345678", "12345678@example.test"} {
+		if strings.Contains(SanitizeText(text), "12345678") {
+			t.Fatalf("not redacted: %q", text)
+		}
+	}
+}
+
 func TestDiagnosticDetailFieldPolicy(t *testing.T) {
 	for _, key := range []string{"api_key", "apiKey", "headers_authorization", "access-token", "private-key", "session_id", "password", "nested_client_secret"} {
 		if !IsSensitiveDetailKey(key) {

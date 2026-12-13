@@ -26,7 +26,6 @@ const (
 	RecoveryModeSuccess  = "success"
 	RecoveryModeExternal = "external"
 
-	SourceForwarder      = "forwarder"
 	SourceScheduler      = "scheduler"
 	SourceAccountChecker = "account_checker"
 	SourceTokenRefresh   = "token_refresh"

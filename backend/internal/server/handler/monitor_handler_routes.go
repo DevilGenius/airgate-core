@@ -97,7 +97,7 @@ func (h *MonitorHandler) MonitorRequestSummary(c *gin.Context) {
 		response.Error(c, httpCode, httpCode, message)
 		return
 	}
-	response.Success(c, toMonitorSummaryResp(result))
+	response.Success(c, result)
 }
 
 // MonitorRuntime returns the latest runtime observability snapshot.
@@ -293,7 +293,8 @@ func monitorRequestListFilterFromQuery(c *gin.Context, query dto.MonitorRequestL
 	}
 
 	return appmonitor.RequestListFilter{
-		Severity:       query.Severity,
+		ID: query.ID, Compact: query.Compact,
+		RequestID: strings.TrimSpace(query.RequestID), Severity: query.Severity,
 		Type:           query.Type,
 		Source:         query.Source,
 		APIKeyID:       query.APIKeyID,

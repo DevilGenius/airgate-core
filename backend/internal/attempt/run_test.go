@@ -188,13 +188,21 @@ func TestRunnerRotatesCredentialsWithinLayerWithoutChangingPlan(t *testing.T) {
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
 	r, journal, resolver, plan, req := runnerFixture(t, provider)
+	r.Report = &Report{}
 	for _, id := range []string{"1", "2", "3"} {
 		resolver.accounts = append(resolver.accounts, execution.Account{ID: id, Type: "oauth", Credentials: map[string]string{"plan_type": "team"}})
 	}
 	if _, err := r.Run(t.Context(), plan, req, fakeSink{}); err != nil || !journal.completed || len(journal.records) != 3 {
 		t.Fatal(err, journal.records)
 	}
+	if !r.Report.Started || len(r.Report.Attempts) != 3 || r.Report.Blocked != 0 {
+		t.Fatalf("report: %+v", r.Report)
+	}
 	for i, record := range journal.records {
+		a := r.Report.Attempts[i]
+		if a.Record.AttemptID != record.AttemptID || a.Completed != (i == 2) || a.Repair || (i < 2 && a.HTTPStatus != 429) {
+			t.Fatalf("dispatch %d: %+v", i, a)
+		}
 		if record.AccountID != resolver.accounts[i].ID || record.ExecutionModel != "first" {
 			t.Fatalf("attempt %d unexpectedly reused a credential or changed layers: %+v", i+1, record)
 		}
@@ -350,9 +358,13 @@ func TestRunnerFallsBackWhenCredentialWasRevokedBeforeSend(t *testing.T) {
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
 	runner, journal, _, plan, req := runnerFixture(t, provider)
+	runner.Report = &Report{}
 	runner.Controller.Admission = revokeFirstAdmission{fakeAdmission{&fakePermit{}}}
 	if _, err := runner.Run(t.Context(), plan, req, fakeSink{}); err != nil {
 		t.Fatal(err)
+	}
+	if runner.Report.Blocked != 1 || len(runner.Report.Attempts) != 1 || runner.Report.Attempts[0].Record.EffectiveModel != "backup" {
+		t.Fatalf("admission counted as Execute: %+v", runner.Report)
 	}
 	if len(journal.records) != 2 || journal.records[1].EffectiveModel != "backup" || len(journal.delivered) != 1 {
 		t.Fatalf("unexpected fallback journal: %+v", journal.records)

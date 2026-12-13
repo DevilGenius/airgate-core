@@ -10,20 +10,17 @@ import (
 )
 
 type runtimeFeatureApplier struct {
-	monitor   *appmonitor.Service
-	forwarder *plugin.Forwarder
-	plugins   *plugin.Manager
+	monitor *appmonitor.Service
+	plugins *plugin.Manager
 }
 
 func newRuntimeFeatureApplier(
 	monitor *appmonitor.Service,
-	forwarder *plugin.Forwarder,
 	plugins *plugin.Manager,
 ) *runtimeFeatureApplier {
 	return &runtimeFeatureApplier{
-		monitor:   monitor,
-		forwarder: forwarder,
-		plugins:   plugins,
+		monitor: monitor,
+		plugins: plugins,
 	}
 }
 
@@ -44,26 +41,13 @@ func (a *runtimeFeatureApplier) ApplyRuntimeFeatures(ctx context.Context, state 
 		}
 	}
 
-	monitorEnabled := a.monitor != nil && a.monitor.RequestTraceEnabled()
-	forwarderEnabled := a.forwarder != nil && a.forwarder.RequestTraceEnabled()
-	if monitorEnabled == state.RequestTraceEnabled && forwarderEnabled == state.RequestTraceEnabled {
+	if a.monitor == nil || a.monitor.RequestTraceEnabled() == state.RequestTraceEnabled {
 		return nil
 	}
+	a.monitor.SetRequestTraceEnabled(state.RequestTraceEnabled)
 	if state.RequestTraceEnabled {
-		if a.monitor != nil {
-			a.monitor.SetRequestTraceEnabled(true)
-		}
-		if a.forwarder != nil {
-			a.forwarder.SetRequestTraceEnabled(true)
-		}
 		slog.Warn("monitor_request_trace_enabled", "retention", "permanent", "raw_request_bodies", true, "source", "system_settings")
 		return nil
-	}
-	if a.forwarder != nil {
-		a.forwarder.SetRequestTraceEnabled(false)
-	}
-	if a.monitor != nil {
-		a.monitor.SetRequestTraceEnabled(false)
 	}
 	slog.Info("monitor_request_trace_disabled", "source", "system_settings")
 	return nil

@@ -40,13 +40,13 @@ import (
 //   - 不要求插件持有 admin_api_key——broker 子进程隧道天然互信，但仍然要做
 //     capability 级权限隔离。
 type HostService struct {
-	Generate    HostGenerator
-	db          *ent.Client
-	manager     *Manager
-	scheduler   *scheduler.Scheduler
-	concurrency *scheduler.ConcurrencyManager
-	calculator  *billing.Calculator
-	recorder    *billing.Recorder
+	BeginGeneration func(context.Context, string) (HostGenerator, func(int))
+	db              *ent.Client
+	manager         *Manager
+	scheduler       *scheduler.Scheduler
+	concurrency     *scheduler.ConcurrencyManager
+	calculator      *billing.Calculator
+	recorder        *billing.Recorder
 }
 
 // NewHostService 构造 HostService 工厂。
@@ -228,11 +228,7 @@ func (h *HostService) invoke(
 	case hostMethodGroupsList:
 		return h.listGroups(ctx)
 	case hostMethodGatewayForward:
-		var req hostForwardRequest
-		if err := decodeHostPayload(payload, &req); err != nil {
-			return nil, err
-		}
-		return h.generate(ctx, pluginID, req, nil)
+		return h.generate(ctx, pluginID, payload, nil)
 	case hostMethodPlatformsList:
 		return h.listPlatforms(ctx)
 	case hostMethodModelsList:
@@ -323,12 +319,7 @@ func (h *HostService) invokeStream(
 ) error {
 	switch first.Method {
 	case hostMethodGatewayForward:
-		var req hostForwardRequest
-		if err := decodeHostPayload(first.Payload, &req); err != nil {
-			return err
-		}
-		req.Stream = true
-		_, err := h.generate(ctx, pluginID, req, stream)
+		_, err := h.generate(ctx, pluginID, first.Payload, stream)
 		return err
 	default:
 		return status.Errorf(codes.Unimplemented, "unknown host stream method: %s", first.Method)
@@ -554,7 +545,7 @@ func (h *HostService) selectAccount(ctx context.Context, req hostSelectAccountRe
 // probeForward 黑盒探测：自动调度 + 直接执行 + 反馈状态机。
 // 内部 worker，由 pluginHostHandle.ProbeForward 在 capability 校验后调用。
 //
-// 与普通 forwarder 的区别：
+// 与普通生成请求的区别：
 //   - 不写 usage_log（recorder 完全不参与）
 //   - 不扣用户余额
 //   - 不消耗用户配额
@@ -718,20 +709,6 @@ func (h *HostService) reportAccountResult(ctx context.Context, req hostReportAcc
 		Reason: req.ErrorMsg,
 	})
 	return map[string]interface{}{"ok": true}, nil
-}
-
-// maxHostForwardAttempts 最大 failover 次数，与 Forwarder 保持一致。
-const (
-	maxHostForwardAttempts    = 3
-	defaultHostForwardTimeout = 120 * time.Second
-	imageHostForwardTimeout   = 300 * time.Second
-)
-
-func hostForwardTimeout(routes []routing.Candidate) time.Duration {
-	if len(routes) > 0 && hasImageTimeoutProfile(routes[0].DispatchPlans) {
-		return imageHostForwardTimeout
-	}
-	return defaultHostForwardTimeout
 }
 
 func (h *HostService) hostForwardSellRate(_ context.Context, req hostForwardRequest) (float64, error) {
@@ -1108,15 +1085,6 @@ func hostForwardMethodFromString(method string) string {
 		return http.MethodPost
 	}
 	return method
-}
-
-func hasImageTimeoutProfile(plans []sdk.DispatchPlan) bool {
-	for _, plan := range plans {
-		if strings.EqualFold(strings.TrimSpace(plan.TimeoutProfile), "image") {
-			return true
-		}
-	}
-	return false
 }
 
 func dispatchSchedulingModels(plans []sdk.DispatchPlan, fallback string) []string {

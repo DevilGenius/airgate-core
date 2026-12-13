@@ -3,7 +3,7 @@ import { Card } from '../../../shared/components/Card';
 import { useTranslation } from 'react-i18next';
 import { Activity, AlertTriangle, Cpu, Database } from 'lucide-react';
 import { fmtNum } from '../../../shared/columns/usageColumns';
-import type { MonitorRuntimeResp, MonitorSummaryResp } from '../../../shared/types';
+import type { MonitorRequestSummary, MonitorRuntimeResp, MonitorSummaryResp } from '../../../shared/types';
 
 function formatDuration(ms?: number) {
   if (!ms || ms <= 0) return '-';
@@ -208,56 +208,12 @@ function RuntimeCacheDetails({
   );
 }
 
-function RuntimeQueueDetails({
-  avgWaitLabel,
-  capacity,
-  capacityLabel,
-  enqueuedLabel,
-  poolsLabel,
-  rejectedLabel,
-  timeoutLabel,
-  waitersLabel,
-  wokenLabel,
-}: {
-  avgWaitLabel: string;
+function RuntimeQueueDetails({ capacity, waitersLabel }: {
   capacity?: MonitorRuntimeResp['capacity'];
-  capacityLabel: string;
-  enqueuedLabel: string;
-  poolsLabel: string;
-  rejectedLabel: string;
-  timeoutLabel: string;
   waitersLabel: string;
-  wokenLabel: string;
 }) {
   return (
     <span className="grid min-w-0 grid-cols-[minmax(0,1fr)_0.75rem_minmax(0,1fr)] items-center gap-y-0.5">
-      <RuntimeMetric
-        label={capacityLabel}
-        value={ratioText(capacity?.capacity_queue_waiters, capacity?.capacity_queue_max_total_waiters)}
-      />
-      <DetailSeparator />
-      <RuntimeMetric
-        label={enqueuedLabel}
-        value={`+${fmtNum(capacity?.capacity_queue_enqueued_delta ?? 0)}`}
-      />
-      <RuntimeMetric
-        label={poolsLabel}
-        value={`${fmtNum(capacity?.capacity_queue_waiting_pools ?? 0)} (${fmtNum(capacity?.capacity_queue_max_pool_waiters ?? 0)}/${fmtNum(capacity?.capacity_queue_max_waiters_per_pool ?? 0)})`}
-      />
-      <DetailSeparator />
-      <RuntimeMetric
-        label={wokenLabel}
-        value={`+${fmtNum(capacity?.capacity_queue_woken_delta ?? 0)}`}
-      />
-      <RuntimeMetric
-        label={avgWaitLabel}
-        value={formatDuration(capacity?.capacity_queue_wait_avg_ms)}
-      />
-      <DetailSeparator />
-      <RuntimeMetric
-        label={`${timeoutLabel}/${rejectedLabel}`}
-        value={`+${fmtNum(capacity?.capacity_queue_timeout_delta ?? 0)}/+${fmtNum(capacity?.capacity_queue_rejected_delta ?? 0)}`}
-      />
       <RuntimeMetric
         label={waitersLabel}
         value={`${fmtNum(capacity?.message_waiters ?? 0)} (${fmtNum(capacity?.max_account_waiters ?? 0)})`}
@@ -358,8 +314,7 @@ function DependencyLatencyValue({
   );
 }
 
-function summaryValue(active: number, total: number, showActiveRatio: boolean) {
-  if (!showActiveRatio) return fmtNum(total);
+function summaryValue(active: number, total: number) {
   return `${fmtNum(active)} / ${fmtNum(total)}`;
 }
 
@@ -387,13 +342,30 @@ function SummaryMiniStat({
   );
 }
 
-function MonitorSummaryCard({
-  showActiveCounts,
-  summary,
-}: {
-  showActiveCounts: boolean;
-  summary?: MonitorSummaryResp;
-}) {
+function RequestSummaryCard({ data }: { data?: MonitorRequestSummary }) {
+  const { t } = useTranslation();
+  const rate = (n: number, total: number) => total ? `${(100 * n / total).toFixed(1)}%` : '—';
+  const values = data && [
+    fmtNum(data.requests), fmtNum(data.attempts),
+    rate(data.succeeded, data.requests - data.canceled), rate(data.completed, data.attempts),
+    `${data.failed}/${data.rejected}/${data.canceled}`, `${data.retries}/${data.repairs}`,
+  ];
+  return (
+    <Card density="compact" className="ag-dashboard-metric ag-monitor-runtime-card h-[190px]">
+      <Card.Content className="flex h-full flex-col p-3">
+        <div className="flex justify-between text-sm font-semibold">{t('monitor.request_summary')}<Activity className="size-5 text-primary" /></div>
+        <div className="mt-auto grid grid-cols-2 gap-1.5">
+          {['requests', 'attempts', 'request_rate', 'attempt_rate', 'failures', 'retries'].map((key, i) => (
+            <SummaryMiniStat key={key} label={t(`monitor.metric_${key}`)} value={values?.[i] ?? '—'}
+              tone={i % 2 ? 'bg-sky-400 ring-sky-400/30' : 'bg-emerald-400 ring-emerald-400/30'} />
+          ))}
+        </div>
+      </Card.Content>
+    </Card>
+  );
+}
+
+function MonitorSummaryCard({ summary }: { summary?: MonitorSummaryResp }) {
   const { t } = useTranslation();
   return (
     <Card density="compact" className="ag-dashboard-metric ag-monitor-runtime-card h-[190px]">
@@ -413,12 +385,12 @@ function MonitorSummaryCard({
           <SummaryMiniStat
             label={t('monitor.critical')}
             tone="bg-black text-white ring-black dark:bg-black dark:text-white dark:ring-zinc-600"
-            value={summaryValue(summary?.critical_active_total ?? 0, summary?.critical_total ?? 0, showActiveCounts)}
+            value={summaryValue(summary?.critical_active_total ?? 0, summary?.critical_total ?? 0)}
           />
           <SummaryMiniStat
             label={t('monitor.error')}
             tone="bg-rose-100 text-rose-600 ring-rose-200 dark:bg-rose-400/15 dark:text-rose-300 dark:ring-rose-400/25"
-            value={summaryValue(summary?.error_active_total ?? 0, summary?.error_total ?? 0, showActiveCounts)}
+            value={summaryValue(summary?.error_active_total ?? 0, summary?.error_total ?? 0)}
           />
           <SummaryMiniStat
             label={t('monitor.warning')}
@@ -447,11 +419,13 @@ function MonitorSummaryCard({
 }
 
 export function MonitorRuntimeStats({
-  showActiveCounts = true,
+  requestTable,
+  requestSummary,
   snapshot,
   summary,
 }: {
-  showActiveCounts?: boolean;
+  requestTable: boolean;
+  requestSummary?: MonitorRequestSummary;
   snapshot?: MonitorRuntimeResp;
   summary?: MonitorSummaryResp;
 }) {
@@ -481,7 +455,7 @@ export function MonitorRuntimeStats({
 
   return (
     <div className="ag-overview-metrics-grid mb-6 grid gap-3">
-      <MonitorSummaryCard showActiveCounts={showActiveCounts} summary={summary} />
+      {requestTable ? <RequestSummaryCard data={requestSummary} /> : <MonitorSummaryCard summary={summary} />}
       <RuntimeCard
         details={[
           percentileDetail(
@@ -550,17 +524,7 @@ export function MonitorRuntimeStats({
             `PG wait +${fmtNum(postgres?.wait_count_delta ?? 0)}`,
             `Redis timeout +${fmtNum(redis?.timeout_delta ?? 0)}`,
           ]),
-          <RuntimeQueueDetails
-            avgWaitLabel={t('monitor.runtime_queue_wait_avg')}
-            capacity={capacity}
-            capacityLabel={t('monitor.runtime_capacity_queue')}
-            enqueuedLabel={t('monitor.runtime_queue_enqueued')}
-            poolsLabel={t('monitor.runtime_waiting_pools')}
-            rejectedLabel={t('monitor.runtime_queue_rejected')}
-            timeoutLabel={t('monitor.runtime_queue_timeout')}
-            waitersLabel={t('monitor.runtime_waiters')}
-            wokenLabel={t('monitor.runtime_queue_woken')}
-          />,
+          <RuntimeQueueDetails capacity={capacity} waitersLabel={t('monitor.runtime_waiters')} />,
         ]}
         icon={<Database className="h-5 w-5" />}
         label={t('monitor.runtime_dependencies')}

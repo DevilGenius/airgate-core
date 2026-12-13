@@ -365,7 +365,7 @@ airgate-core/
 │   ├── cmd/server/           # 入口
 │   ├── internal/
 │   │   ├── server/           # HTTP 路由 + 中间件
-│   │   ├── plugin/           # 插件生命周期 + 市场 + 转发
+│   │   ├── plugin/           # 插件生命周期、市场和执行适配
 │   │   ├── scheduler/        # 账号调度
 │   │   ├── billing/          # 计费与用量
 │   │   ├── ratelimit/        # 限流

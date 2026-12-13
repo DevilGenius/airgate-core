@@ -41,13 +41,11 @@ func TestAdditionalNormalizeAndSanitizeBranches(t *testing.T) {
 		input string
 		want  string
 	}{
-		{requestmonitoring.TypeAPIRequestError, requestmonitoring.TypeAPIRequestError},
-		{requestmonitoring.TypePluginRouteError, requestmonitoring.TypePluginRouteError},
-		{requestmonitoring.TypePluginForwardRetry, requestmonitoring.TypePluginForwardRetry},
-		{requestmonitoring.TypePluginForwardError, requestmonitoring.TypePluginForwardError},
-		{requestmonitoring.TypeClientRequestError, requestmonitoring.TypeClientRequestError},
-		{requestmonitoring.TypeClientClosed, requestmonitoring.TypeClientClosed},
-		{"unknown", requestmonitoring.TypeAPIRequestError},
+		{requestmonitoring.TypeSucceeded, requestmonitoring.TypeSucceeded},
+		{requestmonitoring.TypeFailed, requestmonitoring.TypeFailed},
+		{requestmonitoring.TypeCanceled, requestmonitoring.TypeCanceled},
+		{requestmonitoring.TypeRejected, requestmonitoring.TypeRejected},
+		{"unknown", requestmonitoring.TypeFailed},
 	} {
 		if got := normalizeRequestType(item.input); got != item.want {
 			t.Fatalf("normalizeRequestType(%q) = %q, want %q", item.input, got, item.want)
@@ -93,12 +91,8 @@ func TestAdditionalNormalizeAndSanitizeBranches(t *testing.T) {
 		}
 	}
 	for _, eventType := range []string{
-		requestmonitoring.TypePluginRouteError,
-		requestmonitoring.TypePluginForwardRetry,
-		requestmonitoring.TypePluginForwardError,
-		requestmonitoring.TypeClientRequestError,
-		requestmonitoring.TypeClientClosed,
-		requestmonitoring.TypeAPIRequestError,
+		requestmonitoring.TypeSucceeded, requestmonitoring.TypeFailed,
+		requestmonitoring.TypeRejected, requestmonitoring.TypeCanceled,
 	} {
 		if defaultRequestTitle(eventType) == "" {
 			t.Fatalf("default request title missing for %s", eventType)
@@ -117,13 +111,13 @@ func TestAdditionalNormalizeAndSanitizeBranches(t *testing.T) {
 	if got := defaultHashMaterial(Event{Type: monitoring.TypeTaskError, PluginID: "p", TaskType: "t", ErrorCode: "e"}); !strings.Contains(got, "t") {
 		t.Fatalf("task hash material = %q", got)
 	}
-	if got := defaultRequestHashMaterial(RequestEvent{Type: requestmonitoring.TypePluginForwardError, PluginID: "p", Endpoint: "/v1", ErrorCode: "e"}); !strings.Contains(got, "p") {
+	if got := defaultRequestHashMaterial(RequestEvent{Type: requestmonitoring.TypeFailed, PluginID: "p", Endpoint: "/v1", ErrorCode: "e"}); !strings.Contains(got, "p") {
 		t.Fatalf("plugin forward request hash material = %q", got)
 	}
-	if got := defaultRequestHashMaterial(RequestEvent{Type: requestmonitoring.TypePluginForwardRetry, PluginID: "p", Endpoint: "/v1", ErrorCode: "e"}); !strings.Contains(got, "p") {
+	if got := defaultRequestHashMaterial(RequestEvent{Type: requestmonitoring.TypeSucceeded, PluginID: "p", Endpoint: "/v1", ErrorCode: "e"}); !strings.Contains(got, "p") {
 		t.Fatalf("plugin forward retry hash material = %q", got)
 	}
-	if got := defaultRequestHashMaterial(RequestEvent{Type: requestmonitoring.TypeAPIRequestError, Method: "POST", Endpoint: "/v1", ErrorCode: "e"}); !strings.Contains(got, "POST") {
+	if got := defaultRequestHashMaterial(RequestEvent{Type: requestmonitoring.TypeRejected, Method: "POST", Endpoint: "/v1", ErrorCode: "e"}); !strings.Contains(got, "POST") {
 		t.Fatalf("default request hash material = %q", got)
 	}
 
@@ -162,11 +156,11 @@ func TestAdditionalNormalizeAndSanitizeBranches(t *testing.T) {
 
 func TestAdditionalQueueRecoveryAndRedisBranches(t *testing.T) {
 	service := NewService(nil, WithQueueSize(1))
-	service.RecordRequest(t.Context(), requestmonitoring.EventInput{Type: requestmonitoring.TypeAPIRequestError})
+	service.RecordRequest(t.Context(), requestmonitoring.EventInput{Type: requestmonitoring.TypeSucceeded})
 	if service.queuedEvents.Load() != 1 {
 		t.Fatalf("RecordRequest queued = %d, want 1", service.queuedEvents.Load())
 	}
-	service.RecordRequest(t.Context(), requestmonitoring.EventInput{Type: requestmonitoring.TypeAPIRequestError})
+	service.RecordRequest(t.Context(), requestmonitoring.EventInput{Type: requestmonitoring.TypeRejected})
 	if service.droppedEvents.Load() != 1 {
 		t.Fatalf("RecordRequest dropped = %d, want 1", service.droppedEvents.Load())
 	}

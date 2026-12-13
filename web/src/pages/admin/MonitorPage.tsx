@@ -59,16 +59,10 @@ const MONITOR_FILTER_STORAGE_KEY = STORAGE_KEYS.ui.adminMonitorFilters;
 const MONITOR_AUTO_REFRESH_STORAGE_KEY = STORAGE_KEYS.ui.adminMonitorAutoRefresh;
 const MONITOR_AUTO_REFRESH_OPTIONS = [0, 5, 15, 30] as const;
 const MONITOR_REQUEST_TYPE_IDS = [
-  'api_request_error',
-  'plugin_route_error',
-  'plugin_forward_retry',
-  'plugin_forward_error',
-  'client_request_error',
-  'client_closed_request',
+  'succeeded', 'failed', 'rejected', 'canceled',
 ];
 const MONITOR_EVENT_STATUS_IDS: readonly string[] = ['active', 'resolved'];
 const MONITOR_EVENT_SOURCE_IDS: readonly string[] = [
-  'forwarder',
   'scheduler',
   'account_checker',
   'token_refresh',
@@ -77,7 +71,7 @@ const MONITOR_EVENT_SOURCE_IDS: readonly string[] = [
   'monitor_worker',
 ];
 const MONITOR_EVENT_SEVERITY_IDS: readonly string[] = ['critical', 'error', 'warning', 'info'];
-const MONITOR_REQUEST_SEVERITY_IDS: readonly string[] = ['warning', 'info'];
+const MONITOR_REQUEST_SOURCES = ['http', 'host'];
 const MONITOR_EVENT_TYPE_IDS: readonly string[] = [
   'scheduler_error',
   'upstream_account_error',
@@ -106,7 +100,7 @@ const MONITOR_FILTER_KEYS = {
     groupID: `${MONITOR_FILTER_STORAGE_KEY}:requests:group_id`,
     groupLabel: `${MONITOR_FILTER_STORAGE_KEY}:requests:group_label`,
     httpStatus: `${MONITOR_FILTER_STORAGE_KEY}:requests:http_status`,
-    severity: `${MONITOR_FILTER_STORAGE_KEY}:requests:severity`,
+    source: `${MONITOR_FILTER_STORAGE_KEY}:requests:source`,
     timeRange: `${MONITOR_FILTER_STORAGE_KEY}:requests:time_range`,
     to: `${MONITOR_FILTER_STORAGE_KEY}:requests:to`,
     type: `${MONITOR_FILTER_STORAGE_KEY}:requests:type`,
@@ -127,7 +121,7 @@ const MONITOR_REQUEST_FILTER_STORAGE_KEYS: Partial<Record<keyof MonitorRequestLi
   api_key_id: MONITOR_FILTER_KEYS.requests.apiKeyID,
   group_id: MONITOR_FILTER_KEYS.requests.groupID,
   http_status: MONITOR_FILTER_KEYS.requests.httpStatus,
-  severity: MONITOR_FILTER_KEYS.requests.severity,
+  source: MONITOR_FILTER_KEYS.requests.source,
   type: MONITOR_FILTER_KEYS.requests.type,
   user_id: MONITOR_FILTER_KEYS.requests.userID,
 };
@@ -239,7 +233,7 @@ function readInitialMonitorState() {
     from: requestsTimeRange.from,
     group_id: groupID,
     http_status: readStoredString(MONITOR_FILTER_KEYS.requests.httpStatus) || undefined,
-    severity: readStoredOptions(MONITOR_FILTER_KEYS.requests.severity, MONITOR_REQUEST_SEVERITY_IDS),
+    source: readStoredOptions(MONITOR_FILTER_KEYS.requests.source, MONITOR_REQUEST_SOURCES),
     to: requestsTimeRange.to,
     type: readStoredOptions(MONITOR_FILTER_KEYS.requests.type, MONITOR_REQUEST_TYPE_IDS),
     user_id: userID,
@@ -301,6 +295,7 @@ export default function MonitorPage() {
   }), [cursor?.id, cursor?.updated_at, filters, pageSize]);
   const requestListParams = useMemo<MonitorRequestListQuery>(() => ({
     ...requestFilters,
+    compact: true,
     cursor: requestCursor?.created_at,
     cursor_id: requestCursor?.id,
     limit: requestPageSize,
@@ -561,13 +556,14 @@ export default function MonitorPage() {
   const clearRequestFilters = useCallback(() => {
     setRequestTimeRangePreset('all');
     writeStoredString(MONITOR_FILTER_KEYS.requests.type, undefined);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.severity, undefined);
+    writeStoredString(MONITOR_FILTER_KEYS.requests.source, undefined);
     writeStoredTimeRange(MONITOR_FILTER_KEYS.requests, 'all');
     startTransition(() => {
       setRequestFilters((prev) => ({
         ...prev,
+        request_id: undefined,
         from: undefined,
-        severity: undefined,
+        source: undefined,
         to: undefined,
         type: undefined,
       }));
@@ -602,26 +598,13 @@ export default function MonitorPage() {
     });
   }, [resetRequestPagination]);
 
-  const updateRequestClassificationFilters = useCallback((type?: string, severity?: string) => {
-    writeStoredString(MONITOR_FILTER_KEYS.requests.type, type);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.severity, severity);
-    setRequestFilters((prev) => ({ ...prev, type, severity }));
-    resetRequestPagination();
-  }, [resetRequestPagination]);
-
   const toggleRequestClassificationFilter = useCallback((groupID: string, value: string) => {
-    if (groupID === 'severity') {
-      updateRequestClassificationFilters(
-        requestFilters.type,
-        toggleFilterValue(requestFilters.severity, value, MONITOR_REQUEST_SEVERITY_IDS),
-      );
-      return;
+    if (groupID === 'source') {
+      updateRequestFilter('source', toggleFilterValue(requestFilters.source, value, MONITOR_REQUEST_SOURCES));
+    } else {
+      updateRequestFilter('type', toggleFilterValue(requestFilters.type, value, MONITOR_REQUEST_TYPE_IDS));
     }
-    updateRequestClassificationFilters(
-      toggleFilterValue(requestFilters.type, value, MONITOR_REQUEST_TYPE_IDS),
-      requestFilters.severity,
-    );
-  }, [requestFilters.severity, requestFilters.type, updateRequestClassificationFilters]);
+  }, [requestFilters.source, requestFilters.type, updateRequestFilter]);
 
   const toggleRequestFilter = useCallback((groupID: string, value: string) => {
     if (groupID === 'time_range') {
@@ -824,9 +807,7 @@ export default function MonitorPage() {
   const severityOptions: SelectOption[] = [
     ...MONITOR_EVENT_SEVERITY_IDS.map((id) => ({ id, label: t(`monitor.severity_${id}`, id) })),
   ];
-  const requestSeverityOptions: SelectOption[] = [
-    ...MONITOR_REQUEST_SEVERITY_IDS.map((id) => ({ id, label: t(`monitor.request_severity_${id}`, id) })),
-  ];
+  const requestSourceOptions = MONITOR_REQUEST_SOURCES.map((id) => ({ id, label: id.toUpperCase() }));
   const typeOptions: SelectOption[] = [
     ...MONITOR_EVENT_TYPE_IDS.map((id) => ({ id, label: t(`monitor.type_${id}`, id) })),
   ];
@@ -838,7 +819,7 @@ export default function MonitorPage() {
   const selectedEventStatuses = filterValues(filters.status, MONITOR_EVENT_STATUS_IDS);
   const selectedEventSources = filterValues(filters.source, MONITOR_EVENT_SOURCE_IDS);
   const selectedRequestTypes = filterValues(requestFilters.type, MONITOR_REQUEST_TYPE_IDS);
-  const selectedRequestSeverities = filterValues(requestFilters.severity, MONITOR_REQUEST_SEVERITY_IDS);
+  const selectedRequestSources = filterValues(requestFilters.source, MONITOR_REQUEST_SOURCES);
 
   const columns = useMonitorColumns({
     onResolve: resolveMutation.mutate,
@@ -895,7 +876,6 @@ export default function MonitorPage() {
   const activeIsTableFetching = isRequestTable
     ? hasRequestRows && isRequestPlaceholderData && isRequestFetching && !showRequestInitialLoading
     : hasRows && isPlaceholderData && isFetching && !showInitialLoading;
-  const activeSummary = isRequestTable ? requestSummaryQuery.data : summaryQuery.data;
   const activeRefreshBusy = isRequestTable
     ? isRequestFetching || requestSummaryQuery.isFetching
     : isFetching || summaryQuery.isFetching;
@@ -914,7 +894,7 @@ export default function MonitorPage() {
 
   return (
     <div>
-      <MonitorRuntimeStats showActiveCounts={!isRequestTable} snapshot={runtimeQuery.data} summary={activeSummary} />
+      <MonitorRuntimeStats requestTable={isRequestTable} requestSummary={requestSummaryQuery.data} snapshot={runtimeQuery.data} summary={summaryQuery.data} />
       <TablePage
         className="ag-monitor-page ag-toolbar-standard-page"
         footer={(
@@ -957,10 +937,10 @@ export default function MonitorPage() {
                         selectedValues: selectedRequestTypes,
                       },
                       {
-                        id: 'severity',
-                        label: t('monitor.severity'),
-                        options: requestSeverityOptions,
-                        selectedValues: selectedRequestSeverities,
+                        id: 'source',
+                        label: t('monitor.source'),
+                        options: requestSourceOptions,
+                        selectedValues: selectedRequestSources,
                       },
                       {
                         defaultValue: 'all',
@@ -978,7 +958,21 @@ export default function MonitorPage() {
                   />
                   <div className={MONITOR_TOOLBAR_CONTROL_CLASS}>
                     <input
-                      aria-label={t('monitor.error_code')}
+                      aria-label="Request ID"
+                      autoComplete="off"
+                      className="input input--sm w-full"
+                      placeholder="Request ID"
+                      value={requestFilters.request_id ?? ''}
+                      onChange={(event) => {
+                        const id = event.target.value.trim();
+                        setRequestFilters((prev) => ({ ...prev, request_id: id || undefined }));
+                        resetRequestPagination();
+                      }}
+                    />
+                  </div>
+                  <div className={MONITOR_TOOLBAR_CONTROL_CLASS}>
+                    <input
+                      aria-label={t('monitor.http_status_filter_placeholder')}
                       autoComplete="off"
                       className="input input--sm w-full"
                       placeholder={t('monitor.http_status_filter_placeholder')}

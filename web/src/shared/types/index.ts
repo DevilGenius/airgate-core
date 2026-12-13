@@ -1086,7 +1086,47 @@ export interface MonitorListQuery {
   cursor_id?: number;
 }
 
+export interface MonitorRequestSummary {
+  requests: number;
+  succeeded: number;
+  failed: number;
+  rejected: number;
+  canceled: number;
+  attempts: number;
+  completed: number;
+  retries: number;
+  repairs: number;
+  blocked: number;
+}
+
+export interface MonitorAttempt {
+  attempt_id: string;
+  kind: 'initial' | 'retry' | 'repair';
+  route_id: string;
+  layer: number;
+  platform: string;
+  account_id: string;
+  protocol: string;
+  effective_model: string;
+  execution_model: string;
+  duration_ms: number;
+  committed: boolean;
+  completed: boolean;
+  status: string;
+  evidence: string;
+  failure_class?: string;
+  failure_scope?: string;
+  upstream_status?: number;
+  timing: { ws_dial_ms?: number; first_event_ms?: number; first_token_ms?: number };
+  meter_state: string;
+  meter_scheme?: string;
+  usage?: Record<string, string>[];
+}
+
 export interface MonitorRequestEventResp {
+  attempts?: MonitorAttempt[];
+  settlement?: string;
+  trace_hash?: string;
   id: number;
   type: string;
   severity: MonitorSeverity;
@@ -1129,6 +1169,9 @@ export interface MonitorRequestListResp {
 }
 
 export interface MonitorRequestListQuery {
+  id?: number;
+  compact?: boolean;
+  request_id?: string;
   severity?: string;
   type?: string;
   source?: string;
@@ -1207,19 +1250,6 @@ export interface MonitorRuntimeCapacityResp {
   waiting_accounts: number;
   concurrency_reject_delta: number;
   queue_full_delta: number;
-  capacity_queue_waiters: number;
-  capacity_queue_waiting_pools: number;
-  capacity_queue_max_pool_waiters: number;
-  capacity_queue_max_waiters_per_pool: number;
-  capacity_queue_max_total_waiters: number;
-  capacity_queue_enqueued_delta: number;
-  capacity_queue_woken_delta: number;
-  capacity_queue_timeout_delta: number;
-  capacity_queue_rejected_delta: number;
-  capacity_queue_canceled_delta: number;
-  capacity_queue_wait_avg_ms: number;
-  capacity_queue_wait_samples_delta: number;
-  capacity_queue_wait_duration_ms_delta: number;
 }
 
 export interface MonitorRuntimeDependenciesResp {

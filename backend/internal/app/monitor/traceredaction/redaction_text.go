@@ -1,6 +1,9 @@
 package traceredaction
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 var (
 	textURLPattern = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'<>]+`)
@@ -16,6 +19,11 @@ var (
 
 // SanitizeText is for diagnostic summaries, not prompts or arbitrary body text.
 func SanitizeText(text string) string {
+	// The patterns below need a colon, equals sign, email separator, literal
+	// sk- or Bearer's ASCII whitespace. Most protocol/model labels have none.
+	if !strings.ContainsAny(text, ":=@ \t\n\r\f") && !strings.Contains(text, "sk-") {
+		return text
+	}
 	text = textURLPattern.ReplaceAllStringFunc(text, SanitizeURL)
 	text = bearerPattern.ReplaceAllString(text, "Bearer [REDACTED]")
 	text = skKeyPattern.ReplaceAllString(text, "sk-[REDACTED]")

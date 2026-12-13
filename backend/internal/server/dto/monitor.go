@@ -1,6 +1,9 @@
 package dto
 
-import "encoding/json"
+import (
+	"encoding/json"
+	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
+)
 
 // MonitorListQuery describes admin monitor event list filters.
 type MonitorListQuery struct {
@@ -64,6 +67,9 @@ type MonitorListResp struct {
 
 // MonitorRequestListQuery describes admin request monitor event list filters.
 type MonitorRequestListQuery struct {
+	ID              int    `form:"id" binding:"omitempty,gt=0"`
+	Compact         bool   `form:"compact"`
+	RequestID       string `form:"request_id"`
 	Severity        string `form:"severity"`
 	Type            string `form:"type"`
 	Source          string `form:"source"`
@@ -89,35 +95,37 @@ type MonitorRequestListQuery struct {
 
 // MonitorRequestEventResp is one request monitor event response row.
 type MonitorRequestEventResp struct {
-	ID                  int                    `json:"id"`
-	Type                string                 `json:"type"`
-	Severity            string                 `json:"severity"`
-	Source              string                 `json:"source"`
-	Hash                string                 `json:"hash"`
-	TraceHash           string                 `json:"trace_hash,omitempty"`
-	Fingerprint         string                 `json:"fingerprint,omitempty"`
-	Title               string                 `json:"title"`
-	Message             string                 `json:"message"`
-	RequestID           string                 `json:"request_id,omitempty"`
-	APIKeyID            *int                   `json:"api_key_id,omitempty"`
-	APIKeyNameSnapshot  string                 `json:"api_key_name_snapshot,omitempty"`
-	UserID              *int                   `json:"user_id,omitempty"`
-	UserEmailSnapshot   string                 `json:"user_email_snapshot,omitempty"`
-	GroupID             *int                   `json:"group_id,omitempty"`
-	AccountID           *int                   `json:"account_id,omitempty"`
-	AccountNameSnapshot string                 `json:"account_name_snapshot,omitempty"`
-	Platform            string                 `json:"platform,omitempty"`
-	PluginID            string                 `json:"plugin_id,omitempty"`
-	Method              string                 `json:"method,omitempty"`
-	Endpoint            string                 `json:"endpoint,omitempty"`
-	Model               string                 `json:"model,omitempty"`
-	HTTPStatus          *int                   `json:"http_status,omitempty"`
-	UpstreamStatus      *int                   `json:"upstream_status,omitempty"`
-	ErrorCode           string                 `json:"error_code,omitempty"`
-	DurationMS          int64                  `json:"duration_ms,omitempty"`
-	CreatedAt           string                 `json:"created_at"`
-	ExpiresAt           string                 `json:"expires_at"`
-	Detail              map[string]interface{} `json:"detail,omitempty"`
+	Attempts            []appmonitor.ExecutionAttempt `json:"attempts,omitempty"`
+	Settlement          string                        `json:"settlement,omitempty"`
+	ID                  int                           `json:"id"`
+	Type                string                        `json:"type"`
+	Severity            string                        `json:"severity"`
+	Source              string                        `json:"source"`
+	Hash                string                        `json:"hash"`
+	TraceHash           string                        `json:"trace_hash,omitempty"`
+	Fingerprint         string                        `json:"fingerprint,omitempty"`
+	Title               string                        `json:"title"`
+	Message             string                        `json:"message"`
+	RequestID           string                        `json:"request_id,omitempty"`
+	APIKeyID            *int                          `json:"api_key_id,omitempty"`
+	APIKeyNameSnapshot  string                        `json:"api_key_name_snapshot,omitempty"`
+	UserID              *int                          `json:"user_id,omitempty"`
+	UserEmailSnapshot   string                        `json:"user_email_snapshot,omitempty"`
+	GroupID             *int                          `json:"group_id,omitempty"`
+	AccountID           *int                          `json:"account_id,omitempty"`
+	AccountNameSnapshot string                        `json:"account_name_snapshot,omitempty"`
+	Platform            string                        `json:"platform,omitempty"`
+	PluginID            string                        `json:"plugin_id,omitempty"`
+	Method              string                        `json:"method,omitempty"`
+	Endpoint            string                        `json:"endpoint,omitempty"`
+	Model               string                        `json:"model,omitempty"`
+	HTTPStatus          *int                          `json:"http_status,omitempty"`
+	UpstreamStatus      *int                          `json:"upstream_status,omitempty"`
+	ErrorCode           string                        `json:"error_code,omitempty"`
+	DurationMS          int64                         `json:"duration_ms,omitempty"`
+	CreatedAt           string                        `json:"created_at"`
+	ExpiresAt           string                        `json:"expires_at"`
+	Detail              map[string]interface{}        `json:"detail,omitempty"`
 }
 
 // MonitorRequestCursorResp is the cursor for created_at desc, id desc ordering.

@@ -2,7 +2,15 @@ package store
 
 import (
 	"context"
+	stdsql "database/sql"
+	"encoding/json"
 	"time"
+
+	"github.com/lib/pq"
+
+	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
 
 	"github.com/DevilGenius/airgate-core/ent"
 	entmonitorrequestevent "github.com/DevilGenius/airgate-core/ent/monitorrequestevent"
@@ -15,18 +23,83 @@ func (s *MonitorStore) InsertRequestBatch(ctx context.Context, events []appmonit
 	if s == nil || s.db == nil || len(events) == 0 {
 		return nil
 	}
-	builders := make([]*ent.MonitorRequestEventCreate, 0, len(events))
-	for _, event := range events {
-		if event.Hash == "" {
+	// Keep small batches to a single statement. Amortize the transaction
+	// and COPY handshake for larger flushes on the production pq driver.
+	driver := s.db.Driver()
+	if d, ok := driver.(*sql.Driver); ok && len(events) >= 32 && d.Dialect() == dialect.Postgres {
+		if _, ok := d.DB().Driver().(*pq.Driver); ok {
+			return copyMonitorRequests(ctx, d.DB(), events)
+		}
+	}
+	insert := sql.Dialect(driver.Dialect()).Insert(entmonitorrequestevent.Table).Columns(requestColumns...)
+	count := 0
+	for i := range events {
+		if events[i].Hash == "" {
 			continue
 		}
-		builders = append(builders, setMonitorRequestCreateFields(s.db.MonitorRequestEvent.Create(), event))
+		values, err := requestValues(&events[i])
+		if err != nil {
+			return err
+		}
+		insert.Values(values...)
+		count++
 	}
-	if len(builders) == 0 {
+	if count == 0 {
 		return nil
 	}
-	_, err := s.db.MonitorRequestEvent.CreateBulk(builders...).Save(ctx)
-	return err
+	query, args := insert.Query()
+	var result sql.Result
+	return driver.Exec(ctx, query, args, &result)
+}
+
+var requestColumns = []string{
+	"type", "severity", "source", "hash", "trace_hash", "fingerprint", "title", "message", "request_id",
+	"api_key_id", "api_key_name_snapshot", "user_id", "user_email_snapshot", "group_id", "account_id", "account_name_snapshot",
+	"platform", "plugin_id", "method", "endpoint", "model", "http_status", "upstream_status", "error_code", "duration_ms", "created_at", "expires_at", "detail"}
+
+func requestValues(e *appmonitor.QueuedRequestEvent) ([]any, error) {
+	if err := entmonitorrequestevent.SeverityValidator(entmonitorrequestevent.Severity(e.Severity)); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(e.Detail)
+	if err != nil {
+		return nil, err
+	}
+	return []any{e.Type, e.Severity, e.Source, e.Hash, e.TraceHash, e.Fingerprint, e.Title, e.Message, e.RequestID,
+		e.APIKeyID, e.APIKeyNameSnapshot, e.UserID, e.UserEmailSnapshot, e.GroupID, e.AccountID, e.AccountNameSnapshot,
+		e.Platform, e.PluginID, e.Method, e.Endpoint, e.Model, e.HTTPStatus, e.UpstreamStatus, e.ErrorCode, e.DurationMS, e.CreatedAt, e.ExpiresAt, string(raw)}, nil
+}
+
+func copyMonitorRequests(ctx context.Context, db *stdsql.DB, events []appmonitor.QueuedRequestEvent) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, pq.CopyIn(entmonitorrequestevent.Table, requestColumns...))
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for i := range events {
+		if events[i].Hash == "" {
+			continue
+		}
+		values, err := requestValues(&events[i])
+		if err != nil {
+			return err
+		}
+		if _, err = stmt.ExecContext(ctx, values...); err != nil {
+			return err
+		}
+	}
+	if _, err = stmt.ExecContext(ctx); err != nil {
+		return err
+	}
+	if err = stmt.Close(); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ListRequests returns a stable cursor page ordered by created_at desc, id desc.
@@ -41,7 +114,13 @@ func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.Reque
 	if limit > 100 {
 		limit = 100
 	}
-	query := s.db.MonitorRequestEvent.Query()
+	query := s.db.MonitorRequestEvent.Query().Where(entmonitorrequestevent.TypeIn("succeeded", "failed", "rejected", "canceled"))
+	if filter.ID > 0 {
+		query = query.Where(entmonitorrequestevent.IDEQ(filter.ID))
+	}
+	if filter.RequestID != "" {
+		query = query.Where(entmonitorrequestevent.RequestIDEQ(filter.RequestID))
+	}
 	query = applyMonitorRequestListFilter(query, filter)
 	if filter.Cursor != nil && !filter.Cursor.CreatedAt.IsZero() && filter.Cursor.ID > 0 {
 		query = query.Where(entmonitorrequestevent.Or(
@@ -51,6 +130,18 @@ func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.Reque
 				entmonitorrequestevent.IDLT(filter.Cursor.ID),
 			),
 		))
+	}
+	if filter.Compact {
+		// Only the table's display columns cross the wire on each refresh. The
+		// modal loads the authoritative projection by event ID, not task ID.
+		query.Select("type", "severity", "source", "request_id", "api_key_id", "api_key_name_snapshot", "user_id", "user_email_snapshot", "group_id", "account_id", "account_name_snapshot", "platform", "plugin_id", "method", "endpoint", "model", "http_status", "upstream_status", "error_code", "duration_ms", "created_at", "expires_at")
+		query.Order(func(sel *sql.Selector) {
+			detail := `json_object('attempt_count',detail->'attempt_count','retry_count',detail->'retry_count','stage',detail->'stage','protocol',detail->'protocol','execution_model',detail->'execution_model')`
+			if sel.Dialect() == dialect.Postgres {
+				detail = `json_build_object('attempt_count',detail->'attempt_count','retry_count',detail->'retry_count','stage',detail->'stage','protocol',detail->'protocol','execution_model',detail->'execution_model')`
+			}
+			sel.AppendSelectExprAs(sql.Raw(detail), "detail")
+		})
 	}
 	rows, err := query.
 		Order(ent.Desc(entmonitorrequestevent.FieldCreatedAt), ent.Desc(entmonitorrequestevent.FieldID)).
@@ -67,6 +158,11 @@ func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.Reque
 	for _, row := range rows {
 		items = append(items, mapMonitorRequestEvent(row))
 	}
+	if !filter.Compact {
+		if err := s.loadExecutions(ctx, items); err != nil {
+			return appmonitor.RequestListResult{}, err
+		}
+	}
 	var next *appmonitor.RequestListCursor
 	if hasMore && len(rows) > 0 {
 		last := rows[len(rows)-1]
@@ -80,61 +176,6 @@ func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.Reque
 		HasMore:    hasMore,
 		NextCursor: next,
 	}, nil
-}
-
-// RequestSummary returns request monitor event aggregates. Request events only
-// have warning/info severities and do not carry active/resolved state.
-func (s *MonitorStore) RequestSummary(ctx context.Context) (appmonitor.Summary, error) {
-	if s == nil || s.db == nil {
-		return appmonitor.Summary{}, nil
-	}
-	base := s.db.MonitorRequestEvent.Query()
-	severityCounts, err := s.requestSummarySeverityCounts(ctx, base.Clone())
-	if err != nil {
-		return appmonitor.Summary{}, err
-	}
-	now := time.Now()
-	shortSeverityCounts, err := s.requestSummarySeverityCounts(ctx, base.Clone().
-		Where(entmonitorrequestevent.CreatedAtGTE(now.Add(-monitorSummaryShortWindow))))
-	if err != nil {
-		return appmonitor.Summary{}, err
-	}
-	longSeverityCounts, err := s.requestSummarySeverityCounts(ctx, base.Clone().
-		Where(entmonitorrequestevent.CreatedAtGTE(now.Add(-monitorSummaryLongWindow))))
-	if err != nil {
-		return appmonitor.Summary{}, err
-	}
-	severityCounts.Warning5MTotal = shortSeverityCounts.WarningTotal
-	severityCounts.Warning1HTotal = longSeverityCounts.WarningTotal
-	severityCounts.Info5MTotal = shortSeverityCounts.InfoTotal
-	severityCounts.Info1HTotal = longSeverityCounts.InfoTotal
-	return severityCounts, nil
-}
-
-func (s *MonitorStore) requestSummarySeverityCounts(ctx context.Context, query *ent.MonitorRequestEventQuery) (appmonitor.Summary, error) {
-	var rows []struct {
-		Severity string `json:"severity"`
-		Count    int    `json:"count"`
-	}
-	err := query.
-		GroupBy(entmonitorrequestevent.FieldSeverity).
-		Aggregate(ent.Count()).
-		Scan(ctx, &rows)
-	if err != nil {
-		return appmonitor.Summary{}, err
-	}
-
-	var out appmonitor.Summary
-	for _, row := range rows {
-		count := int64(row.Count)
-		switch row.Severity {
-		case string(entmonitorrequestevent.SeverityWarning):
-			out.WarningTotal += count
-		case string(entmonitorrequestevent.SeverityInfo):
-			out.InfoTotal += count
-		}
-	}
-	return out, nil
 }
 
 // ClearRequestEvents deletes request monitor rows. A nil before value clears all rows.
@@ -192,8 +233,8 @@ func applyMonitorRequestListFilter(query *ent.MonitorRequestEventQuery, filter a
 			query = query.Where(entmonitorrequestevent.TypeIn(values...))
 		}
 	}
-	if filter.Source != "" {
-		query = query.Where(entmonitorrequestevent.SourceEQ(filter.Source))
+	if values := splitMonitorFilterValues(filter.Source); len(values) > 0 {
+		query = query.Where(entmonitorrequestevent.SourceIn(values...))
 	}
 	if filter.APIKeyID != nil {
 		query = query.Where(entmonitorrequestevent.APIKeyIDEQ(*filter.APIKeyID))
@@ -205,7 +246,9 @@ func applyMonitorRequestListFilter(query *ent.MonitorRequestEventQuery, filter a
 		query = query.Where(entmonitorrequestevent.GroupIDEQ(*filter.GroupID))
 	}
 	if filter.AccountID != nil {
-		query = query.Where(entmonitorrequestevent.AccountIDEQ(*filter.AccountID))
+		query = query.Where(entmonitorrequestevent.Or(entmonitorrequestevent.AccountIDEQ(*filter.AccountID), func(s *sql.Selector) {
+			s.Where(sqljson.ValueContains(entmonitorrequestevent.FieldDetail, *filter.AccountID, sqljson.Path("prior_accounts")))
+		}))
 	}
 	if filter.Platform != "" {
 		query = query.Where(entmonitorrequestevent.PlatformEQ(filter.Platform))
@@ -226,7 +269,9 @@ func applyMonitorRequestListFilter(query *ent.MonitorRequestEventQuery, filter a
 		query = applyMonitorHTTPStatusFilter(query, filter.HTTPStatus)
 	}
 	if filter.UpstreamStatus != nil {
-		query = query.Where(entmonitorrequestevent.UpstreamStatusEQ(*filter.UpstreamStatus))
+		query = query.Where(entmonitorrequestevent.Or(entmonitorrequestevent.UpstreamStatusEQ(*filter.UpstreamStatus), func(s *sql.Selector) {
+			s.Where(sqljson.ValueContains(entmonitorrequestevent.FieldDetail, *filter.UpstreamStatus, sqljson.Path("prior_statuses")))
+		}))
 	}
 	if filter.ErrorCode != "" {
 		query = query.Where(entmonitorrequestevent.ErrorCodeEQ(filter.ErrorCode))

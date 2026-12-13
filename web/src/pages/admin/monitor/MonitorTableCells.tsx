@@ -144,12 +144,6 @@ function retryLabel(value: string): string {
   return value === '0' ? value : ordinalLabel(value);
 }
 
-function retryCountForAttempt(value: string): string {
-  const attempt = Number(value);
-  if (!Number.isInteger(attempt) || attempt < 1) return '';
-  return String(attempt - 1);
-}
-
 function durationMsLabel(value?: number | string): string {
   const duration = typeof value === 'string' ? Number(value) : value;
   if (!duration || !Number.isFinite(duration) || duration <= 0) return '';
@@ -213,22 +207,15 @@ export function monitorDetailEntries(event: MonitorEventResp): DetailEntry[] {
 export function requestDetailEntries(event: MonitorRequestEventResp): DetailEntry[] {
   const detail = event.detail;
   const entries: DetailEntry[] = [];
-  const isRetryScheduled = event.type === 'plugin_forward_retry';
-  if (isRetryScheduled) {
-    const failedAttempt = detailValue(detail, 'failed_attempt');
-    const retryNumber = retryCountForAttempt(failedAttempt) || detailValue(detail, 'retry_number');
-    appendDetail(entries, 'attempt', attemptLabel(failedAttempt || detailValue(detail, 'next_attempt')));
-    appendDetail(entries, 'retry', retryLabel(retryNumber));
-  } else {
-    appendDetail(entries, 'attempt', attemptLabel(detailValue(detail, 'total_attempts')));
-    appendDetail(entries, 'retry', retryLabel(detailValue(detail, 'total_retries')));
-  }
+  appendDetail(entries, 'attempts', detailValue(detail, 'attempt_count'));
+  appendDetail(entries, 'retries', detailValue(detail, 'retry_count'));
+  appendDetail(entries, 'model', detailValue(detail, 'execution_model'));
+  appendDetail(entries, 'settlement', event.settlement);
   appendDetail(entries, 'request_id', event.request_id, { hidden: true });
   appendDetail(entries, 'fingerprint', event.fingerprint);
   appendDetail(entries, 'upstream_status', event.upstream_status && event.upstream_status !== event.http_status ? event.upstream_status : undefined);
   appendDetail(entries, 'stage', detailValue(detail, 'stage'));
-  appendDetail(entries, 'outcome_kind', detailValue(detail, 'outcome_kind'));
-  appendDetail(entries, 'reason', detailValue(detail, 'reason'));
+  appendDetail(entries, 'protocol', detailValue(detail, 'protocol'));
   return entries;
 }
 

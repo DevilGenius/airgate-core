@@ -123,7 +123,7 @@ func TestNativeUnavailableDoesNotFallBack(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"x"}`))
-	(&Server{}).handleNativeGeneration(c)
+	(&Server{}).handleNativeGeneration(c, &nativeObservation{})
 	if w.Code != 503 {
 		t.Fatal(w.Code, w.Body.String())
 	}

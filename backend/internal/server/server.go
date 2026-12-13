@@ -48,7 +48,6 @@ type Server struct {
 
 	// 插件系统组件
 	pluginMgr      *plugin.Manager
-	forwarder      *plugin.Forwarder
 	marketplace    *plugin.Marketplace
 	extensionProxy *plugin.ExtensionProxy
 
@@ -140,13 +139,9 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 	// HostService 通过 hashicorp/go-plugin GRPCBroker 暴露给所有插件子进程，
 	// 替代旧的 admin HTTP API + admin_api_key 模式。必须在加载任何插件之前注入。
 	host := plugin.NewHostService(db, pluginMgr, sched, concurrency, calculator, recorder)
-	forwarder := plugin.NewForwarder(db, pluginMgr, sched, concurrency, calculator, recorder)
-	runtimeSampler.SetCapacityQueueStatsReader(forwarder)
-	forwarder.SetMonitorRecorder(monitorService)
-	forwarder.SetRequestTraceEnabled(runtimeFeatureState.RequestTraceEnabled)
 	runtimeFeatureController := runtimefeatures.NewController(
 		monitorSettingsService,
-		newRuntimeFeatureApplier(monitorService, forwarder, pluginMgr),
+		newRuntimeFeatureApplier(monitorService, pluginMgr),
 		runtimeFeatureState,
 	)
 
@@ -173,7 +168,6 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 		// gin.New 不挂默认 Logger/Recovery，由我们的中间件接管以便接入结构化日志
 		engine:          engine,
 		pluginMgr:       pluginMgr,
-		forwarder:       forwarder,
 		marketplace:     marketplace,
 		extensionProxy:  extensionProxy,
 		scheduler:       sched,
@@ -193,7 +187,7 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 		s.reconciliation = billing.Reconciliation{Store: journalStore, Recorder: recorder}
 		s.initRoutingRuntime()
 	}
-	host.Generate = s.generateForHost
+	host.BeginGeneration = s.beginHostGeneration
 	pluginMgr.SetHostService(host)
 	s.handlers = bootstrap.NewHTTPHandlers(bootstrap.HTTPDependencies{
 		Config:      cfg,

@@ -14,7 +14,7 @@ const (
 	defaultFlushInterval  = time.Second
 	defaultFlushBatchSize = 500
 	defaultTraceQueueSize = 32
-	maxTraceQueueBytes    = 512 << 20
+	maxTraceQueueBytes    = 64 << 20
 	defaultListLimit      = 50
 	maxListLimit          = 100
 )
@@ -53,6 +53,8 @@ type QueuedEvent struct {
 
 // RequestEvent is the request-level monitor event domain model.
 type RequestEvent struct {
+	Attempts            []ExecutionAttempt
+	Settlement          string
 	ID                  int
 	Type                string
 	Severity            string
@@ -170,6 +172,9 @@ type ListResult struct {
 
 // RequestListFilter filters request monitor events.
 type RequestListFilter struct {
+	ID             int
+	Compact        bool
+	RequestID      string
 	Severity       string
 	Type           string
 	Source         string
@@ -259,7 +264,7 @@ type Repository interface {
 	ListRequests(context.Context, RequestListFilter) (RequestListResult, error)
 	ClearRequestEvents(context.Context, *time.Time) (int, error)
 	Summary(context.Context) (Summary, error)
-	RequestSummary(context.Context) (Summary, error)
+	RequestSummary(context.Context) (RequestSummary, error)
 	CleanupExpired(context.Context, time.Time, int) (int, error)
 	CleanupExpiredRequests(context.Context, time.Time, int) (int, error)
 	AutoResolveDue(context.Context, time.Time, int) (int, error)

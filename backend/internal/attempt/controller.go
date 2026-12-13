@@ -29,6 +29,7 @@ type Controller struct {
 // Control comes from Core's root request budget and cached adapter capabilities,
 // never from a provider result or client-supplied request body.
 type Control struct {
+	dispatched                 *bool
 	RemainingRepairs           int
 	AllowCommittedContinuation bool
 }
@@ -95,6 +96,9 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 	}
 	guard := &outputGuard{ctx: ctx, sink: sink, mode: mode}
 	defer guard.close()
+	if control.dispatched != nil {
+		*control.dispatched = true
+	}
 	result, err = provider.Execute(ctx, req, guard)
 	guard.close()
 	if err == nil {

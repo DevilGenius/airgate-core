@@ -4,8 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"os"
-	"os/exec"
+
 	"strings"
 	"testing"
 	"time"
@@ -16,45 +15,9 @@ import (
 
 	"github.com/DevilGenius/airgate-core/ent"
 	"github.com/DevilGenius/airgate-core/internal/testdb"
-	sdkgrpc "github.com/DevilGenius/airgate-sdk/runtimego/grpc"
+
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
-
-func TestNewForwarderAndRuntimePureHelpers(t *testing.T) {
-	forwarder := NewForwarder(nil, nil, nil, nil, nil, nil)
-	if forwarder == nil || forwarder.credentialPersistSem == nil {
-		t.Fatalf("NewForwarder = %+v", forwarder)
-	}
-
-	if got := sdkCapabilitiesToStrings(nil); got != nil {
-		t.Fatalf("empty capabilities = %v, want nil", got)
-	}
-	got := sdkCapabilitiesToStrings([]sdk.Capability{
-		sdk.CapabilityHostInvoke,
-		sdk.CapabilityForHostMethod("tasks.update"),
-	})
-	if len(got) != 2 || got[0] != "host.invoke" || got[1] != "host.invoke.tasks.update" {
-		t.Fatalf("capability strings = %v", got)
-	}
-
-	manager := NewManager(t.TempDir(), "debug", "host=localhost dbname=airgate", nil)
-	cfg, err := manager.buildInitConfig(context.Background(), "demo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg[sdk.ConfigKeyLogLevel] != "debug" || cfg["db_dsn"] != "host=localhost dbname=airgate" {
-		t.Fatalf("init config = %+v", cfg)
-	}
-
-	host := (&HostService{}).NewPluginHandle("demo")
-	clientConfig := manager.newPluginClientConfig(exec.Command("airgate-plugin-test"), true, host)
-	if clientConfig.SyncStdout != os.Stdout || clientConfig.SyncStderr != os.Stderr {
-		t.Fatal("forwardOutput should wire plugin stdout/stderr")
-	}
-	if clientConfig.Plugins[sdkgrpc.PluginKeyGateway] == nil {
-		t.Fatalf("gateway plugin config missing: %+v", clientConfig.Plugins)
-	}
-}
 
 func TestManagerBuildInitConfigWithDatabase(t *testing.T) {
 	ctx := context.Background()

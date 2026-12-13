@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
 
@@ -73,7 +74,6 @@ type Service struct {
 
 var _ monitoring.Recorder = (*Service)(nil)
 var _ monitoring.RecoveryRecorder = (*Service)(nil)
-var _ requestmonitoring.TraceRecorder = (*Service)(nil)
 
 // NewService creates a monitor service. It is safe for hot-path callers because
 // Record only normalizes input and performs a non-blocking queue send.
@@ -194,9 +194,6 @@ func (s *Service) RecordRequest(ctx context.Context, input requestmonitoring.Eve
 	if s == nil {
 		return
 	}
-	if ctx != nil && ctx.Err() != nil {
-		return
-	}
 	event := s.normalizeRequestInput(input)
 	s.enqueueRequestEvent(event)
 }
@@ -224,13 +221,7 @@ func (s *Service) RecordRequestTrace(ctx context.Context, input requestmonitorin
 		return false
 	}
 	event := s.normalizeRequestInput(input)
-	if len(trace.Attempts) > 0 {
-		attemptDurations := make([]int64, 0, len(trace.Attempts))
-		for _, attempt := range trace.Attempts {
-			attemptDurations = append(attemptDurations, maxInt64(attempt.DurationMS, 0))
-		}
-		event.Detail["attempt_durations_ms"] = attemptDurations
-	}
+	trace.Attempts = input.Attempts
 	if ctx != nil && ctx.Err() != nil {
 		event.Detail["trace_dropped"] = "context_canceled"
 		s.enqueueRequestEvent(event)
@@ -404,9 +395,9 @@ func (s *Service) Summary(ctx context.Context) (Summary, error) {
 
 // RequestSummary returns request monitor event counts. Request events are
 // append-only and do not have active/resolved state.
-func (s *Service) RequestSummary(ctx context.Context) (Summary, error) {
+func (s *Service) RequestSummary(ctx context.Context) (RequestSummary, error) {
 	if s == nil || s.repo == nil {
-		return Summary{}, nil
+		return RequestSummary{}, nil
 	}
 	return s.repo.RequestSummary(ctx)
 }
@@ -512,8 +503,33 @@ func (s *Service) normalizeRequestInput(input requestmonitoring.EventInput) Queu
 	}
 	eventType := normalizeRequestType(input.Type)
 	severity := normalizeRequestSeverity(input.Severity)
-	source := truncateString(defaultString(input.Source, monitoring.SourceForwarder), maxSourceLength)
-	detail := sanitizeDetail(detailWithRequestPath(input.Detail, input.RequestPath))
+	source := truncateString(defaultString(input.Source, requestmonitoring.SourceHTTP), maxSourceLength)
+	// Reserve room for counters, references and filter keys in the same map.
+	detail := sanitizeDetailSized(detailWithRequestPath(input.Detail, input.RequestPath), 8)
+	// Typed references are bounded by the execution budget, not by the generic
+	// diagnostic sanitizer's five-item limit.
+	refs := input.Attempts[:min(len(input.Attempts), 32)]
+	completed, retries, repairs := 0, 0, 0
+	for _, ref := range refs {
+		if ref.Completed {
+			completed++
+		}
+		switch ref.Kind {
+		case "retry":
+			retries++
+		case "repair":
+			repairs++
+		}
+	}
+	if len(input.PriorAccounts) > 0 {
+		detail["prior_accounts"] = input.PriorAccounts
+	}
+	if len(input.PriorStatuses) > 0 {
+		detail["prior_statuses"] = input.PriorStatuses
+	}
+	detail["attempt_refs"] = refs
+	detail["attempt_count"], detail["completed_count"] = len(refs), completed
+	detail["retry_count"], detail["repair_count"] = retries, repairs
 
 	title := scrubText(input.Title)
 	if strings.TrimSpace(title) == "" {
@@ -609,21 +625,11 @@ func normalizeType(eventType string) string {
 }
 
 func normalizeRequestType(eventType string) string {
-	switch strings.TrimSpace(eventType) {
-	case requestmonitoring.TypeAPIRequestError:
-		return requestmonitoring.TypeAPIRequestError
-	case requestmonitoring.TypePluginRouteError:
-		return requestmonitoring.TypePluginRouteError
-	case requestmonitoring.TypePluginForwardRetry:
-		return requestmonitoring.TypePluginForwardRetry
-	case requestmonitoring.TypePluginForwardError:
-		return requestmonitoring.TypePluginForwardError
-	case requestmonitoring.TypeClientRequestError:
-		return requestmonitoring.TypeClientRequestError
-	case requestmonitoring.TypeClientClosed:
-		return requestmonitoring.TypeClientClosed
+	switch value := strings.TrimSpace(eventType); value {
+	case requestmonitoring.TypeSucceeded, requestmonitoring.TypeRejected, requestmonitoring.TypeCanceled:
+		return value
 	default:
-		return requestmonitoring.TypeAPIRequestError
+		return requestmonitoring.TypeFailed
 	}
 }
 
@@ -714,14 +720,7 @@ func requestHashFor(material string, event RequestEvent) string {
 }
 
 func defaultRequestHashMaterial(event RequestEvent) string {
-	switch event.Type {
-	case requestmonitoring.TypePluginForwardRetry, requestmonitoring.TypePluginForwardError:
-		return joinHashParts(event.Type, event.PluginID, intPtrValue(event.AccountID), event.Endpoint, event.ErrorCode)
-	case requestmonitoring.TypeClientClosed:
-		return joinHashParts(event.Type, intPtrValue(event.APIKeyID), event.Method, event.Endpoint)
-	default:
-		return joinHashParts(event.Type, intPtrValue(event.APIKeyID), event.Method, event.Endpoint, event.ErrorCode, intPtrValue(event.HTTPStatus))
-	}
+	return joinHashParts(event.Type, event.Source, event.PluginID, intPtrValue(event.APIKeyID), event.Method, event.Endpoint, event.ErrorCode, intPtrValue(event.HTTPStatus))
 }
 
 func joinHashParts(parts ...string) string {
@@ -768,29 +767,17 @@ func defaultTitle(eventType string) string {
 }
 
 func defaultRequestTitle(eventType string) string {
-	switch eventType {
-	case requestmonitoring.TypePluginRouteError:
-		return "Plugin route error"
-	case requestmonitoring.TypePluginForwardRetry:
-		return "Plugin forward retry"
-	case requestmonitoring.TypePluginForwardError:
-		return "Plugin forward error"
-	case requestmonitoring.TypeClientRequestError:
-		return "Client request error"
-	case requestmonitoring.TypeClientClosed:
-		return "Client closed request"
-	default:
-		return "API request error"
-	}
+	return "Request " + normalizeRequestType(eventType)
 }
 
 func scrubText(text string) string { return traceredaction.SanitizeText(text) }
 
 func sanitizeDetail(detail map[string]interface{}) map[string]interface{} {
-	if len(detail) == 0 {
-		return map[string]interface{}{}
-	}
-	out := sanitizeMap(detail, 0)
+	return sanitizeDetailSized(detail, 0)
+}
+
+func sanitizeDetailSized(detail map[string]interface{}, extra int) map[string]interface{} {
+	out := sanitizeMapSized(detail, 0, extra)
 	if detailFits(out) {
 		return out
 	}
@@ -828,10 +815,14 @@ func detailWithRequestPath(detail map[string]interface{}, requestPath string) ma
 }
 
 func sanitizeMap(in map[string]interface{}, depth int) map[string]interface{} {
+	return sanitizeMapSized(in, depth, 0)
+}
+
+func sanitizeMapSized(in map[string]interface{}, depth, extra int) map[string]interface{} {
 	if depth > 3 {
 		return map[string]interface{}{"_truncated": true}
 	}
-	out := make(map[string]interface{}, len(in))
+	out := make(map[string]interface{}, len(in)+extra)
 	for key, value := range in {
 		key = truncateString(key, maxCodeLength)
 		if isSensitiveKey(key) {
@@ -913,6 +904,28 @@ func compactDetailValue(value interface{}) interface{} {
 }
 
 func detailFits(detail map[string]interface{}) bool {
+	// For flat telemetry a conservative bound avoids encoding the entire map
+	// twice. JSON needs at most six bytes per input byte (including escapes).
+	bound := 2
+	for key, value := range detail {
+		bound += 6*len(key) + 4 // key quotes, colon, comma
+		switch v := value.(type) {
+		case string:
+			bound += 6*len(v) + 2
+		case nil, bool:
+			bound += 5
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			bound += 20
+		default:
+			bound = maxDetailJSONBytes + 1
+		}
+		if bound > maxDetailJSONBytes {
+			break
+		}
+	}
+	if bound <= maxDetailJSONBytes {
+		return true
+	}
 	raw, err := json.Marshal(detail)
 	return err == nil && len(raw) <= maxDetailJSONBytes
 }
@@ -923,7 +936,7 @@ func isSensitiveKey(key string) bool {
 
 func truncateString(value string, limit int) string {
 	value = strings.TrimSpace(value)
-	if limit <= 0 || len([]rune(value)) <= limit {
+	if limit <= 0 || len(value) <= limit || utf8.RuneCountInString(value) <= limit {
 		return value
 	}
 	runes := []rune(value)

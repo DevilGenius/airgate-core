@@ -6,6 +6,14 @@ import (
 	"testing"
 )
 
+func TestEncryptedFingerprintFastPath(t *testing.T) {
+	for _, body := range []string{`{"encrypted_content":"opaque"}`, `{"encrypted\u005fcontent":"opaque"}`, `{"items":[{"\u0065ncrypted_content":"opaque"}]}`} {
+		if got := encryptedContentFingerprints([]byte(body)); len(got) != 1 || got[0].Size != 6 {
+			t.Fatalf("fingerprint missed: %+v", got)
+		}
+	}
+}
+
 func TestIngressAndOutboundTraceFingerprintsMatch(t *testing.T) {
 	ingress := http.Header{"X-Session-Id": {"same-session", "second-value"}, "Conversation-Id": {"same-conversation"}, "X-Codex-Turn-State": {"same-turn"}}
 	outbound := http.Header{"session_id": {"same-session", "second-value"}, "conversation_id": {"same-conversation"}, "x-codex-turn-state": {"same-turn"}}

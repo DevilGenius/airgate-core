@@ -364,7 +364,7 @@ airgate-core/
 │   ├── cmd/server/           # Entry point
 │   ├── internal/
 │   │   ├── server/           # HTTP routes & middleware
-│   │   ├── plugin/           # Plugin lifecycle + marketplace + forwarder
+│   │   ├── plugin/           # Plugin lifecycle, marketplace and execution adapters
 │   │   ├── scheduler/        # Account scheduling
 │   │   ├── billing/          # Billing & usage
 │   │   ├── ratelimit/        # Rate limiting

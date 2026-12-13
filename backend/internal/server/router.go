@@ -328,13 +328,9 @@ func (s *Server) registerRoutes() {
 	// 支持 Authorization: Bearer 和 x-api-key 两种认证方式（兼容 Anthropic 标准格式）
 	apiKeyAuth := middleware.APIKeyAuth(s.db)
 	r.NoRoute(func(c *gin.Context) {
-		if middleware.HasAPIKey(c) {
-			apiKeyAuth(c)
-			if c.IsAborted() {
-				return
-			}
-			c.Params = append(c.Params, gin.Param{Key: "path", Value: c.Request.URL.Path})
-			s.handleNativeGeneration(c)
+		_, generation := standardGenerationPaths[c.Request.URL.Path]
+		if middleware.HasAPIKey(c) || generation {
+			s.serveNative(c, apiKeyAuth)
 			return
 		}
 		webfs.SetIndexHTMLCacheHeaders(c.Writer.Header())

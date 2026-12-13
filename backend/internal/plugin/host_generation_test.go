@@ -14,15 +14,18 @@ import (
 
 func TestHostGenerationUsesBrokerIdentityAndOneExecution(t *testing.T) {
 	calls := 0
-	h := &HostService{Generate: func(ctx context.Context, req HostGeneration, emit func(http.Header, []byte) error) (int, string) {
-		calls++
-		if req.Plugin != "client" || req.GroupID != 7 || req.UserID != 4 || req.Model != "alias" || req.Operation != "generate" {
-			t.Fatal(req)
-		}
-		if err := emit(http.Header{"X-Request-Id": []string{"root"}}, []byte("answer")); err != nil {
-			t.Fatal(err)
-		}
-		return 0, ""
+	var results []int
+	h := &HostService{BeginGeneration: func(context.Context, string) (HostGenerator, func(int)) {
+		return func(ctx context.Context, req HostGeneration, emit func(http.Header, []byte) error) (int, string) {
+			calls++
+			if req.Plugin != "client" || req.GroupID != 7 || req.UserID != 4 || req.Model != "alias" || req.Operation != "generate" {
+				t.Fatal(req)
+			}
+			if err := emit(http.Header{"X-Request-Id": []string{"root"}}, []byte("answer")); err != nil {
+				t.Fatal(err)
+			}
+			return 0, ""
+		}, func(code int) { results = append(results, code) }
 	}}
 	handle := h.NewPluginHandle("client")
 	handle.SetCapabilities(map[sdk.Capability]bool{sdk.CapabilityForHostMethod(hostMethodGatewayForward): true})
@@ -41,12 +44,20 @@ func TestHostGenerationUsesBrokerIdentityAndOneExecution(t *testing.T) {
 	}
 	r.Stream = false
 	r.APIKeyID = 10
-	if _, err := h.generate(t.Context(), "client", r, nil); status.Code(err) != codes.InvalidArgument || calls != 2 {
+	payload, _ = json.Marshal(r)
+	if _, err := h.generate(t.Context(), "client", payload, nil); status.Code(err) != codes.InvalidArgument || calls != 2 {
 		t.Fatal("unbound key accepted", err)
 	}
 	r.APIKeyID = 0
 	r.TaskID = 1
-	if _, err := h.generate(t.Context(), "client", r, nil); err == nil || calls != 2 {
+	payload, _ = json.Marshal(r)
+	if _, err := h.generate(t.Context(), "client", payload, nil); err == nil || calls != 2 {
 		t.Fatal("unverified task accepted", err)
+	}
+	if _, err := h.generate(t.Context(), "client", []byte(`{`), nil); status.Code(err) != codes.InvalidArgument {
+		t.Fatal(err)
+	}
+	if len(results) != 5 || results[4] != 400 || results[0] != 0 || results[1] != 0 || results[2] != 400 || results[3] != 400 {
+		t.Fatalf("host observations: %v", results)
 	}
 }

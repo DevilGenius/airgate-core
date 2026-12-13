@@ -131,7 +131,7 @@ func TestAdditionalServiceOptionsAndPassthroughErrors(t *testing.T) {
 	if summary, err := nilService.Summary(t.Context()); err != nil || summary.ActiveTotal != 0 {
 		t.Fatalf("nil Summary = %+v %v", summary, err)
 	}
-	if summary, err := nilService.RequestSummary(t.Context()); err != nil || summary.ActiveTotal != 0 {
+	if summary, err := nilService.RequestSummary(t.Context()); err != nil || summary.Requests != 0 {
 		t.Fatalf("nil RequestSummary = %+v %v", summary, err)
 	}
 	if err := nilService.Resolve(t.Context(), 1); !errors.Is(err, ErrEventNotFound) {

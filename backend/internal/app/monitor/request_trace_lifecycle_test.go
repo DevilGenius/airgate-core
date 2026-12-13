@@ -32,6 +32,21 @@ func (r *traceLifecycleRepo) CleanupExpiredRequestTraces(context.Context, time.T
 	return 0, nil
 }
 
+func TestTraceCapacityFallsBackToOneTerminalRow(t *testing.T) {
+	s := NewService(&traceLifecycleRepo{}, WithRequestTrace(true))
+	s.traceQueuedBytes.Store(maxTraceQueueBytes)
+	if s.RecordRequestTrace(t.Context(), requestmonitoring.EventInput{RequestID: "r", Type: requestmonitoring.TypeFailed}, requestmonitoring.TraceInput{RequestBody: []byte(`{}`)}) {
+		t.Fatal("exceeded trace byte budget")
+	}
+	if len(s.queue) != 1 || len(s.traceQueue) != 0 {
+		t.Fatal("expected only ordinary event")
+	}
+	event := (<-s.queue).RequestEvent
+	if event.RequestID != "r" || event.Detail["trace_dropped"] != "capacity" || event.TraceHash != "" {
+		t.Fatalf("fallback=%+v", event)
+	}
+}
+
 func TestTraceQueueLifetimeWithoutExpiry(t *testing.T) {
 	repo := &traceLifecycleRepo{}
 	s := NewService(repo, WithRequestTrace(true), WithRetention(time.Nanosecond))
