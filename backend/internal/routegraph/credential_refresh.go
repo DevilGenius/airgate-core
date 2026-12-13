@@ -27,12 +27,16 @@ func RefreshCredentialGroups(ctx context.Context, db *ent.Client) error {
 	if err != nil {
 		return err
 	}
+	members, err := readMemberships(ctx, tx.Client(), 0, 0)
+	if err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
 	fresh := make(map[int]*GroupNode, len(groups))
 	for _, group := range groups {
-		fresh[group.ID] = buildGroupNode(group)
+		fresh[group.ID] = members.groupNode(group)
 	}
 	updateSnapshot(func(next *Snapshot) {
 		for id, old := range base.groupsByID {

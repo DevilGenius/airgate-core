@@ -32,10 +32,6 @@ const (
 	FieldState = "state"
 	// FieldStateUntil holds the string denoting the state_until field in the database.
 	FieldStateUntil = "state_until"
-	// FieldPriority holds the string denoting the priority field in the database.
-	FieldPriority = "priority"
-	// FieldSchedulingWeight holds the string denoting the scheduling_weight field in the database.
-	FieldSchedulingWeight = "scheduling_weight"
 	// FieldMaxConcurrency holds the string denoting the max_concurrency field in the database.
 	FieldMaxConcurrency = "max_concurrency"
 	// FieldRateMultiplier holds the string denoting the rate_multiplier field in the database.
@@ -102,8 +98,6 @@ var Columns = []string{
 	FieldModelPolicy,
 	FieldState,
 	FieldStateUntil,
-	FieldPriority,
-	FieldSchedulingWeight,
 	FieldMaxConcurrency,
 	FieldRateMultiplier,
 	FieldModelDowngradeThreshold,
@@ -155,14 +149,6 @@ var (
 	DefaultType string
 	// DefaultCredentials holds the default value on creation for the "credentials" field.
 	DefaultCredentials map[string]string
-	// DefaultPriority holds the default value on creation for the "priority" field.
-	DefaultPriority int
-	// PriorityValidator is a validator for the "priority" field. It is called by the builders before save.
-	PriorityValidator func(int) error
-	// DefaultSchedulingWeight holds the default value on creation for the "scheduling_weight" field.
-	DefaultSchedulingWeight int
-	// SchedulingWeightValidator is a validator for the "scheduling_weight" field. It is called by the builders before save.
-	SchedulingWeightValidator func(int) error
 	// DefaultMaxConcurrency holds the default value on creation for the "max_concurrency" field.
 	DefaultMaxConcurrency int
 	// DefaultRateMultiplier holds the default value on creation for the "rate_multiplier" field.
@@ -255,16 +241,6 @@ func ByState(opts ...sql.OrderTermOption) OrderOption {
 // ByStateUntil orders the results by the state_until field.
 func ByStateUntil(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldStateUntil, opts...).ToFunc()
-}
-
-// ByPriority orders the results by the priority field.
-func ByPriority(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldPriority, opts...).ToFunc()
-}
-
-// BySchedulingWeight orders the results by the scheduling_weight field.
-func BySchedulingWeight(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldSchedulingWeight, opts...).ToFunc()
 }
 
 // ByMaxConcurrency orders the results by the max_concurrency field.

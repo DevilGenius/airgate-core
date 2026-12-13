@@ -1,3 +1,4 @@
+import { applyLayers } from './routing/BatchLayers';
 import { describe, it, expect } from 'vitest';
 import {
   emptyCatalog,
@@ -7,30 +8,25 @@ import {
   removeModel,
   renameModel,
   defaultPricing,
-  newTarget,
+  newRoute, newLayer,
   setBaseRate,
 } from './routingEditor';
 describe('request-model catalog', () => {
   it('rejects retired route formats and account selectors', () => {
-    for (const key of ['dsl', 'authorized_targets', 'groups', 'configs', 'channels'])
+    for (const key of ['dsl', 'authorized_targets', 'groups', 'configs', 'channels', 'targets'])
       expect(() => parseCatalog(formatRouting({ ...emptyCatalog(), [key]: [] }))).toThrow();
-    expect(() =>
-      parseCatalog(
-        formatRouting({
-          ...emptyCatalog(),
-          targets: [{ ...newTarget(), account_ids: [1] }],
-        }),
-      ),
-    ).toThrow('账号授权仅由分组管理');
+    for (const request of [
+      { key: 'a', models: ['a'] },
+      { key: 'a', credential_types: ['apikey'], layers: [] },
+      { key: 'a', layers: [{ max_attempts: 1, routes: [{ ...newRoute('a'), account_ids: [1] }] }] },
+    ]) expect(() => parseCatalog(formatRouting({ ...emptyCatalog(), requests: [request] }))).toThrow();
   });
   it('does not widen an explicit model list into automatic discovery after deletion', () => {
     const catalog = emptyCatalog();
     catalog.models = [{ ...newModel(), key: 'first' }];
-    catalog.targets = [{ ...newTarget(), key: 'path', model_key: 'first', upstream_model: 'first' }];
-    catalog.requests = [{ key: 'coding', models: ['first'], contract: 'strict', credential_types: ['oauth'] }];
+    catalog.requests = [{ key: 'coding', contract: 'strict', layers: [{ max_attempts: 1, routes: [{ ...newRoute('first'), upstream_model: 'first' }] }] }];
     const renamed = renameModel(catalog, 0, 'second');
-    expect(renamed.requests[0]?.models).toEqual(['second']);
-    expect(renamed.targets[0]).toMatchObject({ model_key: 'second', upstream_model: 'first' });
+    expect(renamed.requests[0]?.layers[0]?.routes[0]).toMatchObject({ model: 'second', upstream_model: 'first' });
     expect(removeModel(catalog, 0).requests).toEqual([]);
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
   });
@@ -38,13 +34,13 @@ describe('request-model catalog', () => {
     const catalog = emptyCatalog();
     catalog.models = ['retail', 'upstream'].map((key) => ({ ...newModel(), key }));
     catalog.requests = [
-      { key: 'retail', models: ['upstream'] },
-      { key: 'alias', price_model: 'retail', models: ['upstream'] },
-      { key: 'custom', pricing: defaultPricing(), models: ['upstream'] },
+      { key: 'retail', layers: [newLayer('upstream')] },
+      { key: 'alias', price_model: 'retail', layers: [newLayer('upstream')] },
+      { key: 'custom', pricing: defaultPricing(), layers: [newLayer('upstream')] },
     ];
     const renamed = renameModel(catalog, 0, 'renamed');
     expect(renamed.requests.map((item) => item.price_model)).toEqual(['renamed', 'renamed', undefined]);
-    expect(renamed.requests[0]?.models).toEqual(['upstream']);
+    expect(renamed.requests[0]?.layers[0]?.routes[0]?.model).toBe('upstream');
     const removed = removeModel(renamed, 0);
     expect(removed.requests[0]?.pricing).toEqual(catalog.models[0]?.pricing);
     expect(removed.requests[1]?.price_model).toBeUndefined();
@@ -53,26 +49,39 @@ describe('request-model catalog', () => {
       expect(() => parseCatalog(formatRouting({ ...catalog, requests: [{ key: 'bad', ...patch }] }))).toThrow('售价');
     }
   });
+  it('expands independent same-name layers and keeps sale overrides and other fallback models', () => {
+    const catalog = emptyCatalog();
+    catalog.models = ['a', 'b', 'c', 'fallback'].map((key) => ({ ...newModel(), key }));
+    const request = { key: 'a', layers: [{ max_attempts: 2, routes: [{ ...newRoute('a'), verified: true, actual_pricing: defaultPricing(), upstream_model: 'provider-a' }] }, newLayer('fallback')] };
+    catalog.requests = [request, { key: 'b', price_model: 'c', layers: [] }];
+    const changed = applyLayers(catalog, request, new Set(['b', 'c']));
+    expect(changed.requests[1]).toMatchObject({ key: 'b', price_model: 'c' });
+    expect(changed.requests[2]?.layers[0]?.routes[0]).toMatchObject({ model: 'c', verified: false, upstream_model: undefined, actual_pricing: undefined });
+    expect(changed.requests[2]?.layers[1]?.routes[0]?.model).toBe('fallback');
+    expect(changed.requests[2]?.layers[1]).not.toBe(request.layers[1]);
+    expect(request.layers[0]?.routes[0]?.model).toBe('a');
+    expect(catalog.requests).toHaveLength(2);
+  });
   it('preserves conditional rates', () => {
     const price = defaultPricing();
     price.rates.push({ dimension: 'input', per: '1', amount: '9', when: { tier: 'priority' } });
     expect(setBaseRate(price, 'input', '3').rates[price.rates.length - 1]?.amount).toBe('9');
   });
   it('reopens an unfinished template without treating it as published configuration', () => {
-    const catalog = { ...emptyCatalog(), targets: [newTarget('openai', '')] };
+    const catalog = { ...emptyCatalog(), requests: [{ key: 'a', layers: [{ max_attempts: 1, routes: [newRoute('a', 'openai', '')] }] }] };
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
   });
   it('accepts automatic routing and rejects retired protocol lists or invalid rates', () => {
-    const catalog = { ...emptyCatalog(), requests: [{ key: 'a', contract: 'q' }], contracts: [{ key: 'q', min_success_rate: 0.95 }] };
+    const catalog = { ...emptyCatalog(), requests: [{ key: 'a', contract: 'q', layers: [newLayer('a')] }], contracts: [{ key: 'q', min_success_rate: 0.95 }] };
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
     for (const retired of [{ channel_key: 'c' }, { allowed_protocols: ['chat'] }, { endpoint_config: {} }, { endpoint: 'https://relay.example/v1' }, { base_url: 'https://relay.example/v1' }])
-      expect(() => parseCatalog(formatRouting({ ...catalog, targets: [{ ...newTarget(), ...retired }] }))).toThrow();
+      expect(() => parseCatalog(formatRouting({ ...catalog, requests: [{ key: 'a', layers: [{ max_attempts: 1, routes: [{ ...newRoute('a'), ...retired }] }] }] }))).toThrow();
     expect(() => parseCatalog(formatRouting({ ...catalog, contracts: [{ key: 'q', min_success_rate: 95 }] }))).toThrow();
   });
   it('rejects malformed nested fields before mounting the form', () => {
     const model = { ...newModel(), key: 'broken', pricing: { ...defaultPricing(), rates: [null] } };
     expect(() => parseCatalog(formatRouting({ ...emptyCatalog(), models: [model] }))).toThrow('定价格式无效');
-    const target = { ...newTarget(), key: 'broken', upstream_model: {} };
-    expect(() => parseCatalog(formatRouting({ ...emptyCatalog(), targets: [target] }))).toThrow('接入设置格式无效');
+    const target = { ...newRoute('a'), key: 'broken', upstream_model: {} };
+    expect(() => parseCatalog(formatRouting({ ...emptyCatalog(), requests: [{ key: 'a', layers: [{ max_attempts: 1, routes: [target] }] }] }))).toThrow('接入设置格式无效');
   });
 });

@@ -37,6 +37,10 @@ func (emptyRoutingRedis) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 }
 
 func localRoutingFixture(tb testing.TB, count int, sparse bool) (*routingbundle.Snapshot, routingbundle.Request, *NativeResolver) {
+	return routingLayerFixture(tb, count, sparse, 1)
+}
+
+func routingLayerFixture(tb testing.TB, count int, sparse bool, depth int) (*routingbundle.Snapshot, routingbundle.Request, *NativeResolver) {
 	tb.Helper()
 	const model = "qwen3.8-flash-next"
 	const alias = "gpt-6.2-sol"
@@ -49,11 +53,18 @@ func localRoutingFixture(tb testing.TB, count int, sparse bool) (*routingbundle.
 		tb.Fatal(err)
 	}
 	price := routingbundle.Price{Currency: "USD", Scheme: "tokens", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}
+	layers := make([]routingbundle.RouteLayer, depth)
+	for i := range layers {
+		pool := "default"
+		if i > 0 {
+			pool = fmt.Sprintf("backup-%d", i)
+		}
+		layers[i] = routingbundle.RouteLayer{MaxAttempts: 3, Routes: []routingbundle.Route{{Key: fmt.Sprintf("line-%d", i+1), Platform: "openai", ExecutionTemplate: "api_key", Pool: pool, Model: model}}}
+	}
 	snap, err := routingbundle.Compile(routingbundle.Catalog{
 		ID:       4,
 		Models:   []routingbundle.Model{{Key: alias, Enabled: true, Pricing: price}, {Key: model, Enabled: true, Pricing: price}},
-		Requests: []routingbundle.RequestModel{{Key: alias, Models: []string{model}}},
-		Targets:  []routingbundle.Target{{Key: "line-1", Platform: "openai", ExecutionTemplate: "api_key", Enabled: true, Model: model, UpstreamModel: model}},
+		Requests: []routingbundle.RequestModel{{Key: alias, Layers: layers}},
 	}, d)
 	if err != nil {
 		tb.Fatal(err)
@@ -65,7 +76,7 @@ func localRoutingFixture(tb testing.TB, count int, sparse bool) (*routingbundle.
 			allow = "other-*"
 		}
 		g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{
-			ID: i + 656, Platform: "openai", Type: "apikey", State: "active", SchedulingWeight: 100, MaxConcurrency: 5,
+			ID: i + 656, Platform: "openai", Type: "apikey", State: "active", MaxConcurrency: 5,
 			Credentials: map[string]string{"base_url": "http://local.example"},
 			ModelPolicy: modelpolicy.Policy{Allow: []string{allow}, Deny: []string{"gpt-image*"}},
 		})
@@ -75,27 +86,28 @@ func localRoutingFixture(tb testing.TB, count int, sparse bool) (*routingbundle.
 	rdb.AddHook(emptyRoutingRedis{})
 	tb.Cleanup(func() { _ = rdb.Close() })
 	req := routingbundle.Request{Model: alias, Method: "POST", Path: "/v1/responses", Protocol: iface.Protocol, Operation: iface.Operation}
-	return snap, req, &NativeResolver{GroupID: g.ID, Snapshot: snap, Scheduler: scheduler.NewScheduler(nil, rdb), Interface: iface, Requirements: &protocol.Requirements{}}
+	return snap, req, &NativeResolver{GroupID: g.ID, Scheduler: scheduler.NewScheduler(nil, rdb), Interface: iface, Requirements: &protocol.Requirements{}}
 }
 
 // Resolve the alias and interface, authorize the model, apply dynamic filters,
-// and select a weighted credential. Excludes admission, conversion and execution.
+// and select a group member by priority and load. Excludes admission, conversion and execution.
 func BenchmarkNativeRouting(b *testing.B) {
 	for _, tc := range []struct {
 		count  int
 		sparse bool
-	}{{1, false}, {32, false}, {512, false}, {512, true}} {
-		b.Run(fmt.Sprintf("accounts=%d/sparse=%t", tc.count, tc.sparse), func(b *testing.B) {
-			snap, req, r := localRoutingFixture(b, tc.count, tc.sparse)
+		depth  int
+	}{{1, false, 1}, {1, false, 32}, {32, false, 1}, {512, false, 1}, {512, true, 1}} {
+		b.Run(fmt.Sprintf("accounts=%d/sparse=%t/layers=%d", tc.count, tc.sparse, tc.depth), func(b *testing.B) {
+			snap, req, r := routingLayerFixture(b, tc.count, tc.sparse, tc.depth)
 			b.ReportAllocs()
 			for b.Loop() {
-				plan, err := snap.Resolve(req)
+				plan, err := snap.ResolveFirst(req)
 				if err != nil {
 					b.Fatal(err)
 				}
 				binding := plan.Candidates[0]
 				accounts, _ := r.EligibleAccounts(routegraph.Group(r.GroupID), binding)
-				choice, err := r.Scheduler.SelectRoutingPool(b.Context(), []scheduler.RoutingPool{{Accounts: accounts, Model: binding.UpstreamModel}}, snap.EffectivePriority)
+				choice, err := r.Scheduler.SelectRoutingPool(b.Context(), []scheduler.RoutingPool{{Accounts: accounts, Model: binding.UpstreamModel}})
 				if err != nil || choice.Account == nil {
 					b.Fatal(err)
 				}

@@ -23,7 +23,7 @@ function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
         <Table.Content className={styles.candidateTable} aria-label="预览候选">
           <Table.Header>
             <Table.Column isRowHeader>实际模型</Table.Column>
-            <Table.Column>线路 → 出站协议</Table.Column>
+            <Table.Column>凭证池 → 出站协议</Table.Column>
             <Table.Column>上游凭证</Table.Column>
             <Table.Column>有效优先级</Table.Column>
           </Table.Header>
@@ -34,21 +34,20 @@ function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
           )}>
           {candidates.map((item) => {
             const layer = item.layer ? `回退 ${item.layer}` : '首选层';
-            const outbound = `${item.target} → ${item.upstream_protocol}${item.effort ? ` · ${item.effort}` : ''}`;
+            const outbound = `${item.pool} → ${item.upstream_protocol}${item.effort ? ` · ${item.effort}` : ''}`;
             const credential = `#${item.account_id} · ${item.credential_type}`;
-            const prioritySource = item.override == null ? '继承默认值' : `覆盖默认值 ${item.base_priority}`;
-            const id = `${item.layer}:${item.model}:${item.target}:${item.account_id}`;
+            const id = `${item.layer}:${item.model}:${item.route_id}:${item.account_id}`;
             return (
               <Table.Row key={id} id={id}>
                 <Table.Cell><span title={`${item.model} · ${layer} · ${item.platform}`}>
-                  <strong>{item.model}</strong><small><span>{layer}</span> · <span>{item.platform}</span></small>
+                  <strong>{item.model}</strong><small><span>{layer}</span> · ≤ {item.layer_attempts} 次 · <span>{item.platform}</span></small>
                 </span></Table.Cell>
-                <Table.Cell><span title={outbound}>{outbound}{item.cost_meter && <small>成本：{item.cost_meter}</small>}</span></Table.Cell>
+                <Table.Cell><span title={`${item.route_id} · ${outbound}`}>{outbound}{item.cost_meter && <small>成本：{item.cost_meter}</small>}</span></Table.Cell>
                 <Table.Cell><span title={`${item.account_name} · ${credential}`}>
                   <strong>{item.account_name}</strong><small>{credential}</small>
                 </span></Table.Cell>
-                <Table.Cell><span title={`${item.priority} · ${prioritySource}`}>
-                  <strong className={styles.candidatePriority} data-override={item.override != null}>{item.priority}</strong><small>{prioritySource}</small>
+                <Table.Cell><span>
+                  <strong className={styles.candidatePriority}>{item.priority}</strong>
                 </span></Table.Cell>
               </Table.Row>
             );

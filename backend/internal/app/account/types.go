@@ -27,21 +27,22 @@ type Proxy struct {
 // State 枚举：active / rate_limited / degraded / disabled
 // StateUntil rate_limited / degraded 的到期时间；disabled 无到期；active 为 nil
 type Account struct {
-	ID                      int
-	Name                    string
-	Email                   *string
-	Platform                string
-	Type                    string
-	Credentials             map[string]string
-	ModelPolicy             modelpolicy.Policy
-	State                   string
-	StateUntil              *time.Time
-	Priority                int
+	GroupPriority *int // list projection only, never an account property
+	ID            int
+	Name          string
+	Email         *string
+	Platform      string
+	Type          string
+	Credentials   map[string]string
+	ModelPolicy   modelpolicy.Policy
+	State         string
+	StateUntil    *time.Time
+
 	MaxConcurrency          int
 	CurrentConcurrency      int
 	RateMultiplier          float64
 	ModelDowngradeThreshold float64
-	SchedulingWeight        int
+
 	// ErrorMsg 进入当前非 active 状态的原因（给运维看）。
 	ErrorMsg string
 	// UpstreamIsPool 上游是账号池时置 true：临时上游错误会进入退避 degraded，不永久标错。
@@ -113,13 +114,12 @@ type ListFilter struct {
 	AccountType string // 逗号分隔并集：oauth / apikey / oauth_plan:<platform>:<key>，取 OR
 	AuthType    string // 真实认证类型的并集，与账号计划及其他筛选取 AND
 	Credentials []CredentialStringFilter
-	GroupIDs    []int // 并集：属于任一分组即匹配；与 Ungrouped 组合时取 OR
+	GroupID     int
 	Ungrouped   bool
 	ProxyIDs    []int // 并集：使用任一代理即匹配
 	IDs         []int
 	SortBy      string
 	SortDir     string
-	SortGroupID int
 }
 
 // CredentialStringFilter 表示由插件声明的账号 credentials 字段筛选。
@@ -144,24 +144,24 @@ type ListResult struct {
 // CreateInput 创建账号输入。
 type CreateInput struct {
 	// AutoName is set only by the compatible/credential API import pipeline.
-	AutoName                bool
-	Name                    string
-	Email                   *string
-	Platform                string
-	Type                    string
-	Credentials             map[string]string
-	ModelPolicy             modelpolicy.Policy
-	Priority                int
+	AutoName    bool
+	Name        string
+	Email       *string
+	Platform    string
+	Type        string
+	Credentials map[string]string
+	ModelPolicy modelpolicy.Policy
+
 	MaxConcurrency          int
 	ProxyID                 *int64
 	ProxyAssignment         string
 	ProxySlot               *int
 	RateMultiplier          *float64
 	ModelDowngradeThreshold float64
-	SchedulingWeight        *int
-	GroupIDs                []int64
-	UpstreamIsPool          bool
-	Extra                   map[string]any
+
+	GroupIDs       []int64
+	UpstreamIsPool bool
+	Extra          map[string]any
 }
 
 // UpdateInput 更新账号输入。
@@ -171,30 +171,30 @@ type CreateInput struct {
 type UpdateInput struct {
 	ClearCognitionTest bool
 	// CognitionDegraded atomically patches only extra.cognition_degraded (internal test result).
-	CognitionDegraded       *bool
-	AutomaticCredentials    bool
-	Name                    *string
-	Email                   *string
-	HasEmail                bool
-	Type                    *string
-	Credentials             map[string]string
-	ModelPolicy             *modelpolicy.Policy
-	State                   *string
-	ErrorMsg                *string
-	Priority                *int
+	CognitionDegraded    *bool
+	AutomaticCredentials bool
+	Name                 *string
+	Email                *string
+	HasEmail             bool
+	Type                 *string
+	Credentials          map[string]string
+	ModelPolicy          *modelpolicy.Policy
+	State                *string
+	ErrorMsg             *string
+
 	MaxConcurrency          *int
 	RateMultiplier          *float64
 	ModelDowngradeThreshold *float64
-	SchedulingWeight        *int
-	UpstreamIsPool          *bool
-	GroupIDs                []int64
-	HasGroupIDs             bool
-	ProxyID                 *int64
-	HasProxyID              bool
-	ProxyAssignment         string
-	ProxySlot               *int
-	Extra                   map[string]any
-	HasExtra                bool
+
+	UpstreamIsPool  *bool
+	GroupIDs        []int64
+	HasGroupIDs     bool
+	ProxyID         *int64
+	HasProxyID      bool
+	ProxyAssignment string
+	ProxySlot       *int
+	Extra           map[string]any
+	HasExtra        bool
 }
 
 // ToggleResult 快速切换调度状态结果。
@@ -207,32 +207,23 @@ type ToggleResult struct {
 // 所有可选字段使用指针/HasXxx 标记：未设置表示「不修改」。
 // GroupIDs 采用整体替换语义：HasGroupIDs=true 时会用新列表覆盖账号原有分组。
 type BulkUpdateInput struct {
-	UpstreamIsPool          *bool
-	IDs                     []int
-	State                   *string
-	Priority                *int
-	PriorityOffset          *int
-	PrioritySequence        *PrioritySequenceInput
+	UpstreamIsPool *bool
+	IDs            []int
+	State          *string
+
 	MaxConcurrency          *int
 	RateMultiplier          *float64
 	ModelDowngradeThreshold *float64
-	SchedulingWeight        *int
-	ModelPolicy             *modelpolicy.Policy
-	GroupIDs                []int64
-	HasGroupIDs             bool
-	ProxyID                 *int64
-	HasProxyID              bool
-	ProxyAssignment         string
-	ProxySlot               *int
-	Extra                   map[string]any
-	HasExtra                bool
-}
 
-// PrioritySequenceInput 按 IDs 顺序分配优先级；已有账号未达到 GroupSize 时先补满，满组后再按 Step 推进。
-type PrioritySequenceInput struct {
-	Initial   int
-	Step      int
-	GroupSize int
+	ModelPolicy     *modelpolicy.Policy
+	GroupIDs        []int64
+	HasGroupIDs     bool
+	ProxyID         *int64
+	HasProxyID      bool
+	ProxyAssignment string
+	ProxySlot       *int
+	Extra           map[string]any
+	HasExtra        bool
 }
 
 // BulkResultItem 批量操作单条结果。
@@ -422,10 +413,6 @@ type ImportItemError struct {
 type Repository interface {
 	List(context.Context, ListFilter) ([]Account, int64, error)
 	ListAll(context.Context, ListFilter) ([]Account, error)
-	// OccupiedPriorities 返回未删除账号按优先级聚合后的占用数量；excludeIDs 用于排除本次批量更新目标。
-	OccupiedPriorities(context.Context, []int) (map[int]int, error)
-	// OccupiedEnabledPriorities 返回未删除且启用账号按优先级聚合后的占用数量，供配置导入使用。
-	OccupiedEnabledPriorities(context.Context) (map[int]int, error)
 	Create(context.Context, CreateInput) (Account, error)
 	Update(context.Context, int, UpdateInput) (Account, error)
 	Delete(context.Context, int) error

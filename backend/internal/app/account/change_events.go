@@ -25,9 +25,8 @@ func (s *Service) createAccount(ctx context.Context, input CreateInput) (Account
 		}
 		s.accountEvents.PublishAccountChanged(updated.ID, adminevents.AccountPatch{
 			AccountState: updated.State, StateUntil: &until, ErrorMsg: &updated.ErrorMsg,
-			MaxConcurrency: &updated.MaxConcurrency, Priority: &updated.Priority,
+			MaxConcurrency:          &updated.MaxConcurrency,
 			ModelDowngradeThreshold: &updated.ModelDowngradeThreshold,
-			SchedulingWeight:        &updated.SchedulingWeight,
 		})
 	}
 	return updated, err
@@ -47,12 +46,6 @@ func (s *Service) updateAccount(ctx context.Context, id int, input UpdateInput) 
 	if input.MaxConcurrency != nil {
 		patch.MaxConcurrency = &updated.MaxConcurrency
 	}
-	if input.Priority != nil {
-		patch.Priority = &updated.Priority
-	}
-	if input.SchedulingWeight != nil {
-		patch.SchedulingWeight = &updated.SchedulingWeight
-	}
 	if input.ClearCognitionTest || input.CognitionDegraded != nil || input.HasExtra {
 		patch.Cognition = &adminevents.CognitionResult{}
 		if value, ok := updated.Extra["cognition_degraded"].(bool); ok {
@@ -68,7 +61,7 @@ func (s *Service) updateAccount(ctx context.Context, id int, input UpdateInput) 
 		patch.StateUntil = &until
 		patch.ErrorMsg = &updated.ErrorMsg
 	}
-	if s.accountEvents != nil && (patch.ModelDowngradeThreshold != nil || patch.MaxConcurrency != nil || patch.Priority != nil || patch.SchedulingWeight != nil || patch.Cognition != nil || patch.AccountState != "") {
+	if s.accountEvents != nil && (patch.ModelDowngradeThreshold != nil || patch.MaxConcurrency != nil || patch.Cognition != nil || patch.AccountState != "") {
 		s.accountEvents.PublishAccountChanged(id, patch)
 	}
 	return updated, nil

@@ -26,9 +26,7 @@ export interface AdminServerEvent {
   current_concurrency?: number;
   reason?: string;
   max_concurrency?: number;
-  priority?: number;
   model_downgrade_threshold?: number;
-  scheduling_weight?: number;
   cognition?: { degraded: boolean | null };
   state?: string;
   state_until?: string;

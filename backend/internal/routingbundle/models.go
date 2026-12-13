@@ -26,7 +26,7 @@ func (r *Runtime) CaptureRequest(groupID int64, path, model string, authorize fu
 	}
 	key := ingressKey{canonicalModel(model), path}
 	var chosen int64
-	var weight int
+	var bestPriority int
 	for id, group := range root.groups {
 		if groupID > 0 && id != groupID || group.snapshot == nil || group.failure != "" {
 			continue
@@ -36,8 +36,8 @@ func (r *Runtime) CaptureRequest(groupID int64, path, model string, authorize fu
 			continue
 		}
 		priority, ok := authorize(id)
-		if ok && (chosen == 0 || priority > weight || priority == weight && id < chosen) {
-			chosen, weight = id, priority
+		if ok && (chosen == 0 || priority > bestPriority || priority == bestPriority && id < chosen) {
+			chosen, bestPriority = id, priority
 		}
 	}
 	if chosen == 0 {

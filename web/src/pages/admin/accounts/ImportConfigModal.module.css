@@ -237,11 +237,6 @@
   color: var(--ag-text-tertiary);
 }
 
-.sequenceFields :global(.label) {
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-
 .dsl {
   display: flex;
   flex: 1 1 auto;
@@ -368,21 +363,6 @@
   align-items: start;
 }
 
-.priority {
-  grid-column: span 2;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: end;
-  gap: 0.625rem;
-}
-
-.sequenceFields {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-
 .assignments input {
   width: 100%;
   min-width: 0;
@@ -405,6 +385,5 @@
 @media (max-width: 767px) {
   .assignments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .condition { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .sequenceFields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -3,6 +3,7 @@ package testdb
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"entgo.io/ent/dialect"
@@ -38,6 +39,20 @@ func OpenEnt(t *testing.T, dsn string, migrateOpts ...entschema.MigrateOption) *
 	if err := migrate.Create(context.Background(), client.Schema, tables, migrateOpts...); err != nil {
 		_ = client.Close()
 		t.Fatalf("migrate sqlite test db: %v", err)
+	}
+	// Match the membership columns owned by the routing catalog migration.
+	for _, column := range []string{"pool_key TEXT NOT NULL DEFAULT 'default'", "routing_priority INTEGER NOT NULL DEFAULT 1000"} {
+		var exists int
+		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('account_groups') WHERE name=?`, strings.Fields(column)[0]).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if exists != 0 {
+			continue
+		}
+		if _, err := db.ExecContext(context.Background(), "ALTER TABLE account_groups ADD COLUMN "+column); err != nil {
+			_ = client.Close()
+			t.Fatalf("create membership attributes: %v", err)
+		}
 	}
 	// SQL-managed table: intentionally separate from the accounts Ent schema.
 	if _, err := db.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS account_name_counters (

@@ -12,7 +12,7 @@ import (
 	"github.com/DevilGenius/airgate-core/ent"
 	entaccount "github.com/DevilGenius/airgate-core/ent/account"
 	entproxy "github.com/DevilGenius/airgate-core/ent/proxy"
-	"github.com/DevilGenius/airgate-core/internal/accountweight"
+
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
 	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
@@ -25,11 +25,11 @@ import (
 // UpstreamFacts deliberately excludes secrets and mutable account objects.
 // A filter can narrow qualified candidates, never widen authorization.
 type UpstreamFacts struct {
-	GroupID, AccountID        int
-	Platform, Target, Model   string
-	CognitionTested, Degraded bool
-	SuccessRate               float64
-	Samples                   uint64
+	GroupID, AccountID             int
+	Platform, RouteID, Pool, Model string
+	CognitionTested, Degraded      bool
+	SuccessRate                    float64
+	Samples                        uint64
 }
 
 // A provider can reject a parameter for its entire endpoint rather than for
@@ -60,7 +60,6 @@ type NativeResolver struct {
 	BridgeError     error
 	prepared        map[protocol.ID]preparedInput
 	unsupported     map[endpointScope]bool
-	Snapshot        *routingbundle.Snapshot
 	selectedBinding routingbundle.Binding
 	selectedRule    execution.BaseURLRule
 	selectedPool    bool
@@ -90,14 +89,14 @@ func (r *NativeResolver) allows(b *routingbundle.Binding, a *ent.Account) bool {
 		return true
 	}
 	degraded, tested := a.Extra["cognition_degraded"].(bool)
-	return r.Filter(UpstreamFacts{GroupID: r.GroupID, AccountID: a.ID, Platform: b.Platform, Target: b.TargetKey, Model: b.UpstreamModel, CognitionTested: tested, Degraded: degraded, SuccessRate: rate, Samples: samples})
+	return r.Filter(UpstreamFacts{GroupID: r.GroupID, AccountID: a.ID, Platform: b.Platform, RouteID: b.RouteID, Pool: b.Pool, Model: b.UpstreamModel, CognitionTested: tested, Degraded: degraded, SuccessRate: rate, Samples: samples})
 }
 
-func (r *NativeResolver) EligibleAccounts(group *routegraph.GroupNode, b routingbundle.Binding) ([]*ent.Account, execution.Endpoint) {
+func (r *NativeResolver) EligibleAccounts(group *routegraph.GroupNode, b routingbundle.Binding) ([]*routegraph.AccountNode, execution.Endpoint) {
 	return r.eligibleAccounts(group, &b, nil)
 }
 
-func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routingbundle.Binding, excluded map[int]bool) ([]*ent.Account, execution.Endpoint) {
+func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routingbundle.Binding, excluded map[int]bool) ([]*routegraph.AccountNode, execution.Endpoint) {
 	endpoint, err := b.EndpointFor(r.Interface, *r.Requirements)
 	if err != nil {
 		if errors.Is(err, protocol.ErrUnsupportedSemantics) {
@@ -105,16 +104,16 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 		}
 		return nil, execution.Endpoint{}
 	}
-	accounts := group.CredentialAccounts(b.Platform, b.AccountType(), b.UpstreamModel)
+	accounts := group.CredentialAccounts(b.Platform, b.AccountType(), b.Pool, b.UpstreamModel)
 	// The snapshot owns accounts. Copy only on the first request-local rejection.
-	var kept []*ent.Account
+	var kept []*routegraph.AccountNode
 	for i, account := range accounts {
-		if account.State == entaccount.StateDisabled || account.SchedulingWeight <= 0 || !accountweight.Valid(account.SchedulingWeight) || !usableProxy(account) ||
+		if account.State == entaccount.StateDisabled || !usableProxy(account.Account) ||
 			(excluded != nil && excluded[account.ID]) ||
 			(r.unsupported != nil && r.unsupported[endpointScope{b.Platform, b.AccountType(), endpoint.BaseURLRule.Key(account.Credentials["base_url"]), endpoint.Interface}]) ||
-			!r.allows(b, account) {
+			!r.allows(b, account.Account) {
 			if kept == nil {
-				kept = make([]*ent.Account, i, len(accounts)-1)
+				kept = make([]*routegraph.AccountNode, i, len(accounts)-1)
 				copy(kept, accounts[:i])
 			}
 			continue
@@ -169,7 +168,7 @@ func (r *NativeResolver) Observe(ctx context.Context, req execution.Request, res
 }
 
 func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Binding, excluded []string) (Selection, error) {
-	if r.Scheduler == nil || r.GroupID <= 0 || r.AdapterVersion == "" || r.Requirements == nil || r.Snapshot == nil {
+	if r.Scheduler == nil || r.GroupID <= 0 || r.AdapterVersion == "" || r.Requirements == nil {
 		return Selection{}, errors.New("native resolver dependencies missing")
 	}
 	if err := r.Interface.Validate(); err != nil {
@@ -202,7 +201,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 	var choice scheduler.RouteChoice
 	var input protocol.RawRequest
 	for {
-		choice, err = r.Scheduler.SelectRoutingPool(ctx, pools, r.Snapshot.EffectivePriority)
+		choice, err = r.Scheduler.SelectRoutingPool(ctx, pools)
 		if errors.Is(err, scheduler.ErrNoAvailableAccount) {
 			return Selection{}, ErrNoCandidate
 		}
@@ -239,7 +238,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 	r.selectedBinding = b
 	r.selectedRule = endpoint.BaseURLRule
 	r.selectedPool = selected.UpstreamIsPool
-	proxyURL, err := executionProxy(selected)
+	proxyURL, err := executionProxy(selected.Account)
 	if err != nil {
 		return Selection{}, err
 	}
@@ -301,21 +300,21 @@ func (r *NativeResolver) Limits(ctx context.Context, req execution.Request) (Lim
 	if err != nil || id <= 0 || strconv.Itoa(id) != selected.ID {
 		return Limits{}, errors.New("invalid credential account id")
 	}
-	account := routegraph.Group(r.GroupID).CredentialAccount(id, selected.Platform, selected.Type, req.Model)
+	account := routegraph.Group(r.GroupID).CredentialAccount(id, selected.Platform, selected.Type, r.selectedBinding.Pool, req.Model)
 	if account == nil {
 		return Limits{}, fmt.Errorf("%w: account membership or model authorization revoked", ErrNoCandidate)
 	}
 	if !maps.Equal(account.Credentials, selected.Credentials) {
 		return Limits{}, fmt.Errorf("%w: credential changed before admission", ErrNoCandidate)
 	}
-	proxy, err := executionProxy(account)
+	proxy, err := executionProxy(account.Account)
 	if err != nil || proxy != selected.ProxyURL {
 		return Limits{}, fmt.Errorf("%w: credential proxy changed before admission", ErrNoCandidate)
 	}
-	if !r.allows(&r.selectedBinding, account) {
+	if !r.allows(&r.selectedBinding, account.Account) {
 		return Limits{}, fmt.Errorf("%w: credential verification revoked", ErrNoCandidate)
 	}
-	if err := r.Scheduler.CheckAuthorizedAccount(ctx, account, req.Model, req.Continuation != nil); err != nil {
+	if err := r.Scheduler.CheckAuthorizedAccount(ctx, account.Account, req.Model, req.Continuation != nil); err != nil {
 		if errors.Is(err, scheduler.ErrNoAvailableAccount) {
 			return Limits{}, ErrNoCandidate
 		}

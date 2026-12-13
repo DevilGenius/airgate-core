@@ -4,6 +4,7 @@ package routingbundle
 
 import (
 	"encoding/json"
+	"iter"
 
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -11,7 +12,7 @@ import (
 )
 
 // Price is a complete rate card. Model cards provide default execution costs
-// and can be referenced by requests; inline request/target cards are private.
+// and can be referenced by requests; inline request/route cards are private.
 type Price struct {
 	Currency string           `json:"currency"`
 	Scheme   string           `json:"meter_scheme,omitempty"`
@@ -32,19 +33,22 @@ type Model struct {
 	Pricing         Price           `json:"pricing"`
 }
 
-type Target struct {
-	Key                 string          `json:"key"`
-	Enabled             bool            `json:"enabled"`
-	Model               string          `json:"model_key"`
+// Route is local to one request. IDs are unique within the request and are
+// independent of the layer position, including after edits and reordering.
+type Route struct {
+	Key                 string          `json:"id,omitempty"`
+	Pool                string          `json:"pool"`
+	Disabled            bool            `json:"disabled,omitempty"`
+	Model               string          `json:"model"`
 	Platform            string          `json:"platform"`
 	ExecutionTemplate   string          `json:"execution_template"`
 	CapabilityOverrides json.RawMessage `json:"capability_overrides,omitempty"`
-	UpstreamModel       string          `json:"upstream_model"`
+	UpstreamModel       string          `json:"upstream_model,omitempty"`
 	Protocol            protocol.ID     `json:"protocol,omitempty"`
 	Verified            bool            `json:"verified,omitempty"`
 	MaxEffort           string          `json:"max_effort,omitempty"`
 	// ActualPricing optionally overrides the actual cost of this execution
-	// target. Nil means the target is priced by the model it executes.
+	// route. Nil means the route is priced by the model it executes.
 	ActualPricing *Price `json:"actual_pricing,omitempty"`
 }
 
@@ -52,7 +56,6 @@ type Target struct {
 type Catalog struct {
 	ID             int64           `json:"bundle_id"`
 	Models         []Model         `json:"models"`
-	Targets        []Target        `json:"targets"`
 	Requests       []RequestModel  `json:"requests"`
 	Contracts      []Contract      `json:"contracts"`
 	PolicySnapshot json.RawMessage `json:"policy_snapshot,omitempty"`
@@ -77,18 +80,39 @@ type RequestModel struct {
 	Key string `json:"key"`
 	// Omit both to reference the model named by Key. Neither routing order
 	// nor the execution result participates in resolving the sale price.
-	PriceModel      string   `json:"price_model,omitempty"`
-	Pricing         *Price   `json:"pricing,omitempty"`
-	Contract        string   `json:"contract,omitempty"`
-	Models          []string `json:"models,omitempty"`
-	CredentialTypes []string `json:"credential_types,omitempty"`
+	PriceModel string       `json:"price_model,omitempty"`
+	Pricing    *Price       `json:"pricing,omitempty"`
+	Contract   string       `json:"contract,omitempty"`
+	Layers     []RouteLayer `json:"layers"`
+}
+
+type RouteLayer struct {
+	MaxAttempts int     `json:"max_attempts"`
+	Routes      []Route `json:"routes"`
+}
+
+// Routes iterates the source in declaration order without flattening or copying it.
+func (c Catalog) Routes() iter.Seq[*Route] {
+	return func(yield func(*Route) bool) {
+		for _, request := range c.Requests {
+			for _, layer := range request.Layers {
+				for i := range layer.Routes {
+					if !yield(&layer.Routes[i]) {
+						return
+					}
+				}
+			}
+		}
+	}
 }
 
 // Binding freezes the physical execution meter and the two prices it feeds.
 type Binding struct {
 	executor               execution.Executor
 	profile                ExecutionProfile
-	TargetKey              string
+	RouteID                string
+	Pool                   string
+	LayerAttempts          int
 	RegisteredModel        string
 	Platform               string
 	UpstreamModel          string
@@ -133,6 +157,7 @@ func cloneProfile(p ExecutionProfile) ExecutionProfile {
 func (b Binding) ExecutionProfile() ExecutionProfile { return cloneProfile(b.profile) }
 
 type Plan struct {
+	cursor         layerCursor
 	RuntimeDigest  string
 	chargePriceKey string
 	chargeMeter    string
@@ -167,18 +192,8 @@ type Snapshot struct {
 	executors    map[string]execution.Executor
 	priceSchemas map[string]string
 	id           int64
-	priorities   map[int]int
 	plans        map[string]Plan
 	byIngress    map[ingressKey][]int
 }
 
 func (s *Snapshot) ID() int64 { return s.id }
-
-func (s *Snapshot) EffectivePriority(accountID, base int) int {
-	if s != nil {
-		if priority, ok := s.priorities[accountID]; ok {
-			return priority
-		}
-	}
-	return base
-}

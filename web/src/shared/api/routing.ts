@@ -30,30 +30,33 @@ export interface RoutingModel {
   pricing: RoutingPricing;
 }
 
-export interface RoutingTarget {
-  key: string;
-  enabled: boolean;
-  model_key: string;
+export interface RoutingRoute {
+  id?: string;
+  disabled?: boolean;
+  model: string;
+  pool: string;
   platform: string;
   execution_template: string;
-  capability_overrides?: Record<string, unknown>;
-  upstream_model: string;
+  capability_overrides?: { features?: string[]; context_window?: number; max_output_tokens?: number };
+  upstream_model?: string;
   protocol?: string;
   verified?: boolean;
   max_effort?: string;
-  /** Omitted means the target is priced by the model it executes. */
+  /** Omitted means the route is priced by the model it executes. */
   actual_pricing?: RoutingPricing;
 }
 
-export type CredentialType = 'apikey' | 'oauth' | 'session_key';
+export interface RouteLayer {
+  max_attempts: number;
+  routes: RoutingRoute[];
+}
 export interface RoutingRequest {
   key: string;
   /** Reference a registered price or define a private sale card, never both. */
   price_model?: string;
   pricing?: RoutingPricing;
   contract?: string;
-  models?: string[];
-  credential_types?: CredentialType[];
+  layers: RouteLayer[];
 }
 export interface RoutingContract {
   min_success_rate?: number;
@@ -65,10 +68,17 @@ export interface RoutingContract {
   verified?: boolean;
   tags?: string[];
 }
-export interface GroupCredentialPriority {
-  id: number;
-  override: number | null;
+export interface PoolScope {
+  pool: string;
+  platform: string;
+  type: string;
 }
+export interface GroupMember extends PoolScope {
+  id: number;
+  name: string;
+  priority: number;
+}
+export type MemberChange = { account_id: number } & Partial<Pick<GroupMember, 'pool' | 'priority'>>;
 
 export interface PreviewCandidate {
   account_id: number;
@@ -79,11 +89,11 @@ export interface PreviewCandidate {
   cost_meter?: string;
   effort?: string;
   model: string;
-  target: string;
+  route_id: string;
+  pool: string;
   layer: number;
+  layer_attempts: number;
   priority: number;
-  base_priority: number;
-  override: number | null;
 }
 
 export interface RoutingBinding {
@@ -98,7 +108,6 @@ export interface RoutingBindingChange {
 export interface RoutingCatalog {
   bundle_id?: number;
   models: RoutingModel[];
-  targets: RoutingTarget[];
   requests: RoutingRequest[];
   contracts: RoutingContract[];
   policy_snapshot?: unknown;
@@ -126,9 +135,10 @@ export interface RoutingDraftSummary {
 
 const base = '/api/v1/admin/routing';
 export const routingApi = {
-  groupPriorities: (groupID: number) => get<{ items: GroupCredentialPriority[] }>(`${base}/groups/${groupID}/priorities`),
-  saveGroupPriority: (groupID: number, accountID: number, priority: number | null) =>
-    put<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/priorities`, { changes: [{ account_id: accountID, priority }] }),
+  pools: () => get<{ items: PoolScope[] }>(`${base}/pools`),
+  groupMembers: (groupID: number) => get<{ items: GroupMember[] }>(`${base}/groups/${groupID}/members`),
+  saveGroupMembers: (groupID: number, changes: MemberChange[]) =>
+    put<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/members`, { changes }),
   preview: (id: number, catalog: RoutingCatalog | undefined, group_id: number, model: string, path: string, effort: string, signal?: AbortSignal) =>
     post<{ candidates: PreviewCandidate[]; reason?: string; charge_price?: string; charge_meter?: string }>(`${base}/bundles/${id}/preview`, {
       catalog,

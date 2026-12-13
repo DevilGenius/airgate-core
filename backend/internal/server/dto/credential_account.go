@@ -110,14 +110,14 @@ type CredentialAccountsPageResp struct {
 }
 
 type CredentialAccountResp struct {
-	ID                 int64  `json:"id"`
-	Name               string `json:"name"`
-	Email              string `json:"email,omitempty"`
-	Platform           string `json:"platform"`
-	Type               string `json:"type"`
-	PlanType           string `json:"plan_type,omitempty"`
-	State              string `json:"state"`
-	Priority           int    `json:"priority"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Email    string `json:"email,omitempty"`
+	Platform string `json:"platform"`
+	Type     string `json:"type"`
+	PlanType string `json:"plan_type,omitempty"`
+	State    string `json:"state"`
+
 	StateUntil         string `json:"state_until,omitempty"`
 	StateReason        string `json:"state_reason,omitempty"`
 	MaxConcurrency     int    `json:"max_concurrency"`

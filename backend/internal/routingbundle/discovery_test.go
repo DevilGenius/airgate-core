@@ -11,9 +11,9 @@ import (
 func discoveryFixture(t *testing.T) (Catalog, map[string]execution.Description) {
 	t.Helper()
 	c := fixture()
-	for i := range c.Targets {
-		c.Targets[i].ExecutionTemplate = "key"
-		c.Targets[i].Platform = "openai"
+	for i := range c.Requests[0].Layers {
+		c.Requests[0].Layers[i].Routes[0].ExecutionTemplate = "key"
+		c.Requests[0].Layers[i].Routes[0].Platform = "openai"
 	}
 	d := execution.Description{ContractVersion: 1, MeterSchemes: []metering.Scheme{testMeterScheme()}, Templates: []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{
 		{Interface: protocol.Interface{Protocol: "protocol-a", Operation: "generate", Transport: "http"}, MeterScheme: "tokens", MeterVersion: 1},
@@ -59,7 +59,7 @@ func TestDiscoveryRejectsUnknownExecutionTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, template := range []string{"", "missing"} {
-		target := c.Targets[0]
+		target := c.Requests[0].Layers[0].Routes[0]
 		target.ExecutionTemplate = template
 		if _, _, err := d.Interfaces(target, "auto"); err == nil {
 			t.Fatal("invalid template accepted", template)
@@ -84,7 +84,7 @@ func TestTargetRejectsChannelsAndAccountSelectors(t *testing.T) {
 		`{"key":"c","allowed_protocols":["chat"]}`,
 		`{"key":"c","execution_template":"oauth","account_ids":["1"]}`,
 	} {
-		var target Target
+		var target Route
 		if err := decodeStrict([]byte(raw), &target); err == nil {
 			t.Fatal("removed target field accepted", raw)
 		}
@@ -97,7 +97,7 @@ func TestDiscoveryIntersectsInterfacesAndRejectsMeterConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := c.Targets[0]
+	target := c.Requests[0].Layers[0].Routes[0]
 	if _, _, err := d.Interfaces(target, "auto"); err == nil {
 		t.Fatal("special protocols selected automatically")
 	}
@@ -152,7 +152,7 @@ func TestModelCapabilitiesFilterInterfacesAndFreezeLimits(t *testing.T) {
 	m := c.Models[0]
 	m.ContextWindow = &limit
 	m.Capabilities = []byte(`{"features":["image"]}`)
-	target := c.Targets[0]
+	target := c.Requests[0].Layers[0].Routes[0]
 	target.CapabilityOverrides = []byte(`{"max_output_tokens":20}`)
 	_, endpoints, err := d.ModelInterfaces(target, m, "protocol-a")
 	if err != nil || len(endpoints) != 1 {
@@ -179,7 +179,7 @@ func TestCapabilityConfigurationRejectsUnknownFieldsAndDuplicateLimits(t *testin
 	for _, raw := range []string{`{"images":true}`, `{"context_window":100}`, `{"features":["tools","tools"]}`, `null`} {
 		m := c.Models[0]
 		m.Capabilities = []byte(raw)
-		if _, _, err := d.ModelInterfaces(c.Targets[0], m, "protocol-a"); err == nil {
+		if _, _, err := d.ModelInterfaces(c.Requests[0].Layers[0].Routes[0], m, "protocol-a"); err == nil {
 			t.Fatal("invalid capability config accepted", raw)
 		}
 	}

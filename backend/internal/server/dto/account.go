@@ -35,102 +35,102 @@ type ModelDemotionDTO struct {
 // today_image_count / total_image_count 仅 OpenAI 平台账号在列表接口下填充；
 // 用户期望"账号管理页一眼看到今天/累计生了几张图"。
 type AccountResp struct {
-	ID                      int64               `json:"id"`
-	Name                    string              `json:"name"`
-	Email                   *string             `json:"email"`
-	Platform                string              `json:"platform"`
-	Type                    string              `json:"type"`
-	Credentials             map[string]string   `json:"credentials"`
-	ModelPolicy             modelpolicy.Policy  `json:"model_policy"`
-	State                   string              `json:"state"`
-	StateUntil              *string             `json:"state_until,omitempty"`
-	Priority                int                 `json:"priority"`
-	MaxConcurrency          int                 `json:"max_concurrency"`
-	CurrentConcurrency      int                 `json:"current_concurrency"`
-	ProxyID                 *int64              `json:"proxy_id,omitempty"`
-	ProxySlot               *int                `json:"proxy_slot,omitempty"`
-	ProxyUsername           string              `json:"proxy_username,omitempty"`
-	RateMultiplier          float64             `json:"rate_multiplier"`
-	ModelDowngradeThreshold float64             `json:"model_downgrade_threshold"`
-	SchedulingWeight        int                 `json:"scheduling_weight"`
-	ErrorMsg                string              `json:"error_msg,omitempty"`
-	UpstreamIsPool          bool                `json:"upstream_is_pool"`
-	Extra                   map[string]any      `json:"extra,omitempty"`
-	LastUsedAt              *string             `json:"last_used_at,omitempty"`
-	LastProbeAt             *string             `json:"last_probe_at,omitempty"`
-	Usage5hGrowthDate       string              `json:"usage_5h_growth_date,omitempty"`
-	Usage5hDailyGrowth      float64             `json:"usage_5h_daily_growth"` // 正数用量增长幅度（已消耗百分比增量）
-	Usage5hObservedAt       *string             `json:"usage_5h_observed_at,omitempty"`
-	Usage5hFullCost         *float64            `json:"usage_5h_full_cost,omitempty"` // 5h 窗口 100% 用量的账号标准成本估值
-	Usage7dGrowthDate       string              `json:"usage_7d_growth_date,omitempty"`
-	Usage7dDailyGrowth      float64             `json:"usage_7d_daily_growth"` // 正数用量增长幅度（已消耗百分比增量）
-	Usage7dObservedAt       *string             `json:"usage_7d_observed_at,omitempty"`
-	Usage7dFullCost         *float64            `json:"usage_7d_full_cost,omitempty"` // 7d 窗口 100% 用量的账号标准成本估值
-	DeletedAt               *string             `json:"deleted_at,omitempty"`
-	GroupIDs                []int64             `json:"group_ids"`
-	FamilyCooldowns         []FamilyCooldownDTO `json:"family_cooldowns,omitempty"`
-	ModelDemotions          []ModelDemotionDTO  `json:"model_demotions,omitempty"`
-	TodayImageCount         *int64              `json:"today_image_count,omitempty"`
-	TotalImageCount         *int64              `json:"total_image_count,omitempty"`
+	GroupPriority *int               `json:"group_priority,omitempty"`
+	ID            int64              `json:"id"`
+	Name          string             `json:"name"`
+	Email         *string            `json:"email"`
+	Platform      string             `json:"platform"`
+	Type          string             `json:"type"`
+	Credentials   map[string]string  `json:"credentials"`
+	ModelPolicy   modelpolicy.Policy `json:"model_policy"`
+	State         string             `json:"state"`
+	StateUntil    *string            `json:"state_until,omitempty"`
+
+	MaxConcurrency          int     `json:"max_concurrency"`
+	CurrentConcurrency      int     `json:"current_concurrency"`
+	ProxyID                 *int64  `json:"proxy_id,omitempty"`
+	ProxySlot               *int    `json:"proxy_slot,omitempty"`
+	ProxyUsername           string  `json:"proxy_username,omitempty"`
+	RateMultiplier          float64 `json:"rate_multiplier"`
+	ModelDowngradeThreshold float64 `json:"model_downgrade_threshold"`
+
+	ErrorMsg           string              `json:"error_msg,omitempty"`
+	UpstreamIsPool     bool                `json:"upstream_is_pool"`
+	Extra              map[string]any      `json:"extra,omitempty"`
+	LastUsedAt         *string             `json:"last_used_at,omitempty"`
+	LastProbeAt        *string             `json:"last_probe_at,omitempty"`
+	Usage5hGrowthDate  string              `json:"usage_5h_growth_date,omitempty"`
+	Usage5hDailyGrowth float64             `json:"usage_5h_daily_growth"` // 正数用量增长幅度（已消耗百分比增量）
+	Usage5hObservedAt  *string             `json:"usage_5h_observed_at,omitempty"`
+	Usage5hFullCost    *float64            `json:"usage_5h_full_cost,omitempty"` // 5h 窗口 100% 用量的账号标准成本估值
+	Usage7dGrowthDate  string              `json:"usage_7d_growth_date,omitempty"`
+	Usage7dDailyGrowth float64             `json:"usage_7d_daily_growth"` // 正数用量增长幅度（已消耗百分比增量）
+	Usage7dObservedAt  *string             `json:"usage_7d_observed_at,omitempty"`
+	Usage7dFullCost    *float64            `json:"usage_7d_full_cost,omitempty"` // 7d 窗口 100% 用量的账号标准成本估值
+	DeletedAt          *string             `json:"deleted_at,omitempty"`
+	GroupIDs           []int64             `json:"group_ids"`
+	FamilyCooldowns    []FamilyCooldownDTO `json:"family_cooldowns,omitempty"`
+	ModelDemotions     []ModelDemotionDTO  `json:"model_demotions,omitempty"`
+	TodayImageCount    *int64              `json:"today_image_count,omitempty"`
+	TotalImageCount    *int64              `json:"total_image_count,omitempty"`
 	TimeMixin
 }
 
 // CreateAccountReq 创建账号请求
 type CreateAccountReq struct {
-	Name                    string             `json:"name" binding:"required"`
-	Email                   *string            `json:"email"`
-	Platform                string             `json:"platform" binding:"required"`
-	Type                    string             `json:"type"` // 账号类型，如 "apikey", "oauth"
-	Credentials             map[string]string  `json:"credentials" binding:"required"`
-	ModelPolicy             modelpolicy.Policy `json:"model_policy"`
-	Priority                int                `json:"priority"`
-	MaxConcurrency          int                `json:"max_concurrency"`
-	ProxyID                 *int64             `json:"proxy_id"`
-	RateMultiplier          OptionalFloat      `json:"rate_multiplier"`
-	ModelDowngradeThreshold float64            `json:"model_downgrade_threshold"`
-	SchedulingWeight        *int               `json:"scheduling_weight"`
-	UpstreamIsPool          bool               `json:"upstream_is_pool"`
-	Extra                   map[string]any     `json:"extra,omitempty"`
-	GroupIDs                []int64            `json:"group_ids"`
+	Name        string             `json:"name" binding:"required"`
+	Email       *string            `json:"email"`
+	Platform    string             `json:"platform" binding:"required"`
+	Type        string             `json:"type"` // 账号类型，如 "apikey", "oauth"
+	Credentials map[string]string  `json:"credentials" binding:"required"`
+	ModelPolicy modelpolicy.Policy `json:"model_policy"`
+
+	MaxConcurrency          int           `json:"max_concurrency"`
+	ProxyID                 *int64        `json:"proxy_id"`
+	RateMultiplier          OptionalFloat `json:"rate_multiplier"`
+	ModelDowngradeThreshold float64       `json:"model_downgrade_threshold"`
+
+	UpstreamIsPool bool           `json:"upstream_is_pool"`
+	Extra          map[string]any `json:"extra,omitempty"`
+	GroupIDs       []int64        `json:"group_ids"`
 }
 
 // UpdateAccountReq 更新账号请求。
 // State 只允许 "active" / "disabled"（运维手动恢复 / 禁用）；
 // rate_limited / degraded 由状态机自动写入，不接受 API 显式赋值。
 type UpdateAccountReq struct {
-	Name                    *string             `json:"name"`
-	Email                   *string             `json:"email"`
-	Type                    *string             `json:"type"`
-	Credentials             map[string]string   `json:"credentials"`
-	ModelPolicy             *modelpolicy.Policy `json:"model_policy"`
-	State                   *string             `json:"state" binding:"omitempty,oneof=active disabled"`
-	Priority                *int                `json:"priority"`
-	MaxConcurrency          *int                `json:"max_concurrency"`
-	ProxyID                 *int64              `json:"proxy_id"`
-	ProxyAssignment         string              `json:"proxy_assignment" binding:"omitempty,oneof=random custom"`
-	ProxySlot               *int                `json:"proxy_slot" binding:"omitempty,gte=0,lte=65535"`
-	RateMultiplier          OptionalFloat       `json:"rate_multiplier"`
-	ModelDowngradeThreshold *float64            `json:"model_downgrade_threshold"`
-	SchedulingWeight        *int                `json:"scheduling_weight"`
-	UpstreamIsPool          *bool               `json:"upstream_is_pool"`
-	Extra                   map[string]any      `json:"extra,omitempty"`
-	HasExtra                bool                `json:"-"`
-	GroupIDs                []int64             `json:"group_ids"`
+	Name        *string             `json:"name"`
+	Email       *string             `json:"email"`
+	Type        *string             `json:"type"`
+	Credentials map[string]string   `json:"credentials"`
+	ModelPolicy *modelpolicy.Policy `json:"model_policy"`
+	State       *string             `json:"state" binding:"omitempty,oneof=active disabled"`
+
+	MaxConcurrency          *int          `json:"max_concurrency"`
+	ProxyID                 *int64        `json:"proxy_id"`
+	ProxyAssignment         string        `json:"proxy_assignment" binding:"omitempty,oneof=random custom"`
+	ProxySlot               *int          `json:"proxy_slot" binding:"omitempty,gte=0,lte=65535"`
+	RateMultiplier          OptionalFloat `json:"rate_multiplier"`
+	ModelDowngradeThreshold *float64      `json:"model_downgrade_threshold"`
+
+	UpstreamIsPool *bool          `json:"upstream_is_pool"`
+	Extra          map[string]any `json:"extra,omitempty"`
+	HasExtra       bool           `json:"-"`
+	GroupIDs       []int64        `json:"group_ids"`
 }
 
 // AccountExportItem 导出文件中的单条账号，仅包含可跨环境迁移的字段。
 type AccountExportItem struct {
-	Name                    string             `json:"name"`
-	Email                   *string            `json:"email"`
-	Platform                string             `json:"platform"`
-	Type                    string             `json:"type,omitempty"`
-	Credentials             map[string]string  `json:"credentials"`
-	ModelPolicy             modelpolicy.Policy `json:"model_policy,omitempty"`
-	Priority                int                `json:"priority"`
-	MaxConcurrency          int                `json:"max_concurrency"`
-	RateMultiplier          OptionalFloat      `json:"rate_multiplier"`
-	ModelDowngradeThreshold float64            `json:"model_downgrade_threshold"`
-	SchedulingWeight        *int               `json:"scheduling_weight"`
+	Name        string             `json:"name"`
+	Email       *string            `json:"email"`
+	Platform    string             `json:"platform"`
+	Type        string             `json:"type,omitempty"`
+	Credentials map[string]string  `json:"credentials"`
+	ModelPolicy modelpolicy.Policy `json:"model_policy,omitempty"`
+
+	MaxConcurrency          int           `json:"max_concurrency"`
+	RateMultiplier          OptionalFloat `json:"rate_multiplier"`
+	ModelDowngradeThreshold float64       `json:"model_downgrade_threshold"`
 }
 
 // AccountExportFile 导出文件结构，仅包含可跨环境迁移的账号本体字段。
@@ -192,29 +192,20 @@ type UpdateAccountImportConfigReq struct {
 
 // BulkUpdateAccountsReq 批量更新账号请求。
 type BulkUpdateAccountsReq struct {
-	UpstreamIsPool          *bool                    `json:"upstream_is_pool"`
-	AccountIDs              []int                    `json:"account_ids" binding:"required,min=1"`
-	State                   *string                  `json:"state" binding:"omitempty,oneof=active disabled"`
-	Priority                *int                     `json:"priority"`
-	PriorityOffset          *int                     `json:"priority_offset"`
-	PrioritySequence        *BulkPrioritySequenceReq `json:"priority_sequence"`
-	MaxConcurrency          *int                     `json:"max_concurrency"`
-	RateMultiplier          OptionalFloat            `json:"rate_multiplier"`
-	ModelDowngradeThreshold *float64                 `json:"model_downgrade_threshold"`
-	SchedulingWeight        *int                     `json:"scheduling_weight"`
-	ModelPolicy             *modelpolicy.Policy      `json:"model_policy"`
-	GroupIDs                []int64                  `json:"group_ids"`
-	ProxyID                 *int64                   `json:"proxy_id"`
-	ProxyAssignment         string                   `json:"proxy_assignment" binding:"omitempty,oneof=random custom"`
-	ProxySlot               *int                     `json:"proxy_slot" binding:"omitempty,gte=0,lte=65535"`
-	Extra                   map[string]any           `json:"extra,omitempty"`
-}
+	UpstreamIsPool *bool   `json:"upstream_is_pool"`
+	AccountIDs     []int   `json:"account_ids" binding:"required,min=1"`
+	State          *string `json:"state" binding:"omitempty,oneof=active disabled"`
 
-// BulkPrioritySequenceReq 按账号请求顺序生成账号优先级序列。
-type BulkPrioritySequenceReq struct {
-	Initial   int `json:"initial"`
-	Step      int `json:"step"`
-	GroupSize int `json:"group_size"`
+	MaxConcurrency          *int          `json:"max_concurrency"`
+	RateMultiplier          OptionalFloat `json:"rate_multiplier"`
+	ModelDowngradeThreshold *float64      `json:"model_downgrade_threshold"`
+
+	ModelPolicy     *modelpolicy.Policy `json:"model_policy"`
+	GroupIDs        []int64             `json:"group_ids"`
+	ProxyID         *int64              `json:"proxy_id"`
+	ProxyAssignment string              `json:"proxy_assignment" binding:"omitempty,oneof=random custom"`
+	ProxySlot       *int                `json:"proxy_slot" binding:"omitempty,gte=0,lte=65535"`
+	Extra           map[string]any      `json:"extra,omitempty"`
 }
 
 // BulkAccountIDsReq 仅携带账号 ID 列表的批量请求（用于删除、刷新令牌等）。

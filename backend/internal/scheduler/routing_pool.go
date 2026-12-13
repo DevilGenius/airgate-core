@@ -2,28 +2,28 @@ package scheduler
 
 import (
 	"context"
+	"math/rand/v2"
 	"time"
 
-	"github.com/DevilGenius/airgate-core/ent"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 )
 
 type RoutingPool struct {
 	Model    string
-	Accounts []*ent.Account
+	Accounts []*routegraph.AccountNode
 	Binding  int
 }
 type RouteChoice struct {
-	Account  *ent.Account
-	Binding  int
-	priority int
-	weight   uint64
-	state    Schedulability
-	demoted  bool
+	Account *routegraph.AccountNode
+	Binding int
+	load    float64
+	state   Schedulability
+	demoted bool
 }
 
 // Each account gets exactly one draw, even if multiple templates or execution
 // models can reach it. A single sorted pool is already unique and needs no map.
-func (s *Scheduler) SelectRoutingPool(ctx context.Context, pools []RoutingPool, priority func(int, int) int) (RouteChoice, error) {
+func (s *Scheduler) SelectRoutingPool(ctx context.Context, pools []RoutingPool) (RouteChoice, error) {
 	if len(pools) == 0 {
 		return RouteChoice{}, ErrNoAvailableAccount
 	}
@@ -34,7 +34,7 @@ func (s *Scheduler) SelectRoutingPool(ctx context.Context, pools []RoutingPool, 
 		if len(pool.Accounts) == 0 {
 			return RouteChoice{}, ErrNoAvailableAccount
 		}
-		err := s.scorePool(ctx, pool, nil, now, priority, draw.add)
+		err := s.scorePool(ctx, pool, nil, now, draw.add)
 		if err != nil {
 			return RouteChoice{}, err
 		}
@@ -56,7 +56,7 @@ func (s *Scheduler) SelectRoutingPool(ctx context.Context, pools []RoutingPool, 
 		group := byModel[pool.Model]
 		if group == nil {
 			group = &mergedPool{
-				RoutingPool: RoutingPool{Model: pool.Model, Accounts: make([]*ent.Account, 0, len(pool.Accounts))},
+				RoutingPool: RoutingPool{Model: pool.Model, Accounts: make([]*routegraph.AccountNode, 0, len(pool.Accounts))},
 				indexes:     make(map[int]int, len(pool.Accounts)),
 				bindings:    make([]int, 0, len(pool.Accounts)),
 			}
@@ -88,7 +88,7 @@ func (s *Scheduler) SelectRoutingPool(ctx context.Context, pools []RoutingPool, 
 		}
 	}
 	for _, group := range byModel {
-		if err := s.scorePool(ctx, group.RoutingPool, group.bindings, now, priority, accept); err != nil {
+		if err := s.scorePool(ctx, group.RoutingPool, group.bindings, now, accept); err != nil {
 			return RouteChoice{}, err
 		}
 	}
@@ -98,7 +98,7 @@ func (s *Scheduler) SelectRoutingPool(ctx context.Context, pools []RoutingPool, 
 	return draw.result()
 }
 
-func strictlyIncreasingIDs(accounts []*ent.Account) bool {
+func strictlyIncreasingIDs(accounts []*routegraph.AccountNode) bool {
 	for i := 1; i < len(accounts); i++ {
 		if accounts[i-1].ID >= accounts[i].ID {
 			return false
@@ -107,20 +107,20 @@ func strictlyIncreasingIDs(accounts []*ent.Account) bool {
 	return true
 }
 
-func (s *Scheduler) scorePool(ctx context.Context, pool RoutingPool, bindings []int, now time.Time, priority func(int, int) int, accept func(RouteChoice)) error {
+func (s *Scheduler) scorePool(ctx context.Context, pool RoutingPool, bindings []int, now time.Time, accept func(RouteChoice)) error {
 	snapshot := s.loadedSelectionSnapshot(ctx, pool.Accounts, pool.Model, now)
 	if snapshot.err != nil {
 		return snapshot.err
 	}
 	normalized := normalizeSuccessRateModel(pool.Model)
 	for i, account := range pool.Accounts {
-		state := s.checkSchedulabilityResult(ctx, account, pool.Model, now, false, snapshot).normal
+		state := s.checkSchedulabilityResult(ctx, account.Account, pool.Model, now, false, snapshot).normal
 		if state == NotSchedulable {
 			continue
 		}
 		id := account.ID
-		weight := accountSelectionWeight(account, snapshot.currentLoad(s, ctx, id))
-		if weight == 0 {
+		load := utilization(account, snapshot.currentLoad(s, ctx, id))
+		if load >= 1 {
 			continue
 		}
 		binding := pool.Binding
@@ -128,9 +128,8 @@ func (s *Scheduler) scorePool(ctx context.Context, pool RoutingPool, bindings []
 			binding = bindings[i]
 		}
 		accept(RouteChoice{
-			Account: account, Binding: binding, state: state, weight: weight,
-			priority: priority(id, account.Priority),
-			demoted:  s.modelSuccessRate != nil && s.modelSuccessRate.isDemotedAt(id, normalized, account.ModelDowngradeThreshold, now),
+			Account: account, Binding: binding, state: state, load: load,
+			demoted: s.modelSuccessRate != nil && s.modelSuccessRate.isDemotedAt(id, normalized, account.ModelDowngradeThreshold, now),
 		})
 	}
 	return nil
@@ -138,20 +137,21 @@ func (s *Scheduler) scorePool(ctx context.Context, pool RoutingPool, bindings []
 
 type routeDraw struct {
 	best RouteChoice
-	sum  weightTotal
+	ties int
 }
 
 func (d *routeDraw) add(candidate RouteChoice) {
 	if d.best.Account == nil || candidate.better(d.best) {
 		d.best = candidate
-		d.sum = weightTotal{lo: candidate.weight}
+		d.ties = 1
 		return
 	}
 	if d.best.better(candidate) {
 		return
 	}
-	d.sum.add(candidate.weight)
-	if draw := d.sum.draw(); draw.hi == 0 && draw.lo < candidate.weight {
+	// Uniform reservoir sampling among equally eligible, equally busy members.
+	d.ties++
+	if rand.IntN(d.ties) == 0 {
 		d.best = candidate
 	}
 }
@@ -164,11 +164,14 @@ func (d *routeDraw) result() (RouteChoice, error) {
 }
 
 func (c RouteChoice) better(other RouteChoice) bool {
-	if c.priority != other.priority {
-		return c.priority > other.priority
+	if c.Account.Priority != other.Account.Priority {
+		return c.Account.Priority > other.Account.Priority
 	}
 	if c.state != other.state {
 		return c.state < other.state
 	}
-	return !c.demoted && other.demoted
+	if c.demoted != other.demoted {
+		return !c.demoted
+	}
+	return c.load < other.load
 }

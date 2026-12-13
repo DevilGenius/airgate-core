@@ -153,7 +153,7 @@ func (p *AccountChangePublisher) flush() {
 	p.mu.Unlock()
 
 	for accountID, pending := range patches {
-		if pending.AccountState == "" && pending.Priority == nil && pending.SchedulingWeight == nil && pending.MaxConcurrency == nil && pending.Cognition == nil && pending.ModelDowngradeThreshold == nil {
+		if pending.AccountState == "" && pending.MaxConcurrency == nil && pending.Cognition == nil && pending.ModelDowngradeThreshold == nil {
 			continue
 		}
 		p.hub.PublishAccountChanged(accountID, pending)

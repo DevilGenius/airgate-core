@@ -4,13 +4,12 @@ import { NO_ACCOUNT_FILTER } from './accountFilterConstants';
 
 export const ACCOUNT_FILTER_STATES = ['working', 'active', 'family_limited', 'rate_limited', 'degraded', 'disabled'] as const;
 export type AccountFilters = {
-  version: 1;
+  version: 2;
   keyword: string;
   platforms: string[];
   accountTypes: string[];
   plans: { platform: string; key: string }[];
-  groupIds: number[];
-  ungrouped: boolean;
+  group: number | 'ungrouped' | null;
   states: string[];
   proxyIds: number[];
   prioritySort: '' | 'asc' | 'desc';
@@ -36,18 +35,18 @@ export function normalizeAccountFilters(value: unknown): AccountFilters {
   const accountTypes = ['oauth', 'apikey'].filter((key) => types.has(key));
   const rawPlatforms = strings(raw.platforms);
   const platforms = rawPlatforms.filter((key) => key !== NO_ACCOUNT_FILTER && !/[,:]/.test(key)).sort(compareAccountFilterPlatforms);
+  const group = raw.group === 'ungrouped' || (typeof raw.group === 'number' && Number.isSafeInteger(raw.group) && raw.group > 0) ? raw.group : null;
   const states = new Set(strings(raw.states));
   return {
-    version: 1,
+    version: 2,
     keyword: typeof raw.keyword === 'string' ? raw.keyword : '',
     platforms: platforms.length === 0 && rawPlatforms.includes(NO_ACCOUNT_FILTER) ? [NO_ACCOUNT_FILTER] : platforms,
     accountTypes: accountTypes.length === 0 && types.has(NO_ACCOUNT_FILTER) ? [NO_ACCOUNT_FILTER] : accountTypes,
     plans: [...plans.values()].sort((a, b) => compareAccountFilterPlatforms(a.platform, b.platform) || a.key.localeCompare(b.key, 'en')),
-    groupIds: ids(raw.groupIds),
-    ungrouped: raw.ungrouped === true,
+    group,
     states: ACCOUNT_FILTER_STATES.filter((key) => states.has(key)),
     proxyIds: ids(raw.proxyIds),
-    prioritySort: raw.prioritySort === 'asc' || raw.prioritySort === 'desc' ? raw.prioritySort : '',
+    prioritySort: typeof group === 'number' && (raw.prioritySort === 'asc' || raw.prioritySort === 'desc') ? raw.prioritySort : '',
   };
 }
 
@@ -65,7 +64,7 @@ export function parseAccountPlanFilterIds(values: readonly string[]): AccountFil
 
 // Both list and export use the account_type OR union. Plans replace only the
 // OAuth branch, so API Key visibility depends solely on its icon.
-export function accountFiltersToQuery(filters: AccountFilters, priorityGroupID: number | null = null): AccountListFilter {
+export function accountFiltersToQuery(filters: AccountFilters): AccountListFilter {
   const types = filters.accountTypes.length ? filters.accountTypes : ['oauth', 'apikey'];
   const accountTypes = types.flatMap((type) => type === 'oauth' && filters.plans.length
     ? filters.plans.map(accountPlanFilterId) : [type]);
@@ -74,11 +73,10 @@ export function accountFiltersToQuery(filters: AccountFilters, priorityGroupID: 
     state: filters.states.join(',') || undefined,
     account_type: filters.accountTypes.length === 0 && filters.plans.length === 0 ? undefined : accountTypes.join(','),
     auth_type: undefined,
-    group_id: filters.groupIds.join(',') || undefined,
-    ungrouped: filters.ungrouped || undefined,
+    group_id: typeof filters.group === 'number' ? filters.group : undefined,
+    ungrouped: filters.group === 'ungrouped' || undefined,
     proxy_id: filters.proxyIds.join(',') || undefined,
     sort_by: filters.prioritySort ? 'priority' : undefined,
     sort_dir: filters.prioritySort || undefined,
-    ...(filters.prioritySort && priorityGroupID !== null ? { sort_group_id: priorityGroupID } : {}),
   };
 }

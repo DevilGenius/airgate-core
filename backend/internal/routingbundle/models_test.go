@@ -13,7 +13,7 @@ type customNativeValidation struct {
 	conflict bool
 }
 
-func (v customNativeValidation) ResolveBinding(target Target, _ Model) (ExecutionProfile, metering.Scheme, error) {
+func (v customNativeValidation) ResolveBinding(target Route, _ Model) (ExecutionProfile, metering.Scheme, error) {
 	id := protocol.ID("custom-protocol")
 	if v.conflict && target.Key == "backup" {
 		id = "different-protocol"
@@ -39,7 +39,7 @@ func TestNativeIngressIsCompiledFromOpenProtocolCapabilities(t *testing.T) {
 
 type responsePaths struct{ testValidation }
 
-func (responsePaths) ResolveBinding(target Target, _ Model) (ExecutionProfile, metering.Scheme, error) {
+func (responsePaths) ResolveBinding(target Route, _ Model) (ExecutionProfile, metering.Scheme, error) {
 	profile := ExecutionProfile{Signature: "response-fixture", AccountType: "apikey"}
 	endpoint := execution.Endpoint{Interface: protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}, HTTPPaths: []string{"/v1/responses"}}
 	if target.Key == "primary" {
@@ -72,9 +72,9 @@ func TestOptionalEffortCeilingsAndExplicitEvidence(t *testing.T) {
 		t.Run("model="+tc.model+"/line="+tc.target, func(t *testing.T) {
 			c := fixture()
 			c.Models[1].Profile.MaxEffort = tc.model
-			c.Targets[0].MaxEffort = tc.target
+			c.Requests[0].Layers[0].Routes[0].MaxEffort = tc.target
 			c.Contracts = []Contract{{Key: "strict", MinEffort: "high"}}
-			c.Requests = []RequestModel{{Key: "alias", PriceModel: "b", Models: []string{"b"}}, {Key: "strict", PriceModel: "b", Models: []string{"b"}, Contract: "strict"}}
+			c.Requests = []RequestModel{{Key: "alias", PriceModel: "b", Layers: c.Requests[0].Layers[:1]}, {Key: "strict", PriceModel: "b", Layers: c.Requests[0].Layers[:1], Contract: "strict"}}
 			s, err := Compile(c, responsePaths{})
 			if err != nil {
 				t.Fatal(err)
@@ -104,9 +104,9 @@ func TestOptionalEffortCeilingsAndExplicitEvidence(t *testing.T) {
 
 func TestEffortIsResolvedPerCandidateAndOutboundProtocol(t *testing.T) {
 	c := fixture()
-	c.Targets[0].MaxEffort = "medium"
-	c.Targets[1].Key = "messages-only"
-	c.Targets[1].Protocol = "messages"
+	c.Requests[0].Layers[0].Routes[0].MaxEffort = "medium"
+	c.Requests[0].Layers[1].Routes[0].Key = "messages-only"
+	c.Requests[0].Layers[1].Routes[0].Protocol = "messages"
 	s, err := Compile(c, responsePaths{})
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestUnboundedEffortStillRequiresProtocolSupport(t *testing.T) {
 	}
 	req := Request{Model: "a", Method: "POST", Path: "/v1/responses", Protocol: "responses", Operation: "generate", Effort: "high"}
 	plan, err := s.Resolve(req)
-	if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].TargetKey != "primary" {
+	if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].RouteID != "primary" {
 		t.Fatal("unsupported plugin was not filtered", plan, err)
 	}
 	req.Effort = "unknown"
@@ -140,18 +140,18 @@ func TestRequestCatalogRoutesAcrossNativePlatformsWithoutLoweringEffort(t *testi
 	for index := range catalog.Models {
 		catalog.Models[index].Profile = ModelProfile{Tags: []string{"coding"}, MaxEffort: "high"}
 	}
-	for index := range catalog.Targets {
-		catalog.Targets[index].MaxEffort = "high"
+	for index := range catalog.Requests[0].Layers {
+		catalog.Requests[0].Layers[index].Routes[0].MaxEffort = "high"
 	}
-	alternate := catalog.Targets[1]
+	alternate := catalog.Requests[0].Layers[1].Routes[0]
 	alternate.Key = "messages-only"
 	alternate.Protocol = "messages"
-	catalog.Targets = append(catalog.Targets, alternate)
+	catalog.Requests[0].Layers[1].Routes = append(catalog.Requests[0].Layers[1].Routes, alternate)
 	catalog.Contracts = []Contract{{Key: "coding", Tags: []string{"coding"}}, {Key: "strict", MinEffort: "high"}}
 	catalog.Requests = []RequestModel{
-		{Key: "alias", PriceModel: "c", Models: []string{"c"}, CredentialTypes: []string{"apikey"}},
-		{Key: "coding", PriceModel: "a", Contract: "coding", CredentialTypes: []string{"apikey"}},
-		{Key: "strict", PriceModel: "a", Contract: "strict", CredentialTypes: []string{"apikey"}},
+		{Key: "alias", PriceModel: "c", Layers: catalog.Requests[0].Layers[1:]},
+		{Key: "coding", PriceModel: "a", Contract: "coding", Layers: sameLayer(catalog)},
+		{Key: "strict", PriceModel: "a", Contract: "strict", Layers: sameLayer(catalog)},
 	}
 	snapshot, err := Compile(catalog, responsePaths{})
 	if err != nil {
@@ -169,7 +169,7 @@ func TestRequestCatalogRoutesAcrossNativePlatformsWithoutLoweringEffort(t *testi
 	}
 	request.Model, request.Effort = "coding", "high"
 	plan, err = snapshot.Resolve(request)
-	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[0].TargetKey != "primary" {
+	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[0].RouteID != "primary" {
 		t.Fatalf("expected only the path that supports high effort: %+v, %v", plan, err)
 	}
 	request.Model, request.Effort, request.Path, request.Protocol = "strict", "", "/v1/messages", "messages"

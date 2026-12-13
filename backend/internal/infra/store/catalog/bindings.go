@@ -12,7 +12,7 @@ import (
 )
 
 func (r *Repository) Bindings(ctx context.Context) ([]rb.GroupBinding, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT b.group_id,COALESCE(b.bundle_id,0),b.revision,COALESCE(c.active_version_id,0),COALESCE((SELECT jsonb_object_agg(p.account_id,p.priority) FROM public.routing_group_account_priorities p WHERE p.group_id=b.group_id),'{}'::jsonb) FROM public.routing_group_bindings b LEFT JOIN public.routing_bundles c ON c.id=b.bundle_id ORDER BY b.group_id`)
+	rows, err := r.db.QueryContext(ctx, `SELECT b.group_id,COALESCE(b.bundle_id,0),b.revision,COALESCE(c.active_version_id,0) FROM public.routing_group_bindings b LEFT JOIN public.routing_bundles c ON c.id=b.bundle_id ORDER BY b.group_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -20,11 +20,7 @@ func (r *Repository) Bindings(ctx context.Context) ([]rb.GroupBinding, error) {
 	result := []rb.GroupBinding{}
 	for rows.Next() {
 		var b rb.GroupBinding
-		var raw []byte
-		if err := rows.Scan(&b.GroupID, &b.BundleID, &b.Revision, &b.VersionID, &raw); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(raw, &b.Priorities); err != nil {
+		if err := rows.Scan(&b.GroupID, &b.BundleID, &b.Revision, &b.VersionID); err != nil {
 			return nil, err
 		}
 		result = append(result, b)
@@ -32,16 +28,41 @@ func (r *Repository) Bindings(ctx context.Context) ([]rb.GroupBinding, error) {
 	return result, rows.Err()
 }
 
-func (r *Repository) CredentialPriorities(ctx context.Context, group int64) ([]rb.CredentialPriority, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT a.id,a.name,a.platform,a.type,a.priority,p.priority FROM public.account_groups m JOIN public.accounts a ON a.id=m.account_id LEFT JOIN public.routing_group_account_priorities p USING(group_id,account_id) WHERE m.group_id=$1 AND a.deleted_at IS NULL ORDER BY COALESCE(p.priority,a.priority) DESC,a.id`, group)
+type PoolScope struct {
+	Pool     string `json:"pool"`
+	Platform string `json:"platform"`
+	Type     string `json:"type"`
+}
+
+// PoolScopes is advisory editor data. It grants no access and is not a
+// publication dependency. Do not send the credential inventory to the editor.
+func (r *Repository) PoolScopes(ctx context.Context) ([]PoolScope, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT m.pool_key,a.platform,a.type FROM public.account_groups m JOIN public.accounts a ON a.id=m.account_id WHERE a.deleted_at IS NULL ORDER BY 1,2,3`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []rb.CredentialPriority{}
+	out := []PoolScope{}
 	for rows.Next() {
-		var item rb.CredentialPriority
-		if err := rows.Scan(&item.ID, &item.Name, &item.Platform, &item.Type, &item.Base, &item.Override); err != nil {
+		var scope PoolScope
+		if err := rows.Scan(&scope.Pool, &scope.Platform, &scope.Type); err != nil {
+			return nil, err
+		}
+		out = append(out, scope)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) GroupMembers(ctx context.Context, group int64) ([]rb.GroupMember, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT a.id,a.name,a.platform,a.type,m.pool_key,m.routing_priority FROM public.account_groups m JOIN public.accounts a ON a.id=m.account_id WHERE m.group_id=$1 AND a.deleted_at IS NULL ORDER BY m.pool_key,m.routing_priority DESC,a.id`, group)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []rb.GroupMember{}
+	for rows.Next() {
+		var item rb.GroupMember
+		if err := rows.Scan(&item.ID, &item.Name, &item.Platform, &item.Type, &item.Pool, &item.Priority); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -49,8 +70,8 @@ func (r *Repository) CredentialPriorities(ctx context.Context, group int64) ([]r
 	return out, rows.Err()
 }
 
-func (r *Repository) SaveCredentialPriorities(ctx context.Context, group int64, changes []rb.CredentialPriorityChange) error {
-	ids, err := rb.PriorityAccounts(group, changes)
+func (r *Repository) SaveGroupMembers(ctx context.Context, group int64, changes []rb.MemberChange) error {
+	ids, err := rb.MemberAccounts(group, changes)
 	if err != nil {
 		return err
 	}
@@ -78,15 +99,11 @@ func (r *Repository) SaveCredentialPriorities(ctx context.Context, group int64, 
 		return &rb.DraftError{Err: errors.New("each credential must be authorized for the group")}
 	}
 	_, err = tx.ExecContext(ctx, `
-		WITH desired AS (
-			SELECT * FROM jsonb_to_recordset($2::jsonb) AS change(account_id bigint, priority integer)
-		), cleared AS (
-			DELETE FROM public.routing_group_account_priorities AS overrides USING desired
-			WHERE overrides.group_id = $1 AND overrides.account_id = desired.account_id AND desired.priority IS NULL
-		)
-		INSERT INTO public.routing_group_account_priorities(group_id, account_id, priority)
-		SELECT $1, account_id, priority FROM desired WHERE priority IS NOT NULL
-		ON CONFLICT (group_id, account_id) DO UPDATE SET priority = excluded.priority`, group, string(payload))
+		UPDATE public.account_groups AS m SET
+		 pool_key=COALESCE(d.pool,m.pool_key),
+		 routing_priority=COALESCE(d.priority,m.routing_priority)
+		FROM jsonb_to_recordset($2::jsonb) AS d(account_id bigint, pool text, priority integer)
+		WHERE m.group_id=$1 AND m.account_id=d.account_id`, group, string(payload))
 	if err != nil {
 		return err
 	}

@@ -43,7 +43,7 @@ func TestTieredPriceSurvivesArtifactAndPricesBothIdentities(t *testing.T) {
 }
 
 func (v schemaValidation) MeterScheme(string, int) (metering.Scheme, error) { return v.schema, nil }
-func (v schemaValidation) ResolveBinding(Target, Model) (ExecutionProfile, metering.Scheme, error) {
+func (v schemaValidation) ResolveBinding(Route, Model) (ExecutionProfile, metering.Scheme, error) {
 	profile := ExecutionProfile{Signature: "fixture-contract", AccountType: "apikey"}
 	if v.binding != nil {
 		return profile, *v.binding, nil
@@ -60,9 +60,9 @@ func domainFixture() (Catalog, schemaValidation) {
 		{Dimension: "input", Amount: "1", Per: "1", When: map[string]string{"service_tier": "standard"}},
 		{Dimension: "input", Amount: "2", Per: "1", When: map[string]string{"service_tier": "priority"}},
 	}}
-	for i := range c.Targets {
+	for i := range c.Requests[0].Layers {
 		price := actual
-		c.Targets[i].ActualPricing = &price
+		c.Requests[0].Layers[i].Routes[0].ActualPricing = &price
 	}
 	for i := range c.Models {
 		c.Models[i].Pricing.Rates = []pricing.Rate{{Dimension: "input", Amount: "5", Per: "1"}}
@@ -93,7 +93,7 @@ func TestBothPricePlansHaveTotalCoverage(t *testing.T) {
 		c, v := domainFixture()
 		partial := []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1", When: map[string]string{"service_tier": "standard"}}}
 		if index == 0 {
-			c.Targets[0].ActualPricing.Rates = partial
+			c.Requests[0].Layers[0].Routes[0].ActualPricing.Rates = partial
 		} else {
 			c.Models[0].Pricing.Rates = partial
 		}
@@ -129,7 +129,7 @@ func TestCurrentMeteringContractRequiresFullPriceCoverage(t *testing.T) {
 
 func TestCoverageFailureDoesNotPrepareOrActivate(t *testing.T) {
 	c, v := domainFixture()
-	c.Targets[0].ActualPricing.Rates = c.Targets[0].ActualPricing.Rates[:1]
+	c.Requests[0].Layers[0].Routes[0].ActualPricing.Rates = c.Requests[0].Layers[0].Routes[0].ActualPricing.Rates[:1]
 	store := &memoryPublication{catalog: c, state: "draft"}
 	r := &Runtime{}
 	p := &Publisher{Store: store, Validation: v, Runtime: r}

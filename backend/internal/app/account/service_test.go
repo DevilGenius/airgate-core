@@ -14,7 +14,6 @@ import (
 
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
-	"github.com/DevilGenius/airgate-core/internal/accountpriority"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
@@ -40,7 +39,6 @@ func TestImportIgnoresEnvironmentScopedIDs(t *testing.T) {
 		Platform:       "openai",
 		Type:           "apikey",
 		Credentials:    map[string]string{"api_key": "secret"},
-		Priority:       3,
 		MaxConcurrency: 5,
 		RateMultiplier: &rateMultiplier,
 		GroupIDs:       []int64{2, 1},
@@ -90,7 +88,7 @@ func TestValidateConfiguredImportUsesImportNormalizationWithoutWriting(t *testin
 	}, nil, nil, nil)
 
 	errors := service.ValidateConfiguredImport(t.Context(), []CreateInput{
-		{Name: " valid ", Platform: "OpenAI", Credentials: map[string]string{"api_key": "sk-test"}, Priority: accountpriority.Max + 1},
+		{Name: " valid ", Platform: "OpenAI", Credentials: map[string]string{"api_key": "sk-test"}},
 		{Name: "missing credentials", Platform: "openai"},
 	})
 	if len(errors) != 1 || errors[0].Index != 1 {
@@ -639,20 +637,17 @@ func TestListKeepsUnknownOAuthPlanFilterExact(t *testing.T) {
 }
 
 type stubRepository struct {
-	create                    func(context.Context, CreateInput) (Account, error)
-	update                    func(context.Context, int, UpdateInput) (Account, error)
-	delete                    func(context.Context, int) error
-	findByID                  func(context.Context, int, LoadOptions) (Account, error)
-	list                      func(context.Context, ListFilter) ([]Account, int64, error)
-	listAll                   func(context.Context, ListFilter) ([]Account, error)
-	occupiedPriority          func(context.Context) (map[int]int, error)
-	occupiedPriorityExcluding func(context.Context, []int) (map[int]int, error)
-	occupiedEnabledPriority   func(context.Context) (map[int]int, error)
-	listByPlatform            func(context.Context, string) ([]Account, error)
-	findUsageLogs             func(context.Context, int, time.Time, time.Time) ([]UsageLog, error)
-	batchWindowStats          func(context.Context, []int, time.Time) (map[int]AccountWindowStats, error)
-	batchImageStats           func(context.Context, []int, time.Time) (map[int]AccountImageStats, error)
-	observeUsageGrowth        func(context.Context, int, UsageGrowthObservation) error
+	create             func(context.Context, CreateInput) (Account, error)
+	update             func(context.Context, int, UpdateInput) (Account, error)
+	delete             func(context.Context, int) error
+	findByID           func(context.Context, int, LoadOptions) (Account, error)
+	list               func(context.Context, ListFilter) ([]Account, int64, error)
+	listAll            func(context.Context, ListFilter) ([]Account, error)
+	listByPlatform     func(context.Context, string) ([]Account, error)
+	findUsageLogs      func(context.Context, int, time.Time, time.Time) ([]UsageLog, error)
+	batchWindowStats   func(context.Context, []int, time.Time) (map[int]AccountWindowStats, error)
+	batchImageStats    func(context.Context, []int, time.Time) (map[int]AccountImageStats, error)
+	observeUsageGrowth func(context.Context, int, UsageGrowthObservation) error
 }
 
 type noOpConcurrency struct{}
@@ -675,26 +670,6 @@ func (s stubRepository) List(ctx context.Context, filter ListFilter) ([]Account,
 func (s stubRepository) ListAll(ctx context.Context, filter ListFilter) ([]Account, error) {
 	if s.listAll != nil {
 		return s.listAll(ctx, filter)
-	}
-	return nil, nil
-}
-
-func (s stubRepository) OccupiedPriorities(ctx context.Context, excludeIDs []int) (map[int]int, error) {
-	if s.occupiedPriorityExcluding != nil {
-		return s.occupiedPriorityExcluding(ctx, excludeIDs)
-	}
-	if s.occupiedPriority != nil {
-		return s.occupiedPriority(ctx)
-	}
-	return nil, nil
-}
-
-func (s stubRepository) OccupiedEnabledPriorities(ctx context.Context) (map[int]int, error) {
-	if s.occupiedEnabledPriority != nil {
-		return s.occupiedEnabledPriority(ctx)
-	}
-	if s.occupiedPriority != nil {
-		return s.occupiedPriority(ctx)
 	}
 	return nil, nil
 }
@@ -959,7 +934,7 @@ func TestUpdateStateOnlyUsesManualRecover(t *testing.T) {
 
 func TestBulkUpdateRoutesManualStateThroughStateWriter(t *testing.T) {
 	state := "disabled"
-	priority := 3
+	capacity := 3
 	var updateIDs []int
 	writer := newStubStateWriter()
 	service := NewService(stubRepository{
@@ -968,8 +943,8 @@ func TestBulkUpdateRoutesManualStateThroughStateWriter(t *testing.T) {
 			if input.State != nil {
 				t.Fatalf("repo.Update received State = %q, want nil", *input.State)
 			}
-			if input.Priority == nil || *input.Priority != priority {
-				t.Fatalf("repo.Update Priority = %v, want %d", input.Priority, priority)
+			if input.MaxConcurrency == nil || *input.MaxConcurrency != capacity {
+				t.Fatalf("repo.Update MaxConcurrency = %v, want %d", input.MaxConcurrency, capacity)
 			}
 			return Account{ID: id, Platform: "openai"}, nil
 		},
@@ -982,9 +957,9 @@ func TestBulkUpdateRoutesManualStateThroughStateWriter(t *testing.T) {
 	}, nil, nil, writer)
 
 	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs:      []int{11, 12},
-		State:    &state,
-		Priority: &priority,
+		IDs:            []int{11, 12},
+		State:          &state,
+		MaxConcurrency: &capacity,
 	})
 
 	if result.Success != 2 || result.Failed != 0 {
@@ -1001,366 +976,25 @@ func TestBulkUpdateRoutesManualStateThroughStateWriter(t *testing.T) {
 	}
 }
 
-func TestBulkUpdateAppliesPriorityOffsetPerAccount(t *testing.T) {
-	priorities := map[int]int{11: -20, 12: 90}
-	updated := make(map[int]int)
-	offset := 15
-	service := NewService(stubRepository{
-		findByID: func(_ context.Context, id int, _ LoadOptions) (Account, error) {
-			return Account{ID: id, Platform: "openai", Priority: priorities[id]}, nil
-		},
-		update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
-			if input.Priority == nil {
-				t.Fatalf("repo.Update Priority = nil for account %d", id)
-			}
-			updated[id] = *input.Priority
-			return Account{ID: id, Platform: "openai", Priority: *input.Priority}, nil
-		},
-		listAll: func(_ context.Context, filter ListFilter) ([]Account, error) {
-			accounts := make([]Account, 0, len(filter.IDs))
-			for _, id := range filter.IDs {
-				accounts = append(accounts, Account{ID: id, Platform: "openai", Priority: updated[id]})
-			}
-			return accounts, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs:            []int{11, 12},
-		PriorityOffset: &offset,
-	})
-
-	if result.Success != 2 || result.Failed != 0 {
-		t.Fatalf("BulkUpdate result = %+v, want 2 success", result)
-	}
-	if updated[11] != -5 || updated[12] != 105 {
-		t.Fatalf("updated priorities = %v, want map[11:-5 12:105]", updated)
-	}
-}
-
-func TestBulkUpdateAppliesPrioritySequenceInRequestOrder(t *testing.T) {
-	ids := []int{11, 12, 13, 14, 15, 16, 17}
-	updated := make([]int, 0, len(ids))
-	sequence := &PrioritySequenceInput{Initial: 1000, Step: -2, GroupSize: 3}
-	service := NewService(stubRepository{
-		update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
-			if input.Priority == nil {
-				t.Fatalf("repo.Update Priority = nil for account %d", id)
-			}
-			updated = append(updated, *input.Priority)
-			return Account{ID: id, Platform: "openai", Priority: *input.Priority}, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs:              ids,
-		PrioritySequence: sequence,
-	})
-
-	if result.Success != len(ids) || result.Failed != 0 {
-		t.Fatalf("BulkUpdate result = %+v, want %d success", result, len(ids))
-	}
-	want := []int{1000, 1000, 1000, 998, 998, 998, 996}
-	if !slices.Equal(updated, want) {
-		t.Fatalf("updated priorities = %v, want %v", updated, want)
-	}
-}
-
 func TestBulkUpdateCanEditDisabledAccount(t *testing.T) {
-	priority := 321
+	capacity := 321
 	updated := false
 	service := NewService(stubRepository{
 		update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
-			if id != 11 || input.Priority == nil || *input.Priority != priority {
-				t.Fatalf("disabled account update = id %d, priority %v", id, input.Priority)
+			if id != 11 || input.MaxConcurrency == nil || *input.MaxConcurrency != capacity {
+				t.Fatalf("disabled account update = id %d, capacity %v", id, input.MaxConcurrency)
 			}
 			updated = true
-			return Account{ID: id, State: "disabled", Priority: *input.Priority}, nil
+			return Account{ID: id, State: "disabled", MaxConcurrency: *input.MaxConcurrency}, nil
 		},
 	}, nil, nil, nil)
 
 	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs:      []int{11},
-		Priority: &priority,
+		IDs:            []int{11},
+		MaxConcurrency: &capacity,
 	})
 	if result.Success != 1 || result.Failed != 0 || !updated {
 		t.Fatalf("BulkUpdate disabled account result = %+v, updated=%v", result, updated)
-	}
-}
-
-func TestBulkUpdateFillsPartiallyOccupiedPriorityBeforeAdvancing(t *testing.T) {
-	ids := []int{11, 12, 13}
-	updated := make([]int, 0, len(ids))
-	service := NewService(stubRepository{
-		occupiedPriority: func(context.Context) (map[int]int, error) {
-			return map[int]int{1000: 2}, nil
-		},
-		update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
-			if input.Priority == nil {
-				t.Fatalf("repo.Update Priority = nil for account %d", id)
-			}
-			updated = append(updated, *input.Priority)
-			return Account{ID: id, Platform: "openai", Priority: *input.Priority}, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs: ids,
-		PrioritySequence: &PrioritySequenceInput{
-			Initial: 1000, Step: -2, GroupSize: 3,
-		},
-	})
-
-	if result.Success != len(ids) || result.Failed != 0 {
-		t.Fatalf("BulkUpdate result = %+v, want %d success", result, len(ids))
-	}
-	want := []int{1000, 998, 998}
-	if !slices.Equal(updated, want) {
-		t.Fatalf("updated priorities = %v, want %v", updated, want)
-	}
-}
-
-func TestBulkUpdateExcludesSelectedAccountsFromPriorityOccupancy(t *testing.T) {
-	ids := []int{11, 12}
-	var excluded []int
-	updated := make([]int, 0, len(ids)*2)
-	service := NewService(stubRepository{
-		occupiedPriorityExcluding: func(_ context.Context, got []int) (map[int]int, error) {
-			excluded = append([]int(nil), got...)
-			return map[int]int{}, nil
-		},
-		update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
-			if input.Priority == nil {
-				t.Fatalf("repo.Update Priority = nil for account %d", id)
-			}
-			updated = append(updated, *input.Priority)
-			return Account{ID: id, Platform: "openai", Priority: *input.Priority}, nil
-		},
-	}, nil, nil, nil)
-
-	input := BulkUpdateInput{
-		IDs: ids,
-		PrioritySequence: &PrioritySequenceInput{
-			Initial: 1000, Step: -2, GroupSize: 3,
-		},
-	}
-	for range 2 {
-		result := service.BulkUpdate(t.Context(), input)
-		if result.Success != len(ids) || result.Failed != 0 {
-			t.Fatalf("BulkUpdate result = %+v, want %d success", result, len(ids))
-		}
-	}
-
-	if !slices.Equal(excluded, ids) {
-		t.Fatalf("excluded IDs = %v, want %v", excluded, ids)
-	}
-	if !slices.Equal(updated, []int{1000, 1000, 1000, 1000}) {
-		t.Fatalf("updated priorities = %v, want both retries to stay at 1000", updated)
-	}
-}
-
-func TestBulkUpdateAdvancesPastFullOccupiedPriority(t *testing.T) {
-	updated := make([]int, 0, 1)
-	service := NewService(stubRepository{
-		occupiedPriority: func(context.Context) (map[int]int, error) {
-			return map[int]int{1000: 3}, nil
-		},
-		update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
-			if input.Priority == nil {
-				t.Fatalf("repo.Update Priority = nil for account %d", id)
-			}
-			updated = append(updated, *input.Priority)
-			return Account{ID: id, Platform: "openai", Priority: *input.Priority}, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs: []int{11},
-		PrioritySequence: &PrioritySequenceInput{
-			Initial: 1000, Step: -2, GroupSize: 3,
-		},
-	})
-
-	if result.Success != 1 || result.Failed != 0 || !slices.Equal(updated, []int{998}) {
-		t.Fatalf("BulkUpdate result = %+v, updated priorities = %v, want [998]", result, updated)
-	}
-}
-
-func TestBulkUpdateClampsAfterFullOccupiedBoundary(t *testing.T) {
-	ids := []int{11, 12, 13}
-	updated := make([]int, 0, len(ids))
-	service := NewService(stubRepository{
-		occupiedPriority: func(context.Context) (map[int]int, error) {
-			return map[int]int{99998: 2, 99999: 2}, nil
-		},
-		update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
-			if input.Priority == nil {
-				t.Fatalf("repo.Update Priority = nil for account %d", id)
-			}
-			updated = append(updated, *input.Priority)
-			return Account{ID: id, Platform: "openai", Priority: *input.Priority}, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs: ids,
-		PrioritySequence: &PrioritySequenceInput{
-			Initial: 99998, Step: 1, GroupSize: 2,
-		},
-	})
-
-	if result.Success != len(ids) || result.Failed != 0 {
-		t.Fatalf("BulkUpdate result = %+v, want %d success", result, len(ids))
-	}
-	if !slices.Equal(updated, []int{99999, 99999, 99999}) {
-		t.Fatalf("updated priorities = %v, want all values clamped to 99999", updated)
-	}
-}
-
-func TestBulkUpdateClampsAfterFullOccupiedLowerBoundary(t *testing.T) {
-	ids := []int{11, 12, 13}
-	updated := make([]int, 0, len(ids))
-	service := NewService(stubRepository{
-		occupiedPriority: func(context.Context) (map[int]int, error) {
-			return map[int]int{-99998: 2, -99999: 2}, nil
-		},
-		update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
-			if input.Priority == nil {
-				t.Fatalf("repo.Update Priority = nil for account %d", id)
-			}
-			updated = append(updated, *input.Priority)
-			return Account{ID: id, Platform: "openai", Priority: *input.Priority}, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs: ids,
-		PrioritySequence: &PrioritySequenceInput{
-			Initial: -99998, Step: -1, GroupSize: 2,
-		},
-	})
-
-	if result.Success != len(ids) || result.Failed != 0 {
-		t.Fatalf("BulkUpdate result = %+v, want %d success", result, len(ids))
-	}
-	if !slices.Equal(updated, []int{-99999, -99999, -99999}) {
-		t.Fatalf("updated priorities = %v, want all values clamped to -99999", updated)
-	}
-}
-
-func TestBulkUpdateRejectsInvalidPrioritySequenceBeforeUpdating(t *testing.T) {
-	service := NewService(stubRepository{
-		update: func(_ context.Context, _ int, input UpdateInput) (Account, error) {
-			t.Fatalf("repo.Update should not be called: %+v", input)
-			return Account{}, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs: []int{21, 22},
-		PrioritySequence: &PrioritySequenceInput{
-			Initial:   accountpriority.Max,
-			Step:      1,
-			GroupSize: 1,
-		},
-	})
-
-	if result.Failed != 2 || !strings.Contains(result.Results[0].Error, ErrInvalidPrioritySequence.Error()) {
-		t.Fatalf("invalid priority sequence result = %+v", result)
-	}
-}
-
-func TestBulkUpdateValidatesPrioritySequenceBeforeReadingOccupancy(t *testing.T) {
-	readOccupancy := false
-	service := NewService(stubRepository{
-		occupiedPriorityExcluding: func(context.Context, []int) (map[int]int, error) {
-			readOccupancy = true
-			return nil, errors.New("occupancy should not be read")
-		},
-		update: func(_ context.Context, _ int, input UpdateInput) (Account, error) {
-			t.Fatalf("repo.Update should not be called: %+v", input)
-			return Account{}, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs: []int{21, 22},
-		PrioritySequence: &PrioritySequenceInput{
-			Initial:   1000,
-			Step:      0,
-			GroupSize: 2,
-		},
-	})
-
-	if readOccupancy {
-		t.Fatal("OccupiedPriorities should not be called for invalid sequence input")
-	}
-	if result.Failed != 2 || !strings.Contains(result.Results[0].Error, "步进不能为 0") {
-		t.Fatalf("invalid priority sequence result = %+v", result)
-	}
-}
-
-func TestBulkUpdateReportsPriorityOccupancyReadFailure(t *testing.T) {
-	service := NewService(stubRepository{
-		occupiedPriorityExcluding: func(context.Context, []int) (map[int]int, error) {
-			return nil, errors.New("occupancy unavailable")
-		},
-		update: func(_ context.Context, _ int, input UpdateInput) (Account, error) {
-			t.Fatalf("repo.Update should not be called: %+v", input)
-			return Account{}, nil
-		},
-	}, nil, nil, nil)
-
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs: []int{21, 22},
-		PrioritySequence: &PrioritySequenceInput{
-			Initial: 1000, Step: -1, GroupSize: 2,
-		},
-	})
-
-	if result.Failed != 2 || !strings.Contains(result.Results[0].Error, "读取已占用优先级失败") {
-		t.Fatalf("occupancy read failure result = %+v", result)
-	}
-}
-
-func TestBulkUpdateRejectsConflictingAndOutOfRangePriorityChanges(t *testing.T) {
-	priority := 10
-	offset := 1
-	sequence := &PrioritySequenceInput{Initial: 1000, Step: -1, GroupSize: 5}
-	service := NewService(stubRepository{
-		findByID: func(_ context.Context, id int, _ LoadOptions) (Account, error) {
-			return Account{ID: id, Platform: "openai", Priority: 99999}, nil
-		},
-		update: func(_ context.Context, _ int, input UpdateInput) (Account, error) {
-			t.Fatalf("repo.Update should not be called: %+v", input)
-			return Account{}, nil
-		},
-	}, nil, nil, nil)
-
-	conflict := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs:            []int{21},
-		Priority:       &priority,
-		PriorityOffset: &offset,
-	})
-	if conflict.Failed != 1 || conflict.Results[0].Error != ErrConflictingPriorityUpdate.Error() {
-		t.Fatalf("conflicting priority result = %+v", conflict)
-	}
-
-	sequenceConflict := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs:              []int{21},
-		PriorityOffset:   &offset,
-		PrioritySequence: sequence,
-	})
-	if sequenceConflict.Failed != 1 || sequenceConflict.Results[0].Error != ErrConflictingPriorityUpdate.Error() {
-		t.Fatalf("conflicting priority sequence result = %+v", sequenceConflict)
-	}
-
-	outOfRange := service.BulkUpdate(t.Context(), BulkUpdateInput{
-		IDs:            []int{22},
-		PriorityOffset: &offset,
-	})
-	if outOfRange.Failed != 1 || !strings.Contains(outOfRange.Results[0].Error, ErrInvalidPriorityOffset.Error()) {
-		t.Fatalf("out-of-range priority result = %+v", outOfRange)
 	}
 }
 
@@ -2265,7 +1899,7 @@ func TestAccountProfileCacheAndRedisValueHelpers(t *testing.T) {
 	lastProbe := stateUntil.Add(-30 * time.Minute)
 	item := Account{
 		ID: 8, Name: "profile", Platform: "openai", Type: "oauth", State: "rate_limited",
-		StateUntil: &stateUntil, LastUsedAt: &lastUsed, LastProbeAt: &lastProbe, Priority: 9, MaxConcurrency: 10,
+		StateUntil: &stateUntil, LastUsedAt: &lastUsed, LastProbeAt: &lastProbe, MaxConcurrency: 10,
 		RateMultiplier: 1.5, ErrorMsg: "limited", UpstreamIsPool: true, GroupIDs: []int64{1, 2},
 		Proxy: &Proxy{ID: 77}, CreatedAt: lastUsed, UpdatedAt: stateUntil,
 	}

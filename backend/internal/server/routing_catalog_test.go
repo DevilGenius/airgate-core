@@ -89,7 +89,7 @@ func TestRoutingBindingRejectsDuplicateGroupsAndRemovesGroupCentricRoute(t *test
 	}
 }
 
-func TestRoutingPrioritiesRejectInvalidBatchesAndRemoveSingleAccountRoute(t *testing.T) {
+func TestRoutingMemberChangesRejectInvalidBatches(t *testing.T) {
 	s := &Server{routingCatalog: catalog.New(nil)}
 	router := gin.New()
 	s.registerRoutingCatalogRoutes(router.Group("/admin"))
@@ -98,11 +98,14 @@ func TestRoutingPrioritiesRejectInvalidBatchesAndRemoveSingleAccountRoute(t *tes
 		body string
 		code int
 	}{
-		{"/admin/routing/groups/1/priorities", `{"changes":[]}`, http.StatusBadRequest},
-		{"/admin/routing/groups/1/priorities", `{"changes":[{"account_id":1}]}`, http.StatusBadRequest},
-		{"/admin/routing/groups/1/priorities", `{"changes":[{"account_id":1,"priority":1.5}]}`, http.StatusBadRequest},
-		{"/admin/routing/groups/1/priorities", `{"changes":[{"account_id":1,"priority":-100000}]}`, http.StatusBadRequest},
-		{"/admin/routing/groups/1/priorities", `{"changes":[{"account_id":1,"priority":0},{"account_id":1,"priority":null}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/members", `{"changes":[]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/members", `{"changes":[{"account_id":1}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/members", `{"changes":[{"account_id":1,"priority":1.5}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/members", `{"changes":[{"account_id":1,"priority":-100000}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/members", `{"changes":[{"account_id":1,"priority":0},{"account_id":1,"priority":null}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/members", `{"changes":[{"account_id":1,"pool":"*"}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/members", `{"changes":[{"account_id":1,"priority":50,"weight":100}]}`, http.StatusBadRequest},
+		{"/admin/routing/groups/1/priorities", `{"changes":[]}`, http.StatusNotFound},
 		{"/admin/routing/groups/1/priorities/1", `{"priority":0}`, http.StatusNotFound},
 	} {
 		request := httptest.NewRequest(http.MethodPut, test.path, strings.NewReader(test.body))

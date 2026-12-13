@@ -42,12 +42,10 @@ type AccountPatch struct {
 	ModelDowngradeThreshold *float64 `json:"model_downgrade_threshold,omitempty"`
 	MaxConcurrency          *int     `json:"max_concurrency,omitempty"`
 
-	AccountState     string           `json:"state,omitempty"`
-	StateUntil       *string          `json:"state_until,omitempty"`
-	ErrorMsg         *string          `json:"error_msg,omitempty"`
-	Priority         *int             `json:"priority,omitempty"`
-	SchedulingWeight *int             `json:"scheduling_weight,omitempty"`
-	Cognition        *CognitionResult `json:"cognition,omitempty"`
+	AccountState string           `json:"state,omitempty"`
+	StateUntil   *string          `json:"state_until,omitempty"`
+	ErrorMsg     *string          `json:"error_msg,omitempty"`
+	Cognition    *CognitionResult `json:"cognition,omitempty"`
 }
 
 func (p AccountPatch) Merge(next AccountPatch) AccountPatch {
@@ -63,14 +61,6 @@ func (p AccountPatch) Merge(next AccountPatch) AccountPatch {
 		p.AccountState = next.AccountState
 		p.StateUntil = cloneString(next.StateUntil)
 		p.ErrorMsg = cloneString(next.ErrorMsg)
-	}
-	if next.Priority != nil {
-		value := *next.Priority
-		p.Priority = &value
-	}
-	if next.SchedulingWeight != nil {
-		value := *next.SchedulingWeight
-		p.SchedulingWeight = &value
 	}
 	if next.Cognition != nil {
 		p.Cognition = &CognitionResult{}

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { RoutingConfigEditor } from './RoutingConfigEditor';
-import { emptyCatalog, formatRouting, newModel } from './routingEditor';
+import { emptyCatalog, formatRouting, newLayer, newModel } from './routingEditor';
 import { groupsApi } from '../../../shared/api/groups';
 import { routingApi, type RoutingDraftSummary } from '../../../shared/api/routing';
 
@@ -17,6 +17,9 @@ vi.mock('../../../shared/hooks/usePlatforms', () => ({ usePlatforms: () => ({ pl
 vi.mock('../../../shared/api/groups', () => ({ groupsApi: { listAll: vi.fn().mockResolvedValue([]) } }));
 vi.mock('../../../shared/api/accounts', () => ({ accountsApi: { list: vi.fn().mockResolvedValue({ list: [], total: 0 }) } }));
 vi.mock('../../../shared/api/routing', () => ({ routingApi: {
+  pools: vi.fn().mockResolvedValue({ items: [] }),
+  groupMembers: vi.fn().mockResolvedValue({ items: [] }),
+  saveGroupMembers: vi.fn().mockResolvedValue({ snapshot_loaded: true }),
   drafts: vi.fn().mockResolvedValue({ items: [] }),
   bundles: vi.fn().mockResolvedValue({ items: [], next_before: 0 }),
   bindings: vi.fn().mockResolvedValue({ items: [] }),
@@ -146,7 +149,7 @@ describe('routing editor tabs', () => {
     expect(screen.queryByRole('tab', { name: '分组绑定' })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: '模型与价格' })).not.toBeInTheDocument();
     const catalog = emptyCatalog();
-    catalog.requests = [{ key: 'edited-in-json', credential_types:['apikey'],models:['target'] }];
+    catalog.requests = [{ key: 'edited-in-json', layers: [newLayer('target')] }];
     fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
     fireEvent.click(screen.getByRole('tab', { name: '概览' }));
     expect(screen.getByRole('complementary', { name: '配置和草稿' })).toBeInTheDocument();
@@ -169,9 +172,9 @@ describe('routing editor tabs', () => {
       { ...newModel(), key: 'gpt-6.3', display_name: 'B' },
     ];
     catalog.requests = [
-      { key: 'gpt-6.3', models: ['gpt-6.3'] },
-      { key: 'gpt-6.10', models: ['gpt-6.10'] },
-      { key: 'gpt-6.2', models: ['gpt-6.10', 'gpt-6.3', 'gpt-6.2'] },
+      { key: 'gpt-6.3', layers: ['gpt-6.3'].map(newLayer) },
+      { key: 'gpt-6.10', layers: ['gpt-6.10'].map(newLayer) },
+      { key: 'gpt-6.2', layers: ['gpt-6.10', 'gpt-6.3', 'gpt-6.2'].map(newLayer) },
     ];
     fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
     fireEvent.click(screen.getByRole('tab', { name: '请求模型' }));
@@ -179,7 +182,7 @@ describe('routing editor tabs', () => {
     expect(requests.map((item) => item.textContent)).toEqual(['gpt-6.10', 'gpt-6.3', 'gpt-6.2']);
     expect(requests[0]).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(requests[2]!);
-    expect(screen.getByRole('button', { name: /首选实际模型$/ })).toHaveTextContent('gpt-6.10');
+    expect(screen.getAllByRole('button', { name: / 实际模型$/ })[0]!).toHaveTextContent('gpt-6.10');
     fireEvent.click(requests[1]!);
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('gpt-6.3');
     fireEvent.click(screen.getByRole('tab', { name: '实际模型' }));
@@ -210,6 +213,20 @@ describe('routing editor tabs', () => {
     fireEvent.click(item);
     expect(item).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('textbox', { name: '模型 ID' })).toHaveValue('gpt-image-2.6-sunburst');
+  });
+
+  it('keeps member scheduling independent of the selected bundle', async () => {
+    vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 3, name: 'Max' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
+    vi.mocked(routingApi.groupMembers).mockResolvedValueOnce({ items: [{ id: 42, name: 'Provider', platform: 'openai', type: 'apikey', pool: 'default', priority: 50 }] });
+    render(<RoutingConfigEditor onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('tab', { name: '分组凭证池' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /#42 Provider/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: '凭证池' }), { target: { value: 'api-1' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: '优先级' }), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存所选 (1)' }));
+    expect(await screen.findByText('已更新 1 个分组成员')).toBeInTheDocument();
+    expect(routingApi.saveGroupMembers).toHaveBeenCalledWith(3, [{ account_id: 42, priority: 0, pool: 'api-1' }]);
   });
 
   it('keeps invalid JSON visible rather than discarding edits', async () => {
@@ -244,24 +261,18 @@ describe('routing editor tabs', () => {
     expect(screen.queryByRole('textbox', { name: '计量方案' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '能力与用量限制' })).toHaveAttribute('aria-expanded', 'true');
     expect(await screen.findByTitle('不限制')).toHaveTextContent('不限制');
-    fireEvent.click(screen.getByRole('button', { name: '添加线路' }));
-    expect(await screen.findByTitle('继承模型')).toHaveTextContent('继承模型');
-    expect(screen.getByRole('textbox', { name: '上游模型' })).toHaveValue('coding-upstream');
-    expect(screen.getByPlaceholderText('自动桥接')).toHaveAccessibleName('出站协议');
-    expect(screen.queryByText(/留空自动桥接/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: /Base URL/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /OpenAI OAuth/ }));
-    expect(screen.getAllByRole('textbox', { name: '上游模型' })).toHaveLength(2);
-    const firstLine = screen.getByRole('button', { name: /line-1/ });
-    expect(firstLine).toHaveAttribute('aria-expanded', 'true');
-    await user.click(firstLine);
-    expect(firstLine).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByRole('button', { name: /line-2/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('button', { name: '添加线路' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '添加请求别名' }));
-    expect(screen.getByText(/凭证限制 ·/).closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('顺位编排')).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/高级设置 ·/));
+    expect(screen.getByRole('textbox', { name: '上游模型' })).toHaveAttribute('placeholder', 'coding-upstream');
+    expect(screen.getByPlaceholderText('自动桥接')).toHaveAccessibleName('出站协议');
+    expect(screen.queryByRole('textbox', { name: /Base URL/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /添加同顺位线路/ }));
+    expect(screen.getAllByRole('combobox', { name: '凭证池' })).toHaveLength(2);
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('coding-upstream');
     expect(screen.getByRole('button', { name: /售价来源$/ })).toHaveTextContent('同名模型 · coding-upstream');
-    expect(screen.getByRole('button', { name: /首选实际模型$/ })).toHaveTextContent('coding-upstream');
+    expect(screen.getAllByRole('button', { name: / 实际模型$/ })[0]!).toHaveTextContent('coding-upstream');
     fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));
     expect(screen.getByRole('tab', { name: '概览' })).toHaveAttribute('aria-selected', 'true');
     const preview = screen.getByRole('region', { name: '路由预览' });
@@ -269,21 +280,20 @@ describe('routing editor tabs', () => {
     expect(within(preview).getByRole('button', { name: /请求模型$/ })).toHaveTextContent('模型：coding-upstream');
     expect(within(preview).queryByRole('button', { name: '预览候选' })).not.toBeInTheDocument();
     expect(await within(preview).findByText('无合格凭证')).toBeInTheDocument();
-    expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.objectContaining({ targets: [
-      expect.objectContaining({ platform: 'openai', execution_template: 'api_key' }),
-      expect.objectContaining({ platform: 'openai', execution_template: 'oauth', upstream_model: 'coding-upstream' }),
-    ] }), 1, 'coding-upstream', '/v1/responses', '', expect.any(AbortSignal));
+    const request = vi.mocked(routingApi.preview).mock.lastCall?.[1]?.requests[0];
+    expect(request?.layers[0]?.routes).toHaveLength(2);
+    expect(request?.layers[0]?.routes[0]).toMatchObject({ platform: 'openai', model: 'coding-upstream', pool: 'default' });
   });
 
-  it('selects a single request, reorders fallback models and confirms widening to interface discovery', async () => {
+  it('reorders entire layers while keeping price and interface independent', async () => {
     const user = userEvent.setup();
     const editor = await openJSON();
     const catalog = emptyCatalog();
     catalog.models = ['primary', 'backup', 'tertiary'].map((key) => ({ ...newModel(), key }));
     catalog.contracts = [{ key: 'qualified', verified: true }];
     catalog.requests = [
-      { key: 'other', models: ['primary'], credential_types: ['apikey'] },
-      { key: 'coding', contract: 'qualified', models: ['primary', 'backup', 'tertiary'], credential_types: ['apikey'] },
+      { key: 'other', layers: ['primary'].map(newLayer) },
+      { key: 'coding', contract: 'qualified', layers: ['primary', 'backup', 'tertiary'].map(newLayer) },
     ];
     fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
     fireEvent.click(screen.getByRole('tab', { name: '请求模型' }));
@@ -294,18 +304,14 @@ describe('routing editor tabs', () => {
     const priceSource = screen.getByRole('button', { name: /售价来源$/ });
     expect(priceSource).toHaveTextContent('请选择售价来源');
     await selectOption(user, priceSource, 'primary');
-    fireEvent.click(screen.getByRole('button', { name: '上移 backup' }));
+    fireEvent.click(screen.getByRole('button', { name: '上移顺位 2' }));
     expect(priceSource).toHaveTextContent('primary');
-    const first = screen.getByRole('button', { name: /首选实际模型$/ });
+    const first = screen.getAllByRole('button', { name: / 实际模型$/ })[0]!;
     expect(first).toHaveTextContent('backup');
-    await selectOption(user, first, '按接口自动匹配');
-    expect(await screen.findByRole('alertdialog')).toHaveTextContent('将清除首选和回退模型');
+    fireEvent.click(screen.getByRole('button', { name: '删除顺位 1' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('将同时移除顺位 1');
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(first).toHaveTextContent('backup');
-    await selectOption(user, first, '按接口自动匹配');
-    fireEvent.click(await screen.findByRole('button', { name: '切换为自动匹配' }));
-    expect(first).toHaveTextContent('按接口自动匹配');
-    expect(priceSource).toHaveTextContent('primary');
     await selectOption(user, priceSource, '自定义售价');
     expect(screen.getByText('请求售价')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /高级计价设置/ })).toHaveAttribute('aria-expanded', 'true');
@@ -313,7 +319,7 @@ describe('routing editor tabs', () => {
     const routeInterface = screen.getByRole('button', { name: / 模型路由接口$/ });
     await selectOption(user, routeInterface, '无额外条件');
     expect(routeInterface).toHaveTextContent('无额外条件');
-    expect(first).toHaveTextContent('选择实际模型');
+    expect(first).toHaveTextContent('backup');
   });
 
   it('saves and publishes only after confirmation, then shows the config as published', async () => {
@@ -350,7 +356,7 @@ describe('routing editor tabs', () => {
     expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
     expect(tabs[2]).toHaveTextContent('实际模型');
     fireEvent.click(screen.getByRole('tab', { name: '概览' }));
-    expect(screen.getByText('1 个模型 · 0 条启用线路')).toBeInTheDocument();
+    expect(screen.getByText('1 个模型')).toBeInTheDocument();
   });
 
   it('edits a published model in memory and discards the temporary draft when reopened', async () => {
@@ -420,24 +426,24 @@ describe('routing editor tabs', () => {
     expect(routingApi.save).toHaveBeenCalledWith(expect.objectContaining({ id: 30, title: 'Next version 副本' }), expect.any(Object));
   });
 
-  it('previews the sidebar catalog regardless of group binding and shows the credential and zero override', async () => {
+  it('previews the sidebar catalog regardless of group binding and shows the credential and zero priority', async () => {
     const user = userEvent.setup();
     vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Production' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
     vi.mocked(routingApi.bindings).mockResolvedValueOnce({ items: [{ group_id: 1, bundle_id: 12, revision: 1 }] });
     const selected = publishedConfig(20, 'Selected catalog');
-    const catalog = { ...emptyCatalog(), bundle_id: 0, requests: [{ key: 'coding', models: ['actual-model'] }] };
+    const catalog = { ...emptyCatalog(), bundle_id: 0, requests: [{ key: 'coding', layers: ['actual-model'].map(newLayer) }] };
     vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [selected, publishedConfig(12, 'Bound catalog')], next_before: 0 });
     vi.mocked(routingApi.bundle).mockClear().mockResolvedValueOnce({ ...selected, catalog });
     const primary = {
-      model: 'actual-model', target: 'responses-team', platform: 'openai', account_id: 42,
-      account_name: 'Team upstream', credential_type: 'oauth', upstream_protocol: 'responses', effort: 'high', layer: 0, priority: 0, base_priority: 80, override: 0,
+      model: 'actual-model', pool: 'responses-team', route_id: 'r1', layer_attempts: 2, platform: 'openai', account_id: 42,
+      account_name: 'Team upstream', credential_type: 'oauth', upstream_protocol: 'responses', effort: 'high', layer: 0, priority: 0,
     };
     let finishFirst!: (value: { candidates: []; reason: string }) => void;
     vi.mocked(routingApi.preview).mockClear()
       .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
       .mockResolvedValueOnce({ charge_price: 'model:retail', charge_meter: 'openai.api.tokens', candidates: [{ ...primary, cost_meter: 'openai.api.tokens' }, {
-      ...primary, cost_meter: 'claude.messages.tokens', model: 'backup-model', target: 'responses-backup', account_id: 43,
-      account_name: 'Backup upstream', layer: 1, priority: 5, base_priority: 5, override: null,
+      ...primary, cost_meter: 'claude.messages.tokens', model: 'backup-model', pool: 'responses-backup', route_id: 'r2', account_id: 43,
+      account_name: 'Backup upstream', layer: 1, priority: 5,
     }] }).mockResolvedValueOnce({ candidates: [], reason: '没有符合要求的凭证' });
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await screen.findByRole('button', { name: /Selected catalog.*#20/, pressed: true });
@@ -483,11 +489,8 @@ describe('routing editor tabs', () => {
     expect(row.getByText('responses-team → responses · high')).toBeInTheDocument();
     expect(row.getByText('#42 · oauth')).toBeInTheDocument();
     expect(row.getByText('0')).toBeInTheDocument();
-    expect(row.getByText('覆盖默认值 80')).toBeInTheDocument();
     expect(row.getByTitle('actual-model · 首选层 · openai')).toBeInTheDocument();
     expect(row.getByTitle('Team upstream · #42 · oauth')).toBeInTheDocument();
-    expect(row.getByTitle('0 · 覆盖默认值 80')).toBeInTheDocument();
-    expect(table.getByText('继承默认值')).toBeInTheDocument();
     expect(routingApi.bundle).toHaveBeenCalledExactlyOnceWith(20);
     expect(routingApi.preview).toHaveBeenCalledWith(0, catalog, 1, 'coding', '/responses', '', expect.any(AbortSignal));
     const effort = preview.getByRole('button', { name: /推理档位$/ });

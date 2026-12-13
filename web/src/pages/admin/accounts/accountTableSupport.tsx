@@ -8,7 +8,6 @@ import { AccountSelectionStore } from './accountRuntimeStores';
 export interface AccountTableColumn {
   key: string;
   title: ReactNode;
-  headerControl?: ReactNode;
   width?: string;
   mobileWidth?: string;
   maxWidth?: string;
@@ -144,8 +143,7 @@ function sameAccountExceptCapacity(left: AccountResp, right: AccountResp) {
     && left.model_policy === right.model_policy
     && left.state === right.state
     && left.state_until === right.state_until
-    && left.scheduling_weight === right.scheduling_weight
-    && left.priority === right.priority
+    && left.group_priority === right.group_priority
     && left.max_concurrency === right.max_concurrency
     && left.proxy_id === right.proxy_id
     && left.proxy_slot === right.proxy_slot
@@ -208,8 +206,7 @@ export function accountTableCellRowsEqual(columnKey: string, left: AccountResp, 
     case 'priority':
       return left.id === right.id
         && left.name === right.name
-        && left.priority === right.priority
-        && left.scheduling_weight === right.scheduling_weight;
+        && left.group_priority === right.group_priority;
     case 'rate_multiplier':
       return left.rate_multiplier === right.rate_multiplier;
     case 'usage_window':

@@ -3,6 +3,7 @@ package attempt
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -83,10 +84,10 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 	}
 	const model = "gpt-6.2-sol"
 	price := routingbundle.Price{Currency: "USD", Scheme: "tokens", Version: 1, Rates: []pricing.Rate{{Dimension: "input", Amount: "1", Per: "1"}}}
-	catalog := routingbundle.Catalog{ID: 3, Models: []routingbundle.Model{{Key: model, Enabled: true, Pricing: price}}, Requests: []routingbundle.RequestModel{{Key: model, Models: []string{model}}}, Targets: []routingbundle.Target{
-		{Key: "codex", Platform: "openai", ExecutionTemplate: "oauth", Enabled: true, Model: model, UpstreamModel: model},
-		{Key: "api", Platform: "openai", ExecutionTemplate: "api_key", Enabled: true, Model: model, UpstreamModel: model},
-	}}
+	catalog := routingbundle.Catalog{ID: 3, Models: []routingbundle.Model{{Key: model, Enabled: true, Pricing: price}}, Requests: []routingbundle.RequestModel{{Key: model, Layers: []routingbundle.RouteLayer{{MaxAttempts: 3, Routes: []routingbundle.Route{
+		{Key: "codex", Platform: "openai", ExecutionTemplate: "oauth", Pool: "default", Model: model, UpstreamModel: model},
+		{Key: "api", Platform: "openai", ExecutionTemplate: "api_key", Pool: "default", Model: model, UpstreamModel: model},
+	}}}}}}
 	snapshot, err := routingbundle.Compile(catalog, d)
 	if err != nil {
 		t.Fatal(err)
@@ -97,11 +98,11 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 	}
 	g := &ent.Group{ID: 19}
 	for i, kind := range []string{"oauth", "oauth", "oauth", "apikey"} {
-		g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: i + 1, Platform: "openai", Type: kind, State: "active", SchedulingWeight: 100})
+		g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: i + 1, Platform: "openai", Type: kind, State: "active"})
 	}
 	g.Edges.Accounts[1].Credentials = map[string]string{"base_url": "https://provider.test/v1/"}
 	g.Edges.Accounts[2].Credentials = map[string]string{"base_url": "https://oauth-relay.test"}
-	g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: 5, Platform: "openai", Type: "apikey", State: "active", SchedulingWeight: 100, Credentials: map[string]string{"base_url": "https://relay.test"}})
+	g.Edges.Accounts = append(g.Edges.Accounts, &ent.Account{ID: 5, Platform: "openai", Type: "apikey", State: "active", Credentials: map[string]string{"base_url": "https://relay.test"}})
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{g})
 	defer restore()
 	limit := int64(32)
@@ -110,11 +111,11 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 		t.Helper()
 		for i, b := range plan.Candidates {
 			accounts, _ := r.EligibleAccounts(routegraph.Group(19), b)
-			if len(accounts) == 1 && b.TargetKey == "api" && accounts[0].ID != 4 {
+			if len(accounts) == 1 && b.RouteID == "api" && accounts[0].ID != 4 {
 				t.Fatal("relay failure affected the wrong account", accounts[0].ID)
 			}
 			if len(accounts) != want[i] {
-				t.Fatalf("%s: got %d accounts, want %d", b.TargetKey, len(accounts), want[i])
+				t.Fatalf("%s: got %d accounts, want %d", b.RouteID, len(accounts), want[i])
 			}
 		}
 	}
@@ -210,13 +211,19 @@ func TestGroupLimitsUsesExecutionModelAndLiveMembership(t *testing.T) {
 	g := &ent.Group{ID: 1, Edges: ent.GroupEdges{Accounts: []*ent.Account{a}}}
 	restore := routegraph.SetSnapshotForTesting([]*ent.Group{g})
 	defer restore()
-	lookup := (&NativeResolver{GroupID: 1, Scheduler: scheduler.NewScheduler(nil, nil)}).Limits
+	resolver := &NativeResolver{GroupID: 1, Scheduler: scheduler.NewScheduler(nil, nil), selectedBinding: routingbundle.Binding{Pool: "default"}}
+	lookup := resolver.Limits
 	request := execution.Request{Account: execution.Account{ID: "1", Platform: "claude", Type: "apikey"}, Model: "blocked"}
 	if _, err := lookup(context.Background(), request); err == nil {
 		t.Fatal("account model policy bypassed")
 	}
-	request.Account.ID = "2"
 	request.Model = "allowed"
+	resolver.selectedBinding.Pool = "other"
+	if _, err := lookup(t.Context(), request); !errors.Is(err, ErrNoCandidate) {
+		t.Fatal("moved pool was not rejected before admission", err)
+	}
+	resolver.selectedBinding.Pool = "default"
+	request.Account.ID = "2"
 	if _, err := lookup(context.Background(), request); err == nil {
 		t.Fatal("nonmember allowed")
 	}

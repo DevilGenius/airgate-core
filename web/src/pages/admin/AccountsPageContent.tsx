@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertDialog, Button, Input, Spinner, TextField as HeroTextField } from '@heroui/react';
 import {
   Plus,
@@ -15,7 +15,7 @@ import { getPluginPlatformIcon, getPlatformIconVersion, onPlatformIconChange } f
 import { mapWithConcurrency } from '../../shared/utils/mapWithConcurrency';
 import { compareAccountFilterPlatforms } from './accounts/accountFilterOrder';
 import { useToast } from '../../shared/ui';
-import { accountsApi } from '../../shared/api/accounts';
+import { accountsApi, type AccountListFilter } from '../../shared/api/accounts';
 import { pluginsApi } from '../../shared/api/plugins';
 import { subscribeAdminEvents, type AdminServerEvent } from '../../shared/api/adminEvents';
 import { groupsApi } from '../../shared/api/groups';
@@ -40,7 +40,7 @@ import refreshControlStyles from '../../shared/components/RefreshControl.module.
 import { ToolbarMenu, ToolbarMenuItem } from '../../shared/components/ToolbarMenu';
 import { SimpleMultiSelect } from '../../shared/components/SimpleMultiSelect';
 import { AccountFilterIcons } from './accounts/AccountFilterIcons';
-import type { SimpleSelectOption } from '../../shared/components/SimpleSelect';
+import { SimpleSelect, type SimpleSelectOption } from '../../shared/components/SimpleSelect';
 import { MonitorMultiFilterSelect as MultiFilterSelect } from './monitor/MonitorFilterSelect';
 import { TablePage } from '../../shared/components/TablePage';
 import { STORAGE_KEYS } from '../../shared/storageKeys';
@@ -71,7 +71,6 @@ import {
 import { AccountsTableSection } from './accounts/AccountsTableSection';
 import {
   getBulkEditInitialValues,
-  orderSelectedAccountIdsByCreatedAt,
   type BulkEditSelection,
 } from './accounts/bulkEditSupport';
 import { getPlatformPluginMap, parseAccountImportItems } from './accounts/accountUtils';
@@ -89,7 +88,6 @@ import type {
 import {
   AccountCapacityStore,
   AccountSelectionStore,
-  UNGROUPED_GROUP_FILTER,
   mergeCachedUsageWindows,
   renderAccountTypeFilterOption,
   shouldExpandUsageWindows,
@@ -233,7 +231,8 @@ export default function AccountsPageContent() {
   const { filters, updateFilters } = useAccountFilters();
   const { keyword, platforms: selectedPlatformFilters, states: selectedStateFilters, accountTypes: selectedAuthFilters, prioritySort: prioritySortDir } = filters;
   const selectedPlanFilters = useMemo(() => filters.plans.map(accountPlanFilterId), [filters.plans]);
-  const selectedGroupFilters = useMemo(() => [...filters.groupIds.map(String), ...(filters.ungrouped ? [UNGROUPED_GROUP_FILTER] : [])], [filters.groupIds, filters.ungrouped]);
+  const groupID = typeof filters.group === 'number' ? filters.group : null;
+  const { priorityColumn } = useAccountPriorityColumn(groupID);
   const selectedProxyFilters = useMemo(() => filters.proxyIds.map(String), [filters.proxyIds]);
   const platformFilter = selectedPlatformFilters.join(',');
   const stateFilter = selectedStateFilters.join(',');
@@ -246,12 +245,7 @@ export default function AccountsPageContent() {
     () => new Map((allGroups ?? []).map((group) => [group.id, group.name])),
     [allGroups],
   );
-  const handlePriorityScopeChange = useCallback(() => {
-    if (prioritySortDir) setPage(1);
-  }, [prioritySortDir, setPage]);
-  const { priorityColumn, priorityGroupID } = useAccountPriorityColumn(groupMap, handlePriorityScopeChange);
-  const sortGroupID = prioritySortDir ? priorityGroupID : null;
-  const filterQuery = useMemo(() => accountFiltersToQuery(filters, sortGroupID), [filters, sortGroupID]);
+  const filterQuery = useMemo(() => accountFiltersToQuery(filters), [filters]);
   const setKeyword = useCallback((value: string) => updateFilters({ keyword: value }), [updateFilters]);
   const sortBy = prioritySortDir ? ACCOUNT_PRIORITY_SORT_KEY : '';
   const sortDir: AccountTableSortDirection = prioritySortDir || 'desc';
@@ -311,7 +305,7 @@ export default function AccountsPageContent() {
   // 切换筛选/分页时清空选择，避免不可见行仍被选中导致误操作
   useEffect(() => {
     selectionStore.clear();
-  }, [filters, page, pageSize, selectionStore, sortGroupID]);
+  }, [filters, page, pageSize, selectionStore]);
 
   const accountListQueryKey = useMemo(
     () => queryKeys.accounts({ page, page_size: pageSize, keyword: debouncedKeyword, ...filterQuery }),
@@ -334,14 +328,17 @@ export default function AccountsPageContent() {
         keyword: debouncedKeyword || undefined,
         ...filterQuery,
       }),
+    // Keep pagination smooth, but never render another group's editable rows.
+    placeholderData: (previous, query) => {
+      const scope = query?.queryKey[1] as AccountListFilter | undefined;
+      return scope?.group_id === filterQuery.group_id && scope?.ungrouped === filterQuery.ungrouped ? previous : undefined;
+    },
     meta: { globalLoading: false },
-    placeholderData: keepPreviousData,
   });
   const refreshAccounts = useCallback(() => {
     void refetchAccounts({ cancelRefetch: false });
   }, [refetchAccounts]);
   const stateFilterRef = useLatestRef(stateFilter);
-  const prioritySortRef = useLatestRef(prioritySortDir);
   const workingRefetchTimerRef = useRef<number | null>(null);
   const statusFilterRefetchTimerRef = useRef<number | null>(null);
   const forcedAccountRefreshRef = useRef(false);
@@ -358,19 +355,19 @@ export default function AccountsPageContent() {
   const scheduleFilteredAccountsRefresh = useCallback((force = false) => {
     if (typeof window === 'undefined') return;
     forcedAccountRefreshRef.current ||= force;
-    if (!forcedAccountRefreshRef.current && !stateFilterRef.current && !prioritySortRef.current) return;
+    if (!forcedAccountRefreshRef.current && !stateFilterRef.current) return;
     if (statusFilterRefetchTimerRef.current != null) return;
     statusFilterRefetchTimerRef.current = window.setTimeout(() => {
       statusFilterRefetchTimerRef.current = null;
       const forced = forcedAccountRefreshRef.current;
       forcedAccountRefreshRef.current = false;
-      if (!forced && !stateFilterRef.current && !prioritySortRef.current) return;
+      if (!forced && !stateFilterRef.current) return;
       void queryClient.invalidateQueries({
         queryKey: queryKeys.accounts(),
         refetchType: 'active',
       });
     }, ACCOUNT_STATUS_FILTER_REFETCH_THROTTLE_MS);
-  }, [prioritySortRef, queryClient, stateFilterRef]);
+  }, [queryClient, stateFilterRef]);
   useEffect(() => () => {
     if (workingRefetchTimerRef.current != null) {
       window.clearTimeout(workingRefetchTimerRef.current);
@@ -530,7 +527,7 @@ export default function AccountsPageContent() {
           accountStateFilterIncludes(stateFilterRef.current, 'active')
           || accountStateFilterIncludes(stateFilterRef.current, ACCOUNT_FAMILY_LIMITED_STATE_FILTER)
         );
-        if (isAccountState(event.state) || familyCooldownChangesFilteredState || (typeof event.priority === 'number' && prioritySortRef.current)) {
+        if (isAccountState(event.state) || familyCooldownChangesFilteredState) {
           scheduleFilteredAccountsRefresh();
         }
         return;
@@ -545,7 +542,7 @@ export default function AccountsPageContent() {
       if (!visibleAccountIdSetRef.current.has(accountId)) return;
       queueCapacityUpdate(accountId, currentConcurrency);
     });
-  }, [cancelPendingAccountFlush, queryClient, queueCapacityUpdate, queueAccountChange, refreshVisibleCapacity, scheduleFilteredAccountsRefresh, scheduleWorkingAccountsRefresh, stateFilterRef, prioritySortRef]);
+  }, [cancelPendingAccountFlush, queryClient, queueCapacityUpdate, queueAccountChange, refreshVisibleCapacity, scheduleFilteredAccountsRefresh, scheduleWorkingAccountsRefresh, stateFilterRef]);
   const importConfigQuery = useQuery({
     queryKey: queryKeys.accountImportConfig(),
     queryFn: accountsApi.getImportConfig,
@@ -1103,11 +1100,10 @@ export default function AccountsPageContent() {
     if (selectedRows.length < selectedAccountIds.length) {
       void refetchAccounts({ cancelRefetch: false });
     }
-    const orderedAccountIds = orderSelectedAccountIdsByCreatedAt(selectedRows, selectedAccountIds);
     markModalOpenStart('bulk-edit', rows.length);
     setBulkEditSelection({
-      ids: orderedAccountIds,
-      initialValues: getBulkEditInitialValues(selectedRows.length > 0 ? selectedRows : rows, orderedAccountIds),
+      ids: selectedAccountIds,
+      initialValues: getBulkEditInitialValues(selectedRows.length > 0 ? selectedRows : rows, selectedAccountIds),
     });
   }, [markModalOpenStart, refetchAccounts, rows, selectionStore]);
   const handleBulkDelete = useCallback(() => {
@@ -1248,11 +1244,12 @@ export default function AccountsPageContent() {
       }));
   }, [filters.plans, oauthPlanFilters, platformName, selectedPlatformFilters, selectedPlanFilters]);
   const groupOptions = useMemo(() => [
-    { id: UNGROUPED_GROUP_FILTER, label: t('accounts.ungrouped') },
+    { key: 'all', label: t('accounts.all_groups') },
+    { key: 'ungrouped', label: t('accounts.ungrouped') },
     ...(allGroups ?? [])
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id - b.id)
-      .map((g) => ({ id: String(g.id), label: g.name })),
+      .map((g) => ({ key: String(g.id), label: g.name })),
   ], [allGroups, t]);
   const proxyOptions = useMemo(() => [
     ...(allProxiesData?.list ?? []).map((p) => ({ id: String(p.id), label: p.name })),
@@ -1269,8 +1266,8 @@ export default function AccountsPageContent() {
     updateFilters({ platforms });
     setPage(1);
   }, [setPage, updateFilters]);
-  const updateGroupFilters = useCallback((keys: string[]) => {
-    updateFilters({ groupIds: keys.filter((key) => key !== UNGROUPED_GROUP_FILTER).map(Number), ungrouped: keys.includes(UNGROUPED_GROUP_FILTER) });
+  const updateGroupFilter = useCallback((key: string) => {
+    updateFilters({ group: key === 'all' ? null : key === 'ungrouped' ? key : Number(key), prioritySort: '' });
     setPage(1);
   }, [setPage, updateFilters]);
   const updateProxyFilters = useCallback((keys: string[]) => {
@@ -1278,23 +1275,21 @@ export default function AccountsPageContent() {
     setPage(1);
   }, [setPage, updateFilters]);
   const combinedFilterGroups = useMemo(() => [
-    { id: 'group', label: t('accounts.group'), options: groupOptions, selectedValues: selectedGroupFilters },
     { id: 'state', label: t('common.status'), options: STATE_OPTIONS, selectedValues: selectedStateFilters },
     { id: 'proxy', label: t('accounts.proxy'), options: proxyOptions, selectedValues: selectedProxyFilters },
-  ], [groupOptions, proxyOptions, selectedGroupFilters, selectedProxyFilters, selectedStateFilters, STATE_OPTIONS, t]);
+  ], [proxyOptions, selectedProxyFilters, selectedStateFilters, STATE_OPTIONS, t]);
   const clearCombinedFilters = useCallback(() => {
-    updateFilters({ groupIds: [], ungrouped: false, states: [], proxyIds: [] });
+    updateFilters({ states: [], proxyIds: [] });
     setPage(1);
   }, [setPage, updateFilters]);
   const toggleCombinedFilter = useCallback((groupID: string, value: string) => {
-    const current = groupID === 'group' ? selectedGroupFilters : groupID === 'state' ? selectedStateFilters : selectedProxyFilters;
+    const current = groupID === 'state' ? selectedStateFilters : selectedProxyFilters;
     const next = current.includes(value)
       ? current.filter((item) => item !== value)
       : [...current, value];
-    if (groupID === 'group') updateGroupFilters(next);
-    else if (groupID === 'state') updateStateFilters(next);
+    if (groupID === 'state') updateStateFilters(next);
     else updateProxyFilters(next);
-  }, [selectedGroupFilters, selectedStateFilters, selectedProxyFilters, updateGroupFilters, updateStateFilters, updateProxyFilters]);
+  }, [selectedStateFilters, selectedProxyFilters, updateStateFilters, updateProxyFilters]);
   const updatePlanFilters = useCallback((keys: string[]) => {
     updateFilters({ plans: parseAccountPlanFilterIds(keys) });
     setPage(1);
@@ -1339,12 +1334,16 @@ export default function AccountsPageContent() {
         </HeroTextField>
       </div>
 
+      <div className="ag-toolbar-control">
+        <SimpleSelect fullWidth ariaLabel={t('accounts.group')} items={groupOptions}
+          selectedKey={String(filters.group ?? 'all')} onSelectionChange={updateGroupFilter} />
+      </div>
       <MultiFilterSelect
-        allLabel={t('accounts.combined_filters', '分组 / 状态 / 代理')}
-        ariaLabel={t('accounts.combined_filters', '分组 / 状态 / 代理')}
+        allLabel={t('accounts.combined_filters', '状态 / 代理')}
+        ariaLabel={t('accounts.combined_filters', '状态 / 代理')}
         className="ag-toolbar-control"
         collapsePlaceholder
-        label={t('accounts.combined_filters', '分组 / 状态 / 代理')}
+        label={t('accounts.combined_filters', '状态 / 代理')}
         groups={combinedFilterGroups}
         onClear={clearCombinedFilters}
         onToggle={toggleCombinedFilter}
@@ -1372,7 +1371,7 @@ export default function AccountsPageContent() {
       />
     </div>
   ), [
-    clearCombinedFilters, combinedFilterGroups, handleToolbarMenuOpenChange, keyword,
+    clearCombinedFilters, combinedFilterGroups, filters.group, groupOptions, updateGroupFilter, handleToolbarMenuOpenChange, keyword,
     platformIconOptions, selectedAuthFilters, selectedPlanFilters, selectedPlanLabel,
     selectedPlatformFilters, setKeyword, setPage, t, toggleCombinedFilter,
     typeFilterItems, updateAuthFilters, updatePlanFilters, updatePlatformFilters,
@@ -1642,13 +1641,9 @@ export default function AccountsPageContent() {
           count={bulkEditSelection.ids.length}
           initialGroupIds={bulkEditSelection.initialValues.groupIds}
           initialMaxConcurrency={bulkEditSelection.initialValues.maxConcurrency}
-          initialPriority={bulkEditSelection.initialValues.priority}
-          initialPriorityMax={bulkEditSelection.initialValues.priorityMax}
-          initialPriorityMin={bulkEditSelection.initialValues.priorityMin}
           initialPoolMode={bulkEditSelection.initialValues.poolMode}
           initialMessageLockEnabled={bulkEditSelection.initialValues.messageLockEnabled}
           initialDispatchEnabled={bulkEditSelection.initialValues.dispatchEnabled}
-          initialSchedulingWeight={bulkEditSelection.initialValues.schedulingWeight}
           initialModelDowngradeThreshold={bulkEditSelection.initialValues.modelDowngradeThreshold}
           onClose={() => setBulkEditSelection(null)}
           onSubmit={(patch) =>

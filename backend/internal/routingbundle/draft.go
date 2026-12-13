@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -36,24 +38,66 @@ func DecodeCatalog(payload json.RawMessage) (Catalog, error) {
 			return Catalog{}, &DraftError{fmt.Errorf("models.%s.pricing: %w", m.Key, err)}
 		}
 	}
-	for _, target := range catalog.Targets {
-		if p := target.ActualPricing; p != nil {
+	for route := range catalog.Routes() {
+		if p := route.ActualPricing; p != nil {
 			if err := p.normalizeMeter(); err != nil {
-				return Catalog{}, &DraftError{fmt.Errorf("targets.%s.actual_pricing: %w", target.Key, err)}
+				return Catalog{}, &DraftError{fmt.Errorf("route %s.actual_pricing: %w", route.Key, err)}
 			}
+		}
+		if err := route.assignID(); err != nil {
+			return Catalog{}, &DraftError{err}
 		}
 	}
 	for _, request := range catalog.Requests {
+		if request.Layers == nil {
+			return Catalog{}, &DraftError{fmt.Errorf("requests.%s.layers array is required", request.Key)}
+		}
+		for index, layer := range request.Layers {
+			if layer.Routes == nil {
+				return Catalog{}, &DraftError{fmt.Errorf("requests.%s.layers[%d].routes array is required", request.Key, index)}
+			}
+		}
 		if p := request.Pricing; p != nil {
 			if err := p.normalizeMeter(); err != nil {
 				return Catalog{}, &DraftError{fmt.Errorf("requests.%s.pricing: %w", request.Key, err)}
 			}
 		}
-		if request.CredentialTypes != nil && len(request.CredentialTypes) == 0 {
-			return Catalog{}, &DraftError{errors.New("credential_types must be omitted or non-empty")}
-		}
 	}
 	return catalog, nil
+}
+
+var poolKey = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// JSON authors may omit IDs. Persist the generated value with the published
+// source. Reordering never changes identity or creates a second draw.
+func (r *Route) assignID() error {
+	if r.Key == "" {
+		h, _, err := digest([]string{r.Platform, r.ExecutionTemplate, r.Pool, r.Model, r.UpstreamModel, string(r.Protocol)})
+		if err != nil {
+			return err
+		}
+		r.Key = "r-" + h[:24]
+	}
+	return nil
+}
+
+func (r *Route) normalize() error {
+	if err := r.assignID(); err != nil {
+		return err
+	}
+	if !poolKey.MatchString(r.Pool) {
+		return errors.New("invalid pool key")
+	}
+	if r.UpstreamModel == "" {
+		r.UpstreamModel = r.Model
+	}
+	if r.Protocol == "" {
+		r.Protocol = "auto"
+	}
+	if len(r.Key) > 128 || strings.TrimSpace(r.Key) != r.Key || strings.Contains(r.Key, ":") || !validKey(r.Platform) || r.ExecutionTemplate == "" || strings.TrimSpace(r.ExecutionTemplate) != r.ExecutionTemplate || strings.TrimSpace(r.UpstreamModel) != r.UpstreamModel || EffortLevel(r.MaxEffort) < 0 {
+		return errors.New("invalid route id, platform, execution template, upstream model or max effort")
+	}
+	return nil
 }
 
 func decodeStrict(data []byte, destination any) error {

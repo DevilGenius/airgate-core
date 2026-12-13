@@ -3,7 +3,8 @@ import type {
   RoutingModel,
   RoutingPricing,
   RoutingRequest,
-  RoutingTarget,
+  RoutingRoute,
+  RouteLayer,
 } from '../../../shared/api/routing';
 
 export const efforts = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
@@ -15,7 +16,6 @@ export const priceDimensions = [
 ];
 export const emptyCatalog = (): RoutingCatalog => ({
   models: [],
-  targets: [],
   requests: [],
   contracts: [],
 });
@@ -49,13 +49,14 @@ export const defaultPricing = (amount = '0'): RoutingPricing => ({
   rates: priceDimensions.map(({ id }) => ({ dimension: id, amount, per: '1000000' })),
 });
 export const newModel = (): RoutingModel => ({ key: '', enabled: true, pricing: defaultPricing() });
-export const newTarget = (platform = 'openai', execution_template = 'api_key'): RoutingTarget => ({
-  key: '',
-  model_key: '',
-  platform,
-  execution_template,
-  enabled: true,
-  upstream_model: '',
+export const newRoute = (model: string, platform = 'openai', execution_template = 'api_key'): RoutingRoute => ({
+  id: crypto.randomUUID(), pool: 'default', model, platform, execution_template,
+});
+export const newLayer = (model: string): RouteLayer => ({ max_attempts: 1, routes: [newRoute(model)] });
+export const validPool = (key: string) => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(key);
+export const routesOf = (request: RoutingRequest) => request.layers.flatMap((layer) => layer.routes);
+export const mapRoutes = (request: RoutingRequest, fn: (route: RoutingRoute) => RoutingRoute): RoutingRequest => ({
+  ...request, layers: request.layers.map((layer) => ({ ...layer, routes: layer.routes.map(fn) })),
 });
 export const baseRate = (price: RoutingPricing, dimension: string) =>
   price.rates.find((rate) => rate.dimension === dimension && !rate.when);
@@ -88,7 +89,7 @@ export function parseCatalog(text: string): RoutingCatalog {
   if (new TextEncoder().encode(text).length > 16 * 1024 * 1024) throw Error('配置超过 16 MiB');
   const value: unknown = JSON.parse(text);
   if (!object(value)) throw Error('配置必须是 JSON 对象');
-  const sections = ['models', 'targets', 'requests', 'contracts'] as const;
+  const sections = ['models', 'requests', 'contracts'] as const;
   for (const key of Object.keys(value))
     if (![...sections, 'policy_snapshot', 'bundle_id'].includes(key)) throw Error(`未知配置字段 ${key}`);
   for (const key of sections)
@@ -103,27 +104,31 @@ export function parseCatalog(text: string): RoutingCatalog {
       (model.profile.tags !== undefined && !strings(model.profile.tags))
     ))) throw Error(`实际模型 ${model.key} 的资料格式无效`);
   }
-  for (const target of catalog.targets) {
-    for (const key of Object.keys(target))
-      if (!['key', 'enabled', 'model_key', 'platform', 'execution_template', 'capability_overrides',
-        'upstream_model', 'protocol', 'verified', 'max_effort', 'actual_pricing'].includes(key))
-        throw Error(`线路字段 ${key} 无效；账号授权仅由分组管理`);
-    if (typeof target.platform !== 'string' || typeof target.execution_template !== 'string' ||
-      typeof target.model_key !== 'string' || typeof target.upstream_model !== 'string' || typeof target.enabled !== 'boolean' ||
-      (target.verified !== undefined && typeof target.verified !== 'boolean') ||
-      (target.capability_overrides !== undefined && !object(target.capability_overrides)) ||
-      !optionalStrings(target.protocol, target.max_effort))
-      throw Error(`线路 ${target.key} 的接入设置格式无效`);
-    if (target.actual_pricing !== undefined && !isPricing(target.actual_pricing))
-      throw Error(`线路 ${target.key} 的成本价格式无效`);
-  }
   for (const request of catalog.requests) {
     if (request.pricing !== undefined && (!isPricing(request.pricing) || request.price_model !== undefined))
       throw Error(`请求模型 ${request.key} 的自定义售价无效或与售价来源冲突`);
     if (request.price_model !== undefined && (typeof request.price_model !== 'string' || !request.price_model.trim()))
       throw Error(`请求模型 ${request.key} 的售价来源无效`);
-    if ((request.credential_types !== undefined && (!strings(request.credential_types) || !request.credential_types.length || request.credential_types.some((type) => !['apikey', 'oauth', 'session_key'].includes(type)))) || (request.models !== undefined && !strings(request.models)) || !optionalStrings(request.contract))
-      throw Error(`请求模型 ${request.key} 的路由设置格式无效`);
+    if (Object.keys(request).some((key) => !['key', 'price_model', 'pricing', 'contract', 'layers'].includes(key)) ||
+      !optionalStrings(request.contract) || !Array.isArray(request.layers)) throw Error(`请求模型 ${request.key} 的路由设置格式无效`);
+    for (const layer of request.layers) {
+      if (!object(layer) || Object.keys(layer).some((key) => !['max_attempts', 'routes'].includes(key)) ||
+        !Number.isInteger(layer.max_attempts) || layer.max_attempts < 1 || layer.max_attempts > 32 || !Array.isArray(layer.routes))
+        throw Error(`请求模型 ${request.key} 的顺位或尝试次数无效`);
+      for (const route of layer.routes) {
+        if (!object(route) || Object.keys(route).some((key) => !['id', 'pool', 'model', 'platform', 'execution_template', 'disabled',
+          'capability_overrides', 'upstream_model', 'protocol', 'verified', 'max_effort', 'actual_pricing'].includes(key)) ||
+          typeof route.model !== 'string' || typeof route.pool !== 'string' || typeof route.platform !== 'string' ||
+          typeof route.execution_template !== 'string' || !optionalStrings(route.id, route.upstream_model, route.protocol, route.max_effort) ||
+          (route.disabled !== undefined && typeof route.disabled !== 'boolean') || (route.verified !== undefined && typeof route.verified !== 'boolean') ||
+          (route.capability_overrides !== undefined && !object(route.capability_overrides))) throw Error(`请求模型 ${request.key} 的线路接入设置格式无效`);
+        const caps = route.capability_overrides;
+        if (caps && ((caps.features !== undefined && !strings(caps.features)) ||
+          [caps.context_window, caps.max_output_tokens].some((v) => v !== undefined && !Number.isSafeInteger(v))))
+          throw Error(`请求模型 ${request.key} 的线路能力设置格式无效`);
+        if (route.actual_pricing !== undefined && !isPricing(route.actual_pricing)) throw Error('线路成本价格式无效');
+      }
+    }
   }
   for (const contract of catalog.contracts)
     if ((contract.min_success_rate !== undefined && (typeof contract.min_success_rate !== 'number' || contract.min_success_rate < 0 || contract.min_success_rate > 1)) ||
@@ -140,13 +145,9 @@ export function renameModel(catalog: RoutingCatalog, index: number, key: string)
   return {
     ...catalog,
     models: catalog.models.map((model, pos) => (pos === index ? { ...model, key } : model)),
-    targets: catalog.targets.map((target) =>
-      old && target.model_key === old ? { ...target, model_key: key } : target,
-    ),
     requests: catalog.requests.map((request) => ({
-      ...request,
+      ...mapRoutes(request, (r) => old && r.model === old ? { ...r, model: key, verified: false } : r),
       price_model: old && priceModel(request) === old ? key : request.price_model,
-      models: request.models?.map((model) => (old && model === old ? key : model)),
     })),
   };
 }
@@ -157,14 +158,14 @@ export function removeModel(catalog: RoutingCatalog, index: number) {
   return {
     ...catalog,
     models: catalog.models.filter((_, pos) => pos !== index),
-    targets: catalog.targets.filter((target) => target.model_key !== key),
     requests: catalog.requests.flatMap((request) => {
-      const models = request.models?.filter((model) => model !== key);
-      if (request.models?.length && !models?.length) return [];
+      const layers = request.layers.map((layer) => ({ ...layer, routes: layer.routes.filter((r) => r.model !== key) }))
+        .filter((layer) => layer.routes.length);
+      if (request.layers.length && !layers.length) return [];
       // Never let deleting a referenced price silently switch the sale price.
       return priceModel(request) === key
-        ? [{ ...request, models, price_model: undefined, pricing: removed.pricing }]
-        : [{ ...request, models }];
+        ? [{ ...request, layers, price_model: undefined, pricing: removed.pricing }]
+        : [{ ...request, layers }];
     }),
   };
 }

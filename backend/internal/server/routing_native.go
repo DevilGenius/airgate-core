@@ -134,7 +134,7 @@ func (s *Server) executeNative(ctx context.Context, call nativeCall, body []byte
 		return 400, err.Error()
 	}
 	route := routingbundle.Request{Model: model, Protocol: iface.Protocol, Operation: iface.Operation, Method: http.MethodPost, Path: call.path, Effort: effort}
-	plan, err := snapshot.Resolve(route)
+	plan, err := snapshot.ResolveFirst(route)
 	if err != nil {
 		return 403, "request denied by routing bundle"
 	}
@@ -168,7 +168,7 @@ func (s *Server) executeNative(ctx context.Context, call nativeCall, body []byte
 			headers[name] = value
 		}
 	}
-	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Snapshot: snapshot, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
+	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
 	runner := attempt.Runner{Resolver: resolver,
 		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
 		Journal: s.executionJournal.WithUsage(attempt.UsageContext{

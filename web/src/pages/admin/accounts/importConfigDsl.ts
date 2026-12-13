@@ -1,7 +1,3 @@
-import { DEFAULT_SCHEDULING_WEIGHT, parseSchedulingWeightInput } from './accountDefaults';
-export const IMPORT_PRIORITY_MIN = -99999;
-export const IMPORT_PRIORITY_MAX = 99999;
-
 export type ImportConditionOp = 'eq' | 'in' | 'contains' | 'prefix' | 'suffix' | 'empty' | 'not_empty';
 
 export interface ImportCondition {
@@ -11,21 +7,8 @@ export interface ImportCondition {
   values?: string[];
 }
 
-export type ImportPriority =
-  | { mode: 'fixed'; value: number }
-  | {
-    mode: 'sequence';
-    initial: number;
-    step: number;
-    group_size: number;
-    min?: number;
-    max?: number;
-  };
-
 export interface ImportAssignment {
 	max_concurrency?: number;
-  scheduling_weight?: number;
-	priority?: ImportPriority;
 	group_ids?: number[];
 	proxy_id?: number;
 	proxy_slot?: number | 'random';
@@ -49,8 +32,6 @@ export const EMPTY_IMPORT_CONFIG: ImportConfigDSL = { version: 1, rules: [] };
 
 const IMPORT_ASSIGNMENT_FIELDS = new Set([
   'max_concurrency',
-  'scheduling_weight',
-  'priority',
   'group_ids',
   'proxy_id',
   'proxy_slot',
@@ -64,8 +45,6 @@ export function createImportRule(index: number): ImportRule {
     when: [{ field: 'type', op: 'eq', value: 'oauth' }],
     set: {
       max_concurrency: 10,
-      scheduling_weight: DEFAULT_SCHEDULING_WEIGHT,
-      priority: { mode: 'fixed', value: 50 },
       group_ids: [],
       model_downgrade_threshold: 0,
     },
@@ -80,10 +59,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value != null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
-}
-
-function isIntegerInRange(value: unknown, min: number, max: number): value is number {
-  return Number.isSafeInteger(value) && Number(value) >= min && Number(value) <= max;
 }
 
 function parseCondition(value: unknown, ruleIndex: number, conditionIndex: number): ImportCondition {
@@ -108,44 +83,6 @@ function parseCondition(value: unknown, ruleIndex: number, conditionIndex: numbe
   return { field, op, value: conditionValue };
 }
 
-function parsePriority(value: unknown, ruleIndex: number): ImportPriority {
-  const source = asRecord(value);
-  if (!source) throw new Error(`rules[${ruleIndex}].set.priority must be an object`);
-  if (source.mode === 'fixed') {
-    if (!isIntegerInRange(source.value, IMPORT_PRIORITY_MIN, IMPORT_PRIORITY_MAX)) {
-      throw new Error(`rules[${ruleIndex}].set.priority.value is invalid`);
-    }
-    return { mode: 'fixed', value: source.value };
-  }
-  if (source.mode !== 'sequence') throw new Error(`rules[${ruleIndex}].set.priority.mode is invalid`);
-  const minimum = source.min == null ? IMPORT_PRIORITY_MIN : source.min;
-  const maximum = source.max == null ? IMPORT_PRIORITY_MAX : source.max;
-  if (!isIntegerInRange(minimum, IMPORT_PRIORITY_MIN, IMPORT_PRIORITY_MAX)
-    || !isIntegerInRange(maximum, IMPORT_PRIORITY_MIN, IMPORT_PRIORITY_MAX)
-    || minimum > maximum) {
-    throw new Error(`rules[${ruleIndex}].set.priority min/max is invalid`);
-  }
-  if (!isIntegerInRange(source.initial, minimum, maximum)) {
-    throw new Error(`rules[${ruleIndex}].set.priority.initial is invalid`);
-  }
-  const step = Number(source.step);
-  if (!Number.isSafeInteger(step) || step === 0) {
-    throw new Error(`rules[${ruleIndex}].set.priority.step is invalid`);
-  }
-  const groupSize = Number(source.group_size);
-  if (!Number.isSafeInteger(groupSize) || groupSize <= 0) {
-    throw new Error(`rules[${ruleIndex}].set.priority.group_size is invalid`);
-  }
-  return {
-    mode: 'sequence',
-    initial: source.initial,
-    step,
-    group_size: groupSize,
-    ...(source.min == null ? {} : { min: minimum }),
-    ...(source.max == null ? {} : { max: maximum }),
-  };
-}
-
 function parseRule(value: unknown, ruleIndex: number): ImportRule {
   const source = asRecord(value);
   if (!source) throw new Error(`rules[${ruleIndex}] must be an object`);
@@ -160,19 +97,12 @@ function parseRule(value: unknown, ruleIndex: number): ImportRule {
     }
   }
   const assignment = {} as ImportAssignment;
-  if (set.scheduling_weight != null) {
-    if (typeof set.scheduling_weight !== 'number' || parseSchedulingWeightInput(String(set.scheduling_weight)) == null) {
-      throw new Error(`rules[${ruleIndex}].set.scheduling_weight is invalid`);
-    }
-    assignment.scheduling_weight = set.scheduling_weight;
-  }
   if (set.max_concurrency != null) {
     if (!Number.isSafeInteger(set.max_concurrency) || Number(set.max_concurrency) < 0) {
       throw new Error(`rules[${ruleIndex}].set.max_concurrency is invalid`);
     }
     assignment.max_concurrency = Number(set.max_concurrency);
   }
-  if (set.priority != null) assignment.priority = parsePriority(set.priority, ruleIndex);
   if (set.group_ids != null) {
     if (!Array.isArray(set.group_ids)
       || set.group_ids.some((id) => !Number.isSafeInteger(id) || Number(id) <= 0)) {
@@ -230,8 +160,4 @@ export function parseImportConfigDSL(raw: string): ImportConfigDSL {
 
 export function serializeImportConfigDSL(config: ImportConfigDSL): string {
   return JSON.stringify(config, null, 2);
-}
-
-export function prioritySequencePreview(priority: Extract<ImportPriority, { mode: 'sequence' }>, levels = 4): number[] {
-  return Array.from({ length: levels }, (_, index) => priority.initial + index * priority.step);
 }

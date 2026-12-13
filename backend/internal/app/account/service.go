@@ -16,8 +16,6 @@ import (
 
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
-	"github.com/DevilGenius/airgate-core/internal/accountpriority"
-	"github.com/DevilGenius/airgate-core/internal/accountweight"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/infra/accountcache"
@@ -447,13 +445,6 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Account, error
 	if err != nil {
 		return Account{}, err
 	}
-	if input.SchedulingWeight == nil {
-		weight := accountweight.Default
-		input.SchedulingWeight = &weight
-	}
-	if err := validateSchedulingWeight(*input.SchedulingWeight); err != nil {
-		return Account{}, err
-	}
 	if err := validateModelDowngradeThreshold(input.ModelDowngradeThreshold); err != nil {
 		return Account{}, err
 	}
@@ -515,11 +506,6 @@ func (s *Service) ListFreeAccountMetadata(ctx context.Context, platform string) 
 		return reader.ListFreeAccountMetadata(ctx, platform)
 	}
 	return s.repo.ListAll(ctx, ListFilter{Platform: platform})
-}
-
-// OccupiedPriorities 返回现有启用账号按优先级聚合后的占用数量，供配置导入分配序列优先级。
-func (s *Service) OccupiedPriorities(ctx context.Context) (map[int]int, error) {
-	return s.repo.OccupiedEnabledPriorities(ctx)
 }
 
 // Import 批量导入账号，逐条创建并收集失败信息（不使用事务，允许部分成功）。
@@ -596,14 +582,6 @@ func prepareImportAccount(input CreateInput, preserveAssignments bool) (CreateIn
 	if input.MaxConcurrency < 0 {
 		return CreateInput{}, errors.New("账号容量不能小于 0")
 	}
-	input.Priority = accountpriority.Clamp(input.Priority)
-	if input.SchedulingWeight == nil {
-		weight := accountweight.Default
-		input.SchedulingWeight = &weight
-	}
-	if err := validateSchedulingWeight(*input.SchedulingWeight); err != nil {
-		return CreateInput{}, err
-	}
 
 	rateMultiplier, err := normalizeCreateRateMultiplier(input.RateMultiplier)
 	if err != nil {
@@ -649,11 +627,6 @@ func (s *Service) Update(ctx context.Context, id int, input UpdateInput) (Accoun
 	}
 	if input.RateMultiplier != nil {
 		if err := validateRateMultiplier(*input.RateMultiplier); err != nil {
-			return Account{}, err
-		}
-	}
-	if input.SchedulingWeight != nil {
-		if err := validateSchedulingWeight(*input.SchedulingWeight); err != nil {
 			return Account{}, err
 		}
 	}
@@ -787,56 +760,8 @@ func (s *Service) Ban(ctx context.Context, id int) error {
 // group_ids 为整体替换：若提供则覆盖账号原有分组，未提供则不触碰。
 func (s *Service) BulkUpdate(ctx context.Context, input BulkUpdateInput) BulkResult {
 	result := BulkResult{Results: make([]BulkResultItem, 0, len(input.IDs))}
-	priorityModeCount := 0
-	if input.Priority != nil {
-		priorityModeCount++
-	}
-	if input.PriorityOffset != nil {
-		priorityModeCount++
-	}
-	if input.PrioritySequence != nil {
-		priorityModeCount++
-	}
-	if priorityModeCount > 1 {
-		for _, id := range input.IDs {
-			result.appendFailure(id, ErrConflictingPriorityUpdate)
-		}
-		return result
-	}
-	if err := validatePrioritySequenceInput(input.PrioritySequence); err != nil {
-		for _, id := range input.IDs {
-			result.appendFailure(id, err)
-		}
-		return result
-	}
-	var occupiedPriorities map[int]int
-	var err error
-	if input.PrioritySequence != nil {
-		occupiedPriorities, err = s.repo.OccupiedPriorities(ctx, input.IDs)
-		if err != nil {
-			for _, id := range input.IDs {
-				result.appendFailure(id, fmt.Errorf("读取已占用优先级失败: %w", err))
-			}
-			return result
-		}
-	}
-	sequencePriorities, err := buildPrioritySequence(input.PrioritySequence, len(input.IDs), occupiedPriorities)
-	if err != nil {
-		for _, id := range input.IDs {
-			result.appendFailure(id, err)
-		}
-		return result
-	}
 	if input.RateMultiplier != nil {
 		if err := validateRateMultiplier(*input.RateMultiplier); err != nil {
-			for _, id := range input.IDs {
-				result.appendFailure(id, err)
-			}
-			return result
-		}
-	}
-	if input.SchedulingWeight != nil {
-		if err := validateSchedulingWeight(*input.SchedulingWeight); err != nil {
 			for _, id := range input.IDs {
 				result.appendFailure(id, err)
 			}
@@ -868,40 +793,25 @@ func (s *Service) BulkUpdate(ctx context.Context, input BulkUpdateInput) BulkRes
 		return result
 	}
 	mutated := false
-	for index, id := range input.IDs {
-		priority := input.Priority
-		if sequencePriorities != nil {
-			priority = &sequencePriorities[index]
-		}
+	for _, id := range input.IDs {
 		patch := UpdateInput{
 			UpstreamIsPool:          input.UpstreamIsPool,
 			State:                   input.State,
-			Priority:                priority,
 			MaxConcurrency:          input.MaxConcurrency,
 			RateMultiplier:          input.RateMultiplier,
 			ModelDowngradeThreshold: input.ModelDowngradeThreshold,
-			SchedulingWeight:        input.SchedulingWeight,
 			ModelPolicy:             input.ModelPolicy,
 			ProxyAssignment:         input.ProxyAssignment,
 			ProxySlot:               input.ProxySlot,
 		}
 		var existing *Account
-		needsExisting := input.HasExtra || (input.PriorityOffset != nil && *input.PriorityOffset != 0)
-		if needsExisting {
+		if input.HasExtra {
 			account, err := s.repo.FindByID(ctx, id, LoadOptions{})
 			if err != nil {
 				result.appendFailure(id, err)
 				continue
 			}
 			existing = &account
-		}
-		if input.PriorityOffset != nil && *input.PriorityOffset != 0 {
-			nextPriority, ok := accountpriority.AddOffset(existing.Priority, *input.PriorityOffset)
-			if !ok {
-				result.appendFailure(id, fmt.Errorf("%w：当前优先级 %d，偏移量 %+d", ErrInvalidPriorityOffset, existing.Priority, *input.PriorityOffset))
-				continue
-			}
-			patch.Priority = &nextPriority
 		}
 		if input.HasProxyID {
 			patch.ProxyID = input.ProxyID
@@ -962,53 +872,6 @@ func (s *Service) BulkUpdate(ctx context.Context, input BulkUpdateInput) BulkRes
 	return result
 }
 
-func buildPrioritySequence(input *PrioritySequenceInput, count int, occupied map[int]int) ([]int, error) {
-	if input == nil {
-		return nil, nil
-	}
-	if err := validatePrioritySequenceInput(input); err != nil {
-		return nil, err
-	}
-	if occupied == nil {
-		occupied = make(map[int]int)
-	}
-
-	priorities := make([]int, count)
-	sequenceInput := accountpriority.SequenceInput{
-		Initial:      input.Initial,
-		Step:         input.Step,
-		GroupSize:    input.GroupSize,
-		Min:          accountpriority.Min,
-		Max:          accountpriority.Max,
-		OverflowMode: accountpriority.OverflowClampAfterFull,
-	}
-	state := accountpriority.SequenceState{}
-	for index := range priorities {
-		priority, err := accountpriority.NextSequencePriority(sequenceInput, occupied, &state)
-		if err != nil {
-			return nil, fmt.Errorf("%w：第 %d 个账号的优先级序列超出 %d 到 %d 范围", ErrInvalidPrioritySequence, index+1, accountpriority.Min, accountpriority.Max)
-		}
-		priorities[index] = priority
-	}
-	return priorities, nil
-}
-
-func validatePrioritySequenceInput(input *PrioritySequenceInput) error {
-	if input == nil {
-		return nil
-	}
-	if input.GroupSize <= 0 {
-		return fmt.Errorf("%w：每组账号数必须大于 0", ErrInvalidPrioritySequence)
-	}
-	if input.Step == 0 {
-		return fmt.Errorf("%w：步进不能为 0", ErrInvalidPrioritySequence)
-	}
-	if input.Initial < accountpriority.Min || input.Initial > accountpriority.Max {
-		return fmt.Errorf("%w：初始值必须在 %d 到 %d 范围内", ErrInvalidPrioritySequence, accountpriority.Min, accountpriority.Max)
-	}
-	return nil
-}
-
 // BulkDelete 批量删除账号。
 func (s *Service) BulkDelete(ctx context.Context, ids []int) BulkResult {
 	result := BulkResult{Results: make([]BulkResultItem, 0, len(ids))}
@@ -1044,10 +907,8 @@ func hasUpdateInputChanges(input UpdateInput) bool {
 		input.Credentials != nil ||
 		input.State != nil ||
 		input.ErrorMsg != nil ||
-		input.Priority != nil ||
 		input.MaxConcurrency != nil ||
 		input.RateMultiplier != nil ||
-		input.SchedulingWeight != nil ||
 		input.ModelDowngradeThreshold != nil ||
 		input.ModelPolicy != nil ||
 		input.UpstreamIsPool != nil ||
@@ -1965,11 +1826,4 @@ func cloneStringMap(input map[string]string) map[string]string {
 		cloned[key] = value
 	}
 	return cloned
-}
-
-func validateSchedulingWeight(value int) error {
-	if !accountweight.Valid(value) {
-		return ErrInvalidSchedulingWeight
-	}
-	return nil
 }

@@ -50,7 +50,11 @@ func (s *Scheduler) SelectAccountWithOptions(ctx context.Context, platform, mode
 	if candidates = excludeAccounts(candidates, excludeIDs); len(candidates) == 0 {
 		return nil, ErrNoAvailableAccount
 	}
-	return s.selectCandidates(ctx, platform, model, userID, groupID, sessionID, opts, candidates)
+	member, err := s.selectCandidates(ctx, platform, model, userID, groupID, sessionID, opts, candidates)
+	if member == nil {
+		return nil, err
+	}
+	return member.Account, err
 }
 
 // CheckAuthorizedAccount rechecks current health immediately before admission.
@@ -59,7 +63,7 @@ func (s *Scheduler) CheckAuthorizedAccount(ctx context.Context, a *ent.Account, 
 	if s == nil || a == nil || a.DeletedAt != nil {
 		return ErrNoAvailableAccount
 	}
-	snapshot := s.loadedSelectionSnapshot(ctx, []*ent.Account{a}, model, time.Now())
+	snapshot := s.loadedSelectionSnapshot(ctx, []*routegraph.AccountNode{{Account: a}}, model, time.Now())
 	if snapshot.err != nil {
 		return snapshot.err
 	}
@@ -70,7 +74,7 @@ func (s *Scheduler) CheckAuthorizedAccount(ctx context.Context, a *ent.Account, 
 	return nil
 }
 
-func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string, userID, groupID int, sessionID string, opts AccountSelectionOptions, candidates []*ent.Account) (selected *ent.Account, err error) {
+func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string, userID, groupID int, sessionID string, opts AccountSelectionOptions, candidates []*routegraph.AccountNode) (selected *routegraph.AccountNode, err error) {
 	now := time.Now()
 	if previousResponseID := strings.TrimSpace(opts.PreviousResponseID); previousResponseID != "" && s.responseAffinity != nil {
 		if selected, handled, err := s.selectPreviousResponseAffinity(ctx, platform, model, userID, groupID, sessionID, candidates, opts, previousResponseID, now); handled {
@@ -82,19 +86,19 @@ func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string
 	if snapshot.err != nil {
 		return nil, snapshot.err
 	}
-	var normalCandidates, stickyCandidates []*ent.Account
+	var normalCandidates, stickyCandidates []*routegraph.AccountNode
 	capacityBlocked := false
 	if !opts.RequireContinuationAffinity {
-		normalCandidates = make([]*ent.Account, 0, len(candidates))
-		stickyCandidates = make([]*ent.Account, 0, len(candidates))
+		normalCandidates = make([]*routegraph.AccountNode, 0, len(candidates))
+		stickyCandidates = make([]*routegraph.AccountNode, 0, len(candidates))
 	}
-	var hardAffinityCandidates []*ent.Account
+	var hardAffinityCandidates []*routegraph.AccountNode
 	if opts.RequireContinuationAffinity {
-		hardAffinityCandidates = make([]*ent.Account, 0, len(candidates))
+		hardAffinityCandidates = make([]*routegraph.AccountNode, 0, len(candidates))
 	}
 	for _, acc := range candidates {
-		result := s.checkSchedulabilityResult(ctx, acc, model, now, opts.RequireContinuationAffinity, snapshot)
-		capacityBlocked = capacityBlocked || (acc.SchedulingWeight > 0 && result.capacityBlocked)
+		result := s.checkSchedulabilityResult(ctx, acc.Account, model, now, opts.RequireContinuationAffinity, snapshot)
+		capacityBlocked = capacityBlocked || result.capacityBlocked
 		if !opts.RequireContinuationAffinity {
 			switch result.normal {
 			case Normal:
@@ -133,10 +137,8 @@ func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string
 		}
 	}
 
-	// 零权重只允许复用已有绑定。新分配在优先级及模型质量分层前
-	// 排除零权重，避免它们阻挡仍可接收新流量的兜底账号。
 	normalSelectionCandidates, stickySelectionCandidates := s.selectionCandidatePools(
-		positiveWeightCandidates(normalCandidates), positiveWeightCandidates(stickyCandidates),
+		normalCandidates, stickyCandidates,
 		platform, model, now,
 	)
 	if len(normalSelectionCandidates) == 0 {
@@ -147,7 +149,7 @@ func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string
 			}
 			return nil, ErrNoAvailableAccount
 		}
-		selected = s.selectByWeight(ctx, stickySelectionCandidates, snapshot)
+		selected = s.selectLeastBusy(ctx, stickySelectionCandidates, snapshot)
 		if selected == nil {
 			return nil, ErrNoAvailableAccount
 		}
@@ -159,7 +161,7 @@ func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string
 		return s.maybeRegisterSession(ctx, selected, userID, platform, sessionID, stickySelectionCandidates, snapshot)
 	}
 
-	selected = s.selectByWeight(ctx, normalSelectionCandidates, snapshot)
+	selected = s.selectLeastBusy(ctx, normalSelectionCandidates, snapshot)
 	if selected == nil {
 		return nil, ErrNoAvailableAccount
 	}
@@ -167,14 +169,14 @@ func (s *Scheduler) selectCandidates(ctx context.Context, platform, model string
 }
 
 // selectionCandidatePools applies the same layering policy to the supplied
-// eligible pools. Sticky reuse includes zero weights; new allocation does not.
-func (s *Scheduler) selectionCandidatePools(normalCandidates, stickyCandidates []*ent.Account, platform, model string, now time.Time) ([]*ent.Account, []*ent.Account) {
+// eligible pools.
+func (s *Scheduler) selectionCandidatePools(normalCandidates, stickyCandidates []*routegraph.AccountNode, platform, model string, now time.Time) ([]*routegraph.AccountNode, []*routegraph.AccountNode) {
 	// 先保留优先级的正/负应急层不变量，再在当前层内应用模型质量软降级。
 	// 负优先级是显式储备层：只要仍有非负候选，就不能因为非负账号被降级
 	// 而提前启用负优先级账号。
 	normalCandidates, stickyCandidates = prioritySelectionCandidates(normalCandidates, stickyCandidates)
 
-	// 模型质量降级是软降级：不改变账号持久化 Priority，也不把账号标记为不可用。
+	// 模型质量降级是软降级：不改变分组调度优先级，也不把账号标记为不可用。
 	// 普通请求优先使用健康候选；只有健康 Normal 候选为空时才使用降级候选。
 	qualityModel := normalizeSuccessRateModel(model)
 	normalHealthy, normalDemoted := s.splitModelQualityCandidates(normalCandidates, qualityModel, now)
@@ -200,25 +202,7 @@ func (s *Scheduler) selectionCandidatePools(normalCandidates, stickyCandidates [
 	return normalCandidates, stickyCandidates
 }
 
-// positiveWeightCandidates does not mutate the original sticky candidate pool.
-func positiveWeightCandidates(candidates []*ent.Account) []*ent.Account {
-	for i, acc := range candidates {
-		if acc.SchedulingWeight > 0 {
-			continue
-		}
-		filtered := make([]*ent.Account, 0, len(candidates)-1)
-		filtered = append(filtered, candidates[:i]...)
-		for _, candidate := range candidates[i+1:] {
-			if candidate.SchedulingWeight > 0 {
-				filtered = append(filtered, candidate)
-			}
-		}
-		return filtered
-	}
-	return candidates
-}
-
-func (s *Scheduler) splitModelQualityCandidates(candidates []*ent.Account, normalizedModel string, now time.Time) (healthy, demoted []*ent.Account) {
+func (s *Scheduler) splitModelQualityCandidates(candidates []*routegraph.AccountNode, normalizedModel string, now time.Time) (healthy, demoted []*routegraph.AccountNode) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -235,8 +219,8 @@ func (s *Scheduler) splitModelQualityCandidates(candidates []*ent.Account, norma
 	if !qualityEnabled {
 		return candidates, nil
 	}
-	healthy = make([]*ent.Account, 0, len(candidates))
-	demoted = make([]*ent.Account, 0, len(candidates))
+	healthy = make([]*routegraph.AccountNode, 0, len(candidates))
+	demoted = make([]*routegraph.AccountNode, 0, len(candidates))
 	for _, acc := range candidates {
 		if acc == nil {
 			continue
@@ -250,7 +234,7 @@ func (s *Scheduler) splitModelQualityCandidates(candidates []*ent.Account, norma
 	return healthy, demoted
 }
 
-func ensureNormalCandidatesInSticky(normalCandidates, stickyCandidates []*ent.Account) []*ent.Account {
+func ensureNormalCandidatesInSticky(normalCandidates, stickyCandidates []*routegraph.AccountNode) []*routegraph.AccountNode {
 	if len(normalCandidates) == 0 {
 		return stickyCandidates
 	}
@@ -260,7 +244,7 @@ func ensureNormalCandidatesInSticky(normalCandidates, stickyCandidates []*ent.Ac
 			seen[account.ID] = struct{}{}
 		}
 	}
-	var merged []*ent.Account
+	var merged []*routegraph.AccountNode
 	for _, normal := range normalCandidates {
 		if normal == nil {
 			continue
@@ -269,7 +253,7 @@ func ensureNormalCandidatesInSticky(normalCandidates, stickyCandidates []*ent.Ac
 			continue
 		}
 		if merged == nil {
-			merged = append(make([]*ent.Account, 0, len(stickyCandidates)+len(normalCandidates)), stickyCandidates...)
+			merged = append(make([]*routegraph.AccountNode, 0, len(stickyCandidates)+len(normalCandidates)), stickyCandidates...)
 		}
 		merged = append(merged, normal)
 		seen[normal.ID] = struct{}{}
@@ -280,7 +264,7 @@ func ensureNormalCandidatesInSticky(normalCandidates, stickyCandidates []*ent.Ac
 	return merged
 }
 
-func warnModelQualityDemotions(platform, model string, now time.Time, pools ...[]*ent.Account) {
+func warnModelQualityDemotions(platform, model string, now time.Time, pools ...[]*routegraph.AccountNode) {
 	if model == "" {
 		return
 	}
@@ -373,11 +357,11 @@ func (s *Scheduler) selectPreviousResponseAffinity(
 	userID int,
 	groupID int,
 	sessionID string,
-	candidates []*ent.Account,
+	candidates []*routegraph.AccountNode,
 	opts AccountSelectionOptions,
 	previousResponseID string,
 	now time.Time,
-) (*ent.Account, bool, error) {
+) (*routegraph.AccountNode, bool, error) {
 	accountID, found := s.responseAffinity.Get(ctx, groupID, platform, previousResponseID, userID, opts.APIKeyID)
 	if !found {
 		return nil, true, ErrContinuationAffinityMissing
@@ -417,12 +401,12 @@ func (s *Scheduler) refreshPreviousResponseAffinity(ctx context.Context, groupID
 	}
 }
 
-func (s *Scheduler) checkSchedulabilityForAccount(ctx context.Context, acc *ent.Account, model string, now time.Time, needHardAffinity bool) schedulabilityResult {
-	snapshot := s.loadedSelectionSnapshot(ctx, []*ent.Account{acc}, model, now)
-	return s.checkSchedulabilityResult(ctx, acc, model, now, needHardAffinity, snapshot)
+func (s *Scheduler) checkSchedulabilityForAccount(ctx context.Context, acc *routegraph.AccountNode, model string, now time.Time, needHardAffinity bool) schedulabilityResult {
+	snapshot := s.loadedSelectionSnapshot(ctx, []*routegraph.AccountNode{acc}, model, now)
+	return s.checkSchedulabilityResult(ctx, acc.Account, model, now, needHardAffinity, snapshot)
 }
 
-func (s *Scheduler) softPreviousResponseAffinityAllowed(ctx context.Context, candidates []*ent.Account, affinity *ent.Account, affinitySched Schedulability, model string, now time.Time) bool {
+func (s *Scheduler) softPreviousResponseAffinityAllowed(ctx context.Context, candidates []*routegraph.AccountNode, affinity *routegraph.AccountNode, affinitySched Schedulability, model string, now time.Time) bool {
 	competitors := softAffinityCompetitors(candidates, affinity, affinitySched)
 	if len(competitors) == 0 {
 		return true
@@ -432,7 +416,7 @@ func (s *Scheduler) softPreviousResponseAffinityAllowed(ctx context.Context, can
 		return false
 	}
 	for _, acc := range competitors {
-		result := s.checkSchedulabilityResult(ctx, acc, model, now, false, snapshot)
+		result := s.checkSchedulabilityResult(ctx, acc.Account, model, now, false, snapshot)
 		if softAffinityCompetitorBlocks(affinity, affinitySched, acc, result.normal) {
 			return false
 		}
@@ -447,11 +431,11 @@ func (s *Scheduler) softPreviousResponseAffinityAllowed(ctx context.Context, can
 //   - affinity < 0 且 StickyOnly：所有非负和负数账号；负数 Normal 即使优先级更低也会阻挡
 //
 // 最终是否阻挡由 softAffinityCompetitorBlocks 按实际 schedulability 判断。
-func softAffinityCompetitors(candidates []*ent.Account, affinity *ent.Account, affinitySched Schedulability) []*ent.Account {
+func softAffinityCompetitors(candidates []*routegraph.AccountNode, affinity *routegraph.AccountNode, affinitySched Schedulability) []*routegraph.AccountNode {
 	if affinity == nil {
 		return nil
 	}
-	out := make([]*ent.Account, 0, len(candidates))
+	out := make([]*routegraph.AccountNode, 0, len(candidates))
 	for _, acc := range candidates {
 		if acc == nil || acc.ID == affinity.ID {
 			continue
@@ -474,7 +458,7 @@ func softAffinityCompetitors(candidates []*ent.Account, affinity *ent.Account, a
 	return out
 }
 
-func softAffinityCompetitorBlocks(affinity *ent.Account, affinitySched Schedulability, competitor *ent.Account, competitorSched Schedulability) bool {
+func softAffinityCompetitorBlocks(affinity *routegraph.AccountNode, affinitySched Schedulability, competitor *routegraph.AccountNode, competitorSched Schedulability) bool {
 	if affinity == nil || competitor == nil || competitorSched == NotSchedulable {
 		return false
 	}
@@ -496,14 +480,14 @@ func softAffinityCompetitorBlocks(affinity *ent.Account, affinitySched Schedulab
 	return competitorSched == Normal || (competitorSched == StickyOnly && competitor.Priority > affinity.Priority)
 }
 
-func continuationBlockedError(candidates []*ent.Account, accountID int) error {
+func continuationBlockedError(candidates []*routegraph.AccountNode, accountID int) error {
 	if findAccountByID(candidates, accountID) != nil {
 		return ErrContinuationCapacityExceeded
 	}
 	return ErrContinuationAffinityMissing
 }
 
-func findAccountByID(candidates []*ent.Account, accountID int) *ent.Account {
+func findAccountByID(candidates []*routegraph.AccountNode, accountID int) *routegraph.AccountNode {
 	if accountID <= 0 {
 		return nil
 	}
@@ -515,7 +499,7 @@ func findAccountByID(candidates []*ent.Account, accountID int) *ent.Account {
 	return nil
 }
 
-func softStickyCandidates(normalCandidates, stickyCandidates []*ent.Account) []*ent.Account {
+func softStickyCandidates(normalCandidates, stickyCandidates []*routegraph.AccountNode) []*routegraph.AccountNode {
 	normalPool, stickyPool := prioritySelectionCandidates(normalCandidates, stickyCandidates)
 	if len(normalPool) > 0 {
 		return normalPool
@@ -523,7 +507,7 @@ func softStickyCandidates(normalCandidates, stickyCandidates []*ent.Account) []*
 	return stickyPool
 }
 
-func prioritySelectionCandidates(normalCandidates, stickyCandidates []*ent.Account) ([]*ent.Account, []*ent.Account) {
+func prioritySelectionCandidates(normalCandidates, stickyCandidates []*routegraph.AccountNode) ([]*routegraph.AccountNode, []*routegraph.AccountNode) {
 	normalNonNegative := filterPriorityCandidates(normalCandidates, false)
 	stickyNonNegative := filterPriorityCandidates(stickyCandidates, false)
 	if len(normalNonNegative) > 0 || len(stickyNonNegative) > 0 {
@@ -532,8 +516,8 @@ func prioritySelectionCandidates(normalCandidates, stickyCandidates []*ent.Accou
 	return filterPriorityCandidates(normalCandidates, true), filterPriorityCandidates(stickyCandidates, true)
 }
 
-func filterPriorityCandidates(candidates []*ent.Account, negative bool) []*ent.Account {
-	filtered := make([]*ent.Account, 0, len(candidates))
+func filterPriorityCandidates(candidates []*routegraph.AccountNode, negative bool) []*routegraph.AccountNode {
+	filtered := make([]*routegraph.AccountNode, 0, len(candidates))
 	for _, acc := range candidates {
 		if acc == nil {
 			continue
@@ -545,7 +529,7 @@ func filterPriorityCandidates(candidates []*ent.Account, negative bool) []*ent.A
 	return filtered
 }
 
-func selectSoftStickyAccount(candidates []*ent.Account, accountID int) *ent.Account {
+func selectSoftStickyAccount(candidates []*routegraph.AccountNode, accountID int) *routegraph.AccountNode {
 	acc := findAccountByID(candidates, accountID)
 	if acc == nil {
 		return nil
@@ -563,7 +547,7 @@ func selectSoftStickyAccount(candidates []*ent.Account, accountID int) *ent.Acco
 }
 
 // excludeAccounts 过滤掉 excludeIDs 中的账号（failover 已尝试过的）。
-func excludeAccounts(candidates []*ent.Account, excludeIDs []int) []*ent.Account {
+func excludeAccounts(candidates []*routegraph.AccountNode, excludeIDs []int) []*routegraph.AccountNode {
 	if len(excludeIDs) == 0 {
 		return candidates
 	}
@@ -571,7 +555,7 @@ func excludeAccounts(candidates []*ent.Account, excludeIDs []int) []*ent.Account
 	for _, id := range excludeIDs {
 		excludeSet[id] = struct{}{}
 	}
-	filtered := make([]*ent.Account, 0, len(candidates))
+	filtered := make([]*routegraph.AccountNode, 0, len(candidates))
 	for _, acc := range candidates {
 		if _, excluded := excludeSet[acc.ID]; !excluded {
 			filtered = append(filtered, acc)
@@ -581,7 +565,7 @@ func excludeAccounts(candidates []*ent.Account, excludeIDs []int) []*ent.Account
 }
 
 // maybeRegisterSession 有 sessionID 时登记会话；session 数超限换一个候选重试。
-func (s *Scheduler) maybeRegisterSession(ctx context.Context, selected *ent.Account, userID int, platform, sessionID string, pool []*ent.Account, snapshot *selectionSnapshot) (*ent.Account, error) {
+func (s *Scheduler) maybeRegisterSession(ctx context.Context, selected *routegraph.AccountNode, userID int, platform, sessionID string, pool []*routegraph.AccountNode, snapshot *selectionSnapshot) (*routegraph.AccountNode, error) {
 	if sessionID == "" {
 		return selected, nil
 	}
@@ -598,7 +582,7 @@ func (s *Scheduler) maybeRegisterSession(ctx context.Context, selected *ent.Acco
 	if len(retry) == 0 {
 		return nil, ErrNoAvailableAccount
 	}
-	selected = s.selectByWeight(ctx, retry, snapshot)
+	selected = s.selectLeastBusy(ctx, retry, snapshot)
 	if selected == nil || !s.RegisterSession(ctx, selected.ID, sessionID, selected.Extra) {
 		return nil, ErrNoAvailableAccount
 	}
@@ -608,18 +592,12 @@ func (s *Scheduler) maybeRegisterSession(ctx context.Context, selected *ent.Acco
 
 // routeAccounts 从 RouteGraph 取分组账号并应用静态模型策略。
 // RouteGraph 是调度热路径的权威来源；miss 表示启动快照未就绪或分组不存在。
-func (s *Scheduler) routeAccounts(platform, model string, groupID int) ([]*ent.Account, error) {
+func (s *Scheduler) routeAccounts(platform, model string, groupID int) ([]*routegraph.AccountNode, error) {
 	groupNode := routegraph.Group(groupID)
 	if groupNode == nil {
 		return nil, ErrGroupNotFound
 	}
-	var accounts []*ent.Account
-	for _, a := range groupNode.AccountsForModel(model) {
-		if a.Platform == platform {
-			accounts = append(accounts, a)
-		}
-	}
-	return accounts, nil
+	return groupNode.MembersForPlatform(platform, model), nil
 }
 
 // checkSchedulability 先看状态（state + state_until），再叠加软约束（并发 / windowCost / RPM / session），取最严格者。

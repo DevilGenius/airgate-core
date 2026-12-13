@@ -16,8 +16,6 @@ import type { GroupResp, ProxyResp } from '../../../shared/types';
 import { ProxyBindingFields, resolveProxyBinding } from './ProxyBindingFields';
 import {
   EMPTY_IMPORT_CONFIG,
-  IMPORT_PRIORITY_MAX,
-  IMPORT_PRIORITY_MIN,
   cloneImportConfig,
   createImportRule,
   parseImportConfigDSL,
@@ -25,13 +23,9 @@ import {
   type ImportCondition,
   type ImportConditionOp,
   type ImportConfigDSL,
-  type ImportPriority,
   type ImportRule,
 } from './importConfigDsl';
 import {
-  DEFAULT_SCHEDULING_WEIGHT,
-  MAX_SCHEDULING_WEIGHT,
-  parseSchedulingWeightInput,
   parseModelDowngradeThresholdInput
 } from './accountDefaults';
 
@@ -66,9 +60,7 @@ export const ACCOUNT_IMPORT_DSL_EXAMPLE = serializeImportConfigDSL({
       { field: 'credentials.plan_type', op: 'in', values: ['plus'] },
     ],
     set: {
-      scheduling_weight: DEFAULT_SCHEDULING_WEIGHT,
       max_concurrency: 15,
-      priority: { mode: 'fixed', value: 5000 },
       group_ids: [],
       model_downgrade_threshold: 0,
     },
@@ -124,8 +116,6 @@ export function ImportConfigModal({
   const [selectedRuleIndex, setSelectedRuleIndex] = useState(0);
   const [dslValue, setDSLValue] = useState(() => serializeImportConfigDSL(EMPTY_IMPORT_CONFIG));
   const [dslError, setDSLError] = useState('');
-  const [schedulingWeightInput, setSchedulingWeightInput] = useState('');
-  const schedulingWeightValid = schedulingWeightInput.trim() === '' || parseSchedulingWeightInput(schedulingWeightInput) != null;
   const [modelDowngradeThresholdInput, setModelDowngradeThresholdInput] = useState('0');
   const [proxySlotInput, setProxySlotInput] = useState('');
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
@@ -159,7 +149,6 @@ export function ImportConfigModal({
     [groups],
   );
   const selectedRule = config.rules[selectedRuleIndex];
-  const displayedPriority: ImportPriority = selectedRule?.set.priority ?? { mode: 'fixed', value: 50 };
   const modelDowngradeThresholdValue = parseModelDowngradeThresholdInput(modelDowngradeThresholdInput);
   const modelDowngradeThresholdValid = modelDowngradeThresholdValue != null;
   const proxyID = selectedRule?.set.proxy_id ?? null;
@@ -170,15 +159,11 @@ export function ImportConfigModal({
     rule.set.proxy_id,
     rule.set.proxy_slot == null ? '' : String(rule.set.proxy_slot),
   ).valid), [config.rules, proxies]);
-  const validationError = !schedulingWeightValid ? t('accounts.scheduling_weight_invalid') : !modelDowngradeThresholdValid
+  const validationError = !modelDowngradeThresholdValid
     ? t('accounts.model_downgrade_threshold_invalid')
     : !proxyBinding.valid || !proxyAssignmentsValid
       ? t('accounts.proxy_slot_invalid')
       : configValidationError;
-
-  useEffect(() => {
-    setSchedulingWeightInput(selectedRule?.set.scheduling_weight == null ? '' : String(selectedRule.set.scheduling_weight));
-  }, [selectedRuleIndex, selectedRule?.set.scheduling_weight]);
 
   useEffect(() => {
     setModelDowngradeThresholdInput(
@@ -392,38 +377,6 @@ export function ImportConfigModal({
         op,
         value: condition.value ?? condition.values?.[0] ?? '',
       };
-    });
-  };
-
-  const setPriorityMode = (mode: 'fixed' | 'sequence') => {
-    updateSelectedRule((rule) => {
-      const current = rule.set.priority;
-      if (mode === 'fixed') {
-        rule.set.priority = {
-          mode: 'fixed',
-          value: current?.mode === 'fixed' ? current.value : current?.initial ?? 50,
-        };
-        return;
-      }
-      rule.set.priority = {
-        mode: 'sequence',
-        initial: current?.mode === 'sequence' ? current.initial : current?.value ?? 1000,
-        step: current?.mode === 'sequence' ? current.step : -1,
-        group_size: current?.mode === 'sequence' ? current.group_size : 5,
-        min: current?.mode === 'sequence' ? current.min ?? IMPORT_PRIORITY_MIN : IMPORT_PRIORITY_MIN,
-        max: current?.mode === 'sequence' ? current.max ?? IMPORT_PRIORITY_MAX : IMPORT_PRIORITY_MAX,
-      };
-    });
-  };
-
-  const setSequenceValue = (
-    key: 'initial' | 'step' | 'group_size' | 'min' | 'max',
-    value: number,
-  ) => {
-    updateSelectedRule((rule) => {
-      if (rule.set.priority?.mode === 'sequence') {
-        rule.set.priority[key] = value;
-      }
     });
   };
 
@@ -695,66 +648,6 @@ export function ImportConfigModal({
                     <h3 className="text-sm font-semibold text-text">{t('accounts.import_config_assignments')}</h3>
 
                     <div className={styles.assignments}>
-                      <div className={styles.priority}>
-                        <div className={styles.labeledControl}>
-                          <Label>{t('accounts.import_config_priority')}</Label>
-                          <SimpleSelect
-                            ariaLabel={t('accounts.import_config_priority')}
-                            fullWidth
-                            items={[
-                              { key: 'fixed', label: t('accounts.import_config_priority_fixed') },
-                              { key: 'sequence', label: t('accounts.priority_sequence') },
-                            ]}
-                            selectedKey={displayedPriority.mode}
-                            onSelectionChange={(key) => {
-                              setPriorityMode(key as 'fixed' | 'sequence');
-                            }}
-                          />
-                        </div>
-                        <HeroTextField fullWidth>
-                          <Label>{t('accounts.priority')}</Label>
-                          <Input
-                            aria-label={t('accounts.priority')}
-                            className="w-full"
-                            type="number"
-                            min={IMPORT_PRIORITY_MIN}
-                            max={IMPORT_PRIORITY_MAX}
-                            disabled={displayedPriority.mode !== 'fixed'}
-                            placeholder={t('accounts.import_config_priority_placeholder')}
-                            value={selectedRule.set.priority?.mode === 'fixed'
-                              ? String(selectedRule.set.priority.value)
-                              : ''}
-                            onChange={(event) => {
-                              const raw = event.target.value.trim();
-                              updateSelectedRule((rule) => {
-                                if (rule.set.priority?.mode !== 'fixed') {
-                                  rule.set.priority = { mode: 'fixed', value: 50 };
-                                }
-                                if (raw === '') {
-                                  delete rule.set.priority;
-                                  return;
-                                }
-                                rule.set.priority.value = parseNumber(raw, 0);
-                              });
-                            }}
-                          />
-                        </HeroTextField>
-                      </div>
-                      <HeroTextField fullWidth isInvalid={!schedulingWeightValid}>
-                        <Label>{t('accounts.scheduling_weight')}</Label>
-                        <Input aria-label={t('accounts.scheduling_weight')} type="number" min={0} max={MAX_SCHEDULING_WEIGHT} step={1}
-                          value={schedulingWeightInput}
-                          onChange={(event) => {
-                            const raw = event.target.value;
-                            setSchedulingWeightInput(raw);
-                            const parsed = parseSchedulingWeightInput(raw);
-                            if (raw.trim() === '' || parsed != null) updateSelectedRule((rule) => {
-                              if (parsed == null) delete rule.set.scheduling_weight;
-                              else rule.set.scheduling_weight = parsed;
-                            });
-                          }} />
-                        {!schedulingWeightValid && <p className="mt-1 text-[11px] leading-4 text-danger">{t('accounts.scheduling_weight_invalid')}</p>}
-                      </HeroTextField>
                       <HeroTextField fullWidth>
                         <Label>{t('accounts.concurrency')}</Label>
                         <Input
@@ -803,30 +696,6 @@ export function ImportConfigModal({
                           </p>
                         ) : null}
                       </HeroTextField>
-                      {displayedPriority.mode === 'sequence' ? (
-                        <div className={styles.sequenceFields}>
-                          <HeroTextField fullWidth>
-                            <Label>{t('accounts.priority_sequence_initial')}</Label>
-                            <Input type="number" value={String(displayedPriority.initial)} onChange={(event) => setSequenceValue('initial', parseNumber(event.target.value, 0))} />
-                          </HeroTextField>
-                          <HeroTextField fullWidth>
-                            <Label>{t('accounts.priority_sequence_step')}</Label>
-                            <Input type="number" value={String(displayedPriority.step)} onChange={(event) => setSequenceValue('step', parseNumber(event.target.value, 0))} />
-                          </HeroTextField>
-                          <HeroTextField fullWidth>
-                            <Label>{t('accounts.priority_sequence_group_size')}</Label>
-                            <Input type="number" min={1} value={String(displayedPriority.group_size)} onChange={(event) => setSequenceValue('group_size', Math.max(1, parseNumber(event.target.value, 1)))} />
-                          </HeroTextField>
-                          <HeroTextField fullWidth>
-                            <Label>{t('accounts.import_config_priority_min')}</Label>
-                            <Input type="number" min={IMPORT_PRIORITY_MIN} max={IMPORT_PRIORITY_MAX} value={String(displayedPriority.min ?? IMPORT_PRIORITY_MIN)} onChange={(event) => setSequenceValue('min', parseNumber(event.target.value, IMPORT_PRIORITY_MIN))} />
-                          </HeroTextField>
-                          <HeroTextField fullWidth>
-                            <Label>{t('accounts.import_config_priority_max')}</Label>
-                            <Input type="number" min={IMPORT_PRIORITY_MIN} max={IMPORT_PRIORITY_MAX} value={String(displayedPriority.max ?? IMPORT_PRIORITY_MAX)} onChange={(event) => setSequenceValue('max', parseNumber(event.target.value, IMPORT_PRIORITY_MAX))} />
-                          </HeroTextField>
-                        </div>
-                      ) : null}
                     </div>
 
                     <div className={styles.fieldGroup}>

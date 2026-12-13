@@ -2,16 +2,13 @@ import { useMemo } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowUpRight, Plus, Trash2 } from 'lucide-react';
 import type { RoutingModel } from '../../../../shared/api/routing';
-import { newModel, priceModel, removeModel, renameModel, uniqueKey } from '../routingEditor';
+import { mapRoutes, routesOf, newModel, priceModel, removeModel, renameModel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
 import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
-import { TargetsPanel } from './TargetsPanel';
 
-export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex, onSelect, platforms, platformName, onOpenRequest, onAddAlias }: CatalogPanelProps & {
-  platforms: string[];
-  platformName: (platform: string) => string;
+export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex, onSelect, onOpenRequest, onAddAlias }: CatalogPanelProps & {
   onOpenRequest: (index: number) => void;
   onAddAlias: (modelKey: string) => void;
 }) {
@@ -19,11 +16,11 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
   const model = catalog.models[selectedIndex];
   const lineCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const target of catalog.targets) counts.set(target.model_key, (counts.get(target.model_key) ?? 0) + 1);
+    for (const route of catalog.requests.flatMap(routesOf)) counts.set(route.model, (counts.get(route.model) ?? 0) + 1);
     return counts;
-  }, [catalog.targets]);
+  }, [catalog.requests]);
   const linkedRequests = model ? catalog.requests.flatMap((request, index) =>
-    request.models?.includes(model.key) || priceModel(request) === model.key ? [{ key: request.key, index }] : [],
+    routesOf(request).some((route) => route.model === model.key) || priceModel(request) === model.key ? [{ key: request.key, index }] : [],
   ) : [];
 
   function addModel() {
@@ -38,16 +35,16 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
 
   function setEnabled(enabled: boolean) {
     if (!model) return;
-    const targets = catalog.targets.filter((target) => target.enabled && target.model_key === model.key);
-    if (enabled || !targets.length) return update({ enabled });
+    const links = catalog.requests.flatMap(routesOf).filter((r) => !r.disabled && r.model === model.key);
+    if (enabled || !links.length) return update({ enabled });
     confirm({
       title: '停用此模型及其线路？',
-      message: `将同时停用「${model.key}」的 ${targets.length} 条线路，保留价格和请求关联。重新启用模型后可逐条恢复线路。`,
+      message: `将同时停用「${model.key}」的 ${links.length} 条线路，保留价格和请求关联。重新启用模型后可逐条恢复线路。`,
       confirmLabel: '停用模型',
       onConfirm: () => onChange({
         ...catalog,
         models: replaceAt(catalog.models, selectedIndex, { ...model, enabled: false }),
-        targets: catalog.targets.map((target) => target.model_key === model.key ? { ...target, enabled: false } : target),
+        requests: catalog.requests.map((request) => mapRoutes(request, (r) => r.model === model.key ? { ...r, disabled: true } : r)),
       }),
     });
   }
@@ -88,7 +85,6 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
           </Collapsible>
         </section>
         <PriceFields label="模型价" pricing={model.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />
-        <TargetsPanel key={model.key} model={model} catalog={catalog} onChange={onChange} disabled={disabled} platforms={platforms} platformName={platformName} />
         <section className={styles.card}>
           <div className={styles.sectionHead}>
             <div><h4>关联请求名</h4><p className={styles.hint}>包含直接引用此模型的线路和售价的请求名。</p></div>

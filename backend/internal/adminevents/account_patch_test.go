@@ -12,15 +12,14 @@ func TestAccountPatchCoalescesIndependentFieldsAndExplicitClear(t *testing.T) {
 	ch, cancel := hub.Subscribe(context.Background())
 	defer cancel()
 	publisher := NewAccountChangePublisher(hub)
-	priority, weight, degraded := 50, 0, true
-	publisher.PublishAccountChanged(7, AccountPatch{Priority: &priority, Cognition: &CognitionResult{Degraded: &degraded}})
-	priority = 99 // queued patches own their values
+	capacity, degraded := 50, true
+	publisher.PublishAccountChanged(7, AccountPatch{MaxConcurrency: &capacity, Cognition: &CognitionResult{Degraded: &degraded}})
+	capacity = 99 // queued patches own their values
 	publisher.PublishAccountStateChanged(7, "disabled", nil, "manual")
-	publisher.PublishAccountChanged(7, AccountPatch{SchedulingWeight: &weight})
 	publisher.PublishAccountChanged(7, AccountPatch{Cognition: &CognitionResult{}})
 	publisher.flush()
 	event := nextEvent(t, ch)
-	if event.Type != "account.changed" || event.Priority == nil || *event.Priority != 50 || event.SchedulingWeight == nil || *event.SchedulingWeight != 0 || event.AccountState != "disabled" {
+	if event.Type != "account.changed" || event.MaxConcurrency == nil || *event.MaxConcurrency != 50 || event.AccountState != "disabled" {
 		t.Fatalf("merged event = %+v", event)
 	}
 	data, err := json.Marshal(event)

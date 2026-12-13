@@ -2,12 +2,12 @@ package scheduler
 
 import (
 	"errors"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/DevilGenius/airgate-core/ent"
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-sdk/execution"
 )
@@ -19,9 +19,9 @@ func TestExecutionBackoffBlocksExistingRoutingPool(t *testing.T) {
 	events := &recordingAccountStatusPublisher{}
 	s.SetAccountEventPublisher(events)
 	a := createStateMachineAccount(ctx, db, "upstream failure", false)
-	pools := []RoutingPool{{Model: "wire", Accounts: []*ent.Account{a}}}
+	pools := []RoutingPool{{Model: "wire", Accounts: []*routegraph.AccountNode{{Account: a}}}}
 	selectOne := func() error {
-		_, err := s.SelectRoutingPool(ctx, pools, func(_, p int) int { return p })
+		_, err := s.SelectRoutingPool(ctx, pools)
 		return err
 	}
 	observe := func(result execution.Result) { s.ObserveExecution(ctx, a.ID, a.Platform, "wire", false, result) }

@@ -1281,12 +1281,12 @@ func decodeAccountProfileCache(raw []byte, accountID int) (accountProfileCachePa
 
 func accountProfileCacheFromAccount(item Account) accountProfileCachePayload {
 	payload := accountProfileCachePayload{
-		ID:             item.ID,
-		Name:           item.Name,
-		Platform:       item.Platform,
-		Type:           item.Type,
-		State:          item.State,
-		Priority:       item.Priority,
+		ID:       item.ID,
+		Name:     item.Name,
+		Platform: item.Platform,
+		Type:     item.Type,
+		State:    item.State,
+
 		MaxConcurrency: item.MaxConcurrency,
 		RateMultiplier: item.RateMultiplier,
 		ErrorMsg:       item.ErrorMsg,
@@ -1316,13 +1316,13 @@ func accountProfileCacheToAccount(payload accountProfileCachePayload) (Account, 
 		return Account{}, false
 	}
 	account := Account{
-		ID:                 payload.ID,
-		Name:               payload.Name,
-		Platform:           payload.Platform,
-		Type:               payload.Type,
-		Credentials:        map[string]string{},
-		State:              payload.State,
-		Priority:           payload.Priority,
+		ID:          payload.ID,
+		Name:        payload.Name,
+		Platform:    payload.Platform,
+		Type:        payload.Type,
+		Credentials: map[string]string{},
+		State:       payload.State,
+
 		MaxConcurrency:     payload.MaxConcurrency,
 		RateMultiplier:     payload.RateMultiplier,
 		ErrorMsg:           payload.ErrorMsg,

@@ -38,7 +38,9 @@ type artifactPlan struct {
 
 type artifactBinding struct {
 	ContractSignature string      `json:"contract_signature"`
-	Target            string      `json:"target"`
+	RouteID           string      `json:"route_id"`
+	Pool              string      `json:"pool"`
+	LayerAttempts     int         `json:"layer_attempts"`
 	Model             string      `json:"model"`
 	Platform          string      `json:"platform"`
 	UpstreamModel     string      `json:"upstream_model"`
@@ -80,7 +82,7 @@ func plansArtifact(plans map[string]Plan) map[string]artifactPlan {
 		x := artifactPlan{ChargePrice: p.ChargePriceKey(), Policy: clonePolicy(p.Policy), Requested: p.RequestedModel, MinEffort: p.MinEffort}
 		x.ChargeMeters = maps.Clone(p.saleMeters)
 		for _, b := range p.Candidates {
-			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, Target: b.TargetKey, Model: b.RegisteredModel, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ActualPrice: b.prices.ActualKey(), ActualMeter: b.CostMeter(), ExecutionMeter: b.prices.MeterDigest()})
+			x.Candidates = append(x.Candidates, artifactBinding{ContractSignature: b.profile.Signature, RouteID: b.RouteID, Pool: b.Pool, LayerAttempts: b.LayerAttempts, Model: b.RegisteredModel, Platform: b.Platform, UpstreamModel: b.UpstreamModel, Protocol: b.Protocol, Layer: b.Layer, ActualPrice: b.prices.ActualKey(), ActualMeter: b.CostMeter(), ExecutionMeter: b.prices.MeterDigest()})
 		}
 		result[key] = x
 	}

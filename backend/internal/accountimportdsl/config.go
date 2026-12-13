@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DevilGenius/airgate-core/internal/accountpriority"
-	"github.com/DevilGenius/airgate-core/internal/accountweight"
 	appaccount "github.com/DevilGenius/airgate-core/internal/app/account"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
 	"github.com/DevilGenius/airgate-core/internal/plantype"
@@ -22,8 +20,6 @@ const (
 	SettingGroup      = "account_import"
 	SettingKey        = "account_import_dsl"
 	MaxConfigBytes    = 256 << 10
-	PriorityMin       = -99999
-	PriorityMax       = 99999
 	DefaultConfigJSON = "{\n  \"version\": 1,\n  \"rules\": []\n}"
 )
 
@@ -47,12 +43,10 @@ type Condition struct {
 }
 
 type Assignment struct {
-	MaxConcurrency   *int                 `json:"max_concurrency,omitempty"`
-	SchedulingWeight *int                 `json:"scheduling_weight,omitempty"`
-	Priority         *PriorityAssignment  `json:"priority,omitempty"`
-	GroupIDs         []int64              `json:"group_ids,omitempty"`
-	ProxyID          *int64               `json:"proxy_id,omitempty"`
-	ProxySlot        *ProxySlotAssignment `json:"proxy_slot,omitempty"`
+	MaxConcurrency *int                 `json:"max_concurrency,omitempty"`
+	GroupIDs       []int64              `json:"group_ids,omitempty"`
+	ProxyID        *int64               `json:"proxy_id,omitempty"`
+	ProxySlot      *ProxySlotAssignment `json:"proxy_slot,omitempty"`
 	// 模型降级阈值始终应用：0 表示关闭，0～1 之间的其它值表示开启。
 	ModelDowngradeThreshold float64 `json:"model_downgrade_threshold"`
 }
@@ -62,8 +56,6 @@ type Assignment struct {
 func (a *Assignment) UnmarshalJSON(data []byte) error {
 	type assignmentWire struct {
 		MaxConcurrency          *int                 `json:"max_concurrency,omitempty"`
-		SchedulingWeight        *int                 `json:"scheduling_weight,omitempty"`
-		Priority                *PriorityAssignment  `json:"priority,omitempty"`
 		GroupIDs                []int64              `json:"group_ids,omitempty"`
 		ProxyID                 *int64               `json:"proxy_id,omitempty"`
 		ProxySlot               *ProxySlotAssignment `json:"proxy_slot,omitempty"`
@@ -80,8 +72,6 @@ func (a *Assignment) UnmarshalJSON(data []byte) error {
 	}
 	*a = Assignment{
 		MaxConcurrency:          wire.MaxConcurrency,
-		SchedulingWeight:        wire.SchedulingWeight,
-		Priority:                wire.Priority,
 		GroupIDs:                wire.GroupIDs,
 		ProxyID:                 wire.ProxyID,
 		ProxySlot:               wire.ProxySlot,
@@ -122,16 +112,6 @@ func (p ProxySlotAssignment) MarshalJSON() ([]byte, error) {
 		return []byte("null"), nil
 	}
 	return json.Marshal(*p.Value)
-}
-
-type PriorityAssignment struct {
-	Mode      string `json:"mode"`
-	Value     *int   `json:"value,omitempty"`
-	Initial   *int   `json:"initial,omitempty"`
-	Step      *int   `json:"step,omitempty"`
-	GroupSize *int   `json:"group_size,omitempty"`
-	Min       *int   `json:"min,omitempty"`
-	Max       *int   `json:"max,omitempty"`
 }
 
 func Parse(raw string) (Config, error) {
@@ -188,18 +168,12 @@ func validateRule(index int, rule Rule) error {
 			return fmt.Errorf("%s 的 when[%d] 无效: %w", label, conditionIndex, err)
 		}
 	}
-	if rule.Set.SchedulingWeight != nil && !accountweight.Valid(*rule.Set.SchedulingWeight) {
-		return fmt.Errorf("%s 的 scheduling_weight 必须在 0～1000000 范围内", label)
-	}
 	if rule.Set.MaxConcurrency != nil && *rule.Set.MaxConcurrency < 0 {
 		return fmt.Errorf("%s 的 max_concurrency 不能小于 0", label)
 	}
 	if math.IsNaN(rule.Set.ModelDowngradeThreshold) || math.IsInf(rule.Set.ModelDowngradeThreshold, 0) ||
 		rule.Set.ModelDowngradeThreshold < 0 || rule.Set.ModelDowngradeThreshold > 1 {
 		return fmt.Errorf("%s 的 model_downgrade_threshold 必须在 0～1 范围内", label)
-	}
-	if err := validatePriority(label, rule.Set.Priority); err != nil {
-		return err
 	}
 	seenGroups := make(map[int64]struct{}, len(rule.Set.GroupIDs))
 	for _, groupID := range rule.Set.GroupIDs {
@@ -258,84 +232,8 @@ func isSupportedField(field string) bool {
 	}
 }
 
-func validatePriority(label string, priority *PriorityAssignment) error {
-	if priority == nil {
-		return nil
-	}
-	switch strings.ToLower(strings.TrimSpace(priority.Mode)) {
-	case "fixed":
-		if priority.Value == nil || !validPriority(*priority.Value) {
-			return fmt.Errorf("%s 的固定优先级必须在 %d～%d 范围内", label, PriorityMin, PriorityMax)
-		}
-	case "sequence":
-		minimum, maximum, err := priorityBounds(priority)
-		if err != nil {
-			return fmt.Errorf("%s 的序列范围无效: %w", label, err)
-		}
-		if priority.Initial == nil || *priority.Initial < minimum || *priority.Initial > maximum {
-			return fmt.Errorf("%s 的序列 initial 必须在 %d～%d 范围内", label, minimum, maximum)
-		}
-		if priority.Step == nil || *priority.Step == 0 {
-			return fmt.Errorf("%s 的序列 step 不能为 0", label)
-		}
-		if priority.GroupSize == nil || *priority.GroupSize <= 0 {
-			return fmt.Errorf("%s 的序列 group_size 必须大于 0", label)
-		}
-	default:
-		return fmt.Errorf("%s 的 priority.mode 只能是 fixed 或 sequence", label)
-	}
-	return nil
-}
-
-func priorityBounds(priority *PriorityAssignment) (int, int, error) {
-	minimum := PriorityMin
-	maximum := PriorityMax
-	if priority != nil && priority.Min != nil {
-		minimum = *priority.Min
-	}
-	if priority != nil && priority.Max != nil {
-		maximum = *priority.Max
-	}
-	if !validPriority(minimum) || !validPriority(maximum) {
-		return 0, 0, fmt.Errorf("min/max 必须在 %d～%d 范围内", PriorityMin, PriorityMax)
-	}
-	if minimum > maximum {
-		return 0, 0, errors.New("min 不能大于 max")
-	}
-	return minimum, maximum, nil
-}
-
-func validPriority(priority int) bool {
-	return priority >= PriorityMin && priority <= PriorityMax
-}
-
-func (c Config) UsesPrioritySequence() bool {
-	for _, rule := range c.Rules {
-		if rule.Enabled != nil && !*rule.Enabled {
-			continue
-		}
-		if rule.Set.Priority != nil &&
-			strings.EqualFold(strings.TrimSpace(rule.Set.Priority.Mode), "sequence") {
-			return true
-		}
-	}
-	return false
-}
-
 func (c Config) Apply(items []appaccount.CreateInput) ([]appaccount.CreateInput, error) {
-	return c.ApplyWithOccupiedPriorities(items, nil)
-}
-
-func (c Config) ApplyWithOccupiedPriorities(
-	items []appaccount.CreateInput,
-	occupiedPriorityCounts map[int]int,
-) ([]appaccount.CreateInput, error) {
 	result := append([]appaccount.CreateInput(nil), items...)
-	occupied := make(map[int]int, len(occupiedPriorityCounts)+len(c.Rules))
-	for priority, count := range occupiedPriorityCounts {
-		occupied[priority] = count
-	}
-	sequenceStates := make([]accountpriority.SequenceState, len(c.Rules))
 	for itemIndex := range result {
 		for ruleIndex, rule := range c.Rules {
 			if rule.Enabled != nil && !*rule.Enabled {
@@ -344,7 +242,7 @@ func (c Config) ApplyWithOccupiedPriorities(
 			if !ruleMatches(rule, result[itemIndex]) {
 				continue
 			}
-			if err := applyAssignment(&result[itemIndex], rule.Set, occupied, &sequenceStates[ruleIndex]); err != nil {
+			if err := applyAssignment(&result[itemIndex], rule.Set); err != nil {
 				return nil, fmt.Errorf("%s 应用于账号[%d] %q 失败: %w", ruleLabel(ruleIndex, rule.Name), itemIndex, result[itemIndex].Name, err)
 			}
 			break
@@ -445,18 +343,9 @@ func conditionMatches(value string, condition Condition) bool {
 func applyAssignment(
 	item *appaccount.CreateInput,
 	assignment Assignment,
-	occupied map[int]int,
-	sequenceState *accountpriority.SequenceState,
 ) error {
 	if assignment.MaxConcurrency != nil {
 		item.MaxConcurrency = *assignment.MaxConcurrency
-	}
-	if assignment.Priority != nil {
-		priority, err := assignedPriority(*assignment.Priority, occupied, sequenceState)
-		if err != nil {
-			return err
-		}
-		item.Priority = priority
 	}
 	if assignment.GroupIDs != nil {
 		item.GroupIDs = append([]int64(nil), assignment.GroupIDs...)
@@ -475,46 +364,8 @@ func applyAssignment(
 			item.ProxySlot = &slot
 		}
 	}
-	if assignment.SchedulingWeight != nil {
-		weight := *assignment.SchedulingWeight
-		item.SchedulingWeight = &weight
-	}
 	item.ModelDowngradeThreshold = assignment.ModelDowngradeThreshold
 	return nil
-}
-
-func assignedPriority(
-	assignment PriorityAssignment,
-	occupied map[int]int,
-	sequenceState *accountpriority.SequenceState,
-) (int, error) {
-	switch strings.ToLower(strings.TrimSpace(assignment.Mode)) {
-	case "fixed":
-		return *assignment.Value, nil
-	case "sequence":
-		return nextSequencePriority(assignment, occupied, sequenceState)
-	default:
-		return 0, fmt.Errorf("不支持的优先级模式 %q", assignment.Mode)
-	}
-}
-
-func nextSequencePriority(
-	assignment PriorityAssignment,
-	occupied map[int]int,
-	state *accountpriority.SequenceState,
-) (int, error) {
-	minimum, maximum, err := priorityBounds(&assignment)
-	if err != nil {
-		return 0, err
-	}
-	return accountpriority.NextSequencePriority(accountpriority.SequenceInput{
-		Initial:      *assignment.Initial,
-		Step:         *assignment.Step,
-		GroupSize:    *assignment.GroupSize,
-		Min:          minimum,
-		Max:          maximum,
-		OverflowMode: accountpriority.OverflowClamp,
-	}, occupied, state)
 }
 
 func ruleLabel(index int, name string) string {

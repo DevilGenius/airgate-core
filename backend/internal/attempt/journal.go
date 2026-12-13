@@ -66,7 +66,7 @@ type recordedOutcome struct {
 }
 
 func identityJSON(record AttemptRecord) ([]byte, error) {
-	if record.RequestID == "" || record.AttemptID == "" || record.BundleID <= 0 || record.TargetKey == "" || record.AccountID == "" || record.RequestedModel == "" || record.EffectiveModel == "" || record.ExecutionModel == "" {
+	if record.RequestID == "" || record.AttemptID == "" || record.BundleID <= 0 || record.RouteID == "" || record.AccountID == "" || record.RequestedModel == "" || record.EffectiveModel == "" || record.ExecutionModel == "" {
 		return nil, errors.New("incomplete attempt identity")
 	}
 	if err := record.Interface.Validate(); err != nil {
@@ -124,7 +124,7 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 		return c, errors.New("attempt usage exceeds journal limit")
 	}
 	if cost != nil {
-		if cost.BundleID != record.BundleID || cost.TargetKey != record.TargetKey || cost.EffectiveModel != record.EffectiveModel || result.Usage == nil || cost.Actual.Provisional != cost.Charge.Provisional || (!result.Usage.Complete && !cost.Charge.Provisional) {
+		if cost.BundleID != record.BundleID || cost.RouteID != record.RouteID || cost.EffectiveModel != record.EffectiveModel || result.Usage == nil || cost.Actual.Provisional != cost.Charge.Provisional || (!result.Usage.Complete && !cost.Charge.Provisional) {
 			return c, errors.New("base cost does not belong to completed attempt measurement")
 		}
 		actual, err := encodeCost(cost.Actual.PriceKey, cost.Actual.Currency, cost.Actual.Amount)

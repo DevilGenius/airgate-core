@@ -1,9 +1,45 @@
 {
   "models": [
-    {"key":"gpt-6.1-sol","enabled":true,"profile":{"series":"gpt-6","tags":["coding"]},"pricing":{"currency":"USD","meter_scheme":"openai.api.tokens","meter_scheme_version":1,"rates":[{"dimension":"input","amount":"2","per":"1000000"},{"dimension":"output","amount":"10","per":"1000000"},{"dimension":"cache_read","amount":"0.1","per":"1000000"},{"dimension":"cache_write","amount":"2.5","per":"1000000"}]}},
-    {"key":"gpt-6-astra","enabled":true,"profile":{"series":"gpt-6","tags":["coding"]},"pricing":{"currency":"USD","meter_scheme":"openai.api.tokens","meter_scheme_version":1,"rates":[{"dimension":"input","amount":"10","per":"1000000"},{"dimension":"output","amount":"50","per":"1000000"},{"dimension":"cache_read","amount":"1","per":"1000000"},{"dimension":"cache_write","amount":"12.5","per":"1000000"}]}}
+    {
+      "key": "gpt-6.2-astra",
+      "enabled": true,
+      "profile": {"series":"gpt-6","tags":["coding"]},
+      "pricing": {
+        "currency": "USD",
+        "rates": [
+          {"dimension":"input","amount":"10","per":"1000000"},
+          {"dimension":"output","amount":"50","per":"1000000"},
+          {"dimension":"cache_read","amount":"1","per":"1000000"},
+          {"dimension":"cache_write","amount":"12.5","per":"1000000"}
+        ]
+      }
+    },
+    {
+      "key": "gpt-6.2-sol",
+      "enabled": true,
+      "profile": {"series":"gpt-6","tags":["coding"]},
+      "pricing": {
+        "currency": "USD",
+        "rates": [
+          {"dimension":"input","amount":"2","per":"1000000"},
+          {"dimension":"output","amount":"10","per":"1000000"},
+          {"dimension":"cache_read","amount":"0.1","per":"1000000"},
+          {"dimension":"cache_write","amount":"2.5","per":"1000000"}
+        ]
+      }
+    }
   ],
-  "targets":[{"key":"sol-direct","enabled":true,"model_key":"gpt-6.1-sol","platform":"openai","execution_template":"api_key","upstream_model":"gpt-6.1-sol"},{"key":"astra-team","enabled":true,"model_key":"gpt-6-astra","platform":"openai","execution_template":"oauth","upstream_model":"gpt-6-astra"}],
-  "contracts":[{"key":"coding-capable","tags":["coding"],"min_success_rate":0.95}],
-  "requests":[{"key":"coding","price_model":"gpt-6.1-sol","contract":"coding-capable"},{"key":"coding-fallback","price_model":"gpt-6.1-sol","models":["gpt-6.1-sol","gpt-6-astra"]}]
+  "requests": [
+    {
+      "key": "gpt-6.2-astra",
+      "contract": "coding-capable",
+      "layers": [
+        {"max_attempts":1,"routes":[{"id":"astra-oauth","pool":"oauth","platform":"openai","execution_template":"oauth","model":"gpt-6.2-astra"}]},
+        {"max_attempts":1,"routes":[{"id":"astra-api","pool":"api-1","platform":"openai","execution_template":"api_key","model":"gpt-6.2-astra"}]},
+        {"max_attempts":1,"routes":[{"id":"sol-api","pool":"api-2","platform":"openai","execution_template":"api_key","model":"gpt-6.2-sol"}]}
+      ]
+    }
+  ],
+  "contracts": [{"key":"coding-capable","tags":["coding"]}],
+  "policy_snapshot": {"max_attempts":3}
 }

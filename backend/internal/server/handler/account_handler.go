@@ -82,14 +82,7 @@ func (h *AccountHandler) applyConfiguredImport(
 	if err != nil {
 		return nil, &configuredImportError{err: fmt.Errorf("导入配置无效: %w", err)}
 	}
-	var occupiedPriorities map[int]int
-	if config.UsesPrioritySequence() {
-		occupiedPriorities, err = h.service.OccupiedPriorities(ctx)
-		if err != nil {
-			return nil, &configuredImportError{err: fmt.Errorf("读取已占用优先级失败: %w", err)}
-		}
-	}
-	inputs, err = config.ApplyWithOccupiedPriorities(inputs, occupiedPriorities)
+	inputs, err = config.Apply(inputs)
 	if err != nil {
 		return nil, &configuredImportError{client: true, err: fmt.Errorf("应用导入配置失败: %w", err)}
 	}
@@ -246,7 +239,6 @@ func (h *AccountHandler) handleError(logMessage, publicMessage string, err error
 		errors.Is(err, appaccount.ErrInvalidState),
 		errors.Is(err, appaccount.ErrInvalidRateMultiplier),
 		errors.Is(err, appaccount.ErrInvalidModelDowngradeThreshold),
-		errors.Is(err, appaccount.ErrInvalidSchedulingWeight),
 		errors.Is(err, appaccount.ErrInvalidAccountEmail),
 		errors.Is(err, appaccount.ErrAccountEmailMismatch),
 		errors.Is(err, appaccount.ErrInvalidModelPolicy):

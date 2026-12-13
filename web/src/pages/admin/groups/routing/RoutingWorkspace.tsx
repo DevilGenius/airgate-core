@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Tabs, TextArea } from '@heroui/react';
 import { ArrowRight, Braces, Boxes, GitBranch, ListChecks } from 'lucide-react';
 import type { RoutingBinding, RoutingBindingChange, RoutingCatalog, RoutingDraftSummary } from '../../../../shared/api/routing';
-import { modelOrder, uniqueKey } from '../routingEditor';
+import { modelOrder, newLayer, routesOf, uniqueKey } from '../routingEditor';
+import { MembersPanel } from './MembersPanel';
 import styles from '../RoutingConfigModal.module.css';
 import { ContractsPanel } from './ContractsPanel';
 import { GroupsPanel } from './GroupsPanel';
@@ -12,12 +13,13 @@ import { RequestsPanel } from './RequestsPanel';
 import type { RoutingGroupList } from './types';
 
 type Collection = 'models' | 'requests' | 'contracts';
-export type RoutingView = 'overview' | Collection | 'json';
+export type RoutingView = 'overview' | 'members' | Collection | 'json';
 
 const tabs = [
   { key: 'overview', label: '概览' },
   { key: 'requests', label: '请求模型' },
   { key: 'models', label: '实际模型' },
+  { key: 'members', label: '分组凭证池' },
   { key: 'contracts', label: '模型路由接口' },
   { key: 'json', label: '高级 JSON' },
 ] as const;
@@ -31,12 +33,12 @@ function RoutingOverview({ catalog, onNavigate, onPreview, busy, published, bind
   bindingsPanel: ReactNode;
   previewPanel: ReactNode;
 }) {
-  const activeLines = catalog.targets.filter((target) => target.enabled).length;
-  const next = !activeLines ? 'models' : !catalog.requests.length ? 'requests' : null;
-  const nextLabel = next ? { models: catalog.models.length ? '配置执行线路' : '添加实际模型', requests: '配置请求模型' }[next] : '预览路由';
+  const activeLines = catalog.requests.flatMap(routesOf).filter((route) => !route.disabled).length;
+  const next = !catalog.models.length ? 'models' : !activeLines ? 'requests' : null;
+  const nextLabel = next ? { models: '添加实际模型', requests: '配置顺位编排' }[next] : '预览路由';
   const steps = [
-    { key: 'requests', icon: GitBranch, title: '请求模型', count: `${catalog.requests.length} 个请求名`, description: '设置请求名、首选和回退模型，按分组优先级选号。' },
-    { key: 'models', icon: Boxes, title: '实际模型', count: `${catalog.models.length} 个模型 · ${activeLines} 条启用线路`, description: '管理模型价和接入线路。从模型详情可直接添加请求别名。' },
+    { key: 'requests', icon: GitBranch, title: '请求模型', count: `${catalog.requests.length} 个请求名 · ${activeLines} 条启用线路`, description: '编排凭证池、实际模型和重试顺位。' },
+    { key: 'models', icon: Boxes, title: '实际模型', count: `${catalog.models.length} 个模型`, description: '管理模型能力和默认成本。从模型详情可直接添加请求别名。' },
     { key: 'contracts', icon: ListChecks, title: '模型路由接口', count: `${catalog.contracts.length} 个接口`, description: '按能力、成功率和降智检测结果筛选上游。' },
   ] as const;
   return (
@@ -44,7 +46,7 @@ function RoutingOverview({ catalog, onNavigate, onPreview, busy, published, bind
       {!published && <div className={styles.overviewIntro}>
         <div>
           <h3>配置概览</h3>
-          <p>先配置实际模型与接入线路，再决定客户端能请求哪些名称。</p>
+          <p>先登记实际模型，再为请求模型编排线路。分组凭证池独立保存。</p>
         </div>
         <Button variant="primary" isDisabled={busy} onPress={() => next ? onNavigate(next) : onPreview()}>
           {nextLabel} <ArrowRight aria-hidden="true" size={16} />
@@ -123,7 +125,7 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
   function addAlias(model: string) {
     const keys = new Set(catalog.requests.map((item) => item.key));
     const key = keys.has(model) ? uniqueKey(model, keys) : model;
-    onChange({ ...catalog, requests: [...catalog.requests, { key, price_model: key === model ? undefined : model, models: [model] }] });
+    onChange({ ...catalog, requests: [...catalog.requests, { key, price_model: key === model ? undefined : model, layers: [newLayer(model)] }] });
     open('requests', catalog.requests.length);
   }
 
@@ -164,9 +166,10 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
               <PreviewPanel catalog={catalog} requestOrder={requests} groupList={groupList} onRetryGroups={onRetryGroups} initialModel={previewModel} />
             </section>
           )} />}
-        {view === 'models' && <ModelsPanel {...panelProps('models')} platforms={platforms} platformName={platformName}
+        {view === 'members' && <MembersPanel groupList={groupList} onRetry={onRetryGroups} />}
+        {view === 'models' && <ModelsPanel {...panelProps('models')}
           onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
-        {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models} onManageContracts={(index) => open('contracts', index)}
+        {view === 'requests' && <RequestsPanel {...panelProps('requests')} platforms={platforms} platformName={platformName} modelOrder={models} onManageContracts={(index) => open('contracts', index)}
           onOpenModels={() => open('models')} onPreview={preview} />}
         {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
         {view === 'json' && <label className={styles.editorDSL}>

@@ -6,9 +6,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 
-	"github.com/DevilGenius/airgate-core/internal/accountpriority"
 	"github.com/DevilGenius/airgate-core/internal/accountusage"
-	"github.com/DevilGenius/airgate-core/internal/accountweight"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 )
 
@@ -41,8 +39,6 @@ func (Account) Fields() []ent.Field {
 		field.Time("state_until").Optional().Nillable().
 			Comment("state 的到期时间：rate_limited / degraded 到期自动恢复 active；disabled 无到期"),
 
-		field.Int("priority").Default(50).Min(accountpriority.Min).Max(accountpriority.Max),
-		field.Int("scheduling_weight").Default(accountweight.Default).Min(accountweight.Min).Max(accountweight.Max),
 		field.Int("max_concurrency").Default(10),
 		field.Float("rate_multiplier").Default(1.0).Min(0.01).Max(100),
 		field.Float("model_downgrade_threshold").Default(0).Min(0).Max(1).
@@ -83,8 +79,6 @@ func (Account) Indexes() []ent.Index {
 			StorageKey("account_email_key"),
 		index.Fields("deleted_at").
 			StorageKey("account_deleted_at"),
-		index.Fields("priority", "created_at").
-			StorageKey("account_priority_created_at"),
 		index.Edges("proxy").
 			StorageKey("account_proxy_idx"),
 		index.Edges("proxy").

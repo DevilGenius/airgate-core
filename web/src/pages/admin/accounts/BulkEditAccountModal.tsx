@@ -9,7 +9,7 @@ import {
   TextField as HeroTextField,
   useOverlayState,
 } from '@heroui/react';
-import { Hash, Gauge, Diff } from 'lucide-react';
+import { Gauge } from 'lucide-react';
 import { groupsApi } from '../../../shared/api/groups';
 import { proxiesApi } from '../../../shared/api/proxies';
 import { queryKeys } from '../../../shared/queryKeys';
@@ -20,27 +20,11 @@ import { NativeSwitch } from '../../../shared/components/NativeSwitch';
 import { ProxyBindingFields, resolveProxyBinding } from './ProxyBindingFields';
 import type { BulkUpdateAccountsReq } from '../../../shared/types';
 import {
-  DEFAULT_SCHEDULING_WEIGHT,
-  MAX_SCHEDULING_WEIGHT,
-  parseSchedulingWeightInput,
-  ACCOUNT_PRIORITY_MAX,
-  ACCOUNT_PRIORITY_MIN,
-  DEFAULT_ACCOUNT_PRIORITY_SEQUENCE_GROUP_SIZE,
-  DEFAULT_ACCOUNT_PRIORITY_SEQUENCE_INITIAL,
-  DEFAULT_ACCOUNT_PRIORITY_SEQUENCE_STEP,
-  commitAccountPriorityOffsetInput,
-  commitAccountPriorityInput,
   DEFAULT_ACCOUNT_MAX_CONCURRENCY,
-  DEFAULT_ACCOUNT_PRIORITY,
   DEFAULT_MODEL_DOWNGRADE_THRESHOLD,
-  getAccountPriorityOffsetRange,
-  getAccountPrioritySequencePreview,
-  isAccountPriorityDraft,
   isEmptyModelDowngradeThresholdInput,
   isValidModelDowngradeThresholdInput,
   parseModelDowngradeThresholdInput,
-  parseAccountPriorityOffsetInput,
-  parseAccountPriorityInput,
   setAccountMessageLockEnabled,
 } from './accountDefaults';
 
@@ -53,13 +37,9 @@ export function BulkEditAccountModal({
   count,
   initialGroupIds,
   initialMaxConcurrency,
-  initialPriority,
-  initialPriorityMax,
-  initialPriorityMin,
   initialPoolMode,
   initialMessageLockEnabled,
   initialDispatchEnabled,
-  initialSchedulingWeight,
   initialModelDowngradeThreshold,
   onClose,
   onSubmit,
@@ -69,13 +49,9 @@ export function BulkEditAccountModal({
   count: number;
   initialGroupIds?: number[];
   initialMaxConcurrency?: number;
-  initialPriority?: number;
-  initialPriorityMax?: number;
-  initialPriorityMin?: number;
   initialPoolMode?: boolean;
   initialMessageLockEnabled?: boolean;
   initialDispatchEnabled?: boolean;
-  initialSchedulingWeight?: number;
   initialModelDowngradeThreshold?: number;
   onClose: () => void;
   onSubmit: (data: Omit<BulkUpdateAccountsReq, 'account_ids'>) => void;
@@ -86,13 +62,6 @@ export function BulkEditAccountModal({
   // 每个字段独立的「启用」开关
   const [enableSchedulingOptions, setEnableSchedulingOptions] = useState(false);
   const [enableDispatchState, setEnableDispatchState] = useState(false);
-  const [enablePriority, setEnablePriority] = useState(false);
-  const [enablePrioritySequence, setEnablePrioritySequence] = useState(false);
-  const [enablePriorityOffset, setEnablePriorityOffset] = useState(false);
-  const [enableSchedulingWeight, setEnableSchedulingWeight] = useState(false);
-  const [schedulingWeightInput, setSchedulingWeightInput] = useState(String(initialSchedulingWeight ?? DEFAULT_SCHEDULING_WEIGHT));
-  const schedulingWeightValue = parseSchedulingWeightInput(schedulingWeightInput);
-  const schedulingWeightValid = !enableSchedulingWeight || schedulingWeightValue != null;
   const [enableConcurrency, setEnableConcurrency] = useState(false);
   const [enablePoolMode, setEnablePoolMode] = useState(false);
   const [poolMode, setPoolMode] = useState(initialPoolMode ?? false);
@@ -103,18 +72,6 @@ export function BulkEditAccountModal({
 
   // 字段值
   const [status, setStatus] = useState<'active' | 'disabled'>(initialDispatchEnabled === false ? 'disabled' : 'active');
-  const [priority, setPriority] = useState(() => initialPriority ?? DEFAULT_ACCOUNT_PRIORITY);
-  const [priorityInput, setPriorityInput] = useState(() => String(initialPriority ?? DEFAULT_ACCOUNT_PRIORITY));
-  const [prioritySequenceInitialInput, setPrioritySequenceInitialInput] = useState(
-    String(DEFAULT_ACCOUNT_PRIORITY_SEQUENCE_INITIAL),
-  );
-  const [prioritySequenceStepInput, setPrioritySequenceStepInput] = useState(
-    String(DEFAULT_ACCOUNT_PRIORITY_SEQUENCE_STEP),
-  );
-  const [prioritySequenceGroupSizeInput, setPrioritySequenceGroupSizeInput] = useState(
-    String(DEFAULT_ACCOUNT_PRIORITY_SEQUENCE_GROUP_SIZE),
-  );
-  const [priorityOffsetInput, setPriorityOffsetInput] = useState('');
   const [maxConcurrency, setMaxConcurrency] = useState(() => initialMaxConcurrency ?? DEFAULT_ACCOUNT_MAX_CONCURRENCY);
   const [modelDowngradeThreshold, setModelDowngradeThreshold] = useState(
     () => String(initialModelDowngradeThreshold ?? DEFAULT_MODEL_DOWNGRADE_THRESHOLD),
@@ -140,10 +97,6 @@ export function BulkEditAccountModal({
   );
   const hasAnyField =
     hasSchedulingChanges ||
-    enablePriority ||
-    enablePrioritySequence ||
-    enablePriorityOffset ||
-    enableSchedulingWeight ||
     enableConcurrency ||
     enableModelDowngradeThreshold ||
     enableGroups ||
@@ -151,27 +104,9 @@ export function BulkEditAccountModal({
   const modelDowngradeThresholdValue = parseModelDowngradeThresholdInput(modelDowngradeThreshold);
   const modelDowngradeThresholdEmpty = isEmptyModelDowngradeThresholdInput(modelDowngradeThreshold);
   const modelDowngradeThresholdValid = !enableModelDowngradeThreshold || isValidModelDowngradeThresholdInput(modelDowngradeThreshold);
-  const priorityOffsetRange = getAccountPriorityOffsetRange(initialPriorityMin, initialPriorityMax);
-  const parsedPriorityOffset = parseAccountPriorityOffsetInput(priorityOffsetInput);
-  const priorityOffsetValid = !enablePriorityOffset || (
-    parsedPriorityOffset != null &&
-    parsedPriorityOffset !== 0 &&
-    parsedPriorityOffset >= priorityOffsetRange.min &&
-    parsedPriorityOffset <= priorityOffsetRange.max
-  );
-  const prioritySequencePreview = getAccountPrioritySequencePreview(
-    count,
-    parseAccountPriorityOffsetInput(prioritySequenceInitialInput),
-    parseAccountPriorityOffsetInput(prioritySequenceStepInput),
-    parseAccountPriorityOffsetInput(prioritySequenceGroupSizeInput),
-  );
-  const prioritySequenceValid = !enablePrioritySequence || prioritySequencePreview != null;
   const proxies = proxiesData?.list ?? [];
   const proxyBinding = resolveProxyBinding(proxies, proxyId, proxySlotInput);
   const canSubmit = hasAnyField
-    && priorityOffsetValid
-    && prioritySequenceValid
-    && schedulingWeightValid
     && modelDowngradeThresholdValid
     && (!enableProxy || proxyBinding.valid);
 
@@ -180,16 +115,6 @@ export function BulkEditAccountModal({
 
     const patch: Omit<BulkUpdateAccountsReq, 'account_ids'> = {};
     if (enableSchedulingOptions && enableDispatchState) patch.state = status;
-    if (enablePriority) patch.priority = commitAccountPriorityInput(priorityInput, priority);
-    if (enablePrioritySequence && prioritySequencePreview) {
-      patch.priority_sequence = {
-        initial: prioritySequencePreview.initial,
-        step: prioritySequencePreview.step,
-        group_size: prioritySequencePreview.groupSize,
-      };
-    }
-    if (enablePriorityOffset && parsedPriorityOffset != null) patch.priority_offset = parsedPriorityOffset;
-    if (enableSchedulingWeight) patch.scheduling_weight = schedulingWeightValue!;
     if (enableConcurrency) patch.max_concurrency = maxConcurrency;
     if (enableSchedulingOptions && enablePoolMode) patch.upstream_is_pool = poolMode;
     if (enableModelDowngradeThreshold) {
@@ -218,52 +143,6 @@ export function BulkEditAccountModal({
       if (!nextOpen) onClose();
     },
   });
-  const handlePriorityChange = (value: string) => {
-    if (!isAccountPriorityDraft(value)) return;
-    setPriorityInput(value);
-    const nextPriority = parseAccountPriorityInput(value);
-    if (nextPriority != null) {
-      setPriority(nextPriority);
-    }
-  };
-  const commitPriorityChange = () => {
-    const nextPriority = commitAccountPriorityInput(priorityInput, priority);
-    setPriority(nextPriority);
-    setPriorityInput(String(nextPriority));
-  };
-  const handlePriorityToggle = (enabled: boolean) => {
-    setEnablePriority(enabled);
-    if (enabled) {
-      setEnablePrioritySequence(false);
-      setEnablePriorityOffset(false);
-    }
-  };
-  const handlePrioritySequenceToggle = (enabled: boolean) => {
-    setEnablePrioritySequence(enabled);
-    if (enabled) {
-      setEnablePriority(false);
-      setEnablePriorityOffset(false);
-    }
-  };
-  const handlePriorityOffsetToggle = (enabled: boolean) => {
-    setEnablePriorityOffset(enabled);
-    if (enabled) {
-      setEnablePriority(false);
-      setEnablePrioritySequence(false);
-    }
-  };
-  const handlePriorityOffsetChange = (value: string) => {
-    if (!isAccountPriorityDraft(value)) return;
-    setPriorityOffsetInput(value);
-  };
-  const commitPriorityOffsetChange = () => {
-    const nextOffset = commitAccountPriorityOffsetInput(
-      priorityOffsetInput,
-      priorityOffsetRange.min,
-      priorityOffsetRange.max,
-    );
-    setPriorityOffsetInput(nextOffset == null ? '' : String(nextOffset));
-  };
   const toggleGroup = (id: number) => {
     if (groupIds.includes(id)) {
       setGroupIds((prev) => prev.filter((groupId) => groupId !== id));
@@ -292,41 +171,6 @@ export function BulkEditAccountModal({
       <Form className={styles.form} onSubmit={(event) => event.preventDefault()}>
         <p className={styles.hint}>{t('accounts.bulk_update_hint')}</p>
         <div className={styles.fields}>
-          <FieldRow
-            enabled={enablePriority}
-            onToggle={handlePriorityToggle}
-            label={t('accounts.priority')}
-          >
-            <HeroTextField fullWidth isDisabled={!enablePriority}>
-              <div className="relative">
-                <Hash className="pointer-events-none absolute left-3 top-1/2 z-10 w-4 h-4 -translate-y-1/2 text-text-tertiary" />
-                <Input
-                  aria-label={t('accounts.priority')}
-                  className="pl-9"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="-?[0-9]*"
-                  min={ACCOUNT_PRIORITY_MIN}
-                  max={ACCOUNT_PRIORITY_MAX}
-                  step={1}
-                  value={priorityInput}
-                  disabled={!enablePriority}
-                  onBlur={commitPriorityChange}
-                  onChange={(e) => handlePriorityChange(e.target.value)}
-                />
-              </div>
-            </HeroTextField>
-          </FieldRow>
-
-          <FieldRow enabled={enableSchedulingWeight} onToggle={setEnableSchedulingWeight} label={t('accounts.scheduling_weight')}>
-            <HeroTextField fullWidth isDisabled={!enableSchedulingWeight} isInvalid={!schedulingWeightValid}>
-              <Input aria-label={t('accounts.scheduling_weight')} type="number" min={0} max={MAX_SCHEDULING_WEIGHT} step={1}
-                value={schedulingWeightInput} disabled={!enableSchedulingWeight}
-                onChange={(event) => setSchedulingWeightInput(event.target.value)} />
-              {!schedulingWeightValid && <p className="mt-1 text-[11px] leading-4 text-danger">{t('accounts.scheduling_weight_invalid')}</p>}
-            </HeroTextField>
-          </FieldRow>
-
           <FieldRow
             enabled={enableConcurrency}
             onToggle={setEnableConcurrency}
@@ -371,119 +215,6 @@ export function BulkEditAccountModal({
             </HeroTextField>
           </FieldRow>
 
-          <FieldRow
-            wide
-            enabled={enablePriorityOffset}
-            onToggle={handlePriorityOffsetToggle}
-            label={t('accounts.priority_offset')}
-          >
-            <div>
-              <HeroTextField fullWidth isDisabled={!enablePriorityOffset}>
-                <div className="relative">
-                  <Diff className="pointer-events-none absolute left-3 top-1/2 z-10 w-4 h-4 -translate-y-1/2 text-text-tertiary" />
-                  <Input
-                    aria-label={t('accounts.priority_offset')}
-                    className="pl-9"
-                    type="text"
-                    inputMode="numeric"
-                    pattern="-?[0-9]*"
-                    min={priorityOffsetRange.min}
-                    max={priorityOffsetRange.max}
-                    step={1}
-                    value={priorityOffsetInput}
-                    disabled={!enablePriorityOffset}
-                    placeholder={t('accounts.priority_offset_placeholder')}
-                    onBlur={commitPriorityOffsetChange}
-                    onChange={(event) => handlePriorityOffsetChange(event.target.value)}
-                  />
-                </div>
-              </HeroTextField>
-              {enablePriorityOffset && <p className="mt-1 text-[11px] leading-4 text-text-tertiary">
-                {t('accounts.priority_offset_hint', {
-                  min: priorityOffsetRange.min,
-                  max: priorityOffsetRange.max,
-                })}
-              </p>}
-            </div>
-          </FieldRow>
-
-          <FieldRow
-            wide
-            enabled={enablePrioritySequence}
-            onToggle={handlePrioritySequenceToggle}
-            label={t('accounts.priority_sequence')}
-          >
-            <div className={styles.sequence}>
-              <div className={styles.sequenceInputs}>
-                <label className="min-w-0">
-                  <span className="block text-[11px] leading-4 text-text-tertiary">
-                    {t('accounts.priority_sequence_initial')}
-                  </span>
-                  <Input
-                    aria-label={t('accounts.priority_sequence_initial')}
-                    className="mt-1"
-                    disabled={!enablePrioritySequence}
-                    inputMode="numeric"
-                    max={ACCOUNT_PRIORITY_MAX}
-                    min={ACCOUNT_PRIORITY_MIN}
-                    pattern="-?[0-9]*"
-                    type="text"
-                    value={prioritySequenceInitialInput}
-                    onChange={(event) => {
-                      if (isAccountPriorityDraft(event.target.value)) {
-                        setPrioritySequenceInitialInput(event.target.value);
-                      }
-                    }}
-                  />
-                </label>
-                <label className="min-w-0">
-                  <span className="block text-[11px] leading-4 text-text-tertiary">
-                    {t('accounts.priority_sequence_step')}
-                  </span>
-                  <Input
-                    aria-label={t('accounts.priority_sequence_step')}
-                    className="mt-1"
-                    disabled={!enablePrioritySequence}
-                    inputMode="numeric"
-                    pattern="-?[0-9]*"
-                    type="text"
-                    value={prioritySequenceStepInput}
-                    onChange={(event) => {
-                      if (isAccountPriorityDraft(event.target.value)) {
-                        setPrioritySequenceStepInput(event.target.value);
-                      }
-                    }}
-                  />
-                </label>
-                <label className="min-w-0">
-                  <span className="block text-[11px] leading-4 text-text-tertiary">
-                    {t('accounts.priority_sequence_group_size')}
-                  </span>
-                  <Input
-                    aria-label={t('accounts.priority_sequence_group_size')}
-                    className="mt-1"
-                    disabled={!enablePrioritySequence}
-                    inputMode="numeric"
-                    min={1}
-                    pattern="[0-9]*"
-                    step={1}
-                    type="text"
-                    value={prioritySequenceGroupSizeInput}
-                    onChange={(event) => {
-                      if (/^\d*$/.test(event.target.value)) {
-                        setPrioritySequenceGroupSizeInput(event.target.value);
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-              {enablePrioritySequence && !prioritySequencePreview ? (
-                <p className="text-[11px] leading-4 text-danger">
-                  {t('accounts.priority_sequence_invalid')}
-                </p>
-              ) : null}
-            </div>
-          </FieldRow>
         </div>
 
         <FieldRow

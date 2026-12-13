@@ -10,30 +10,31 @@ import (
 
 func toAccountResp(account appaccount.Account) dto.AccountResp {
 	resp := dto.AccountResp{
-		ID:                      int64(account.ID),
-		Name:                    account.Name,
-		Email:                   account.Email,
-		Platform:                account.Platform,
-		Type:                    account.Type,
-		Credentials:             account.Credentials,
-		ModelPolicy:             account.ModelPolicy,
-		State:                   account.State,
-		Priority:                account.Priority,
+		GroupPriority: account.GroupPriority,
+		ID:            int64(account.ID),
+		Name:          account.Name,
+		Email:         account.Email,
+		Platform:      account.Platform,
+		Type:          account.Type,
+		Credentials:   account.Credentials,
+		ModelPolicy:   account.ModelPolicy,
+		State:         account.State,
+
 		MaxConcurrency:          account.MaxConcurrency,
 		CurrentConcurrency:      account.CurrentConcurrency,
 		RateMultiplier:          account.RateMultiplier,
 		ModelDowngradeThreshold: account.ModelDowngradeThreshold,
-		SchedulingWeight:        account.SchedulingWeight,
-		ErrorMsg:                account.ErrorMsg,
-		UpstreamIsPool:          account.UpstreamIsPool,
-		Usage5hGrowthDate:       account.UsageEstimateMeta.FiveHour.GrowthDate,
-		Usage5hDailyGrowth:      account.UsageEstimateMeta.FiveHour.DailyGrowth,
-		Usage5hFullCost:         accountUsageFullCost(account.UsageEstimateMeta.FiveHour.CostPerPercent),
-		Usage7dGrowthDate:       account.UsageEstimateMeta.SevenDay.GrowthDate,
-		Usage7dDailyGrowth:      account.UsageEstimateMeta.SevenDay.DailyGrowth,
-		Usage7dFullCost:         accountUsageFullCost(account.UsageEstimateMeta.SevenDay.CostPerPercent),
-		Extra:                   account.Extra,
-		GroupIDs:                account.GroupIDs,
+
+		ErrorMsg:           account.ErrorMsg,
+		UpstreamIsPool:     account.UpstreamIsPool,
+		Usage5hGrowthDate:  account.UsageEstimateMeta.FiveHour.GrowthDate,
+		Usage5hDailyGrowth: account.UsageEstimateMeta.FiveHour.DailyGrowth,
+		Usage5hFullCost:    accountUsageFullCost(account.UsageEstimateMeta.FiveHour.CostPerPercent),
+		Usage7dGrowthDate:  account.UsageEstimateMeta.SevenDay.GrowthDate,
+		Usage7dDailyGrowth: account.UsageEstimateMeta.SevenDay.DailyGrowth,
+		Usage7dFullCost:    accountUsageFullCost(account.UsageEstimateMeta.SevenDay.CostPerPercent),
+		Extra:              account.Extra,
+		GroupIDs:           account.GroupIDs,
 		TimeMixin: dto.TimeMixin{
 			CreatedAt: account.CreatedAt,
 			UpdatedAt: account.UpdatedAt,
@@ -100,17 +101,16 @@ func accountUsageFullCost(costPerPercent float64) *float64 {
 
 func toAccountExportItem(account appaccount.Account) dto.AccountExportItem {
 	return dto.AccountExportItem{
-		Name:                    account.Name,
-		Email:                   account.Email,
-		Platform:                account.Platform,
-		Type:                    account.Type,
-		Credentials:             account.Credentials,
-		ModelPolicy:             account.ModelPolicy,
-		Priority:                account.Priority,
+		Name:        account.Name,
+		Email:       account.Email,
+		Platform:    account.Platform,
+		Type:        account.Type,
+		Credentials: account.Credentials,
+		ModelPolicy: account.ModelPolicy,
+
 		MaxConcurrency:          account.MaxConcurrency,
 		RateMultiplier:          dto.NewOptionalFloat(account.RateMultiplier),
 		ModelDowngradeThreshold: account.ModelDowngradeThreshold,
-		SchedulingWeight:        &account.SchedulingWeight,
 	}
 }
 

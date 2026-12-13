@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -31,7 +32,7 @@ type batchSchedulabilityTracker interface {
 	GetSchedulabilityBatch(ctx context.Context, accounts []*ent.Account) map[int]Schedulability
 }
 
-func (s *Scheduler) newSelectionSnapshot(ctx context.Context, candidates []*ent.Account, model string, now time.Time) *selectionSnapshot {
+func (s *Scheduler) newSelectionSnapshot(ctx context.Context, candidates []*routegraph.AccountNode, model string, now time.Time) *selectionSnapshot {
 	runtimeCandidates := runtimeConstraintCandidates(candidates, now)
 	snap := &selectionSnapshot{hasLoads: true}
 
@@ -48,7 +49,7 @@ func (s *Scheduler) newSelectionSnapshot(ctx context.Context, candidates []*ent.
 	return snap
 }
 
-func (s *Scheduler) loadRedisSelectionSnapshot(ctx context.Context, candidates []*ent.Account, model string, snap *selectionSnapshot) bool {
+func (s *Scheduler) loadRedisSelectionSnapshot(ctx context.Context, candidates []*routegraph.AccountNode, model string, snap *selectionSnapshot) bool {
 	ids := accountIDsFromCandidates(candidates)
 	_, familyLoaded := s.familyCooldown.(*FamilyCooldown)
 	snap.hasFamilyCooldown = familyLoaded
@@ -103,7 +104,7 @@ func (s *Scheduler) loadRedisSelectionSnapshot(ctx context.Context, candidates [
 	return familyLoaded
 }
 
-func (s *Scheduler) loadFamilyCooldownSnapshot(ctx context.Context, candidates []*ent.Account, model string, snap *selectionSnapshot) {
+func (s *Scheduler) loadFamilyCooldownSnapshot(ctx context.Context, candidates []*routegraph.AccountNode, model string, snap *selectionSnapshot) {
 	if batch, ok := s.familyCooldown.(familyCooldownInCooldownBatchTracker); ok {
 		snap.familyCooldown = make(map[int]bool)
 		snap.hasFamilyCooldown = true
@@ -129,7 +130,7 @@ func (s *Scheduler) loadFamilyCooldownSnapshot(ctx context.Context, candidates [
 	}
 }
 
-func (s *Scheduler) loadedSelectionSnapshot(ctx context.Context, candidates []*ent.Account, model string, now time.Time) *selectionSnapshot {
+func (s *Scheduler) loadedSelectionSnapshot(ctx context.Context, candidates []*routegraph.AccountNode, model string, now time.Time) *selectionSnapshot {
 	snapshot := s.newSelectionSnapshot(ctx, candidates, model, now)
 	if snapshot.err != nil {
 		return snapshot
@@ -147,7 +148,7 @@ func (s *Scheduler) loadedSelectionSnapshot(ctx context.Context, candidates []*e
 	return snapshot
 }
 
-func hasOptionalLimits(accounts []*ent.Account) bool {
+func hasOptionalLimits(accounts []*routegraph.AccountNode) bool {
 	for _, a := range accounts {
 		if a != nil && (a.Extra["max_rpm"] != nil || a.Extra["max_sessions"] != nil || a.Extra["max_window_cost"] != nil) {
 			return true
@@ -174,7 +175,7 @@ func (snap *selectionSnapshot) loadSchedulability(ctx context.Context, s *Schedu
 	}
 }
 
-func (s *Scheduler) deferredConstraintCandidates(ctx context.Context, candidates []*ent.Account, model string, now time.Time, snapshot *selectionSnapshot) []*ent.Account {
+func (s *Scheduler) deferredConstraintCandidates(ctx context.Context, candidates []*routegraph.AccountNode, model string, now time.Time, snapshot *selectionSnapshot) []*ent.Account {
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -183,7 +184,7 @@ func (s *Scheduler) deferredConstraintCandidates(ctx context.Context, candidates
 		if acc == nil {
 			continue
 		}
-		if schedulabilityWithTransientAvoidance(acc, now) == NotSchedulable {
+		if schedulabilityWithTransientAvoidance(acc.Account, now) == NotSchedulable {
 			continue
 		}
 		if family := ModelFamily(acc.Platform, model); family != "" && s.familyCooldown != nil {
@@ -195,24 +196,24 @@ func (s *Scheduler) deferredConstraintCandidates(ctx context.Context, candidates
 				continue
 			}
 		}
-		if s.concurrencySchedulability(ctx, acc, snapshot) == NotSchedulable {
+		if s.concurrencySchedulability(ctx, acc.Account, snapshot) == NotSchedulable {
 			continue
 		}
-		out = append(out, acc)
+		out = append(out, acc.Account)
 	}
 	return out
 }
 
-func runtimeConstraintCandidates(candidates []*ent.Account, now time.Time) []*ent.Account {
+func runtimeConstraintCandidates(candidates []*routegraph.AccountNode, now time.Time) []*routegraph.AccountNode {
 	if len(candidates) == 0 {
 		return nil
 	}
 	for i, acc := range candidates {
-		if acc == nil || hardAffinitySchedulabilityWithTransientAvoidance(acc, now) == NotSchedulable {
-			out := make([]*ent.Account, i, len(candidates)-1)
+		if acc == nil || hardAffinitySchedulabilityWithTransientAvoidance(acc.Account, now) == NotSchedulable {
+			out := make([]*routegraph.AccountNode, i, len(candidates)-1)
 			copy(out, candidates[:i])
 			for _, other := range candidates[i+1:] {
-				if other != nil && hardAffinitySchedulabilityWithTransientAvoidance(other, now) != NotSchedulable {
+				if other != nil && hardAffinitySchedulabilityWithTransientAvoidance(other.Account, now) != NotSchedulable {
 					out = append(out, other)
 				}
 			}
@@ -222,7 +223,7 @@ func runtimeConstraintCandidates(candidates []*ent.Account, now time.Time) []*en
 	return candidates
 }
 
-func (s *Scheduler) selectionCurrentLoads(ctx context.Context, candidates []*ent.Account) map[int]int {
+func (s *Scheduler) selectionCurrentLoads(ctx context.Context, candidates []*routegraph.AccountNode) map[int]int {
 	ids := accountIDsFromCandidates(candidates)
 	result := make(map[int]int, len(ids))
 	if len(ids) == 0 {
@@ -240,7 +241,7 @@ func (s *Scheduler) selectionCurrentLoads(ctx context.Context, candidates []*ent
 	return loadConcurrencyCounts(ctx, s.rdb, ids, true)
 }
 
-func accountIDsFromCandidates(candidates []*ent.Account) []int {
+func accountIDsFromCandidates(candidates []*routegraph.AccountNode) []int {
 	ids := make([]int, 0, len(candidates))
 	ordered := true
 	for _, acc := range candidates {

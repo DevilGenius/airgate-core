@@ -548,9 +548,9 @@ func TestSnapshotAndNodeHelpers(t *testing.T) {
 		t.Fatal("matchesCategory accepted missing account category")
 	}
 
-	putAccountNode(nil, account)
-	putAccountNode(snapshot, nil)
-	putAccountNode(snapshot, &AccountNode{})
+	membershipIndex(nil).putAccountNode(nil, account)
+	membershipIndex(nil).putAccountNode(snapshot, nil)
+	membershipIndex(nil).putAccountNode(snapshot, &AccountNode{})
 	removeAccountNode(nil, 1)
 	removeAccountNode(snapshot, 0)
 

@@ -12,14 +12,13 @@ func TestHostCatalogSeparatesPermissionsAliasesAndProbeModels(t *testing.T) {
 	makeBundle := func(id int64, alias, physical string) *Snapshot {
 		c := fixture()
 		c.ID = id
-		c.Requests = []RequestModel{{Key: alias, PriceModel: "a", Models: []string{"b"}}}
-		c.Targets = c.Targets[:1]
-		c.Targets[0].UpstreamModel = physical
+		c.Requests = []RequestModel{{Key: alias, PriceModel: "a", Layers: c.Requests[0].Layers[:1]}}
+		c.Requests[0].Layers[0].Routes[0].UpstreamModel = physical
 		s, err := Compile(c, responsePaths{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.executors = map[string]execution.Executor{c.Targets[0].Platform: &capturedExecutor{}}
+		s.executors = map[string]execution.Executor{c.Requests[0].Layers[0].Routes[0].Platform: &capturedExecutor{}}
 		return s
 	}
 	public, private := makeBundle(1, "public", "Provider/NEW"), makeBundle(2, "secret", "Provider/Private")
@@ -28,7 +27,7 @@ func TestHostCatalogSeparatesPermissionsAliasesAndProbeModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	allow := func(id int64) bool { return id == 2 }
-	platform := fixture().Targets[0].Platform
+	platform := fixture().Requests[0].Layers[0].Routes[0].Platform
 	models, err := r.RequestModels(allow, platform, "generate")
 	if err != nil || !slices.Equal(models, []string{"public"}) {
 		t.Fatal(models, err)

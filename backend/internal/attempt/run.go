@@ -35,7 +35,9 @@ type AttemptRecord struct {
 	RequestID      string
 	AttemptID      string
 	BundleID       int64
-	TargetKey      string
+	RouteID        string
+	Pool           string
+	Layer          int
 	Platform       string
 	RequestedModel string
 	EffectiveModel string
@@ -125,24 +127,32 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	var err error
 	var lastErr error
 	var excluded []string
-	start, index, repairs := 0, 0, 0
+	start, index, repairs, layerAttempts := 0, 0, 0, 0
 	continuing := false
 	for count := 0; count < req.MaxAttempts; {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
 		if start >= len(plan.Candidates) {
-			break
+			if !plan.NextLayer() {
+				break
+			}
+			start = 0
 		}
 		if !continuing {
 			end := start + 1
 			for end < len(plan.Candidates) && plan.Candidates[start].Layer == plan.Candidates[end].Layer {
 				end++
 			}
+			// Repairs are pinned to an existing execution. Only fresh selections
+			// draw from the layer budget; every physical send uses the root budget.
+			if layerAttempts >= plan.Candidates[start].LayerAttempts {
+				start, layerAttempts, excluded = end, 0, nil
+				continue
+			}
 			selected, err = r.Resolver.Select(ctx, plan.Candidates[start:end], excluded)
 			if errors.Is(err, ErrNoCandidate) {
-				start = end
-				excluded = nil
+				start, layerAttempts, excluded = end, 0, nil
 				continue
 			}
 			if err != nil {
@@ -168,7 +178,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		attempt.Model = binding.UpstreamModel
 		record := AttemptRecord{
 			RequestID: req.RequestID, AttemptID: attempt.AttemptID, BundleID: plan.BundleID,
-			TargetKey: binding.TargetKey, Platform: binding.Platform, Effort: binding.Effort,
+			RouteID: binding.RouteID, Pool: binding.Pool, Layer: binding.Layer, Platform: binding.Platform, Effort: binding.Effort,
 			RequestedModel: plan.RequestedModel, EffectiveModel: binding.RegisteredModel,
 			ExecutionModel: binding.UpstreamModel, AccountID: attempt.Account.ID, Interface: attempt.Interface,
 		}
@@ -176,8 +186,11 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			return result, fmt.Errorf("persist attempt: %w", err)
 		}
 		count++
+		if !continuing {
+			layerAttempts++
+		}
 		// A continuation consumes one repair from the same root budget. It keeps
-		// the selected account/interface/Target; it is never passed to Select.
+		// the selected account/interface/route; it is never passed to Select.
 		control := Control{RemainingRepairs: req.MaxRepairs - repairs, AllowCommittedContinuation: selected.AllowCommittedContinuation}
 		result, err = r.Controller.Execute(ctx, selected.Executor, attempt, sink, control)
 		// Only validated terminal facts describe credential health. Admission,
@@ -271,7 +284,7 @@ func validateSelection(binding routingbundle.Binding, selected Selection, exclud
 		return err
 	}
 	if binding.Protocol != "auto" && req.Protocol != binding.Protocol {
-		return errors.New("resolver changed fixed target protocol")
+		return errors.New("resolver changed fixed route protocol")
 	}
 	return nil
 }

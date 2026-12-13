@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"time"
 
@@ -39,8 +38,8 @@ func (p *Publisher) discover(ctx context.Context, catalog Catalog) (Validation, 
 		if v == nil {
 			return nil, nil, errors.New("discovery returned no validator")
 		}
-		for _, target := range catalog.Targets {
-			if !target.Enabled {
+		for target := range catalog.Routes() {
+			if target.Disabled {
 				continue
 			}
 			if target.Platform == "" || executors[target.Platform] == nil {
@@ -148,7 +147,7 @@ func (p *Publisher) reconcile(ctx context.Context, full bool) (err error) {
 		return err
 	}
 	if !slices.EqualFunc(bindings, latest, func(left, right GroupBinding) bool {
-		return left.GroupID == right.GroupID && left.BundleID == right.BundleID && left.Revision == right.Revision && maps.Equal(left.Priorities, right.Priorities)
+		return left.GroupID == right.GroupID && left.BundleID == right.BundleID && left.Revision == right.Revision
 	}) {
 		return errors.New("group bindings changed during snapshot load; retry reconciliation")
 	}

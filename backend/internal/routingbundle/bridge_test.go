@@ -72,10 +72,10 @@ func TestPiStrictResponsesToMessages(t *testing.T) {
 
 func TestAutoBridgeCompilesOnlyStandardEndpoints(t *testing.T) {
 	catalog, descs := discoveryFixture(t)
-	catalog.Targets = catalog.Targets[:1]
-	catalog.Targets[0].Protocol = ""
+	catalog.Requests[0].Layers = catalog.Requests[0].Layers[:1]
+	catalog.Requests[0].Layers[0].Routes[0].Protocol = ""
 	catalog.Contracts = []Contract{{Key: "healthy", MinSuccessRate: .95}}
-	catalog.Requests = []RequestModel{{Key: "public", PriceModel: "a", Contract: "healthy"}}
+	catalog.Requests = []RequestModel{{Key: "public", PriceModel: "a", Contract: "healthy", Layers: catalog.Requests[0].Layers}}
 	template := &descs["openai"].Templates[0]
 	endpoint := func(id protocol.ID, path string) execution.Endpoint {
 		return execution.Endpoint{Interface: protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, HTTPPaths: []string{path}, MeterScheme: "tokens", MeterVersion: 1}
@@ -108,7 +108,7 @@ func TestAutoBridgeCompilesOnlyStandardEndpoints(t *testing.T) {
 			}
 		}
 	}
-	catalog.Targets[0].Protocol = "bps"
+	catalog.Requests[0].Layers[0].Routes[0].Protocol = "bps"
 	d, _ := NewDiscovery(descs)
 	s, err := Compile(catalog, d)
 	if err != nil {

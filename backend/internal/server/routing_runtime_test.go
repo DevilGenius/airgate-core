@@ -28,7 +28,7 @@ func TestRoutingIngressIsAttachedButEmptyRuntimeRemainsUnready(t *testing.T) {
 }
 
 func TestCatalogPlatformsSortedAndDeduplicated(t *testing.T) {
-	got := (routingbundle.Catalog{Targets: []routingbundle.Target{{Platform: "b", Enabled: true}, {Platform: "a", Enabled: true}, {Platform: "b", Enabled: true}, {Platform: "inactive"}}}).ExecutionPlatforms()
+	got := (routingbundle.Catalog{Requests: []routingbundle.RequestModel{{Layers: []routingbundle.RouteLayer{{Routes: []routingbundle.Route{{Platform: "b"}, {Platform: "a"}, {Platform: "b"}, {Platform: "inactive", Disabled: true}}}}}}}).ExecutionPlatforms()
 	if !reflect.DeepEqual(got, []string{"a", "b"}) {
 		t.Fatal(got)
 	}

@@ -70,7 +70,6 @@ func TestAccountStoreCRUDListsAndAggregates(t *testing.T) {
 		Type:           "oauth",
 		Credentials:    map[string]string{"access_token": "token"},
 		ModelPolicy:    modelpolicy.Policy{Allow: []string{"gpt-*"}},
-		Priority:       80,
 		MaxConcurrency: 12,
 		ProxyID:        &proxyID,
 		RateMultiplier: &rate,
@@ -136,7 +135,7 @@ func TestAccountStoreCRUDListsAndAggregates(t *testing.T) {
 	groupID := group.ID
 	proxyFilterID := proxy.ID
 	list, total, err := store.List(ctx, appaccount.ListFilter{
-		Page: 1, PageSize: 20, GroupIDs: []int{groupID}, ProxyIDs: []int{proxyFilterID}, State: "active", IDs: []int{created.ID},
+		Page: 1, PageSize: 20, GroupID: groupID, ProxyIDs: []int{proxyFilterID}, State: "active", IDs: []int{created.ID},
 	})
 	if err != nil {
 		t.Fatalf("List grouped/proxied returned error: %v", err)
@@ -178,14 +177,13 @@ func TestAccountStoreCRUDListsAndAggregates(t *testing.T) {
 	newCredentials := map[string]string{"api_key": "sk-updated"}
 	newPolicy := modelpolicy.Policy{Deny: []string{"gpt-4*"}}
 	newState := "disabled"
-	newPriority := 7
 	newMaxConcurrency := 2
 	newRate := 2.5
 	newPool := false
 	otherProxyID := int64(otherProxy.ID)
 	updated, err := store.Update(ctx, created.ID, appaccount.UpdateInput{
 		Name: &newName, Type: &newType, Credentials: newCredentials, ModelPolicy: &newPolicy,
-		State: &newState, Priority: &newPriority, MaxConcurrency: &newMaxConcurrency,
+		State: &newState, MaxConcurrency: &newMaxConcurrency,
 		RateMultiplier: &newRate, UpstreamIsPool: &newPool,
 		GroupIDs: []int64{int64(otherGroup.ID)}, HasGroupIDs: true,
 		ProxyID: &otherProxyID, HasProxyID: true,
@@ -195,7 +193,7 @@ func TestAccountStoreCRUDListsAndAggregates(t *testing.T) {
 		t.Fatalf("Update returned error: %v", err)
 	}
 	if updated.Name != newName || updated.Type != newType || updated.State != newState ||
-		updated.Priority != newPriority || updated.MaxConcurrency != newMaxConcurrency ||
+		updated.MaxConcurrency != newMaxConcurrency ||
 		updated.RateMultiplier != newRate || updated.UpstreamIsPool ||
 		len(updated.GroupIDs) != 1 || updated.GroupIDs[0] != int64(otherGroup.ID) ||
 		updated.Proxy == nil || updated.Proxy.ID != otherProxy.ID ||
@@ -312,7 +310,6 @@ func TestAccountStoreCRUDListsAndAggregates(t *testing.T) {
 		Platform:       "openai",
 		Type:           "oauth",
 		Credentials:    map[string]string{"access_token": "restored-token", "email": " Account@Example.COM "},
-		Priority:       90,
 		MaxConcurrency: 8,
 	})
 	if err != nil {

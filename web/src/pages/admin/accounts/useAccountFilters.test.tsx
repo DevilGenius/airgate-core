@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); window.localStorage.clear(); window.history.replace
 
 it('persists all structured filter dimensions and restores them without a URL', () => {
   const expected = normalizeAccountFilters({ keyword: 'alice', platforms: ['kiro', 'openai'], accountTypes: ['apikey'],
-    plans: [{ platform: 'openai', key: 'plus' }], groupIds: [2, 1], ungrouped: true,
+    plans: [{ platform: 'openai', key: 'plus' }], group: 2,
     states: ['disabled', 'working'], proxyIds: [8, 3], prioritySort: 'asc' });
   const first = renderHook(useAccountFilters);
   act(() => first.result.current.updateFilters(expected));
@@ -33,15 +33,15 @@ it('atomically merges rapid independent changes and persists explicit clearing',
   const { result, unmount } = renderHook(useAccountFilters);
   act(() => {
     result.current.updateFilters({ accountTypes: ['oauth'] });
-    result.current.updateFilters({ platforms: ['openai'], groupIds: [2] });
+    result.current.updateFilters({ platforms: ['openai'], group: 2 });
     result.current.updateFilters({ plans: [{ platform: 'openai', key: 'plus' }] });
   });
-  expect(result.current.filters).toMatchObject({ accountTypes: ['oauth'], platforms: ['openai'], groupIds: [2], plans: [{ platform: 'openai', key: 'plus' }] });
-  act(() => result.current.updateFilters({ accountTypes: [NO_ACCOUNT_FILTER], platforms: [NO_ACCOUNT_FILTER], plans: [], groupIds: [], states: [], proxyIds: [] }));
+  expect(result.current.filters).toMatchObject({ accountTypes: ['oauth'], platforms: ['openai'], group: 2, plans: [{ platform: 'openai', key: 'plus' }] });
+  act(() => result.current.updateFilters({ accountTypes: [NO_ACCOUNT_FILTER], platforms: [NO_ACCOUNT_FILTER], plans: [], group: null, states: [], proxyIds: [] }));
   unmount();
   window.history.replaceState(null, '', '/admin/accounts');
   const restored = renderHook(useAccountFilters);
-  expect(restored.result.current.filters).toMatchObject({ accountTypes: [NO_ACCOUNT_FILTER], plans: [], groupIds: [], platforms: [NO_ACCOUNT_FILTER] });
+  expect(restored.result.current.filters).toMatchObject({ accountTypes: [NO_ACCOUNT_FILTER], plans: [], group: null, platforms: [NO_ACCOUNT_FILTER] });
   expect(accountFiltersToQuery(restored.result.current.filters)).toMatchObject({ account_type: NO_ACCOUNT_FILTER, platform: NO_ACCOUNT_FILTER });
 });
 

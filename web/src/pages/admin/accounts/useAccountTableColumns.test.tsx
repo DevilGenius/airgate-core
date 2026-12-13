@@ -1,5 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState, type ReactNode } from 'react';
@@ -12,9 +11,9 @@ import { queryKeys } from '../../../shared/queryKeys';
 import type { AccountResp } from '../../../shared/types';
 
 const mocks = vi.hoisted(() => ({
-  groupPriorities: vi.fn(),
+  groupMembers: vi.fn(),
   refreshToken: vi.fn(),
-  saveGroupPriority: vi.fn(),
+  saveGroupMembers: vi.fn(),
   toast: vi.fn(),
   update: vi.fn(),
   usageOne: vi.fn(),
@@ -44,7 +43,7 @@ vi.mock('../../../shared/api/accounts', () => ({
 }));
 
 vi.mock('../../../shared/api/routing', () => ({
-  routingApi: { groupPriorities: mocks.groupPriorities, saveGroupPriority: mocks.saveGroupPriority },
+  routingApi: { groupMembers: mocks.groupMembers, saveGroupMembers: mocks.saveGroupMembers },
 }));
 
 const account: AccountResp = {
@@ -56,9 +55,8 @@ const account: AccountResp = {
   credentials: { access_token: 'token', plan_type: 'free' },
   model_policy: {},
   state: 'active',
-  priority: 0,
   max_concurrency: 4,
-  scheduling_weight: 100, current_concurrency: 0,
+  current_concurrency: 0,
   rate_multiplier: 1,
   upstream_is_pool: false,
   group_ids: [],
@@ -66,13 +64,14 @@ const account: AccountResp = {
   updated_at: '',
 };
 
-function Harness({ usageData, row = account, groupMap = new Map(), columnKey = 'usage_window' }: {
+function Harness({ usageData, row = account, groupID = null, groupMap = new Map(), columnKey = 'usage_window' }: {
   usageData: AccountUsageData;
   row?: AccountResp;
+  groupID?: number | null;
   groupMap?: Map<number, string>;
   columnKey?: string;
 }) {
-  const { priorityColumn } = useAccountPriorityColumn(groupMap);
+  const { priorityColumn } = useAccountPriorityColumn(groupID);
   const [sortDir, setSortDir] = useState<AccountTableSortDirection>();
   const { columns, rowMetaById } = useAccountTableColumns({
     accountPoolAdjustmentPlans: parseAccountPoolAdjustmentPlans(''),
@@ -110,7 +109,7 @@ function Harness({ usageData, row = account, groupMap = new Map(), columnKey = '
 
 function RecentUsageHarness({ row }: { row: AccountResp }) {
   const groupMap = new Map<number, string>();
-  const { priorityColumn } = useAccountPriorityColumn(groupMap);
+  const { priorityColumn } = useAccountPriorityColumn(null);
   const { columns } = useAccountTableColumns({
     accountPoolAdjustmentPlans: parseAccountPoolAdjustmentPlans(''),
     showAccountPoolAdjustedBaseFiveHour: false,
@@ -135,156 +134,73 @@ function RecentUsageHarness({ row }: { row: AccountResp }) {
   return recentUsageColumn.render(row) as ReactNode;
 }
 
-describe('inline default priority', () => {
-  beforeEach(() => {
-    mocks.update.mockReset().mockResolvedValue(undefined);
-    mocks.toast.mockClear();
-  });
-
-  function mountPriority() {
-    const client = new QueryClient();
-    const queryKey = queryKeys.accounts({ page: 1 });
-    const row = { ...account, priority: 12, group_ids: [7, 8] };
-    const page = { list: [row], total: 1, page: 1, page_size: 20 };
-    client.setQueryData(queryKey, page);
-    render(
-      <QueryClientProvider client={client}>
-        <Harness usageData={{ accounts: {} }} columnKey="priority" row={row} />
-      </QueryClientProvider>,
-    );
-    const trigger = screen.getByRole('button', { name: 'accounts.edit_default_priority' });
-    const slot = trigger.parentElement;
-    fireEvent.click(within(trigger).getByText('accounts.scheduling_weight_value'));
-    return { client, queryKey, page, slot, input: screen.getByRole('spinbutton') };
-  }
-
-  it('writes just the priority, including zero, and refreshes the cached value', async () => {
-    const { client, queryKey, page, input, slot } = mountPriority();
-    expect(input).toHaveFocus();
-    expect(slot).toContainElement(input);
-    expect(slot).toContainElement(screen.getByText('accounts.scheduling_weight_value'));
-    expect(screen.queryByRole('button', { name: 'common.save' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'common.cancel' })).not.toBeInTheDocument();
-    fireEvent.change(input, { target: { value: '0' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-    fireEvent.blur(input);
-    expect((await screen.findByRole('button', { name: 'accounts.edit_default_priority' })).parentElement).toBe(slot);
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(1, { priority: 0 });
-    expect(client.getQueryData(queryKey)).toEqual({ ...page, list: [{ ...page.list[0], priority: 0 }] });
-  });
-
-  it('blocks invalid values and cancels on Escape without updating', () => {
-    const { input } = mountPriority();
-    for (const value of ['', '1.5', '100000']) {
-      fireEvent.change(input, { target: { value } });
-      expect(input).toHaveAttribute('aria-invalid', 'true');
-      fireEvent.keyDown(input, { key: 'Enter' });
-      expect(input).toBeInTheDocument();
-    }
-    fireEvent.change(input, { target: { value: '-5' } });
-    expect(input).toHaveAttribute('aria-invalid', 'false');
-    fireEvent.keyDown(input, { key: 'Escape' });
-    expect(screen.getByRole('button', { name: 'accounts.edit_default_priority' })).toHaveFocus();
-    expect(mocks.update).not.toHaveBeenCalled();
-  });
-
-  it('retains the draft for retry without changing the cached value on failure', async () => {
-    mocks.update.mockRejectedValueOnce(new Error('Update failed'));
-    const { client, queryKey, page, input } = mountPriority();
-    fireEvent.change(input, { target: { value: '-5' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(input).toHaveAttribute('aria-busy', 'false'));
-    expect(mocks.toast).toHaveBeenCalledWith('error', 'Update failed');
-    expect(input).toHaveValue(-5);
-    expect(client.getQueryData(queryKey)).toEqual(page);
-  });
-});
-
 describe('inline group priority', () => {
-  const groups = new Map([[7, 'Production'], [8, 'Staging'], [9, 'Other']]);
-
-  beforeEach(() => {
-    mocks.update.mockReset();
-    mocks.groupPriorities.mockReset();
-    mocks.saveGroupPriority.mockReset();
-    mocks.toast.mockClear();
-  });
-
-  function mountPriorityScope() {
-    const user = userEvent.setup();
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const row = { ...account, priority: 12, group_ids: [7, 8] };
-    render(
+  function setup(groupID: number | null, priority?: number) {
+    const client = new QueryClient();
+    const view = (id: number | null, value?: number) => (
       <QueryClientProvider client={client}>
-        <Harness usageData={{ accounts: {} }} columnKey="priority" row={row} groupMap={groups} />
-      </QueryClientProvider>,
+        <Harness usageData={{ accounts: {} }} columnKey="priority" groupID={id}
+          row={{ ...account, group_ids: [7, 8], group_priority: value }} />
+      </QueryClientProvider>
     );
-    const scope = screen.getByRole('button', { name: /accounts.priority_scope/ });
-    const selectScope = async (name: string) => {
-      await user.click(scope);
-      await user.click(await screen.findByRole('menuitemradio', { name }));
-    };
-    return { scope, selectScope };
+    const { rerender } = render(view(groupID, priority));
+    return { client, change: (id: number | null, value?: number) => rerender(view(id, value)) };
   }
 
-  it('switches scopes without carrying drafts or enabling edits for nonmembers', async () => {
-    mocks.groupPriorities.mockImplementation(async (id: number) => ({
-      items: id === 9 ? [] : [{ id: 1, override: id === 7 ? 0 : null }],
-    }));
-    const { scope, selectScope } = mountPriorityScope();
-    expect(scope).toHaveTextContent('accounts.default_priority');
-    expect(mocks.groupPriorities).not.toHaveBeenCalled();
-    await selectScope('Production');
-    expect(scope).toHaveTextContent('Production');
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('shows a dash with no edit or sort outside a concrete group', () => {
+    setup(null);
+    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /priority/ })).toBeNull();
+  });
+
+  it('uses the projected value, supports sorting and discards drafts on group change', () => {
+    const { change } = setup(7, 0);
     const sort = screen.getByRole('button', { name: 'accounts.group_priority' });
     fireEvent.click(sort);
     expect(sort.closest('th')).toHaveAttribute('aria-sort', 'descending');
-    const override = await screen.findByRole('button', { name: 'accounts.edit_group_priority' });
-    expect(within(override).getByText('0')).toBeInTheDocument();
-    fireEvent.click(override);
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '-9' } });
-    fireEvent.keyDown(screen.getByRole('spinbutton'), { key: 'Escape' });
-
-    await selectScope('Staging');
-    const stagingSort = screen.getByRole('button', { name: 'accounts.group_priority' });
-    fireEvent.click(stagingSort);
-    expect(stagingSort.closest('th')).toHaveAttribute('aria-sort', 'ascending');
-    expect(await screen.findByText('accounts.priority_inherited')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'accounts.edit_group_priority' })).toHaveTextContent(/12/);
-    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
-    expect(mocks.saveGroupPriority).not.toHaveBeenCalled();
-
-    await selectScope('Other');
-    expect(await screen.findByTitle('accounts.priority_not_in_group')).toHaveTextContent('—');
-    expect(screen.queryByRole('button', { name: 'accounts.edit_group_priority' })).not.toBeInTheDocument();
-    await selectScope('accounts.default_priority');
-    const defaultPriority = screen.getByRole('button', { name: 'accounts.edit_default_priority' });
-    expect(within(defaultPriority).getByText('12')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('0'));
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '20' } });
+    change(8, -3);
+    expect(screen.queryByRole('spinbutton')).toBeNull();
+    expect(screen.getByText('-3')).toBeInTheDocument();
+    expect(mocks.groupMembers).not.toHaveBeenCalled();
+    expect(mocks.saveGroupMembers).not.toHaveBeenCalled();
   });
 
-  it('saves only the selected group override and clears it back to inheritance', async () => {
-    let override: number | null = null;
-    mocks.groupPriorities.mockImplementation(async () => ({ items: [{ id: 1, override }] }));
-    mocks.saveGroupPriority.mockImplementation(async (_groupID, _accountID, priority: number | null) => {
-      override = priority;
-      return { snapshot_loaded: true };
-    });
-    const { selectScope } = mountPriorityScope();
-    await selectScope('Production');
-    fireEvent.click(await screen.findByRole('button', { name: 'accounts.edit_group_priority' }));
-    expect(screen.getByRole('spinbutton')).toHaveValue(null);
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '-5' } });
-    fireEvent.blur(screen.getByRole('spinbutton'));
-
-    const saved = await screen.findByRole('button', { name: 'accounts.edit_group_priority' });
-    expect(within(saved).getByText('-5')).toBeInTheDocument();
-    expect(mocks.saveGroupPriority).toHaveBeenNthCalledWith(1, 7, 1, -5);
-    fireEvent.click(saved);
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '' } });
-    fireEvent.keyDown(screen.getByRole('spinbutton'), { key: 'Enter' });
-    expect(await screen.findByText('accounts.priority_inherited')).toBeInTheDocument();
-    expect(mocks.saveGroupPriority).toHaveBeenNthCalledWith(2, 7, 1, null);
+  it('writes zero to the selected group only and invalidates its pages', async () => {
+    const { client } = setup(7, -5);
+    const key = (group_id: number) => queryKeys.accounts({ group_id, page: 2 });
+    for (const id of [7, 8]) client.setQueryData(key(id), {});
+    mocks.saveGroupMembers.mockResolvedValueOnce({ snapshot_loaded: true });
+    fireEvent.click(screen.getByText('-5'));
+    const input = screen.getByRole('spinbutton');
+    for (const value of ['', '100000', '-99999.5']) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(mocks.saveGroupMembers).not.toHaveBeenCalled();
+    }
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('spinbutton')).toBeNull());
+    expect(mocks.saveGroupMembers).toHaveBeenCalledExactlyOnceWith(7, [{ account_id: 1, priority: 0 }]);
+    expect(client.getQueryState(key(7))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(key(8))?.isInvalidated).toBe(false);
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed edit for retry and cancels on Escape', async () => {
+    setup(7, 50);
+    mocks.saveGroupMembers.mockRejectedValueOnce(new Error('failed'));
+    fireEvent.click(screen.getByText('50'));
+    const input = screen.getByRole('spinbutton');
+    fireEvent.change(input, { target: { value: '-5' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('error', 'failed'));
+    expect(input).toHaveValue(-5);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.getByText('50')).toBeInTheDocument();
   });
 });
 

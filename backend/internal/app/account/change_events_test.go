@@ -25,7 +25,6 @@ func TestAccountChangesPublishOnlyAfterPersistence(t *testing.T) {
 		extra map[string]any
 		err   error
 	}{
-		{"zero priority and weight", UpdateInput{Priority: &zero, SchedulingWeight: &zero}, nil, nil},
 		{"zero capacity", UpdateInput{MaxConcurrency: &zero}, nil, nil},
 		{"disabled demotion threshold", UpdateInput{ModelDowngradeThreshold: &threshold}, nil, nil},
 		{"normal cognition", UpdateInput{CognitionDegraded: &no}, map[string]any{"cognition_degraded": false}, nil},
@@ -58,9 +57,6 @@ func TestAccountChangesPublishOnlyAfterPersistence(t *testing.T) {
 			if tc.input.MaxConcurrency != nil && (patch.MaxConcurrency == nil || *patch.MaxConcurrency != 0) {
 				t.Fatal("lost zero capacity")
 			}
-			if tc.input.Priority != nil && (patch.Priority == nil || *patch.Priority != 0 || patch.SchedulingWeight == nil || *patch.SchedulingWeight != 0) {
-				t.Fatal("lost zero values")
-			}
 			if tc.input.CognitionDegraded != nil && (patch.Cognition == nil || patch.Cognition.Degraded == nil || *patch.Cognition.Degraded) {
 				t.Fatal("lost false result")
 			}
@@ -74,19 +70,19 @@ func TestAccountChangesPublishOnlyAfterPersistence(t *testing.T) {
 	}
 }
 
-func TestBulkPriorityAndClearCognitionUseChangePublisher(t *testing.T) {
+func TestBulkMaxConcurrencyAndClearCognitionUseChangePublisher(t *testing.T) {
 	recorder := &accountChangeRecorder{}
 	repo := stubRepository{update: func(_ context.Context, id int, input UpdateInput) (Account, error) {
 		value := Account{ID: id}
-		if input.Priority != nil {
-			value.Priority = *input.Priority
+		if input.MaxConcurrency != nil {
+			value.MaxConcurrency = *input.MaxConcurrency
 		}
 		return value, nil
 	}}
 	service := NewService(repo, nil, nil, nil)
 	service.SetAccountChangePublisher(recorder)
-	priority := 25
-	result := service.BulkUpdate(t.Context(), BulkUpdateInput{IDs: []int{7, 8}, Priority: &priority})
+	capacity := 25
+	result := service.BulkUpdate(t.Context(), BulkUpdateInput{IDs: []int{7, 8}, MaxConcurrency: &capacity})
 	if len(result.SuccessIDs) != 2 || len(recorder.patches) != 2 {
 		t.Fatalf("result=%+v patches=%+v", result, recorder.patches)
 	}

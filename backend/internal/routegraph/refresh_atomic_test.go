@@ -42,10 +42,10 @@ func TestLateRefreshCannotRestoreRevokedCredential(t *testing.T) {
 	if err := <-finished; err != nil {
 		t.Fatal(err)
 	}
-	if reads != 2 || Group(1).CredentialAccount(7, "openai", "apikey", "m") != nil {
+	if reads != 2 || Group(1).CredentialAccount(7, "openai", "apikey", "default", "m") != nil {
 		t.Fatal("late read restored revoked membership", reads)
 	}
-	if before.groupsByID[1].CredentialAccount(7, "openai", "apikey", "m") != a {
+	if before.groupsByID[1].CredentialAccount(7, "openai", "apikey", "default", "m").Account != a {
 		t.Fatal("prior snapshot was mutated")
 	}
 }

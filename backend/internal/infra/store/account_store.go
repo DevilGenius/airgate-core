@@ -76,18 +76,8 @@ func applyAccountListFilters(query *ent.AccountQuery, filter appaccount.ListFilt
 	} else if len(typePredicates) > 1 {
 		query = query.Where(entaccount.Or(typePredicates...))
 	}
-	// 分组并集：属于任一选中分组，或与"未分组"组合时取 OR。
-	groupPredicates := make([]predicate.Account, 0, 2)
-	if len(filter.GroupIDs) > 0 {
-		groupPredicates = append(groupPredicates, entaccount.HasGroupsWith(entgroup.IDIn(filter.GroupIDs...)))
-	}
 	if filter.Ungrouped {
-		groupPredicates = append(groupPredicates, entaccount.Not(entaccount.HasGroups()))
-	}
-	if len(groupPredicates) == 1 {
-		query = query.Where(groupPredicates[0])
-	} else if len(groupPredicates) > 1 {
-		query = query.Where(entaccount.Or(groupPredicates...))
+		query = query.Where(entaccount.Not(entaccount.HasGroups()))
 	}
 	if len(filter.ProxyIDs) > 0 {
 		query = query.Where(entaccount.HasProxyWith(entproxy.IDIn(filter.ProxyIDs...)))
@@ -114,33 +104,23 @@ func splitCommaSeparated(raw string) []string {
 }
 
 func applyAccountListOrder(query *ent.AccountQuery, filter appaccount.ListFilter) *ent.AccountQuery {
-	if !strings.EqualFold(strings.TrimSpace(filter.SortBy), "priority") {
-		return query.Order(ent.Desc(entaccount.FieldCreatedAt))
+	if filter.GroupID <= 0 {
+		return query.Order(ent.Desc(entaccount.FieldCreatedAt, entaccount.FieldID))
 	}
-	order, direction := ent.Desc, " DESC"
-	if strings.EqualFold(strings.TrimSpace(filter.SortDir), "asc") {
-		order, direction = ent.Asc, " ASC"
-	}
-	if filter.SortGroupID <= 0 {
-		return query.Order(order(entaccount.FieldPriority, entaccount.FieldCreatedAt, entaccount.FieldID))
-	}
+	// A unique membership join projects just this page's priorities. No second
+	// inventory query and no possibility of sorting by a different group.
 	return query.Unique(false).Order(func(selector *sql.Selector) {
-		membership := sql.Table(entaccount.GroupsTable).As("priority_membership")
-		override := sql.Table("routing_group_account_priorities").As("priority_override")
-		selector.LeftJoin(membership).OnP(sql.And(
-			sql.ColumnsEQ(membership.C("account_id"), selector.C(entaccount.FieldID)),
-			sql.EQ(membership.C("group_id"), filter.SortGroupID),
-		))
-		selector.LeftJoin(override).OnP(sql.And(
-			sql.ColumnsEQ(override.C("account_id"), membership.C("account_id")),
-			sql.ColumnsEQ(override.C("group_id"), membership.C("group_id")),
-		))
-		selector.OrderExprFunc(func(expr *sql.Builder) {
-			expr.WriteString("CASE WHEN ").Ident(membership.C("account_id")).WriteString(" IS NOT NULL THEN COALESCE(").
-				Ident(override.C("priority")).WriteString(", ").Ident(selector.C(entaccount.FieldPriority)).
-				WriteString(") END").WriteString(direction).WriteString(" NULLS LAST")
-		})
-	}, order(entaccount.FieldCreatedAt, entaccount.FieldID))
+		membership := sql.Table(entaccount.GroupsTable).As("member")
+		selector.Join(membership).OnP(sql.And(sql.ColumnsEQ(membership.C("account_id"), selector.C(entaccount.FieldID)), sql.EQ(membership.C("group_id"), filter.GroupID)))
+		selector.AppendSelectAs(membership.C("routing_priority"), "group_priority")
+		if strings.EqualFold(filter.SortBy, "priority") {
+			direction := " DESC"
+			if strings.EqualFold(filter.SortDir, "asc") {
+				direction = " ASC"
+			}
+			selector.OrderExprFunc(func(expr *sql.Builder) { expr.Ident(membership.C("routing_priority")).WriteString(direction) })
+		}
+	}, ent.Desc(entaccount.FieldCreatedAt, entaccount.FieldID))
 }
 
 func accountCredentialStringMatches(filter appaccount.CredentialStringFilter) predicate.Account {
@@ -249,7 +229,13 @@ func nonEmptyStrings(values []string) []string {
 func (s *AccountStore) List(ctx context.Context, filter appaccount.ListFilter) ([]appaccount.Account, int64, error) {
 	query := applyAccountListFilters(accountscope.Query(s.db), filter)
 
-	total, err := query.Count(ctx)
+	// Count does not run the page's membership join. Avoid a redundant
+	// HasGroupsWith subquery on the projected page itself.
+	countQuery := query
+	if filter.GroupID > 0 {
+		countQuery = query.Clone().Where(entaccount.HasGroupsWith(entgroup.IDEQ(filter.GroupID)))
+	}
+	total, err := countQuery.Count(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -264,7 +250,28 @@ func (s *AccountStore) List(ctx context.Context, filter appaccount.ListFilter) (
 		return nil, 0, err
 	}
 
-	return mapAccounts(accounts), int64(total), nil
+	result, err := mapAccountList(accounts, filter.GroupID)
+	return result, int64(total), err
+}
+
+func mapAccountList(accounts []*ent.Account, groupID int) ([]appaccount.Account, error) {
+	result := mapAccounts(accounts)
+	if groupID <= 0 {
+		return result, nil
+	}
+	for i, account := range accounts {
+		value, err := account.Value("group_priority")
+		if err != nil {
+			return nil, err
+		}
+		priority, ok := value.(int64)
+		if !ok {
+			return nil, fmt.Errorf("unexpected membership priority type %T", value)
+		}
+		n := int(priority)
+		result[i].GroupPriority = &n
+	}
+	return result, nil
 }
 
 // ListAll 查询符合筛选条件的全部账号（不分页，用于导出）。
@@ -279,7 +286,7 @@ func (s *AccountStore) ListAll(ctx context.Context, filter appaccount.ListFilter
 		return nil, err
 	}
 
-	return mapAccounts(accounts), nil
+	return mapAccountList(accounts, filter.GroupID)
 }
 
 // ListFreeAccountMetadata 只读取 Free 汇总和 401 子集所需字段，不加载任何边或运行态字段。
@@ -317,38 +324,6 @@ func (s *AccountStore) ListFreeAccountMetadata(ctx context.Context, platform str
 			account.Email = &email
 		}
 		result = append(result, account)
-	}
-	return result, nil
-}
-
-// OccupiedPriorities 返回现有未删除账号按优先级聚合后的占用数量。
-// excludeIDs 用于批量更新：本次目标账号将在序列分配中重新定位，不能把旧位置算作占用。
-func (s *AccountStore) OccupiedPriorities(ctx context.Context, excludeIDs []int) (map[int]int, error) {
-	query := accountscope.Query(s.db)
-	if len(excludeIDs) > 0 {
-		query = query.Where(entaccount.IDNotIn(excludeIDs...))
-	}
-	return aggregateOccupiedPriorities(ctx, query)
-}
-
-// OccupiedEnabledPriorities 返回现有未删除且启用账号按优先级聚合后的占用数量。
-// disabled 账号（包括 401/402 等凭证失效和手动关闭）不参与配置导入的序列分配。
-func (s *AccountStore) OccupiedEnabledPriorities(ctx context.Context) (map[int]int, error) {
-	query := accountscope.Query(s.db).Where(entaccount.StateNEQ(entaccount.StateDisabled))
-	return aggregateOccupiedPriorities(ctx, query)
-}
-
-func aggregateOccupiedPriorities(ctx context.Context, query *ent.AccountQuery) (map[int]int, error) {
-	var rows []struct {
-		Priority int `json:"priority"`
-		Count    int `json:"count"`
-	}
-	if err := query.GroupBy(entaccount.FieldPriority).Aggregate(ent.Count()).Scan(ctx, &rows); err != nil {
-		return nil, err
-	}
-	result := make(map[int]int, len(rows))
-	for _, row := range rows {
-		result[row.Priority] = row.Count
 	}
 	return result, nil
 }
@@ -565,11 +540,9 @@ func (s *AccountStore) Create(ctx context.Context, input appaccount.CreateInput)
 				SetModelPolicy(cloneModelPolicy(input.ModelPolicy)).
 				SetState(entaccount.StateActive).
 				ClearStateUntil().
-				SetPriority(input.Priority).
 				SetMaxConcurrency(input.MaxConcurrency).
 				SetRateMultiplier(rateMultiplier).
 				SetModelDowngradeThreshold(input.ModelDowngradeThreshold).
-				SetNillableSchedulingWeight(input.SchedulingWeight).
 				SetErrorMsg("").
 				SetUpstreamIsPool(input.UpstreamIsPool).
 				ClearDeletedAt().
@@ -615,11 +588,9 @@ func (s *AccountStore) Create(ctx context.Context, input appaccount.CreateInput)
 			SetType(input.Type).
 			SetCredentials(cloneCredentials(input.Credentials)).
 			SetModelPolicy(cloneModelPolicy(input.ModelPolicy)).
-			SetPriority(input.Priority).
 			SetMaxConcurrency(input.MaxConcurrency).
 			SetRateMultiplier(rateMultiplier).
 			SetModelDowngradeThreshold(input.ModelDowngradeThreshold).
-			SetNillableSchedulingWeight(input.SchedulingWeight).
 			SetUpstreamIsPool(input.UpstreamIsPool)
 
 		if input.Extra != nil {
@@ -796,17 +767,11 @@ func (s *AccountStore) Update(ctx context.Context, id int, input appaccount.Upda
 	if input.ErrorMsg != nil {
 		builder = builder.SetErrorMsg(*input.ErrorMsg)
 	}
-	if input.Priority != nil {
-		builder = builder.SetPriority(*input.Priority)
-	}
 	if input.MaxConcurrency != nil {
 		builder = builder.SetMaxConcurrency(*input.MaxConcurrency)
 	}
 	if input.RateMultiplier != nil {
 		builder = builder.SetRateMultiplier(*input.RateMultiplier)
-	}
-	if input.SchedulingWeight != nil {
-		builder = builder.SetSchedulingWeight(*input.SchedulingWeight)
 	}
 	if input.ModelDowngradeThreshold != nil {
 		builder = builder.SetModelDowngradeThreshold(*input.ModelDowngradeThreshold)
@@ -1341,24 +1306,24 @@ func mapAccounts(accounts []*ent.Account) []appaccount.Account {
 
 func mapAccount(item *ent.Account) appaccount.Account {
 	result := appaccount.Account{
-		ID:                      item.ID,
-		Name:                    item.Name,
-		Platform:                item.Platform,
-		Type:                    item.Type,
-		Credentials:             cloneCredentials(item.Credentials),
-		ModelPolicy:             cloneModelPolicy(item.ModelPolicy),
-		State:                   item.State.String(),
-		Priority:                item.Priority,
+		ID:          item.ID,
+		Name:        item.Name,
+		Platform:    item.Platform,
+		Type:        item.Type,
+		Credentials: cloneCredentials(item.Credentials),
+		ModelPolicy: cloneModelPolicy(item.ModelPolicy),
+		State:       item.State.String(),
+
 		MaxConcurrency:          item.MaxConcurrency,
 		RateMultiplier:          item.RateMultiplier,
 		ModelDowngradeThreshold: item.ModelDowngradeThreshold,
-		SchedulingWeight:        item.SchedulingWeight,
-		ErrorMsg:                item.ErrorMsg,
-		UpstreamIsPool:          item.UpstreamIsPool,
-		UsageEstimateMeta:       accountusage.Clone(item.UsageEstimateMeta),
-		Extra:                   cloneAnyMap(item.Extra),
-		CreatedAt:               item.CreatedAt,
-		UpdatedAt:               item.UpdatedAt,
+
+		ErrorMsg:          item.ErrorMsg,
+		UpstreamIsPool:    item.UpstreamIsPool,
+		UsageEstimateMeta: accountusage.Clone(item.UsageEstimateMeta),
+		Extra:             cloneAnyMap(item.Extra),
+		CreatedAt:         item.CreatedAt,
+		UpdatedAt:         item.UpdatedAt,
 	}
 	if item.ProxySlot != nil {
 		value := *item.ProxySlot

@@ -10,7 +10,7 @@ import {
   TextField as HeroTextField,
   useOverlayState,
 } from '@heroui/react';
-import { Gauge, Hash, Layers } from 'lucide-react';
+import { Gauge, Layers } from 'lucide-react';
 import { accountsApi } from '../../../shared/api/accounts';
 import { groupsApi } from '../../../shared/api/groups';
 import { proxiesApi } from '../../../shared/api/proxies';
@@ -40,19 +40,11 @@ import {
 } from '../../../shared/utils/rateMultiplier';
 import type { AccountResp, ModelPolicy, UpdateAccountReq } from '../../../shared/types';
 import {
-  MAX_SCHEDULING_WEIGHT,
-  parseSchedulingWeightInput,
-  ACCOUNT_PRIORITY_MAX,
-  ACCOUNT_PRIORITY_MIN,
-  commitAccountPriorityInput,
   DEFAULT_ACCOUNT_MAX_CONCURRENCY,
-  DEFAULT_ACCOUNT_PRIORITY,
   DEFAULT_MODEL_DOWNGRADE_THRESHOLD,
   getAccountMessageLockEnabled,
   isValidModelDowngradeThresholdInput,
-  isAccountPriorityDraft,
   parseModelDowngradeThresholdInput,
-  parseAccountPriorityInput,
   setAccountMessageLockEnabled,
 } from './accountDefaults';
 
@@ -77,7 +69,6 @@ export function EditAccountModal({
     name: account.name,
     email: account.email,
     type: initialAccountType || undefined,
-    priority: account.priority,
     max_concurrency: account.max_concurrency,
     rate_multiplier: account.rate_multiplier,
     model_downgrade_threshold: account.model_downgrade_threshold ?? DEFAULT_MODEL_DOWNGRADE_THRESHOLD,
@@ -91,11 +82,7 @@ export function EditAccountModal({
   const [proxySlotInput, setProxySlotInput] = useState(
     account.proxy_slot == null ? '' : String(account.proxy_slot),
   );
-  const [priorityInput, setPriorityInput] = useState(String(account.priority ?? DEFAULT_ACCOUNT_PRIORITY));
   const [rateMultiplierInput, setRateMultiplierInput] = useState(String(account.rate_multiplier ?? 1));
-  const [schedulingWeightInput, setSchedulingWeightInput] = useState(String(account.scheduling_weight));
-  const schedulingWeightValue = parseSchedulingWeightInput(schedulingWeightInput);
-  const schedulingWeightValid = schedulingWeightValue != null;
   const [modelDowngradeThresholdInput, setModelDowngradeThresholdInput] = useState(
     String(account.model_downgrade_threshold ?? DEFAULT_MODEL_DOWNGRADE_THRESHOLD),
   );
@@ -169,11 +156,10 @@ export function EditAccountModal({
   const proxySlotInputValid = proxyBinding.valid;
 
   const handleSubmit = () => {
-    const priority = commitAccountPriorityInput(priorityInput, form.priority ?? DEFAULT_ACCOUNT_PRIORITY);
     const rateMultiplierValue = parseRateMultiplier(rateMultiplierInput);
     const rateMultiplierEmpty = isEmptyRateMultiplierInput(rateMultiplierInput);
     if (!rateMultiplierEmpty && !isValidRateMultiplierValue(rateMultiplierValue)) return;
-    if (!modelDowngradeThresholdValid || !schedulingWeightValid) return;
+    if (!modelDowngradeThresholdValid) return;
     if (!proxySlotInputValid) return;
     const rateMultiplier = rateMultiplierEmpty ? null : rateMultiplierValue;
     const merged = { ...credentials };
@@ -204,29 +190,14 @@ export function EditAccountModal({
       ...form,
       ...proxyAssignmentPatch,
       email: identity.email,
-      priority,
       rate_multiplier: rateMultiplier,
       model_downgrade_threshold: modelDowngradeThresholdValue,
-      scheduling_weight: schedulingWeightValue!,
       type: accountType || undefined,
       credentials: identity.credentials,
       model_policy: buildModelPolicy(modelAllowlistInput, modelDenylistInput),
       extra,
       group_ids: groupIds,
     });
-  };
-  const handlePriorityChange = (value: string) => {
-    if (!isAccountPriorityDraft(value)) return;
-    setPriorityInput(value);
-    const priority = parseAccountPriorityInput(value);
-    if (priority != null) {
-      setForm((prev) => ({ ...prev, priority }));
-    }
-  };
-  const commitPriorityChange = () => {
-    const priority = commitAccountPriorityInput(priorityInput, form.priority ?? DEFAULT_ACCOUNT_PRIORITY);
-    setPriorityInput(String(priority));
-    setForm((prev) => ({ ...prev, priority }));
   };
 
   const handleProxySelectionChange = (nextProxyID: number | null, nextProxy: typeof proxyBinding.proxy) => {
@@ -274,7 +245,7 @@ export function EditAccountModal({
           <Button
             variant="primary"
             onPress={handleSubmit}
-            isDisabled={loading || !form.name || !rateMultiplierValid || !modelDowngradeThresholdValid || !schedulingWeightValid || !proxySlotInputValid}
+            isDisabled={loading || !form.name || !rateMultiplierValid || !modelDowngradeThresholdValid || !proxySlotInputValid}
             aria-busy={loading}
           >
             {t('common.save')}
@@ -339,32 +310,6 @@ export function EditAccountModal({
 
                 <section className="ag-create-account-advanced space-y-4">
                   <div className="grid gap-4 md:grid-cols-2">
-                    <HeroTextField fullWidth>
-                      <Label>{t('accounts.priority_hint')}</Label>
-                      <div className="relative">
-                        <Hash className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
-                        <Input
-                          className="pl-9"
-                          type="text"
-                          inputMode="numeric"
-                          pattern="-?[0-9]*"
-                          min={ACCOUNT_PRIORITY_MIN}
-                          max={ACCOUNT_PRIORITY_MAX}
-                          step={1}
-                          value={priorityInput}
-                          onBlur={commitPriorityChange}
-                          onChange={(event) => handlePriorityChange(event.target.value)}
-                        />
-                      </div>
-                    </HeroTextField>
-
-                    <HeroTextField fullWidth isInvalid={!schedulingWeightValid}>
-                      <Label>{t('accounts.scheduling_weight')}</Label>
-                      <Input aria-label={t('accounts.scheduling_weight')} type="number" min={0} max={MAX_SCHEDULING_WEIGHT} step={1}
-                        value={schedulingWeightInput} onChange={(event) => setSchedulingWeightInput(event.target.value)} />
-                      {!schedulingWeightValid && <p className="mt-1 text-[11px] leading-4 text-danger">{t('accounts.scheduling_weight_invalid')}</p>}
-                    </HeroTextField>
-
                     <HeroTextField fullWidth>
                       <Label>{t('accounts.concurrency')}</Label>
                       <div className="relative">

@@ -5,8 +5,6 @@ import (
 	"hash/maphash"
 	"slices"
 	"sync/atomic"
-
-	"github.com/DevilGenius/airgate-core/ent"
 )
 
 // A pool belongs to one group snapshot. Replacing the group (including a
@@ -15,7 +13,6 @@ import (
 type credentialPool struct {
 	nodes      []*AccountNode
 	restricted bool
-	all        []*ent.Account
 	models     *modelSlots
 }
 
@@ -24,7 +21,7 @@ type credentialPool struct {
 type modelSlots [32]atomic.Pointer[modelAccounts]
 type modelAccounts struct {
 	model    string
-	accounts []*ent.Account
+	accounts []*AccountNode
 }
 
 var modelSeed = maphash.MakeSeed()
@@ -38,30 +35,24 @@ func (p *credentialPool) compile() {
 	slices.SortFunc(p.nodes, func(a, b *AccountNode) int { return cmp.Compare(a.Account.ID, b.Account.ID) })
 	if p.restricted {
 		p.models = new(modelSlots)
-		return
 	}
-	p.all = make([]*ent.Account, len(p.nodes))
-	for i, n := range p.nodes {
-		p.all[i] = n.Account
-	}
-	p.nodes = nil
 }
 
-func (p *credentialPool) forModel(model string) []*ent.Account {
+func (p *credentialPool) forModel(model string) []*AccountNode {
 	if p == nil {
 		return nil
 	}
 	if p.models == nil {
-		return p.all
+		return p.nodes
 	}
 	slot := &p.models[maphash.String(modelSeed, model)%uint64(len(p.models))]
 	if found := slot.Load(); found != nil && found.model == model {
 		return found.accounts
 	}
-	var accounts []*ent.Account
+	var accounts []*AccountNode
 	for _, node := range p.nodes {
 		if !node.modelPolicy.Restricts() || node.modelPolicy.Allows(model) {
-			accounts = append(accounts, node.Account)
+			accounts = append(accounts, node)
 		}
 	}
 	accounts = slices.Clip(accounts)

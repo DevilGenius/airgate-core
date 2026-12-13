@@ -148,7 +148,7 @@ function account(overrides: Partial<AccountResp> = {}): AccountResp {
   return {
     created_at: '2026-08-04T00:00:00Z',
     credentials: { api_key: 'sk-existing' },
-    scheduling_weight: 100, current_concurrency: 0,
+    current_concurrency: 0,
     email: null,
     extra: {},
     group_ids: [],
@@ -157,7 +157,6 @@ function account(overrides: Partial<AccountResp> = {}): AccountResp {
     model_policy: {},
     name: 'Primary Account',
     platform: 'openai',
-    priority: 0,
     rate_multiplier: 1,
     state: 'active',
     type: 'apikey',
@@ -297,9 +296,9 @@ describe('BulkEditAccountModal scheduling controls', () => {
     expect(save).toBeDisabled();
     fireEvent.click(save);
     expect(onSubmit).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'accounts.scheduling_weight' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'accounts.concurrency' }));
     fireEvent.click(save);
-    expect(onSubmit).toHaveBeenCalledWith({ scheduling_weight: 100 });
+    expect(onSubmit).toHaveBeenCalledWith({ max_concurrency: 10 });
   });
 
   it.each([
@@ -370,36 +369,8 @@ describe('BulkEditAccountModal scheduling controls', () => {
     fireEvent.click(dispatch);
     for (const control of screen.getAllByRole('switch')) expect(control).toBeDisabled();
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'accounts.scheduling_weight' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'accounts.concurrency' }));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    expect(onSubmit).toHaveBeenCalledWith({ scheduling_weight: 100 });
-  });
-});
-
-
-describe('account scheduling weight controls', () => {
-  it('edits and validates a nonnegative integer weight', () => {
-    const onSubmit = renderModal(account({ scheduling_weight: 200 }));
-    const weight = screen.getByLabelText('accounts.scheduling_weight');
-    expect(weight).toHaveValue(200);
-    fireEvent.change(weight, { target: { value: '-1' } });
-    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
-    fireEvent.change(weight, { target: { value: '1.5' } });
-    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
-    fireEvent.change(weight, { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ scheduling_weight: 0 }));
-  });
-
-  it('includes weight only when enabled in bulk edits', () => {
-    const onSubmit = vi.fn();
-    render(<BulkEditAccountModal open count={2} loading={false} initialSchedulingWeight={250} onClose={() => {}} onSubmit={onSubmit} />);
-    const input = screen.getByRole('spinbutton', { name: 'accounts.scheduling_weight' });
-    expect(input).toHaveValue(250);
-    expect(input).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'accounts.scheduling_weight' }));
-    fireEvent.change(input, { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    expect(onSubmit).toHaveBeenCalledWith({ scheduling_weight: 0 });
+    expect(onSubmit).toHaveBeenCalledWith({ max_concurrency: 10 });
   });
 });

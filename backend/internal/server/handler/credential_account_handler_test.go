@@ -35,7 +35,6 @@ func TestCredentialAccountOverviewReturnsSanitizedSnapshot(t *testing.T) {
 		SetType("oauth").
 		SetCredentials(map[string]string{"access_token": "secret", "plan_type": "plus"}).
 		SetMaxConcurrency(20).
-		SetPriority(120).
 		SetRateMultiplier(1).
 		Save(ctx); err != nil {
 		t.Fatalf("create active account: %v", err)
@@ -120,7 +119,7 @@ func TestCredentialAccountOverviewReturnsSanitizedSnapshot(t *testing.T) {
 		byName[item.Name] = item
 	}
 	if byName["active-team"].Email == "" || byName["active-team"].PlanType != "plus" ||
-		byName["active-team"].Priority != 120 || byName["disabled-team"].PlanType != "k12" || byName["disabled-team"].Priority != 50 ||
+		byName["disabled-team"].PlanType != "k12" ||
 		byName["prolite-team"].PlanType != "prolite" {
 		t.Fatalf("account priority mapping = %+v", byName)
 	}

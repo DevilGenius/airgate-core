@@ -172,7 +172,7 @@ export interface AccountResp {
   state: AccountState;
   /** 当前 state 的到期时间（rate_limited / degraded 有值；active / disabled 为空）。 */
   state_until?: string;
-  priority: number;
+  group_priority?: number;
   max_concurrency: number;
   current_concurrency: number;
   proxy_id?: number;
@@ -181,7 +181,6 @@ export interface AccountResp {
   rate_multiplier: number;
   /** 成功率低于该阈值时将对应模型候选放入降级池；0 表示关闭。 */
   model_downgrade_threshold?: number;
-  scheduling_weight: number;
   error_msg?: string;
   upstream_is_pool: boolean;
   extra?: Record<string, unknown>;
@@ -222,12 +221,10 @@ export interface CreateAccountReq {
   type?: string;
   credentials: Record<string, string>;
   model_policy?: ModelPolicy;
-  priority?: number;
   max_concurrency?: number;
   proxy_id?: number;
   rate_multiplier?: number | null;
   model_downgrade_threshold?: number | null;
-  scheduling_weight?: number;
   upstream_is_pool?: boolean;
   extra?: Record<string, unknown>;
   group_ids?: number[];
@@ -241,14 +238,12 @@ export interface UpdateAccountReq {
   model_policy?: ModelPolicy | null;
   /** 仅允许 "active" / "disabled"：运维手动恢复 / 禁用。 */
   state?: 'active' | 'disabled';
-  priority?: number;
   max_concurrency?: number;
   proxy_id?: number | null;
   proxy_assignment?: 'random' | 'custom';
   proxy_slot?: number;
   rate_multiplier?: number | null;
   model_downgrade_threshold?: number | null;
-  scheduling_weight?: number;
   upstream_is_pool?: boolean;
   extra?: Record<string, unknown>;
   group_ids?: number[];
@@ -259,17 +254,9 @@ export interface BulkUpdateAccountsReq {
   upstream_is_pool?: boolean;
   account_ids: number[];
   state?: 'active' | 'disabled';
-  priority?: number;
-  priority_offset?: number;
-  priority_sequence?: {
-    initial: number;
-    step: number;
-    group_size: number;
-  };
   max_concurrency?: number;
   rate_multiplier?: number | null;
   model_downgrade_threshold?: number | null;
-  scheduling_weight?: number;
   model_policy?: ModelPolicy | null;
   group_ids?: number[];
   proxy_id?: number | null;
@@ -302,11 +289,9 @@ export interface AccountExportItem {
   type?: string;
   credentials: Record<string, string>;
   model_policy?: ModelPolicy;
-  priority: number;
   max_concurrency: number;
   rate_multiplier?: number | null;
   model_downgrade_threshold?: number;
-  scheduling_weight?: number;
 }
 
 // 导出文件结构

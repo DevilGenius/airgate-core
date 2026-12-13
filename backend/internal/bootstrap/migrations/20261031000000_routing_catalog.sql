@@ -81,33 +81,6 @@ CREATE TABLE public.routing_models (
     PRIMARY KEY (bundle_id, model_key),
     CHECK (model_key <> '' AND model_key = btrim(model_key) AND model_key = lower(model_key) AND length(model_key) <= 256)
 );
-CREATE TABLE public.routing_targets (
-    bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
-    target_key text COLLATE "C" NOT NULL,
-    model_key text COLLATE "C" NOT NULL,
-    platform text NOT NULL CHECK (platform <> '' AND platform = btrim(platform)),
-    execution_template text NOT NULL CHECK (execution_template <> '' AND execution_template = btrim(execution_template)),
-    capability_overrides jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(capability_overrides) = 'object'),
-    upstream_model text NOT NULL CHECK (upstream_model <> '' AND upstream_model = btrim(upstream_model)),
-    protocol text NOT NULL DEFAULT 'auto' CHECK (protocol <> '' AND protocol = btrim(protocol)),
-    verified boolean NOT NULL DEFAULT false,
-    max_effort text NOT NULL DEFAULT '',
-    -- Optional actual-cost override. NULL means the target is priced by its model.
-    actual_currency text CHECK (actual_currency ~ '^[A-Z]{3}$'),
-    actual_meter_scheme text CHECK (btrim(actual_meter_scheme) <> ''),
-    actual_meter_scheme_version integer CHECK (actual_meter_scheme_version > 0),
-    actual_rates jsonb CHECK (actual_rates IS NULL OR (CASE WHEN jsonb_typeof(actual_rates) = 'array'
-                                                          THEN jsonb_array_length(actual_rates) > 0 ELSE false END)),
-    actual_tiering jsonb CHECK (actual_tiering IS NULL OR jsonb_typeof(actual_tiering) = 'object'),
-    enabled boolean NOT NULL DEFAULT true,
-    PRIMARY KEY (bundle_id, target_key),
-    CHECK (target_key <> '' AND target_key = btrim(target_key) AND length(target_key) <= 128),
-    CHECK (num_nonnulls(actual_currency, actual_meter_scheme, actual_meter_scheme_version, actual_rates) IN (0, 4)),
-    CHECK (actual_tiering IS NULL OR actual_rates IS NOT NULL),
-    FOREIGN KEY (bundle_id, model_key) REFERENCES public.routing_models(bundle_id, model_key)
-        DEFERRABLE INITIALLY IMMEDIATE
-);
-CREATE INDEX routing_target_model_idx ON public.routing_targets(bundle_id, model_key);
 -- Mutable group selection is outside immutable bundle content.
 CREATE TABLE public.routing_group_bindings (
  group_id bigint PRIMARY KEY REFERENCES public.groups(id) ON DELETE RESTRICT,
@@ -117,13 +90,16 @@ CREATE TABLE public.routing_group_bindings (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX routing_group_bindings_bundle_idx ON public.routing_group_bindings(bundle_id);
-CREATE TABLE public.routing_group_account_priorities (
-    account_id bigint NOT NULL,
-    group_id bigint NOT NULL,
-    priority integer NOT NULL CHECK (priority BETWEEN -99999 AND 99999),
-    PRIMARY KEY (group_id,account_id),
-    FOREIGN KEY (account_id,group_id) REFERENCES public.account_groups(account_id,group_id) ON DELETE CASCADE
-);
+-- A credential without a membership has no scheduling attributes.
+ALTER TABLE public.accounts
+    DROP COLUMN IF EXISTS priority,
+    DROP COLUMN IF EXISTS scheduling_weight;
+
+-- One group-local schedule per membership. Ent inserts only the two IDs.
+ALTER TABLE public.account_groups
+    ADD COLUMN pool_key text NOT NULL DEFAULT 'default' CHECK (pool_key COLLATE "C" ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+    ADD COLUMN routing_priority integer NOT NULL DEFAULT 1000 CHECK (routing_priority BETWEEN -99999 AND 99999);
+CREATE INDEX routing_group_members_idx ON public.account_groups(group_id, pool_key, routing_priority DESC, account_id);
 -- Normalized candidates and artifacts cannot be committed as editable drafts.
 -- Publication changes the parent to published before this deferred check runs.
 CREATE FUNCTION public.routing_check_committed_draft() RETURNS trigger
@@ -135,8 +111,7 @@ BEGIN
     SELECT * INTO b FROM public.routing_bundles WHERE id = v_id;
     IF FOUND AND b.state = 'draft' AND (
         b.compiled_artifact IS NOT NULL OR b.source_digest IS NOT NULL OR b.request_models IS NOT NULL OR
-        EXISTS (SELECT 1 FROM public.routing_models WHERE bundle_id=v_id) OR
-        EXISTS (SELECT 1 FROM public.routing_targets WHERE bundle_id=v_id)
+        EXISTS (SELECT 1 FROM public.routing_models WHERE bundle_id=v_id)
     ) THEN RAISE EXCEPTION 'draft publication must commit atomically' USING ERRCODE='23514'; END IF;
     RETURN NULL;
 END;
@@ -144,7 +119,7 @@ $$;
 DO $$
 DECLARE t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['bundles','models','targets'] LOOP
+    FOREACH t IN ARRAY ARRAY['bundles','models'] LOOP
         EXECUTE format('CREATE CONSTRAINT TRIGGER check_committed_draft AFTER INSERT OR UPDATE ON public.%I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.routing_check_committed_draft()', 'routing_' || t);
     END LOOP;
 END;
@@ -177,12 +152,10 @@ $$;
 REVOKE ALL ON FUNCTION public.routing_signal_change() FROM PUBLIC;
 CREATE TRIGGER routing_release_notice AFTER INSERT ON public.routing_outbox
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
-CREATE TRIGGER routing_priority_notice AFTER INSERT OR UPDATE OR DELETE ON public.routing_group_account_priorities
-    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
 CREATE TRIGGER routing_membership_notice AFTER INSERT OR UPDATE OR DELETE ON public.account_groups
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
 -- Exclude last_used_at, probe timestamps and other per-request telemetry.
-CREATE TRIGGER routing_credential_notice AFTER UPDATE OF credentials, model_policy, state, state_until, priority, scheduling_weight, max_concurrency, platform, type, deleted_at, account_proxy, proxy_slot ON public.accounts
+CREATE TRIGGER routing_credential_notice AFTER UPDATE OF credentials, model_policy, state, state_until, max_concurrency, platform, type, deleted_at, account_proxy, proxy_slot ON public.accounts
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
 CREATE TRIGGER routing_group_access_notice AFTER INSERT OR UPDATE OR DELETE ON public.user_allowed_groups
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
@@ -210,7 +183,7 @@ $$;
 DO $$
 DECLARE t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['models', 'targets'] LOOP
+    FOREACH t IN ARRAY ARRAY['models'] LOOP
         EXECUTE format('CREATE TRIGGER guard_bundle_content BEFORE INSERT OR UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.routing_guard_bundle_content()', 'routing_' || t);
     END LOOP;
 END;
@@ -392,7 +365,7 @@ CREATE TABLE public.routing_execution_attempts (
     attempt_id text PRIMARY KEY,
     request_id text NOT NULL REFERENCES public.routing_execution_requests(request_id),
     bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
-    target_key text NOT NULL,
+    route_id text NOT NULL CHECK (length(route_id) BETWEEN 1 AND 128),
     identity jsonb NOT NULL CHECK (jsonb_typeof(identity) = 'object'),
     state text NOT NULL DEFAULT 'started'
         CHECK (state IN ('started', 'priced', 'not_executed', 'pending_reconciliation')),
@@ -402,7 +375,6 @@ CREATE TABLE public.routing_execution_attempts (
     completion_digest text,
     created_at timestamptz NOT NULL DEFAULT now(),
     completed_at timestamptz,
-    FOREIGN KEY (bundle_id, target_key) REFERENCES public.routing_targets(bundle_id, target_key),
     CHECK ((state = 'started') = (completed_at IS NULL)),
     CHECK (state <> 'priced' OR base_cost IS NOT NULL),
     CHECK (state = 'started' OR completion_digest IS NOT NULL)
@@ -436,7 +408,7 @@ REVOKE ALL ON FUNCTION public.routing_guard_adjustment() FROM PUBLIC;
 REVOKE ALL ON TABLE public.routing_adjustments FROM PUBLIC;
 
 -- Grant only reviewed per-role privileges; never app ownership/TRUNCATE/DDL.
-REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_targets, public.routing_group_bindings, public.routing_group_account_priorities, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
+REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_group_bindings, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
 REVOKE ALL ON SEQUENCE public.routing_bundles_id_seq, public.routing_outbox_event_id_seq FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.routing_check_committed_draft(),
     public.routing_guard_bundle_content(),
@@ -449,10 +421,8 @@ REVOKE ALL ON FUNCTION public.routing_check_committed_draft(),
     public.routing_stage_replacement(bigint,bigint,jsonb,text,text),
     public.routing_publish_bundle(bigint, uuid, bigint), public.routing_bind_group(bigint, bigint, bigint, text) FROM PUBLIC;
 COMMENT ON TABLE public.routing_models IS 'A model owns its price: currency, meter scheme, rates and tiering are non-null columns of the same row.';
-COMMENT ON TABLE public.routing_targets IS 'Each execution target owns its platform and template; actual pricing is an optional same-row override of the model price.';
 COMMENT ON TABLE public.routing_outbox IS 'Transactional release log, idempotency record and at-least-once notification source.';
 COMMENT ON TABLE public.routing_execution_attempts IS 'Operational execution audit; priced records are not settled user charges.';
 COMMENT ON COLUMN public.routing_bundles.draft_payload IS 'Editable draft input, cleared atomically on publication.';
 COMMENT ON COLUMN public.routing_models.rates IS 'Structured rate array with decimal strings; validated and compiled by Core pricing.';
-COMMENT ON COLUMN public.routing_targets.protocol IS 'auto selects only standard generation interfaces. Special protocols require an explicit target.';
 COMMIT;

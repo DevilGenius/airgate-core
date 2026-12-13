@@ -199,33 +199,6 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 			return fmt.Errorf("models.%s: %w", m.Key, err)
 		}
 	}
-	for _, t := range c.Targets {
-		protocol := string(t.Protocol)
-		if protocol == "" {
-			protocol = "auto"
-		}
-		var currency, scheme, version, rates, tiering any
-		if p := t.ActualPricing; p != nil {
-			currency, scheme, version = p.Currency, p.Scheme, p.Version
-			data, err := json.Marshal(p.Rates)
-			if err != nil {
-				return err
-			}
-			rates = string(data)
-			if p.Tiering != nil {
-				data, err := json.Marshal(p.Tiering)
-				if err != nil {
-					return err
-				}
-				tiering = string(data)
-			}
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO public.routing_targets(bundle_id,target_key,model_key,platform,execution_template,capability_overrides,upstream_model,protocol,enabled,actual_currency,actual_meter_scheme,actual_meter_scheme_version,actual_rates,actual_tiering,verified,max_effort)
-			VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16)`, id, t.Key, t.Model, t.Platform, t.ExecutionTemplate, jsonObject(t.CapabilityOverrides), t.UpstreamModel, protocol, t.Enabled, currency, scheme, version, rates, tiering, t.Verified, t.MaxEffort)
-		if err != nil {
-			return fmt.Errorf("targets.%s: %w", t.Key, err)
-		}
-	}
 	requests, err := json.Marshal(c.Requests)
 	if err != nil {
 		return err
@@ -276,6 +249,5 @@ const sourceQuery = `SELECT ` + catalogJSON + ` FROM public.routing_bundles b WH
 const catalogJSON = `jsonb_build_object(
  'bundle_id',b.id,
  'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'profile',profile,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'pricing',jsonb_build_object('currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering)) ORDER BY model_key) FROM public.routing_models WHERE bundle_id=b.id),'[]'::jsonb),
- 'targets',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',target_key,'model_key',model_key,'platform',platform,'execution_template',execution_template,'capability_overrides',capability_overrides,'upstream_model',upstream_model,'protocol',protocol,'enabled',enabled,'verified',verified,'max_effort',max_effort,'actual_pricing',CASE WHEN actual_currency IS NULL THEN NULL ELSE jsonb_build_object('currency',actual_currency,'meter_scheme',actual_meter_scheme,'meter_scheme_version',actual_meter_scheme_version,'rates',actual_rates,'tiering',actual_tiering) END) ORDER BY target_key) FROM public.routing_targets WHERE bundle_id=b.id),'[]'::jsonb),
  'requests',b.request_models,'contracts',b.capability_contracts,'policy_snapshot',b.policy_snapshot
 )`

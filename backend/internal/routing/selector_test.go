@@ -255,7 +255,6 @@ func addTestAccountToGroups(ctx context.Context, db *ent.Client, groupIDs ...int
 		SetPlatform("openai").
 		SetType("oauth").
 		SetCredentials(map[string]string{}).
-		SetPriority(50).
 		SetMaxConcurrency(10).
 		AddGroupIDs(groupIDs...).
 		SaveX(ctx)

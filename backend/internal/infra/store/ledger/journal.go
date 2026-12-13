@@ -74,8 +74,8 @@ func (s *Store) StartAttempt(ctx context.Context, r attempt.AttemptRecord, ident
  SELECT request_id,bundle_id FROM public.routing_execution_requests
  WHERE request_id=$2 AND bundle_id=$3 AND state='started' AND identity->>'RequestedModel'=$6 FOR UPDATE
 )
-INSERT INTO public.routing_execution_attempts(attempt_id,request_id,bundle_id,target_key,identity)
-SELECT $1,request_id,bundle_id,$4,$5::jsonb FROM root ON CONFLICT (attempt_id) DO NOTHING`, r.AttemptID, r.RequestID, r.BundleID, r.TargetKey, string(identity), r.RequestedModel)
+INSERT INTO public.routing_execution_attempts(attempt_id,request_id,bundle_id,route_id,identity)
+SELECT $1,request_id,bundle_id,$4,$5::jsonb FROM root ON CONFLICT (attempt_id) DO NOTHING`, r.AttemptID, r.RequestID, r.BundleID, r.RouteID, string(identity), r.RequestedModel)
 	return exactlyOne(attempt.ErrJournalConflict, result, err)
 }
 

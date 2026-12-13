@@ -184,7 +184,12 @@ func TestCRUDHandlerValidationBranches(t *testing.T) {
 		{name: "apikey reveal unauthorized", method: http.MethodGet, target: "/keys/7/reveal", params: validID, fn: apiKeyHandler.RevealKey, status: http.StatusUnauthorized},
 
 		{name: "group list bind", method: http.MethodGet, target: "/groups?page=0&page_size=1", fn: groupHandler.ListGroups, status: http.StatusBadRequest},
-		{name: "accounts invalid sort group", method: http.MethodGet, target: "/accounts?page=1&page_size=10&sort_by=priority&sort_group_id=-1", fn: accountHandler.ListAccounts, status: http.StatusBadRequest},
+		{name: "accounts repeated group", method: http.MethodGet, target: "/accounts?group_id=1&group_id=2", fn: accountHandler.ListAccounts, status: http.StatusBadRequest},
+		{name: "accounts group list", method: http.MethodGet, target: "/accounts?group_id=1,2", fn: accountHandler.ListAccounts, status: http.StatusBadRequest},
+		{name: "accounts conflicting group", method: http.MethodGet, target: "/accounts?group_id=1&ungrouped=true", fn: accountHandler.ListAccounts, status: http.StatusBadRequest},
+		{name: "accounts no priority context", method: http.MethodGet, target: "/accounts?sort_by=priority", fn: accountHandler.ListAccounts, status: http.StatusBadRequest},
+		{name: "accounts ungrouped priority", method: http.MethodGet, target: "/accounts?ungrouped=true&sort_by=priority", fn: accountHandler.ListAccounts, status: http.StatusBadRequest},
+		{name: "accounts invalid sort group", method: http.MethodGet, target: "/accounts?page=1&page_size=10&sort_by=priority&group_id=1&sort_group_id=1", fn: accountHandler.ListAccounts, status: http.StatusBadRequest},
 		{name: "group available unauthorized", method: http.MethodGet, target: "/groups/available", fn: groupHandler.ListAvailableGroups, status: http.StatusUnauthorized},
 		{name: "group get bad id", method: http.MethodGet, target: "/groups/bad", params: badID, fn: groupHandler.GetGroup, status: http.StatusBadRequest},
 		{name: "group create bind", method: http.MethodPost, target: "/groups", body: `{}`, fn: groupHandler.CreateGroup, status: http.StatusBadRequest},

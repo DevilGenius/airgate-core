@@ -17,8 +17,8 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 			continue
 		}
 		count++
-		if strings.Contains(upgrade.SQL, "account_selector") || !strings.Contains(upgrade.SQL, "execution_template text NOT NULL") {
-			t.Fatal("routing targets must contain execution templates, not account selectors")
+		if strings.Contains(upgrade.SQL, "account_selector") || strings.Contains(upgrade.SQL, "routing_targets") || strings.Contains(upgrade.SQL, "routing_group_account_priorities") {
+			t.Fatal("inline routes and member schedules must not use legacy tables")
 		}
 		if !atomicSystemUpgrade(upgrade.SQL) {
 			t.Fatal("routing upgrade is not atomic")
@@ -26,8 +26,8 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 		if _, err := atomicUpgradeStatements(upgrade.SQL); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 9 {
-			t.Fatal("expected six configuration/control tables, two journals and one adjustment ledger")
+		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 7 {
+			t.Fatal("expected four configuration/control tables, two journals and one adjustment ledger")
 		}
 		if !strings.Contains(upgrade.SQL, "CREATE TABLE public.routing_adjustments") || !strings.Contains(upgrade.SQL, "CREATE TRIGGER routing_adjustment_immutable") {
 			t.Fatal("missing append-only adjustment ledger")
@@ -40,7 +40,7 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 				t.Fatalf("unexpected schema or broad privilege operation: %s", forbidden)
 			}
 		}
-		for _, required := range []string{"CREATE TABLE public.routing_group_bindings", "CREATE FUNCTION public.routing_bind_group", "only published bundles can be bound", "binding revision conflict", "event_kind", "draft publication must commit atomically", "request_models jsonb", "capability_contracts jsonb", "CREATE TABLE public.routing_group_account_priorities", "REFERENCES public.account_groups(account_id,group_id) ON DELETE CASCADE"} {
+		for _, required := range []string{"CREATE TABLE public.routing_group_bindings", "CREATE FUNCTION public.routing_bind_group", "only published bundles can be bound", "binding revision conflict", "event_kind", "draft publication must commit atomically", "request_models jsonb", "capability_contracts jsonb", "ALTER TABLE public.account_groups", "ADD COLUMN pool_key", "ADD COLUMN routing_priority", "DROP COLUMN IF EXISTS scheduling_weight", "DROP COLUMN IF EXISTS priority"} {
 			if !strings.Contains(upgrade.SQL, required) {
 				t.Fatalf("missing routing catalog requirement: %s", required)
 			}

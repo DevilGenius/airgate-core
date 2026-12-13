@@ -25,13 +25,13 @@ it('loads group choices past the first API page', async () => {
   expect(get).toHaveBeenNthCalledWith(2, '/api/v1/admin/groups', { page: 2, page_size: 100 });
 });
 
-it('uses the group priorities API and sends null to inherit', () => {
+it('updates only the specified group member attributes', () => {
   vi.clearAllMocks();
-  routingApi.groupPriorities(7);
-  routingApi.saveGroupPriority(7, 1, null);
-  expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/groups/7/priorities');
-  expect(put).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/groups/7/priorities', {
-    changes: [{ account_id: 1, priority: null }],
+  routingApi.groupMembers(7);
+  routingApi.saveGroupMembers(7, [{ account_id: 1, priority: 0, pool: 'api-1' }]);
+  expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/groups/7/members');
+  expect(put).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/groups/7/members', {
+    changes: [{ account_id: 1, priority: 0, pool: 'api-1' }],
   });
 });
 
@@ -100,9 +100,9 @@ describe('accountsApi', () => {
   });
 
   it('maps account list, export, mutation and runtime endpoints', () => {
-    accountsApi.list({ page: 1, page_size: 10, platform: 'openai', sort_by: 'priority', sort_dir: 'desc' });
+    accountsApi.list({ page: 1, page_size: 10, platform: 'openai', group_id: 7, sort_by: 'priority', sort_dir: 'desc' });
     accountsApi.export({ ids: [3, 4], keyword: 'prod', platform: 'claude' });
-    accountsApi.import([{ credentials: { api_key: 'sk' }, max_concurrency: 10, name: 'one', platform: 'openai', priority: 50 }]);
+    accountsApi.import([{ credentials: { api_key: 'sk' }, max_concurrency: 10, name: 'one', platform: 'openai' }]);
     accountsApi.create({ credentials: {}, name: 'new', platform: 'openai' });
     accountsApi.update(2, { name: 'updated' });
     accountsApi.delete(3);
@@ -116,13 +116,13 @@ describe('accountsApi', () => {
     accountsApi.usageOne(13, { refresh: true, signal: new AbortController().signal });
     accountsApi.credentialsSchema('claude');
     accountsApi.refreshToken(14);
-    accountsApi.bulkUpdate({ account_ids: [15], priority: 20 });
+    accountsApi.bulkUpdate({ account_ids: [15], max_concurrency: 20 });
     accountsApi.bulkDelete([16]);
     accountsApi.stats(17, { end_date: '2026-06-20', start_date: '2026-06-01' });
 
-    expect(get).toHaveBeenNthCalledWith(1, '/api/v1/admin/accounts', { page: 1, page_size: 10, platform: 'openai', sort_by: 'priority', sort_dir: 'desc' });
+    expect(get).toHaveBeenNthCalledWith(1, '/api/v1/admin/accounts', { page: 1, page_size: 10, platform: 'openai', group_id: 7, sort_by: 'priority', sort_dir: 'desc' });
     expect(get).toHaveBeenNthCalledWith(2, '/api/v1/admin/accounts/export', { ids: '3,4', keyword: 'prod', platform: 'claude' });
-    expect(post).toHaveBeenNthCalledWith(1, '/api/v1/admin/accounts/import', { version: 2, accounts: [{ credentials: { api_key: 'sk' }, max_concurrency: 10, name: 'one', platform: 'openai', priority: 50 }] });
+    expect(post).toHaveBeenNthCalledWith(1, '/api/v1/admin/accounts/import', { version: 2, accounts: [{ credentials: { api_key: 'sk' }, max_concurrency: 10, name: 'one', platform: 'openai' }] });
     expect(post).toHaveBeenNthCalledWith(2, '/api/v1/admin/accounts', { credentials: {}, name: 'new', platform: 'openai' });
     expect(put).toHaveBeenNthCalledWith(1, '/api/v1/admin/accounts/2', { name: 'updated' });
     expect(del).toHaveBeenNthCalledWith(1, '/api/v1/admin/accounts/3');
@@ -135,7 +135,7 @@ describe('accountsApi', () => {
     expect(get).toHaveBeenNthCalledWith(6, '/api/v1/admin/accounts/13/usage', { refresh: 'true' }, expect.any(Object));
     expect(get).toHaveBeenNthCalledWith(7, '/api/v1/admin/accounts/credentials-schema/claude');
     expect(post).toHaveBeenNthCalledWith(4, '/api/v1/admin/accounts/14/refresh-token');
-    expect(post).toHaveBeenNthCalledWith(5, '/api/v1/admin/accounts/bulk-update', { account_ids: [15], priority: 20 });
+    expect(post).toHaveBeenNthCalledWith(5, '/api/v1/admin/accounts/bulk-update', { account_ids: [15], max_concurrency: 20 });
     expect(post).toHaveBeenNthCalledWith(6, '/api/v1/admin/accounts/bulk-delete', { account_ids: [16] });
     expect(get).toHaveBeenNthCalledWith(8, '/api/v1/admin/accounts/17/stats', { end_date: '2026-06-20', start_date: '2026-06-01' });
     expect(accountsApi.testUrl(18)).toBe('/api/v1/admin/accounts/18/test');

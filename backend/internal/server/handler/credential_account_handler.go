@@ -274,13 +274,13 @@ func credentialUsageEstimateResp(stats appdashboard.Stats) dto.CredentialUsageEs
 
 func credentialAccountResp(account appaccount.Account, current int) dto.CredentialAccountResp {
 	result := dto.CredentialAccountResp{
-		ID:                 int64(account.ID),
-		Name:               account.Name,
-		Platform:           account.Platform,
-		Type:               account.Type,
-		PlanType:           appaccount.NormalizePlanType(account.Credentials["plan_type"]),
-		State:              account.State,
-		Priority:           account.Priority,
+		ID:       int64(account.ID),
+		Name:     account.Name,
+		Platform: account.Platform,
+		Type:     account.Type,
+		PlanType: appaccount.NormalizePlanType(account.Credentials["plan_type"]),
+		State:    account.State,
+
 		MaxConcurrency:     account.MaxConcurrency,
 		CurrentConcurrency: current,
 		StateReason:        truncateCredentialStateReason(account.ErrorMsg),

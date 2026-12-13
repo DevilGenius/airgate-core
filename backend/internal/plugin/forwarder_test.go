@@ -1065,22 +1065,20 @@ func TestPickAccountRechecksPrimaryAfterFallbackWasSelectedForPoolMiss(t *testin
 	defer restoreRouteGraph()
 
 	primary := &ent.Account{
-		ID:               1,
-		Name:             "primary",
-		Platform:         "openai",
-		State:            account.StateActive,
-		ModelPolicy:      modelpolicy.Policy{Allow: []string{"gpt-primary"}},
-		Extra:            map[string]interface{}{},
-		SchedulingWeight: 100,
+		ID:          1,
+		Name:        "primary",
+		Platform:    "openai",
+		State:       account.StateActive,
+		ModelPolicy: modelpolicy.Policy{Allow: []string{"gpt-primary"}},
+		Extra:       map[string]interface{}{},
 	}
 	fallback := &ent.Account{
-		ID:               2,
-		Name:             "fallback",
-		Platform:         "openai",
-		State:            account.StateActive,
-		ModelPolicy:      modelpolicy.Policy{Allow: []string{"gpt-fallback"}},
-		Extra:            map[string]interface{}{},
-		SchedulingWeight: 100,
+		ID:          2,
+		Name:        "fallback",
+		Platform:    "openai",
+		State:       account.StateActive,
+		ModelPolicy: modelpolicy.Policy{Allow: []string{"gpt-fallback"}},
+		Extra:       map[string]interface{}{},
 	}
 	group := &ent.Group{ID: 42}
 	group.Edges.Accounts = []*ent.Account{fallback}
@@ -1144,13 +1142,11 @@ func TestCanStartForwardAttemptStopsImagesAtFailoverCap(t *testing.T) {
 
 func TestThirdPickKeepsSamePlanWhenItHasHigherPriority(t *testing.T) {
 	group := &ent.Group{ID: 42}
+	var members []*routegraph.AccountNode
 	for i, plan := range []string{"team", "team", "team", "plus"} {
-		group.Edges.Accounts = append(group.Edges.Accounts, &ent.Account{
-			ID: i + 1, Platform: "openai", Type: "oauth", State: account.StateActive,
-			Priority: 100 - i, SchedulingWeight: 100, Credentials: map[string]string{"plan_type": plan},
-		})
+		members = append(members, &routegraph.AccountNode{Account: &ent.Account{ID: i + 1, Platform: "openai", Type: "oauth", State: account.StateActive, Credentials: map[string]string{"plan_type": plan}}, Priority: 100 - i})
 	}
-	t.Cleanup(routegraph.SetSnapshotForTesting([]*ent.Group{group}))
+	t.Cleanup(routegraph.SetMembersForTesting(group.ID, members))
 	s := scheduler.NewScheduler(nil, nil)
 	f, h := &Forwarder{scheduler: s}, &HostService{scheduler: s}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())

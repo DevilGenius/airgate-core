@@ -21,14 +21,14 @@ func automaticFixture(t *testing.T) (Catalog, *Discovery) {
 		}
 		return p
 	}
-	c := Catalog{ID: 1, Models: []Model{{Key: "retail", Enabled: true, Pricing: prices("3")}, {Key: "upstream", Enabled: true, Pricing: prices("1")}}, Requests: []RequestModel{{Key: "retail", Models: []string{"upstream"}}}}
+	c := Catalog{ID: 1, Models: []Model{{Key: "retail", Enabled: true, Pricing: prices("3")}, {Key: "upstream", Enabled: true, Pricing: prices("1")}}, Requests: []RequestModel{{Key: "retail", Layers: []RouteLayer{{MaxAttempts: 3}}}}}
 	desc := map[string]execution.Description{}
 	for _, id := range []protocol.ID{"messages", "responses"} {
 		s := generation.TokenMeter(id)
 		platform := "provider-" + string(id)
 		e := execution.Endpoint{Interface: protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, HTTPPaths: generation.HTTPPaths(id), MeterScheme: s.ID, MeterVersion: s.Version}
 		desc[platform] = execution.Description{ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{s}, Templates: []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{e}}}}
-		c.Targets = append(c.Targets, Target{Key: platform, Platform: platform, Enabled: true, ExecutionTemplate: "key", Model: "upstream", UpstreamModel: "wire"})
+		c.Requests[0].Layers[0].Routes = append(c.Requests[0].Layers[0].Routes, Route{Key: platform, Platform: platform, Pool: "default", ExecutionTemplate: "key", Model: "upstream", UpstreamModel: "wire"})
 	}
 	d, err := NewDiscovery(desc)
 	if err != nil {
@@ -99,7 +99,7 @@ func TestManualMeterOverridesAreIndependent(t *testing.T) {
 	cost := c.Models[1].Pricing
 	cost.Scheme = generation.ChatTokens
 	cost.Version = 1
-	c.Targets[0].ActualPricing = &cost
+	c.Requests[0].Layers[0].Routes[0].ActualPricing = &cost
 	s, err := Compile(c, d)
 	if err != nil {
 		t.Fatal(err)
@@ -117,9 +117,9 @@ func TestManualMeterOverridesAreIndependent(t *testing.T) {
 
 func TestAutomaticCostUsesEndpointEvenForNonTokenMessages(t *testing.T) {
 	c, _ := automaticFixture(t)
-	c.Targets = c.Targets[:1]
+	c.Requests[0].Layers[0].Routes = c.Requests[0].Layers[0].Routes[:1]
 	source := metering.Scheme{ID: "kiro.generation.requests", Version: 1, Dimensions: []string{metering.GenerationRequests}}
-	d, err := NewDiscovery(map[string]execution.Description{c.Targets[0].Platform: {ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{source}, Templates: []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, MeterScheme: source.ID, MeterVersion: 1}}}}}})
+	d, err := NewDiscovery(map[string]execution.Description{c.Requests[0].Layers[0].Routes[0].Platform: {ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{source}, Templates: []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, MeterScheme: source.ID, MeterVersion: 1}}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,17 +142,17 @@ func TestAutomaticCostUsesEndpointEvenForNonTokenMessages(t *testing.T) {
 }
 
 func TestAutoMeterNormalization(t *testing.T) {
-	c, err := DecodeCatalog([]byte(`{"models":[{"key":"a","pricing":{}}],"targets":[{"actual_pricing":{"meter_scheme":"auto"}}],"requests":[{"pricing":{}}]}`))
+	c, err := DecodeCatalog([]byte(`{"models":[{"key":"a","pricing":{}}],"requests":[{"pricing":{},"layers":[{"routes":[{"actual_pricing":{"meter_scheme":"auto"}}]}]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []Price{c.Models[0].Pricing, *c.Targets[0].ActualPricing, *c.Requests[0].Pricing} {
+	for _, p := range []Price{c.Models[0].Pricing, *c.Requests[0].Layers[0].Routes[0].ActualPricing, *c.Requests[0].Pricing} {
 		if p.Scheme != "auto" || p.Version != 1 {
 			t.Fatal(p)
 		}
 	}
 	for _, input := range []string{`{"meter_scheme":"auto","meter_scheme_version":2}`, `{"meter_scheme_version":1}`, `{"meter_scheme":"missing-version"}`} {
-		if _, err := DecodeCatalog([]byte(`{"requests":[{"pricing":` + input + `}]}`)); err == nil {
+		if _, err := DecodeCatalog([]byte(`{"requests":[{"layers":[],"pricing":` + input + `}]}`)); err == nil {
 			t.Fatal(input)
 		}
 	}

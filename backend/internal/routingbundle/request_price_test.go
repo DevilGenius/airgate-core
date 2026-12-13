@@ -14,13 +14,13 @@ func TestRequestSalePriceIndependentOfExecution(t *testing.T) {
 	// pool. The sale-only model has no line and is not an execution candidate.
 	c.Models[0].Enabled = false
 	c.Models[1].Pricing.Rates[0].Amount = "7"
-	c.Targets[1].ActualPricing = nil
-	c.Targets[0].Verified = true
-	c.Targets[1].Verified = true
+	c.Requests[0].Layers[1].Routes[0].ActualPricing = nil
+	c.Requests[0].Layers[0].Routes[0].Verified = true
+	c.Requests[0].Layers[1].Routes[0].Verified = true
 	c.Contracts = []Contract{{Key: "pool", Verified: true}}
 	custom := testPrice()
 	custom.Rates = []pricing.Rate{{Dimension: "input", Amount: "4", Per: "1", When: map[string]string{"service_tier": "standard"}}, {Dimension: "input", Amount: "9", Per: "1", When: map[string]string{"service_tier": "priority"}}}
-	c.Requests = append(c.Requests, RequestModel{Key: "alias", PriceModel: "b", Contract: "pool"}, RequestModel{Key: "custom", Pricing: &custom, Models: []string{"c", "b"}})
+	c.Requests = append(c.Requests, RequestModel{Key: "alias", PriceModel: "b", Contract: "pool", Layers: sameLayer(c)}, RequestModel{Key: "custom", Pricing: &custom, Layers: []RouteLayer{c.Requests[0].Layers[1], c.Requests[0].Layers[0]}})
 	s, artifact, err := compileArtifact(c, v)
 	if err != nil {
 		t.Fatal(err)
@@ -40,8 +40,8 @@ func TestRequestSalePriceIndependentOfExecution(t *testing.T) {
 					t.Fatal(tc, cost, err)
 				}
 				key, want := "model:c", "15"
-				if candidate.TargetKey == "primary" {
-					key, want = "target:primary", "6"
+				if candidate.RouteID == "primary" {
+					key, want = "route:"+tc.request+":primary", "6"
 				}
 				if cost.Actual.PriceKey != key || cost.Actual.Amount.RatString() != want {
 					t.Fatal(tc, cost.Actual)
@@ -61,7 +61,7 @@ func TestCrossMeterPriceFollowsPhysicalCandidate(t *testing.T) {
 	override := testPrice()
 	override.Scheme = "third"
 	override.Rates[0].Amount = "7"
-	c.Targets[1].ActualPricing = &override
+	c.Requests[0].Layers[1].Routes[0].ActualPricing = &override
 	s, art, err := compileArtifact(c, priceValidation{})
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestCrossMeterPriceFollowsPhysicalCandidate(t *testing.T) {
 		}
 	}
 	candidate := art.Plan["a"].Candidates[1]
-	if candidate.ActualPrice != "target:backup" || candidate.ExecutionMeter != art.PriceSchemas["model:c"] || candidate.ExecutionMeter == art.PriceSchemas["target:backup"] {
+	if candidate.ActualPrice != "route:a:backup" || candidate.ExecutionMeter != art.PriceSchemas["model:c"] || candidate.ExecutionMeter == art.PriceSchemas["route:a:backup"] {
 		t.Fatal(candidate)
 	}
 }
@@ -100,7 +100,7 @@ func TestRequestSalePriceMustResolveAtPublication(t *testing.T) {
 		{"incompatible fallback", func(c *Catalog) {
 			c.Models[2].Pricing.Scheme = "requests"
 			c.Models[2].Pricing.Rates[0].Dimension = metering.GenerationRequests
-		}, "target backup"},
+		}, "route backup"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := fixture()
@@ -121,7 +121,7 @@ func (priceValidation) MeterScheme(id string, version int) (metering.Scheme, err
 	}
 	return metering.Scheme{ID: id, Version: version, Dimensions: []string{dimension}}, nil
 }
-func (v priceValidation) ResolveBinding(_ Target, m Model) (ExecutionProfile, metering.Scheme, error) {
+func (v priceValidation) ResolveBinding(_ Route, m Model) (ExecutionProfile, metering.Scheme, error) {
 	s, err := v.MeterScheme(m.Pricing.Scheme, m.Pricing.Version)
 	return ExecutionProfile{Signature: "test", AccountType: "apikey"}, s, err
 }

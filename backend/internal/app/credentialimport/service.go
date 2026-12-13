@@ -35,13 +35,13 @@ type ParseInput struct {
 }
 
 type AccountDraft struct {
-	Name           string            `json:"name"`
-	Email          *string           `json:"email,omitempty"`
-	Type           string            `json:"type"`
-	Credentials    map[string]string `json:"credentials"`
-	Priority       int               `json:"priority"`
-	MaxConcurrency int               `json:"max_concurrency"`
-	RateMultiplier float64           `json:"rate_multiplier"`
+	Name        string            `json:"name"`
+	Email       *string           `json:"email,omitempty"`
+	Type        string            `json:"type"`
+	Credentials map[string]string `json:"credentials"`
+
+	MaxConcurrency int     `json:"max_concurrency"`
+	RateMultiplier float64 `json:"rate_multiplier"`
 }
 
 type Issue struct {

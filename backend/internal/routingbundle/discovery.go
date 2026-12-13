@@ -92,8 +92,8 @@ func (d *Discovery) WithPriceMeters(providers map[string]execution.Description) 
 // does not grant access to the gateway that defines its meter.
 func (c Catalog) ExecutionPlatforms() []string {
 	seen := make(map[string]bool)
-	for _, target := range c.Targets {
-		if target.Enabled {
+	for target := range c.Routes() {
+		if !target.Disabled {
 			seen[target.Platform] = true
 		}
 	}
@@ -110,8 +110,12 @@ func (d *Discovery) CoversPrices(c Catalog) bool {
 		_, ok := d.schemes[schemeKey(p.Scheme, p.Version)]
 		return !ok
 	}
+	for route := range c.Routes() {
+		if missing(route.ActualPricing) {
+			return false
+		}
+	}
 	return !slices.ContainsFunc(c.Models, func(m Model) bool { return missing(&m.Pricing) }) &&
-		!slices.ContainsFunc(c.Targets, func(t Target) bool { return missing(t.ActualPricing) }) &&
 		!slices.ContainsFunc(c.Requests, func(r RequestModel) bool { return missing(r.Pricing) })
 }
 
@@ -124,7 +128,7 @@ func (d *Discovery) MeterScheme(id string, version int) (metering.Scheme, error)
 }
 
 // Auto is the built-in HTTP generation bridge. Other tuples are opt-in.
-func (d *Discovery) Interfaces(target Target, selected protocol.ID) (string, []execution.Endpoint, error) {
+func (d *Discovery) Interfaces(target Route, selected protocol.ID) (string, []execution.Endpoint, error) {
 	template := target.ExecutionTemplate
 	if template == "" {
 		return template, nil, fmt.Errorf("target %s requires execution_template", target.Key)
@@ -166,7 +170,7 @@ func (d *Discovery) Interfaces(target Target, selected protocol.ID) (string, []e
 	return template, endpoints, nil
 }
 
-func (d *Discovery) ResolveBinding(target Target, m Model) (ExecutionProfile, metering.Scheme, error) {
+func (d *Discovery) ResolveBinding(target Route, m Model) (ExecutionProfile, metering.Scheme, error) {
 	template, endpoints, err := d.ModelInterfaces(target, m, target.Protocol)
 	if err != nil {
 		return ExecutionProfile{}, metering.Scheme{}, err
@@ -193,7 +197,7 @@ func (d *Discovery) ResolveBinding(target Target, m Model) (ExecutionProfile, me
 // ModelInterfaces applies fixed model limits and target restrictions on the
 // control plane. Unsupported feature combinations remove a candidate; they
 // never manufacture capabilities absent from the implementation template.
-func (d *Discovery) ModelInterfaces(target Target, m Model, selected protocol.ID) (string, []execution.Endpoint, error) {
+func (d *Discovery) ModelInterfaces(target Route, m Model, selected protocol.ID) (string, []execution.Endpoint, error) {
 	template, endpoints, err := d.Interfaces(target, selected)
 	if err != nil {
 		return template, nil, err

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"testing"
 	"time"
 
@@ -116,11 +117,11 @@ func TestSelectionSnapshotRedisLoadAndFamilyCooldown(t *testing.T) {
 	ctx := context.Background()
 	rdb, mock := redismock.NewClientMock()
 	s := &Scheduler{rdb: rdb, familyCooldown: NewFamilyCooldown(rdb)}
-	candidates := []*ent.Account{
-		{ID: 1, Platform: "openai"},
+	candidates := []*routegraph.AccountNode{
+		{Account: &ent.Account{ID: 1, Platform: "openai"}},
 		nil,
-		{ID: 0, Platform: "openai"},
-		{ID: 2, Platform: "openai"},
+		{Account: &ent.Account{ID: 0, Platform: "openai"}},
+		{Account: &ent.Account{ID: 2, Platform: "openai"}},
 	}
 	family := ModelFamily("openai", "gpt-4.1")
 	mock.ExpectMGet(
@@ -143,7 +144,7 @@ func TestSelectionSnapshotRedisLoadAndFamilyCooldown(t *testing.T) {
 	s = &Scheduler{rdb: rdb, familyCooldown: NewFamilyCooldown(rdb)}
 	mock.ExpectMGet(concurrencyCountKey(1), familyCooldownReasonKey(1, family)).SetErr(errors.New("redis down"))
 	snap = &selectionSnapshot{loads: map[int]int{}}
-	if loadedFamily = s.loadRedisSelectionSnapshot(ctx, []*ent.Account{{ID: 1, Platform: "openai"}}, "gpt-4.1", snap); !loadedFamily {
+	if loadedFamily = s.loadRedisSelectionSnapshot(ctx, []*routegraph.AccountNode{{Account: &ent.Account{ID: 1, Platform: "openai"}}}, "gpt-4.1", snap); !loadedFamily {
 		t.Fatal("redis snapshot should report familyLoaded even when MGET fails")
 	}
 	if !errors.Is(snap.err, ErrSchedulingUnavailable) {
@@ -165,12 +166,12 @@ func TestSelectionSnapshotFamilyAndSchedulabilityBatch(t *testing.T) {
 		ModelFamily("openai", "gpt-4.1"): {1: true, 2: false, 3: true},
 	}}
 	s := &Scheduler{familyCooldown: familyTracker}
-	candidates := []*ent.Account{
-		{ID: 1, Platform: "openai"},
-		{ID: 2, Platform: "openai"},
-		{ID: 3, Platform: "claude"},
+	candidates := []*routegraph.AccountNode{
+		{Account: &ent.Account{ID: 1, Platform: "openai"}},
+		{Account: &ent.Account{ID: 2, Platform: "openai"}},
+		{Account: &ent.Account{ID: 3, Platform: "claude"}},
 		nil,
-		{ID: 4},
+		{Account: &ent.Account{ID: 4}},
 	}
 	snap := &selectionSnapshot{}
 	s.loadFamilyCooldownSnapshot(ctx, candidates, "gpt-4.1", snap)
@@ -185,7 +186,7 @@ func TestSelectionSnapshotFamilyAndSchedulabilityBatch(t *testing.T) {
 	rpm := &batchRPMSchedTracker{result: map[int]Schedulability{2: NotSchedulable}}
 	session := &batchSchedTracker{result: map[int]Schedulability{3: StickyOnly}}
 	s = &Scheduler{windowCost: window, rpm: rpm, session: session}
-	snap.loadSchedulability(ctx, s, candidates)
+	snap.loadSchedulability(ctx, s, []*ent.Account{candidates[0].Account, candidates[1].Account, candidates[2].Account})
 	if !snap.hasWindowCost || !snap.hasRPM || !snap.hasSession || window.calls != 1 || rpm.calls != 1 || session.calls != 1 {
 		t.Fatalf("sched snapshot flags window=%v rpm=%v session=%v calls=%d/%d/%d", snap.hasWindowCost, snap.hasRPM, snap.hasSession, window.calls, rpm.calls, session.calls)
 	}
@@ -214,23 +215,23 @@ func TestSelectionSnapshotCurrentLoadsAndCandidates(t *testing.T) {
 	now := time.Now()
 	future := now.Add(time.Hour)
 	past := now.Add(-time.Hour)
-	candidates := []*ent.Account{
+	candidates := []*routegraph.AccountNode{
 		nil,
-		{ID: 1, State: "active"},
-		{ID: 2, State: "disabled"},
-		{ID: 3, State: "degraded", StateUntil: &future, Extra: map[string]interface{}{transientAvoidStepExtraKey: 2}},
-		{ID: 4, State: "degraded", StateUntil: &past},
+		{Account: &ent.Account{ID: 1, State: "active"}},
+		{Account: &ent.Account{ID: 2, State: "disabled"}},
+		{Account: &ent.Account{ID: 3, State: "degraded", StateUntil: &future, Extra: map[string]interface{}{transientAvoidStepExtraKey: 2}}},
+		{Account: &ent.Account{ID: 4, State: "degraded", StateUntil: &past}},
 	}
 	runtime := runtimeConstraintCandidates(candidates, now)
 	if len(runtime) != 2 || runtime[0].ID != 1 || runtime[1].ID != 4 {
 		t.Fatalf("runtime candidates = %+v", accountIDsFromCandidates(runtime))
 	}
-	if ids := accountIDsFromCandidates([]*ent.Account{{ID: 3}, nil, {ID: 3}, {ID: 0}, {ID: 2}}); len(ids) != 2 || ids[0] != 3 || ids[1] != 2 {
+	if ids := accountIDsFromCandidates([]*routegraph.AccountNode{{Account: &ent.Account{ID: 3}}, nil, {Account: &ent.Account{ID: 3}}, {Account: &ent.Account{ID: 0}}, {Account: &ent.Account{ID: 2}}}); len(ids) != 2 || ids[0] != 3 || ids[1] != 2 {
 		t.Fatalf("accountIDsFromCandidates = %v", ids)
 	}
 
 	s := &Scheduler{currentLoad: func(_ context.Context, id int) int { return id * 10 }}
-	loads := s.selectionCurrentLoads(ctx, []*ent.Account{{ID: 2}, {ID: 3}})
+	loads := s.selectionCurrentLoads(ctx, []*routegraph.AccountNode{{Account: &ent.Account{ID: 2}}, {Account: &ent.Account{ID: 3}}})
 	if loads[2] != 20 || loads[3] != 30 {
 		t.Fatalf("current loads = %+v", loads)
 	}

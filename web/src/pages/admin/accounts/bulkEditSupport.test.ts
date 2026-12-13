@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountResp } from '../../../shared/types';
-import { getBulkEditInitialValues, orderSelectedAccountIdsByCreatedAt } from './bulkEditSupport';
+import { getBulkEditInitialValues } from './bulkEditSupport';
 
 function account(input: Partial<AccountResp> & Pick<AccountResp, 'id'>): AccountResp {
   return {
@@ -12,9 +12,7 @@ function account(input: Partial<AccountResp> & Pick<AccountResp, 'id'>): Account
     credentials: input.credentials ?? {},
     model_policy: input.model_policy ?? {},
     state: input.state ?? 'active',
-    priority: input.priority ?? 50,
     max_concurrency: input.max_concurrency ?? 10,
-    scheduling_weight: input.scheduling_weight ?? 100,
     current_concurrency: input.current_concurrency ?? 0,
     rate_multiplier: input.rate_multiplier ?? 1,
     upstream_is_pool: input.upstream_is_pool ?? false,
@@ -26,14 +24,12 @@ function account(input: Partial<AccountResp> & Pick<AccountResp, 'id'>): Account
 }
 
 describe('bulk edit support', () => {
-  it('orders selected accounts from oldest to newest for priority sequences', () => {
-    const rows = [
-      account({ id: 3, created_at: '2026-01-03T00:00:00Z' }),
-      account({ id: 2, created_at: '2026-01-02T00:00:00Z' }),
-      account({ id: 1, created_at: '2026-01-01T00:00:00Z' }),
-    ];
-
-    expect(orderSelectedAccountIdsByCreatedAt(rows, [3, 1, 2])).toEqual([1, 2, 3]);
+  it('never copies group priorities into credential patches', () => {
+    const row = { ...account({ id: 1 }), group_priority: 0 };
+    const values = getBulkEditInitialValues([row], [1]);
+    expect(values).not.toHaveProperty('priority');
+    expect(values).not.toHaveProperty('group_priority');
+    expect(values).not.toHaveProperty('schedulingWeight');
   });
 
   it('prefills only groups shared by every selected account', () => {
@@ -43,18 +39,5 @@ describe('bulk edit support', () => {
     ];
 
     expect(getBulkEditInitialValues(rows, [1, 2]).groupIds).toEqual([10, 20]);
-  });
-
-  it('captures the selected priority range for offset validation', () => {
-    const rows = [
-      account({ id: 1, priority: -25 }),
-      account({ id: 2, priority: 80 }),
-    ];
-
-    expect(getBulkEditInitialValues(rows, [1, 2])).toMatchObject({
-      priority: undefined,
-      priorityMin: -25,
-      priorityMax: 80,
-    });
   });
 });

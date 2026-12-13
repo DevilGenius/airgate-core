@@ -11,9 +11,9 @@ const account: AccountResp = {
   credentials: { access_token: 'token' },
   model_policy: {},
   state: 'active',
-  priority: 0,
+
   max_concurrency: 4,
-  scheduling_weight: 100, current_concurrency: 0,
+  current_concurrency: 0,
   rate_multiplier: 1,
   upstream_is_pool: false,
   group_ids: [],

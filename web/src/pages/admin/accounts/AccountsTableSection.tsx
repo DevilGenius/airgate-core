@@ -230,9 +230,6 @@ export const AccountsTableSection = memo(function AccountsTableSection({
             onBulkClearRateLimitMarkers={onBulkClearRateLimitMarkers}
             onBulkDelete={onBulkDelete}
           />
-          <div className="flex justify-end px-3 pb-2">
-            {columns.find((column) => column.key === 'priority')?.headerControl}
-          </div>
           <MobileRecordList
             emptyTitle={tableEmptyText}
             isLoading={isLoading}
@@ -292,11 +289,10 @@ export const AccountsTableSection = memo(function AccountsTableSection({
                   <button
                     type="button"
                     className="ag-accounts-table-sort-button"
-                    aria-label={column.headerControl && typeof column.title === 'string' ? column.title : undefined}
                     data-active={isSorted ? 'true' : undefined}
                     onClick={() => onSortChange(column.sortKey as string)}
                   >
-                    {!column.headerControl && <span className="ag-accounts-table-sort-title">{column.title}</span>}
+                    <span className="ag-accounts-table-sort-title">{column.title}</span>
                     <SortIcon className="ag-accounts-table-sort-icon" aria-hidden="true" />
                   </button>
                 ) : null;
@@ -310,12 +306,7 @@ export const AccountsTableSection = memo(function AccountsTableSection({
                     className={columnAlignClass(column.align)}
                     style={columnWidthStyle(column)}
                   >
-                    {column.headerControl ? (
-                      <div className="flex min-w-0 items-center justify-center gap-0.5">
-                        {sortButton && <span className="shrink-0">{sortButton}</span>}
-                        {column.headerControl}
-                      </div>
-                    ) : sortButton ?? column.title}
+                    {sortButton ?? column.title}
                   </th>
                 );
               })}

@@ -17,13 +17,12 @@ export type AccountListFilter = {
   /** Authentication types, intersected with plan and other filters. */
   auth_type?: string;
   /** Comma-separated union of group ids. */
-  group_id?: number | string;
+  group_id?: number;
   ungrouped?: boolean;
   /** Comma-separated union of proxy ids. */
   proxy_id?: number | string;
   sort_by?: 'priority';
   sort_dir?: 'asc' | 'desc';
-  sort_group_id?: number;
 };
 
 export interface CompatibleImportResult {

@@ -74,8 +74,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	}
 	catalog := routingbundle.Catalog{
 		Models:   []routingbundle.Model{{Key: "gpt-6.2-sol", Enabled: true, Pricing: sale}, {Key: upstream, Enabled: true, Pricing: base}},
-		Targets:  []routingbundle.Target{{Key: "line-1", Enabled: true, Model: upstream, Platform: "openai", ExecutionTemplate: "api_key", UpstreamModel: upstream}},
-		Requests: []routingbundle.RequestModel{{Key: "gpt-6.2-sol", Models: []string{upstream}}},
+		Requests: []routingbundle.RequestModel{{Key: "gpt-6.2-sol", Layers: []routingbundle.RouteLayer{{MaxAttempts: 3, Routes: []routingbundle.Route{{Key: "line-1", Pool: "default", Model: upstream, Platform: "openai", ExecutionTemplate: "api_key", UpstreamModel: upstream}}}}}},
 	}
 	raw, err := json.Marshal(catalog)
 	if err != nil {
@@ -111,7 +110,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		if err := j.BeginRequest(ctx, root); err != nil {
 			t.Fatal(err)
 		}
-		a := attempt.AttemptRecord{RequestID: id, AttemptID: id + "-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+		a := attempt.AttemptRecord{RequestID: id, AttemptID: id + "-1", BundleID: root.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 		if err := j.Begin(ctx, a); err != nil {
 			t.Fatal(err)
 		}
@@ -146,7 +145,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	assert(`SELECT count(*)=1 AND min(input_tokens)=2645 AND min(output_tokens)=89 AND min(reasoning_output_tokens)=50 AND min(input_price)=2 AND min(input_cost)=0.00529 AND min(actual_cost)=0.00618 AND min(billed_cost)=0 AND min(account_cost)=0.002734 FROM usage_logs`)
 	assert(`SELECT base_cost->'charge'->>'price_key'='model:gpt-6.2-sol' AND base_cost->'actual'->>'price_key'='model:qwen3.8-flash-next' FROM routing_execution_attempts WHERE request_id='charged'`)
 	assert(`SELECT balance=9.99382 FROM users WHERE id=1`)
-	assert(`SELECT usage_metadata->>'routing.bundle_version_id'='4' AND usage_metadata->>'routing.target_key'='line-1' AND usage_metadata->>'routing.charge_price_key'='model:gpt-6.2-sol' AND usage_metadata->>'routing.actual_price_key'='model:qwen3.8-flash-next' AND usage_metadata->>'routing.protocol'='responses' FROM usage_logs WHERE billing_event_id='routing:charged'`)
+	assert(`SELECT usage_metadata->>'routing.bundle_version_id'='4' AND usage_metadata->>'routing.route_id'='line-1' AND usage_metadata->>'routing.charge_price_key'='model:gpt-6.2-sol' AND usage_metadata->>'routing.actual_price_key'='model:qwen3.8-flash-next' AND usage_metadata->>'routing.protocol'='responses' FROM usage_logs WHERE billing_event_id='routing:charged'`)
 	assert(`SELECT ws_dial_ms=11 AND first_event_ms=22 AND first_token_ms=33 FROM usage_logs WHERE billing_event_id='routing:charged'`)
 	assert(`SELECT first_event_requests=1 AND first_token_requests=1 AND first_event_ms=22 AND first_token_ms=33 FROM usage_hourly_rollups`)
 	assert(`SELECT outcome->'timing'->>'ws_dial_ms'='11' AND outcome->'timing'->>'first_event_ms'='22' FROM routing_execution_attempts WHERE request_id='charged'`)
@@ -228,7 +227,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	if err := j.BeginRequest(ctx, root); err != nil {
 		t.Fatal(err)
 	}
-	a := attempt.AttemptRecord{RequestID: root.RequestID, AttemptID: "repair-1", BundleID: root.BundleID, TargetKey: cost.TargetKey, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+	a := attempt.AttemptRecord{RequestID: root.RequestID, AttemptID: "repair-1", BundleID: root.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 	if err := j.Begin(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -379,8 +378,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		actual.Rates = append(actual.Rates, pricing.Rate{Dimension: "cache_write", Amount: "2", Per: "1000000", When: map[string]string{metering.TTLAttribute: "3600"}})
 		c := routingbundle.Catalog{
 			Models:   []routingbundle.Model{{Key: requested, Enabled: true, Pricing: sale}, {Key: upstream, Enabled: true, Pricing: actual}},
-			Targets:  []routingbundle.Target{{Key: "line-1", Enabled: true, Model: upstream, Platform: "claude", ExecutionTemplate: "api_key", UpstreamModel: upstream}},
-			Requests: []routingbundle.RequestModel{{Key: requested, Models: []string{upstream}}},
+			Requests: []routingbundle.RequestModel{{Key: requested, Layers: []routingbundle.RouteLayer{{MaxAttempts: 3, Routes: []routingbundle.Route{{Key: "line-1", Pool: "default", Model: upstream, Platform: "claude", ExecutionTemplate: "api_key", UpstreamModel: upstream}}}}}},
 		}
 		payload, err := json.Marshal(c)
 		if err != nil {
@@ -422,7 +420,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		}
 		credential := client.Account.Create().SetName("cross-meter").SetPlatform("claude").SetType("apikey").AddGroups(group).SaveX(ctx)
 		r := billing.RequestRecord{RequestID: "cross", BundleID: id, GroupID: 19, UserID: 1, APIKeyID: 3, RequestedModel: requested, ChargePriceKey: p.ChargePriceKey(), RuntimeDigest: p.RuntimeDigest, SellRate: "1", Policy: p.Policy}
-		a := attempt.AttemptRecord{RequestID: r.RequestID, AttemptID: "cross-1", BundleID: id, TargetKey: price.TargetKey, Platform: "claude", RequestedModel: requested, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: strconv.Itoa(credential.ID), Interface: messages.Interface}
+		a := attempt.AttemptRecord{RequestID: r.RequestID, AttemptID: "cross-1", BundleID: id, RouteID: price.RouteID, Platform: "claude", RequestedModel: requested, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: strconv.Itoa(credential.ID), Interface: messages.Interface}
 		if err := j.BeginRequest(ctx, r); err != nil {
 			t.Fatal(err)
 		}

@@ -8,7 +8,7 @@ afterEach(cleanup);
 const account: AccountResp = {
   id: 1, name: 'test-account', email: null,
   platform: 'openai', type: 'oauth', credentials: {}, model_policy: {},
-  state: 'active', priority: 0, max_concurrency: 4, scheduling_weight: 100, current_concurrency: 0,
+  state: 'active', max_concurrency: 4, current_concurrency: 0,
   rate_multiplier: 1, upstream_is_pool: false, group_ids: [],
   created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
 };
@@ -55,7 +55,7 @@ describe('core account identity', () => {
 
   it('keeps platform, type and different plan tags in fixed slots', () => {
     const glyph = () => <svg />;
-    const row: AccountResp = { ...account, id: 1, name: 'Test', email: null, model_policy: {}, state: 'active', priority: 0, max_concurrency: 4, current_concurrency: 0, rate_multiplier: 1, upstream_is_pool: false, group_ids: [], created_at: '', updated_at: '' };
+    const row: AccountResp = { ...account, id: 1, name: 'Test', email: null, model_policy: {}, state: 'active', max_concurrency: 4, current_concurrency: 0, rate_multiplier: 1, upstream_is_pool: false, group_ids: [], created_at: '', updated_at: '' };
     const { rerender } = render(<AccountIdentityCell row={{ ...row, credentials: { plan_type: 'plus' } }} platformLabel="OpenAI" PlatformGlyph={glyph} />);
     const platform = screen.getByRole('img', { name: 'OpenAI' });
     const type = screen.getByRole('img', { name: 'OAuth' });

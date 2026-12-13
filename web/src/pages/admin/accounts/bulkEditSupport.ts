@@ -4,10 +4,6 @@ import { getAccountMessageLockEnabled } from './accountDefaults';
 export type BulkEditInitialValues = {
   groupIds: number[];
   maxConcurrency?: number;
-  schedulingWeight?: number;
-  priority?: number;
-  priorityMax?: number;
-  priorityMin?: number;
   poolMode?: boolean;
   messageLockEnabled?: boolean;
   dispatchEnabled?: boolean;
@@ -18,18 +14,6 @@ export type BulkEditSelection = {
   ids: number[];
   initialValues: BulkEditInitialValues;
 };
-
-export function orderSelectedAccountIdsByCreatedAt(rows: AccountResp[], selectedIds: number[]) {
-  const rowsByID = new Map(rows.map((row) => [row.id, row]));
-  return [...selectedIds].sort((leftID, rightID) => {
-    const left = rowsByID.get(leftID);
-    const right = rowsByID.get(rightID);
-    if (!left) return right ? 1 : leftID - rightID;
-    if (!right) return -1;
-    const createdAtOrder = left.created_at.localeCompare(right.created_at);
-    return createdAtOrder || leftID - rightID;
-  });
-}
 
 export function normalizeAccountGroupIds(value: unknown): number[] {
   if (!Array.isArray(value)) return [];
@@ -75,17 +59,9 @@ export function getBulkEditInitialValues(rows: AccountResp[], selectedIds: numbe
     return selectedRows.length === selectedIds.length && selectedRows.every((row) => selectValue(row) === value)
       ? value : undefined;
   };
-  const priorities = selectedRows
-    .map((account) => account.priority)
-    .filter((priority) => typeof priority === 'number' && Number.isFinite(priority));
-  const hasCompletePriorityRange = selectedRows.length === selectedIds.length && priorities.length === selectedRows.length;
   return {
     groupIds,
-    schedulingWeight: getCommonNumber((account) => account.scheduling_weight),
     maxConcurrency: getCommonNumber((account) => account.max_concurrency),
-    priority: getCommonNumber((account) => account.priority),
-    priorityMax: hasCompletePriorityRange ? Math.max(...priorities) : undefined,
-    priorityMin: hasCompletePriorityRange ? Math.min(...priorities) : undefined,
     poolMode: getCommonValue((account) => account.upstream_is_pool),
     messageLockEnabled: getCommonValue((account) => getAccountMessageLockEnabled(account.extra)),
     dispatchEnabled: getCommonValue((account) => account.state !== 'disabled'),

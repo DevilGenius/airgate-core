@@ -17,7 +17,7 @@ import (
 
 type runnerValidation struct{}
 
-func (v runnerValidation) ResolveBinding(routingbundle.Target, routingbundle.Model) (routingbundle.ExecutionProfile, metering.Scheme, error) {
+func (v runnerValidation) ResolveBinding(routingbundle.Route, routingbundle.Model) (routingbundle.ExecutionProfile, metering.Scheme, error) {
 	schema, err := v.MeterScheme("", 0)
 	return routingbundle.ExecutionProfile{Signature: "fixture-contract", AccountType: "apikey"}, schema, err
 }
@@ -99,11 +99,10 @@ func runnerFixture(t *testing.T, provider execution.Executor) (*Runner, *runnerJ
 	backup.Rates = []pricing.Rate{{Dimension: "input", Amount: "0.25", Per: "1"}}
 	c := routingbundle.Catalog{ID: 1,
 		Models: []routingbundle.Model{{Key: "client", Enabled: true, Pricing: price}, {Key: "backup", Enabled: true, Pricing: backup}},
-		Targets: []routingbundle.Target{
-			{Key: "first", Model: "client", Platform: "test", ExecutionTemplate: "api_key", UpstreamModel: "first", Protocol: "test-protocol", Enabled: true},
-			{Key: "second", Model: "backup", Platform: "test", ExecutionTemplate: "api_key", UpstreamModel: "second", Protocol: "test-protocol", Enabled: true},
-		},
-		Requests: []routingbundle.RequestModel{{Key: "client", Models: []string{"client", "backup"}, CredentialTypes: []string{"apikey"}}},
+		Requests: []routingbundle.RequestModel{{Key: "client", Layers: []routingbundle.RouteLayer{
+			{MaxAttempts: 3, Routes: []routingbundle.Route{{Key: "first", Pool: "default", Model: "client", Platform: "test", ExecutionTemplate: "api_key", UpstreamModel: "first", Protocol: "test-protocol"}}},
+			{MaxAttempts: 2, Routes: []routingbundle.Route{{Key: "second", Pool: "default", Model: "backup", Platform: "test", ExecutionTemplate: "api_key", UpstreamModel: "second", Protocol: "test-protocol"}}},
+		}}},
 	}
 	s, err := routingbundle.Compile(c, runnerValidation{})
 	if err != nil {
@@ -244,7 +243,7 @@ func testRunnerRepair(t *testing.T, usage *metering.Measurement) {
 	if _, err := r.Run(context.Background(), plan, req, fakeSink{}); err != nil {
 		t.Fatal(err)
 	}
-	if resolver.calls != 1 || len(j.records) != 2 || j.records[0].TargetKey != j.records[1].TargetKey {
+	if resolver.calls != 1 || len(j.records) != 2 || j.records[0].RouteID != j.records[1].RouteID {
 		t.Fatal("repair changed captured binding")
 	}
 	if r.Controller.Admission.(fakeAdmission).permit.calls != 2 {

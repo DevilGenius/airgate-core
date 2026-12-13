@@ -17,14 +17,6 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/testdb"
 )
 
-const accountPriorityOverridesTestSchema = `CREATE TABLE routing_group_account_priorities (
-	account_id INTEGER NOT NULL,
-	group_id INTEGER NOT NULL,
-	priority INTEGER NOT NULL,
-	PRIMARY KEY (group_id, account_id),
-	FOREIGN KEY (account_id, group_id) REFERENCES account_groups(account_id, group_id) ON DELETE CASCADE
-)`
-
 func TestAccountStoreUpdateGroupsPreservesRetainedPriorityOverrides(t *testing.T) {
 	db := testdb.OpenMemoryEnt(t, "account_group_priority", migrate.WithGlobalUniqueID(false))
 	t.Cleanup(func() { _ = db.Close() })
@@ -50,13 +42,11 @@ func TestAccountStoreUpdateGroupsPreservesRetainedPriorityOverrides(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	exec(accountPriorityOverridesTestSchema)
-	exec(`INSERT INTO routing_group_account_priorities (account_id, group_id, priority) VALUES (?, ?, ?), (?, ?, ?)`,
-		item.ID, retained, 0, item.ID, removed, -5)
+	exec(`UPDATE account_groups SET routing_priority = CASE WHEN group_id=? THEN 0 ELSE -5 END WHERE account_id=?`, retained, item.ID)
 	assertOverrides := func(want map[int]int) {
 		t.Helper()
 		var rows entsql.Rows
-		if err := db.Driver().Query(ctx, `SELECT group_id, priority FROM routing_group_account_priorities WHERE account_id = ?`, []any{item.ID}, &rows); err != nil {
+		if err := db.Driver().Query(ctx, `SELECT group_id, routing_priority FROM account_groups WHERE account_id = ?`, []any{item.ID}, &rows); err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = rows.Close() }()
@@ -98,69 +88,7 @@ func TestAccountStoreUpdateGroupsPreservesRetainedPriorityOverrides(t *testing.T
 	if !slices.Equal(updated.GroupIDs, []int64{int64(retained), int64(added)}) {
 		t.Fatalf("unexpected memberships: %v", updated.GroupIDs)
 	}
-	assertOverrides(map[int]int{retained: 0})
-}
-
-func TestAccountStoreOccupiedPrioritiesGroupsAndExcludes(t *testing.T) {
-	db := enttestOpen(t)
-	defer func() {
-		if err := db.Close(); err != nil {
-			t.Fatalf("close db: %v", err)
-		}
-	}()
-
-	ctx := context.Background()
-	create := func(name string, priority int) int {
-		item, err := db.Account.Create().
-			SetName(name).
-			SetPlatform("openai").
-			SetType("oauth").
-			SetCredentials(map[string]string{"access_token": name}).
-			SetPriority(priority).
-			Save(ctx)
-		if err != nil {
-			t.Fatalf("create account %s: %v", name, err)
-		}
-		return item.ID
-	}
-	excludedID := create("excluded", 100)
-	create("same-priority", 100)
-	if _, err := db.Account.Create().
-		SetName("disabled").
-		SetPlatform("openai").
-		SetType("oauth").
-		SetCredentials(map[string]string{"access_token": "disabled"}).
-		SetPriority(100).
-		SetState(entaccount.StateDisabled).
-		Save(ctx); err != nil {
-		t.Fatalf("create disabled account: %v", err)
-	}
-	create("lower-priority", 90)
-
-	store := NewAccountStore(db)
-	counts, err := store.OccupiedPriorities(ctx, nil)
-	if err != nil {
-		t.Fatalf("OccupiedPriorities() error = %v", err)
-	}
-	if counts[100] != 3 || counts[90] != 1 || len(counts) != 2 {
-		t.Fatalf("occupied counts = %v, want map[100:3 90:1]", counts)
-	}
-
-	counts, err = store.OccupiedPriorities(ctx, []int{excludedID})
-	if err != nil {
-		t.Fatalf("OccupiedPriorities(exclude) error = %v", err)
-	}
-	if counts[100] != 2 || counts[90] != 1 || len(counts) != 2 {
-		t.Fatalf("excluded occupied counts = %v, want map[100:2 90:1]", counts)
-	}
-
-	enabledCounts, err := store.OccupiedEnabledPriorities(ctx)
-	if err != nil {
-		t.Fatalf("OccupiedEnabledPriorities() error = %v", err)
-	}
-	if enabledCounts[100] != 2 || enabledCounts[90] != 1 || len(enabledCounts) != 2 {
-		t.Fatalf("enabled occupied counts = %v, want map[100:2 90:1]", enabledCounts)
-	}
+	assertOverrides(map[int]int{retained: 0, added: 1000})
 }
 
 func TestAccountStoreObserveUsageGrowthTracksWindowPresence(t *testing.T) {
@@ -473,7 +401,6 @@ func TestAccountStoreCreateRefreshesExistingOAuthByEmail(t *testing.T) {
 		Platform:       "openai",
 		Type:           "oauth",
 		Credentials:    map[string]string{"access_token": "old-access", "old_only": "remove-me"},
-		Priority:       88,
 		MaxConcurrency: 7,
 		ProxyID:        &proxyID,
 		RateMultiplier: &rate,
@@ -501,7 +428,6 @@ func TestAccountStoreCreateRefreshesExistingOAuthByEmail(t *testing.T) {
 		Platform:       "openai",
 		Type:           "OAUTH",
 		Credentials:    map[string]string{"access_token": "new-access", "refresh_token": "new-refresh"},
-		Priority:       50,
 		MaxConcurrency: 10,
 		RateMultiplier: &incomingRate,
 	})
@@ -521,7 +447,7 @@ func TestAccountStoreCreateRefreshesExistingOAuthByEmail(t *testing.T) {
 	if refreshed.State != entaccount.StateActive.String() || refreshed.StateUntil != nil || refreshed.ErrorMsg != "" {
 		t.Fatalf("refreshed state = %q until=%v error=%q", refreshed.State, refreshed.StateUntil, refreshed.ErrorMsg)
 	}
-	if refreshed.Priority != existing.Priority || refreshed.MaxConcurrency != existing.MaxConcurrency ||
+	if refreshed.MaxConcurrency != existing.MaxConcurrency ||
 		refreshed.RateMultiplier != existing.RateMultiplier || !refreshed.UpstreamIsPool ||
 		len(refreshed.GroupIDs) != 1 || refreshed.GroupIDs[0] != int64(group.ID) ||
 		refreshed.Proxy == nil || refreshed.Proxy.ID != proxy.ID || refreshed.Extra["label"] != "keep" {
@@ -776,55 +702,6 @@ func TestAccountStoreNormalizedCredentialFilterMatchesPlanAliases(t *testing.T) 
 	}
 }
 
-func TestAccountStoreListSortsByPriority(t *testing.T) {
-	db := enttestOpen(t)
-	defer func() {
-		if err := db.Close(); err != nil {
-			t.Fatalf("close db: %v", err)
-		}
-	}()
-
-	ctx := context.Background()
-	accounts := []struct {
-		name     string
-		priority int
-	}{
-		{name: "Low", priority: 10},
-		{name: "High", priority: 90},
-		{name: "Middle", priority: 50},
-	}
-	for _, item := range accounts {
-		if _, err := db.Account.Create().
-			SetName(item.name).
-			SetPlatform("openai").
-			SetType("apikey").
-			SetCredentials(map[string]string{"api_key": item.name}).
-			SetPriority(item.priority).
-			Save(ctx); err != nil {
-			t.Fatalf("create account %q: %v", item.name, err)
-		}
-	}
-
-	store := NewAccountStore(db)
-	desc, total, err := store.List(ctx, account.ListFilter{Page: 1, PageSize: 20, SortBy: "priority", SortDir: "desc"})
-	if err != nil {
-		t.Fatalf("List desc returned error: %v", err)
-	}
-	if total != 3 {
-		t.Fatalf("desc total = %d, want 3", total)
-	}
-	assertAccountNames(t, desc, []string{"High", "Middle", "Low"})
-
-	asc, total, err := store.List(ctx, account.ListFilter{Page: 1, PageSize: 20, SortBy: "priority", SortDir: "asc"})
-	if err != nil {
-		t.Fatalf("List asc returned error: %v", err)
-	}
-	if total != 3 {
-		t.Fatalf("asc total = %d, want 3", total)
-	}
-	assertAccountNames(t, asc, []string{"Low", "Middle", "High"})
-}
-
 func TestAccountStoreListSortsGroupPriorityBeforePagination(t *testing.T) {
 	db := testdb.OpenMemoryEnt(t, "account_list_group_priority", migrate.WithGlobalUniqueID(false))
 	t.Cleanup(func() { _ = db.Close() })
@@ -838,43 +715,63 @@ func TestAccountStoreListSortsGroupPriorityBeforePagination(t *testing.T) {
 		return item.ID
 	}
 	selected, other := createGroup("selected"), createGroup("other")
-	createAccount := func(name string, priority int, groupIDs ...int) int {
+	createAccount := func(name string, groupIDs ...int) int {
 		t.Helper()
 		item, err := db.Account.Create().SetName(name).SetPlatform("openai").SetType("apikey").
-			SetPriority(priority).AddGroupIDs(groupIDs...).Save(ctx)
+			AddGroupIDs(groupIDs...).Save(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return item.ID
 	}
-	inherited := createAccount("Inherited", 10, selected, other)
-	zero := createAccount("Zero", 90, selected)
-	negative := createAccount("Negative", 100, selected)
-	createAccount("Nonmember", 200, other)
+	shared := createAccount("Shared", selected, other)
+	zero := createAccount("Zero", selected)
+	negative := createAccount("Negative", selected)
+	createAccount("Nonmember", other)
+	createAccount("Ungrouped")
 	var result entsql.Result
-	if err := db.Driver().Exec(ctx, accountPriorityOverridesTestSchema, []any{}, &result); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Driver().Exec(ctx, `INSERT INTO routing_group_account_priorities (account_id, group_id, priority) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
-		[]any{zero, selected, 0, negative, selected, -5, inherited, other, -100}, &result); err != nil {
-		t.Fatal(err)
+	for _, row := range [][]any{{0, zero, selected}, {-5, negative, selected}, {-100, shared, other}} {
+		if err := db.Driver().Exec(ctx, `UPDATE account_groups SET routing_priority=? WHERE account_id=? AND group_id=?`, row, &result); err != nil {
+			t.Fatal(err)
+		}
 	}
 	store := NewAccountStore(db)
 	for _, test := range []struct {
 		direction string
 		pages     [][]string
 	}{
-		{"desc", [][]string{{"Inherited", "Zero"}, {"Negative", "Nonmember"}}},
-		{"asc", [][]string{{"Negative", "Zero"}, {"Inherited", "Nonmember"}}},
+		{"desc", [][]string{{"Shared", "Zero"}, {"Negative"}}},
+		{"asc", [][]string{{"Negative", "Zero"}, {"Shared"}}},
 	} {
 		for index, expected := range test.pages {
 			items, total, err := store.List(ctx, account.ListFilter{
-				Page: index + 1, PageSize: 2, SortBy: "priority", SortDir: test.direction, SortGroupID: selected,
+				Page: index + 1, PageSize: 2, SortBy: "priority", SortDir: test.direction, GroupID: selected,
 			})
-			if err != nil || total != 4 {
+			if err != nil || total != 3 {
 				t.Fatalf("group %s page %d: total = %d, error = %v", test.direction, index+1, total, err)
 			}
 			assertAccountNames(t, items, expected)
+			for _, row := range items {
+				if row.GroupPriority == nil || *row.GroupPriority != map[string]int{"Shared": 1000, "Zero": 0, "Negative": -5}[row.Name] {
+					t.Fatalf("wrong group priority: %+v", row.GroupPriority)
+				}
+			}
+		}
+	}
+	// Composite state filters use ListAll before slicing the visible page.
+	all, err := store.ListAll(ctx, account.ListFilter{GroupID: other, SortBy: "priority", SortDir: "asc"})
+	if err != nil || len(all) != 2 || all[0].ID != shared || all[0].GroupPriority == nil || *all[0].GroupPriority != -100 {
+		t.Fatalf("second membership: %+v, %v", all, err)
+	}
+	for _, ungrouped := range []bool{false, true} {
+		rows, total, err := store.List(ctx, account.ListFilter{Page: 1, PageSize: 10, Ungrouped: ungrouped})
+		if err != nil || total != map[bool]int64{false: 5, true: 1}[ungrouped] || len(rows) != int(total) {
+			t.Fatalf("ungrouped=%t: total=%d, err=%v", ungrouped, total, err)
+		}
+		for _, row := range rows {
+			if row.GroupPriority != nil || (ungrouped && row.Name != "Ungrouped") {
+				t.Fatalf("unexpected group context: %+v", row)
+			}
 		}
 	}
 }

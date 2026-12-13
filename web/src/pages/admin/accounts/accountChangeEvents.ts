@@ -56,12 +56,6 @@ export function applyAccountChangeToRow(row: AccountResp, event: AdminServerEven
     };
   }
 
-  if (typeof event.priority === 'number' && Number.isFinite(event.priority)) {
-    next = { ...next, priority: event.priority };
-  }
-  if (typeof event.scheduling_weight === 'number' && Number.isFinite(event.scheduling_weight)) {
-    next = { ...next, scheduling_weight: event.scheduling_weight };
-  }
   if (event.cognition && (event.cognition.degraded === null || typeof event.cognition.degraded === 'boolean')) {
     const extra = { ...next.extra };
     if (event.cognition.degraded === null) delete extra.cognition_degraded;

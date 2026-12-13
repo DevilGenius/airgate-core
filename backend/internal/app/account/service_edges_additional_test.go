@@ -352,13 +352,13 @@ func TestUpdateAndBulkUpdateAdditionalErrorBranches(t *testing.T) {
 	}
 
 	updateErr := errors.New("update failed")
-	priority := 9
+	capacity := 9
 	service = NewService(stubRepository{
 		update: func(context.Context, int, UpdateInput) (Account, error) {
 			return Account{}, updateErr
 		},
 	}, nil, nil, nil)
-	result = service.BulkUpdate(t.Context(), BulkUpdateInput{IDs: []int{4}, Priority: &priority})
+	result = service.BulkUpdate(t.Context(), BulkUpdateInput{IDs: []int{4}, MaxConcurrency: &capacity})
 	if result.Failed != 1 || result.FailedIDs[0] != 4 || result.Results[0].Error == "" {
 		t.Fatalf("BulkUpdate update error result = %+v", result)
 	}

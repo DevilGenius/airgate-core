@@ -52,7 +52,9 @@ func (s *usageSummary) identify(a AttemptRecord) {
 		r.ReasoningEffort = a.Effort
 	}
 	r.AccountID, _ = strconv.Atoi(a.AccountID)
-	r.UsageMetadata["routing.target_key"] = a.TargetKey
+	r.UsageMetadata["routing.route_id"] = a.RouteID
+	r.UsageMetadata["routing.pool"] = a.Pool
+	r.UsageMetadata["routing.layer"] = strconv.Itoa(a.Layer + 1)
 	r.UsageMetadata["routing.execution_model"] = a.ExecutionModel
 	r.UsageMetadata["routing.protocol"] = string(a.Interface.Protocol)
 }

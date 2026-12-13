@@ -11,6 +11,7 @@ import (
 	"time"
 
 	store "github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	rb "github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/testdb/postgres"
 	"github.com/DevilGenius/airgate-sdk/metering"
@@ -32,7 +33,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if _, err := db.Exec(`SELECT setval(pg_get_serial_sequence('accounts','id'),10,false)`); err != nil {
 		t.Fatal(err)
 	}
-	client.Account.Create().SetName("team").SetPlatform("openai").SetType("apikey").SetPriority(80).AddGroupIDs(1, 2).SaveX(t.Context())
+	client.Account.Create().SetName("team").SetPlatform("openai").SetType("apikey").AddGroupIDs(1, 2).SaveX(t.Context())
 	ctx, cancel := context.WithCancel(t.Context())
 	changes := make(chan struct{}, 1)
 	done := make(chan struct{})
@@ -99,8 +100,8 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 		rb.Model{Key: "gpt-original", Enabled: true, Pricing: probeSource.Models[0].Pricing},
 		rb.Model{Key: "gpt-disabled", Pricing: probeSource.Models[0].Pricing},
 	)
-	probeSource.Targets[0].UpstreamModel = "gpt-wire"
-	probeSource.Requests = append(probeSource.Requests, rb.RequestModel{Key: "gpt-alias", PriceModel: "a", Models: []string{"b"}})
+	probeSource.Requests[0].Layers[0].Routes[0].UpstreamModel = "gpt-wire"
+	probeSource.Requests = append(probeSource.Requests, rb.RequestModel{Key: "gpt-alias", PriceModel: "a", Layers: probeSource.Requests[0].Layers[:1]})
 	probePayload, err := json.Marshal(probeSource)
 	if err != nil {
 		t.Fatal(err)
@@ -172,54 +173,64 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if err != nil || len(initial) != 2 || initial[0].GroupID != 1 || initial[0].Revision != 1 || initial[1].BundleID != id {
 		t.Fatal(initial, err)
 	}
-	value := 0
-	if err = repo.SaveCredentialPriorities(ctx, 1, []rb.CredentialPriorityChange{{AccountID: 10, Priority: &value}}); err != nil {
+	value, reset := 0, 1000
+	pool := "api-1"
+	if err = repo.SaveGroupMembers(ctx, 1, []rb.MemberChange{{AccountID: 10, Priority: &value, Pool: &pool}}); err != nil {
 		t.Fatal(err)
+	}
+	defer routegraph.SetSnapshotForTesting(nil)()
+	if err = routegraph.RefreshSync(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	if got := routegraph.Group(1).CredentialAccount(10, "openai", "apikey", pool, "m"); got == nil || got.Priority != 0 {
+		t.Fatal("membership schedule not installed")
+	}
+	if routegraph.Group(2).CredentialAccount(10, "openai", "apikey", pool, "m") != nil {
+		t.Fatal("pool leaked across groups")
+	}
+	if items, err := repo.PoolScopes(ctx); err != nil || len(items) != 2 || items[0].Pool != pool {
+		t.Fatal(items, err)
 	}
 	if err = pub.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	shot, err := pub.Runtime.CaptureGroup(1, id)
-	if err != nil || shot.EffectivePriority(10, 80) != 0 {
-		t.Fatal(err)
-	}
-	peer, err := pub.Runtime.CaptureGroup(2, id)
-	if err != nil || peer.EffectivePriority(10, 80) != 80 {
-		t.Fatal(err)
+	peer, err := repo.GroupMembers(ctx, 2)
+	if err != nil || len(peer) != 1 || peer[0].Priority != 1000 || peer[0].Pool != "default" {
+		t.Fatal(peer, err)
 	}
 	testPostgresReplacePublished(t, db, repo, &pub, id, raw)
-	listed, err := repo.CredentialPriorities(ctx, 1)
-	if err != nil || len(listed) != 1 || listed[0].Override == nil || *listed[0].Override != 0 {
+	listed, err := repo.GroupMembers(ctx, 1)
+	if err != nil || len(listed) != 1 || listed[0].Priority != 0 {
 		t.Fatal(listed, err)
 	}
-	if err = repo.SaveCredentialPriorities(ctx, 1, []rb.CredentialPriorityChange{{AccountID: 10}, {AccountID: 999, Priority: &value}}); err == nil {
+	if err = repo.SaveGroupMembers(ctx, 1, []rb.MemberChange{{AccountID: 10, Priority: &reset}, {AccountID: 999, Priority: &value}}); err == nil {
 		t.Fatal("accepted batch with a nonmember")
 	}
-	listed, err = repo.CredentialPriorities(ctx, 1)
-	if err != nil || len(listed) != 1 || listed[0].Override == nil || *listed[0].Override != 0 {
+	listed, err = repo.GroupMembers(ctx, 1)
+	if err != nil || len(listed) != 1 || listed[0].Priority != 0 {
 		t.Fatal("rejected batch changed a saved override", listed, err)
 	}
 	if _, err = db.Exec(`SELECT setval(pg_get_serial_sequence('accounts','id'),20,false)`); err != nil {
 		t.Fatal(err)
 	}
-	client.Account.Create().SetName("backup").SetPlatform("openai").SetType("oauth").SetPriority(70).AddGroupIDs(1).SaveX(ctx)
+	client.Account.Create().SetName("backup").SetPlatform("openai").SetType("oauth").AddGroupIDs(1).SaveX(ctx)
 	fallback := -10
-	if err = repo.SaveCredentialPriorities(ctx, 1, []rb.CredentialPriorityChange{{AccountID: 10}, {AccountID: 20, Priority: &fallback}}); err != nil {
+	if err = repo.SaveGroupMembers(ctx, 1, []rb.MemberChange{{AccountID: 10, Priority: &reset}, {AccountID: 20, Priority: &fallback}}); err != nil {
 		t.Fatal(err)
 	}
-	listed, err = repo.CredentialPriorities(ctx, 1)
-	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Override != nil || listed[1].ID != 20 || listed[1].Override == nil || *listed[1].Override != fallback {
-		t.Fatal("batch did not clear and set priorities together", listed, err)
+	listed, err = repo.GroupMembers(ctx, 1)
+	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Priority != reset || listed[1].ID != 20 || listed[1].Priority != fallback || listed[0].Pool != pool {
+		t.Fatal("priority batch changed another member attribute", listed, err)
 	}
-	if err = repo.SaveCredentialPriorities(ctx, 1, []rb.CredentialPriorityChange{{AccountID: 10, Priority: &value}}); err != nil {
+	if err = repo.SaveGroupMembers(ctx, 1, []rb.MemberChange{{AccountID: 10, Priority: &value}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`DELETE FROM account_groups WHERE account_id=10 AND group_id=1; INSERT INTO account_groups VALUES(10,1)`); err != nil {
+	if _, err = db.Exec(`DELETE FROM account_groups WHERE account_id=10 AND group_id=1; INSERT INTO account_groups(account_id,group_id) VALUES(10,1)`); err != nil {
 		t.Fatal(err)
 	}
-	listed, err = repo.CredentialPriorities(ctx, 1)
-	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Override != nil {
-		t.Fatal("membership removal did not clear override", err)
+	listed, err = repo.GroupMembers(ctx, 1)
+	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Priority != 1000 || listed[0].Pool != "default" {
+		t.Fatal("membership removal did not reset schedule", err)
 	}
 	testPostgresBatchBindings(t, repo, &pub, id, raw)
 	source.Requests[0].Contract = "missing"
@@ -248,12 +259,12 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog.Targets[0].Key = "replacement"
-	catalog.Targets[0].UpstreamModel = "new-upstream"
+	catalog.Requests[0].Layers[0].Routes[0].Key = "replacement"
+	catalog.Requests[0].Layers[0].Routes[0].UpstreamModel = "new-upstream"
 	privatePrice := rb.PublicationFixture().Models[0].Pricing
 	privatePrice.Rates[0].Amount = "7"
 	catalog.Requests[0].Pricing = &privatePrice
-	catalog.Requests = append(catalog.Requests, rb.RequestModel{Key: "alias", PriceModel: "a", Models: []string{"b"}})
+	catalog.Requests = append(catalog.Requests, rb.RequestModel{Key: "alias", PriceModel: "a", Layers: catalog.Requests[0].Layers[:1]})
 	payload, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
@@ -264,11 +275,11 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 		t.Fatal(result, err)
 	}
 	first, err := pub.Runtime.CaptureGroup(1, id)
-	if err != nil || first.ID() == id || first.EffectivePriority(10, 80) != 0 {
+	if err != nil || first.ID() == id {
 		t.Fatal("replacement did not preserve group priority", err)
 	}
 	second, err := pub.Runtime.CaptureGroup(2, id)
-	if err != nil || second.ID() != first.ID() || second.EffectivePriority(10, 80) != 80 {
+	if err != nil || second.ID() != first.ID() {
 		t.Fatal("groups did not switch together", err)
 	}
 	for shot, want := range map[*rb.Snapshot]string{before: "upstream-b", first: "new-upstream", second: "new-upstream"} {
@@ -296,7 +307,7 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	if _, err := db.Exec(`INSERT INTO routing_execution_requests(request_id,bundle_id,identity) VALUES('old-request',$1,'{}')`, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO routing_execution_attempts(attempt_id,request_id,bundle_id,target_key,identity) VALUES('old-attempt','old-request',$1,'primary','{}')`, id); err != nil {
+	if _, err := db.Exec(`INSERT INTO routing_execution_attempts(attempt_id,request_id,bundle_id,route_id,identity) VALUES('old-attempt','old-request',$1,'primary','{}')`, id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pub.ReplacePublished(ctx, repo, id, change); err == nil {
@@ -315,7 +326,7 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 		t.Fatal("failed save replaced snapshot", err)
 	}
 	item, current, err := repo.PublishedConfig(ctx, id)
-	if err != nil || item.Revision != 2 || item.Title != "updated" || current.ID != id || current.Targets[1].Key != "replacement" || current.Targets[1].Platform != "openai" || current.Targets[1].ExecutionTemplate != "api_key" {
+	if err != nil || item.Revision != 2 || item.Title != "updated" || current.ID != id || current.Requests[0].Layers[0].Routes[0].Key != "replacement" || current.Requests[0].Layers[0].Routes[0].Platform != "openai" || current.Requests[0].Layers[0].Routes[0].ExecutionTemplate != "api_key" {
 		t.Fatal(item, err)
 	}
 	if current.Requests[0].Pricing == nil || current.Requests[0].Pricing.Rates[0].Amount != "7" || current.Requests[1].PriceModel != "a" {

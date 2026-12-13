@@ -46,13 +46,13 @@ type usageCacheEntry struct {
 }
 
 type accountProfileCachePayload struct {
-	ID             int     `json:"id"`
-	Name           string  `json:"name"`
-	Platform       string  `json:"platform"`
-	Type           string  `json:"type"`
-	State          string  `json:"state"`
-	StateUntil     string  `json:"state_until,omitempty"`
-	Priority       int     `json:"priority"`
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	Platform   string `json:"platform"`
+	Type       string `json:"type"`
+	State      string `json:"state"`
+	StateUntil string `json:"state_until,omitempty"`
+
 	MaxConcurrency int     `json:"max_concurrency"`
 	RateMultiplier float64 `json:"rate_multiplier"`
 	ErrorMsg       string  `json:"error_msg,omitempty"`

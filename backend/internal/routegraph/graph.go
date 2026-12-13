@@ -41,12 +41,16 @@ type GroupNode struct {
 
 	accountRefs         []*ent.Account
 	credentialByID      map[int]*AccountNode
-	credentials         map[[2]string]*credentialPool
+	credentials         map[[3]string]*credentialPool
 	hasModelConstraints bool
 }
 
+// AccountNode represents a single group membership. Scheduling attributes
+// never travel with the underlying credential, even between two group views.
 type AccountNode struct {
-	Account     *ent.Account
+	*ent.Account
+	pool        string
+	Priority    int
 	ModelPolicy modelpolicy.Policy
 
 	modelPolicy  modelpolicy.Compiled
@@ -57,14 +61,14 @@ type AccountNode struct {
 // deliberately excludes obsolete group model rules and platform restrictions;
 // account-local restrictions and current membership still narrow access.
 // Both the slice and its account objects belong to the immutable group snapshot.
-func (g *GroupNode) CredentialAccounts(platform, accountType, model string) []*ent.Account {
+func (g *GroupNode) CredentialAccounts(platform, accountType, pool, model string) []*AccountNode {
 	if g == nil {
 		return nil
 	}
-	return g.credentials[[2]string{platform, accountType}].forModel(model)
+	return g.credentials[[3]string{platform, accountType, pool}].forModel(model)
 }
 
-func (g *GroupNode) CredentialAccount(id int, platform, accountType, model string) *ent.Account {
+func (g *GroupNode) CredentialAccount(id int, platform, accountType, pool, model string) *AccountNode {
 	if g == nil {
 		return nil
 	}
@@ -73,10 +77,20 @@ func (g *GroupNode) CredentialAccount(id int, platform, accountType, model strin
 		return nil
 	}
 	a := node.Account
-	if a.Platform != platform || a.Type != accountType {
+	if node.pool != pool || a.Platform != platform || a.Type != accountType {
 		return nil
 	}
-	return a
+	return node
+}
+
+func (g *GroupNode) MembersForPlatform(platform, model string) []*AccountNode {
+	var members []*AccountNode
+	for _, node := range g.Accounts {
+		if node != nil && node.Account != nil && node.Platform == platform && node.DeletedAt == nil && node.modelPolicy.Allows(model) {
+			members = append(members, node)
+		}
+	}
+	return members
 }
 
 var knownAccountCategories = map[string]struct{}{
@@ -258,8 +272,12 @@ func loadSnapshot(ctx context.Context, db *ent.Client) (*Snapshot, error) {
 	for _, key := range apiKeys {
 		next.apiKeysByID[key.ID] = buildAPIKeyNode(key)
 	}
+	members, err := readMemberships(ctx, db, 0, 0)
+	if err != nil {
+		return nil, err
+	}
 	for _, group := range groups {
-		putGroupNode(next, buildGroupNode(group))
+		putGroupNode(next, members.groupNode(group))
 	}
 	return next, nil
 }
@@ -284,7 +302,7 @@ func RefreshGroup(ctx context.Context, db *ent.Client, groupID int) error {
 	if db == nil || groupID <= 0 {
 		return nil
 	}
-	read := func(ctx context.Context) (*ent.Group, error) {
+	read := func(db *ent.Client) (*ent.Group, error) {
 		return db.Group.Query().
 			Where(entgroup.IDEQ(groupID)).
 			WithAllowedUsers(func(q *ent.UserQuery) {
@@ -296,12 +314,12 @@ func RefreshGroup(ctx context.Context, db *ent.Client, groupID int) error {
 			}).
 			Only(ctx)
 	}
-	return refreshEntity(ctx, read, func(next *Snapshot, group *ent.Group) {
+	return refreshMemberEntity(ctx, db, groupID, 0, read, func(next *Snapshot, group *ent.Group, members membershipIndex) {
 		if group == nil {
 			removeGroupNode(next, groupID)
 			return
 		}
-		putGroupNode(next, buildGroupNode(group))
+		putGroupNode(next, members.groupNode(group))
 	})
 }
 
@@ -318,15 +336,15 @@ func RefreshAccount(ctx context.Context, db *ent.Client, accountID int) error {
 	if db == nil || accountID <= 0 {
 		return nil
 	}
-	read := func(ctx context.Context) (*ent.Account, error) {
+	read := func(db *ent.Client) (*ent.Account, error) {
 		return accountscope.QueryByID(db, accountID).WithGroups().WithProxy().Only(ctx)
 	}
-	return refreshEntity(ctx, read, func(next *Snapshot, account *ent.Account) {
+	return refreshMemberEntity(ctx, db, 0, accountID, read, func(next *Snapshot, account *ent.Account, members membershipIndex) {
 		if account == nil {
 			removeAccountNode(next, accountID)
 			return
 		}
-		putAccountNode(next, buildAccountNode(account))
+		members.putAccountNode(next, buildAccountNode(account))
 	})
 }
 
@@ -439,13 +457,28 @@ func APIKey(id int) *APIKeyNode {
 
 // SetSnapshotForTesting replaces the global snapshot for tests and returns a restore callback.
 func SetSnapshotForTesting(groups []*ent.Group) func() {
+	return setTestGroups(groups, nil)
+}
+
+// SetMembersForTesting installs an isolated group with explicit member schedules.
+func SetMembersForTesting(groupID int, members []*AccountNode) func() {
+	g := &ent.Group{ID: groupID}
+	index := membershipIndex{groupID: {}}
+	for _, member := range members {
+		g.Edges.Accounts = append(g.Edges.Accounts, member.Account)
+		index[groupID][member.ID] = membership{pool: "default", priority: member.Priority}
+	}
+	return setTestGroups([]*ent.Group{g}, index)
+}
+
+func setTestGroups(groups []*ent.Group, members membershipIndex) func() {
 	updateMu.Lock()
 	defer updateMu.Unlock()
 
 	previous := Current()
 	next := newEmptySnapshot()
 	for _, group := range groups {
-		putGroupNode(next, buildGroupNode(group))
+		putGroupNode(next, members.groupNode(group))
 	}
 	snapshotValue.Store(next)
 	return func() {
@@ -547,7 +580,9 @@ func cloneSnapshot(base *Snapshot) *Snapshot {
 	return next
 }
 
-func buildGroupNode(group *ent.Group) *GroupNode {
+func buildGroupNode(group *ent.Group) *GroupNode { return membershipIndex(nil).groupNode(group) }
+
+func (members membershipIndex) groupNode(group *ent.Group) *GroupNode {
 	node := &GroupNode{
 		ID:                group.ID,
 		Name:              group.Name,
@@ -565,7 +600,9 @@ func buildGroupNode(group *ent.Group) *GroupNode {
 	}
 	accounts := make([]*AccountNode, 0, len(group.Edges.Accounts))
 	for _, account := range group.Edges.Accounts {
-		accounts = append(accounts, buildAccountNode(account))
+		if node := members.member(group.ID, buildAccountNode(account)); node != nil {
+			accounts = append(accounts, node)
+		}
 	}
 	return withAccountNodes(node, accounts)
 }
@@ -573,6 +610,7 @@ func buildGroupNode(group *ent.Group) *GroupNode {
 func buildAccountNode(account *ent.Account) *AccountNode {
 	policy := account.ModelPolicy
 	return &AccountNode{
+		pool:         "default",
 		Account:      account,
 		ModelPolicy:  modelpolicy.Clone(policy),
 		modelPolicy:  modelpolicy.Compile(policy),
@@ -610,7 +648,7 @@ func buildAPIKeyNode(key *ent.APIKey) *APIKeyNode {
 func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 	next := *group
 	next.credentialByID = make(map[int]*AccountNode, len(accounts))
-	next.credentials = make(map[[2]string]*credentialPool)
+	next.credentials = make(map[[3]string]*credentialPool)
 	next.Accounts = make([]*AccountNode, 0, len(accounts))
 	next.accountRefs = make([]*ent.Account, 0, len(accounts))
 	next.hasModelConstraints = false
@@ -624,7 +662,7 @@ func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 		}
 		next.Accounts = append(next.Accounts, account)
 		next.accountRefs = append(next.accountRefs, account.Account)
-		scope := [2]string{account.Account.Platform, account.Account.Type}
+		scope := [3]string{account.Account.Platform, account.Account.Type, account.pool}
 		next.credentialByID[account.Account.ID] = account
 		pool := next.credentials[scope]
 		if pool == nil {
@@ -656,7 +694,7 @@ func removeGroupNode(snapshot *Snapshot, groupID int) {
 	delete(snapshot.groupsByID, groupID)
 }
 
-func putAccountNode(snapshot *Snapshot, account *AccountNode) {
+func (members membershipIndex) putAccountNode(snapshot *Snapshot, account *AccountNode) {
 	if snapshot == nil || account == nil || account.Account == nil {
 		return
 	}
@@ -664,7 +702,15 @@ func putAccountNode(snapshot *Snapshot, account *AccountNode) {
 	changedGroups := make([]*GroupNode, 0, len(groupIDs)+1)
 	for groupID, group := range snapshot.groupsByID {
 		_, linked := groupIDs[groupID]
-		accounts, changed := replaceAccountNode(group.Accounts, account, linked)
+		candidate := account
+		if linked {
+			if scoped := members.member(groupID, account); scoped != nil {
+				candidate = scoped
+			} else {
+				linked = false
+			}
+		}
+		accounts, changed := replaceAccountNode(group.Accounts, candidate, linked)
 		if changed {
 			changedGroups = append(changedGroups, withAccountNodes(group, accounts))
 		}

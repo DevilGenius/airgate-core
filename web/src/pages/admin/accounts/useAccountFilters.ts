@@ -7,7 +7,7 @@ const STORAGE_KEY = STORAGE_KEYS.ui.adminAccountsFilters;
 function readAccountFilters(): AccountFilters {
   try {
     const parsed: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null');
-    if (parsed && typeof parsed === 'object' && 'version' in parsed && parsed.version === 1) {
+    if (parsed && typeof parsed === 'object' && 'version' in parsed && parsed.version === 2) {
       return normalizeAccountFilters(parsed);
     }
   } catch { /* Invalid or unavailable storage falls back to default filters. */ }

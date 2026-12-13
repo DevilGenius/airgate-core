@@ -67,7 +67,7 @@ export function ContractsPanel({ catalog, onChange, disabled, selectedIndex, onS
             {linked.map((item) => <Button key={item.index} size="sm" variant="ghost" onPress={() => onOpenRequest(item.index)}>
               {item.key} <ArrowUpRight aria-hidden="true" size={14} />
             </Button>)}
-          </div> : <p className={styles.hint}>暂无请求引用。可在请求模型的路由目标中选择此接口。</p>}
+          </div> : <p className={styles.hint}>暂无请求引用。可在请求模型中选择此接口。</p>}
         </section>
         {!disabled && <div className={styles.detailActions}>
           {!!linked.length && <p className={styles.hint}>先解除请求引用，才能删除接口。</p>}

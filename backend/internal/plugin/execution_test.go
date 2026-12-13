@@ -94,15 +94,15 @@ func TestPriceOnlyPlatformSuppliesMeterNotExecution(t *testing.T) {
 	price := routingbundle.Price{Scheme: "sale", Version: 1}
 	for _, c := range []routingbundle.Catalog{
 		{Models: []routingbundle.Model{{Pricing: price}}},
-		{Targets: []routingbundle.Target{{ActualPricing: &price}}},
+		{Requests: []routingbundle.RequestModel{{Layers: []routingbundle.RouteLayer{{Routes: []routingbundle.Route{{ActualPricing: &price, Disabled: true}}}}}}},
 		{Requests: []routingbundle.RequestModel{{Pricing: &price}}},
 	} {
-		c.Targets = append(c.Targets, routingbundle.Target{Platform: "a", Enabled: true})
+		c.Requests = append(c.Requests, routingbundle.RequestModel{Layers: []routingbundle.RouteLayer{{Routes: []routingbundle.Route{{Platform: "a"}}}}})
 		d, executors, err := m.DiscoverExecution(t.Context(), c)
 		if err != nil || !d.CoversPrices(c) || len(executors) != 1 || executors["a"] != m.instances["a"] {
 			t.Fatal(executors, err)
 		}
-		if _, _, err := d.Interfaces(routingbundle.Target{Platform: "b", ExecutionTemplate: "key"}, "auto"); err == nil {
+		if _, _, err := d.Interfaces(routingbundle.Route{Platform: "b", ExecutionTemplate: "key"}, "auto"); err == nil {
 			t.Fatal("price-only platform supplied an execution template")
 		}
 	}

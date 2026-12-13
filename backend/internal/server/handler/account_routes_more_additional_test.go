@@ -72,31 +72,6 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
-	for index, priority := range []int{1000, 990} {
-		if _, err := db.Account.Create().
-			SetName(fmt.Sprintf("occupied-%d", index)).
-			SetPlatform("openai").
-			SetType("oauth").
-			SetCredentials(map[string]string{"access_token": fmt.Sprintf("occupied-%d", index)}).
-			SetPriority(priority).
-			SetMaxConcurrency(1).
-			SetRateMultiplier(1).
-			Save(ctx); err != nil {
-			t.Fatalf("create occupied account: %v", err)
-		}
-	}
-	if _, err := db.Account.Create().
-		SetName("disabled-occupied").
-		SetPlatform("openai").
-		SetType("oauth").
-		SetCredentials(map[string]string{"access_token": "disabled-occupied"}).
-		SetPriority(1000).
-		SetState(account.StateDisabled).
-		SetMaxConcurrency(1).
-		SetRateMultiplier(1).
-		Save(ctx); err != nil {
-		t.Fatalf("create disabled occupied account: %v", err)
-	}
 	settingsService := appsettings.NewService(store.NewSettingsStore(db))
 	dsl := fmt.Sprintf(`{
   "version": 1,
@@ -110,7 +85,6 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
     "set": {
       "max_concurrency": 20,
       "model_downgrade_threshold": 0,
-      "priority": {"mode":"sequence","initial":1000,"step":-10,"group_size":2},
       "group_ids": [%d]
     }
   }]
@@ -123,7 +97,7 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
 
 	accountService := appaccount.NewService(store.NewAccountStore(db), accountHandlerPluginCatalogStub{}, scheduler.NewConcurrencyManager(nil), nil)
 	accountHandler := NewAccountHandler(accountService, scheduler.NewScheduler(db, nil), settingsService)
-	importBody := `{"version":2,"accounts":[{"name":"plus-import","platform":"openai","type":"oauth","credentials":{"access_token":"token","plan_type":"Plus"},"priority":1,"max_concurrency":1,"rate_multiplier":1}]}`
+	importBody := `{"version":2,"accounts":[{"name":"plus-import","platform":"openai","type":"oauth","credentials":{"access_token":"token","plan_type":"Plus"},"max_concurrency":1,"rate_multiplier":1}]}`
 	w := invokeHandlerForValidation(http.MethodPost, "/accounts/import", importBody, nil, nil, accountHandler.ImportAccounts)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 
@@ -131,8 +105,8 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load imported account: %v", err)
 	}
-	if imported.Priority != 1000 || imported.MaxConcurrency != 20 {
-		t.Fatalf("configured priority/capacity = %d/%d", imported.Priority, imported.MaxConcurrency)
+	if imported.MaxConcurrency != 20 {
+		t.Fatalf("configured capacity = %d", imported.MaxConcurrency)
 	}
 	groups, err := imported.QueryGroups().IDs(ctx)
 	if err != nil {
@@ -158,7 +132,6 @@ func TestBulkUpdateAccountsCanEditDisabledAccount(t *testing.T) {
 		SetType("oauth").
 		SetCredentials(map[string]string{"access_token": "disabled-account"}).
 		SetState(account.StateDisabled).
-		SetPriority(100).
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create disabled account: %v", err)
@@ -166,11 +139,11 @@ func TestBulkUpdateAccountsCanEditDisabledAccount(t *testing.T) {
 
 	accountService := appaccount.NewService(store.NewAccountStore(db), nil, scheduler.NewConcurrencyManager(nil), nil)
 	accountHandler := NewAccountHandler(accountService, nil)
-	priority := 321
+	capacity := 321
 	w := invokeHandlerForValidation(
 		http.MethodPatch,
 		"/accounts/bulk",
-		fmt.Sprintf(`{"account_ids":[%d],"priority":%d}`, item.ID, priority),
+		fmt.Sprintf(`{"account_ids":[%d],"max_concurrency":%d}`, item.ID, capacity),
 		nil,
 		nil,
 		accountHandler.BulkUpdateAccounts,
@@ -184,8 +157,8 @@ func TestBulkUpdateAccountsCanEditDisabledAccount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load disabled account: %v", err)
 	}
-	if updated.State != account.StateDisabled || updated.Priority != priority {
-		t.Fatalf("disabled account after bulk update = state %q priority %d", updated.State, updated.Priority)
+	if updated.State != account.StateDisabled || updated.MaxConcurrency != capacity {
+		t.Fatalf("disabled account after bulk update = state %q capacity %d", updated.State, updated.MaxConcurrency)
 	}
 }
 
@@ -266,7 +239,7 @@ func TestAccountAuxiliaryRoutesSuccessWithSQLite(t *testing.T) {
 	accountService := appaccount.NewService(store.NewAccountStore(db), plugins, scheduler.NewConcurrencyManager(nil), nil)
 	accountHandler := NewAccountHandler(accountService, scheduler.NewScheduler(db, nil))
 
-	createBody := `{"name":"primary","platform":"custom","type":"apikey","credentials":{"token":"secret"},"priority":2,"max_concurrency":5,"rate_multiplier":1.2,"upstream_is_pool":true,"extra":{"region":"us"}}`
+	createBody := `{"name":"primary","platform":"custom","type":"apikey","credentials":{"token":"secret"},"max_concurrency":5,"rate_multiplier":1.2,"upstream_is_pool":true,"extra":{"region":"us"}}`
 	w := invokeHandlerForValidation(http.MethodPost, "/accounts", createBody, nil, nil, accountHandler.CreateAccount)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 	if !strings.Contains(w.Body.String(), `"name":"primary"`) || !strings.Contains(w.Body.String(), `"rate_multiplier":1.2`) {
@@ -288,19 +261,19 @@ func TestAccountAuxiliaryRoutesSuccessWithSQLite(t *testing.T) {
 		fn     func(*gin.Context)
 		want   string
 	}{
-		{name: "list", method: http.MethodGet, target: "/accounts?page=1&page_size=10&platform=custom&sort_by=priority&sort_dir=asc", fn: accountHandler.ListAccounts, want: `"total":1`},
+		{name: "list", method: http.MethodGet, target: "/accounts?page=1&page_size=10&platform=custom", fn: accountHandler.ListAccounts, want: `"total":1`},
 		{name: "export", method: http.MethodGet, target: "/accounts/export?platform=custom", fn: accountHandler.ExportAccounts, want: `"version":2`},
 		{name: "list auth intersection", method: http.MethodGet, target: "/accounts?page=1&page_size=10&auth_type=oauth", fn: accountHandler.ListAccounts, want: `"total":0`},
 		{name: "list auth union", method: http.MethodGet, target: "/accounts?page=1&page_size=10&auth_type=oauth,apikey", fn: accountHandler.ListAccounts, want: `"total":1`},
 		{name: "export auth intersection", method: http.MethodGet, target: "/accounts/export?auth_type=oauth", fn: accountHandler.ExportAccounts, want: `"accounts":[]`},
-		{name: "update", method: http.MethodPut, target: "/accounts/" + accountIDString, params: accountParams, body: `{"name":"primary-updated","priority":99996,"max_concurrency":8,"rate_multiplier":1.4,"extra":{"region":"eu"}}`, fn: accountHandler.UpdateAccount, want: `"name":"primary-updated"`},
+		{name: "update", method: http.MethodPut, target: "/accounts/" + accountIDString, params: accountParams, body: `{"name":"primary-updated","max_concurrency":8,"rate_multiplier":1.4,"extra":{"region":"eu"}}`, fn: accountHandler.UpdateAccount, want: `"name":"primary-updated"`},
 		{name: "models", method: http.MethodGet, target: "/accounts/" + accountIDString + "/models", params: accountParams, fn: accountHandler.GetAccountModels, want: `"id":"model-test"`},
 		{name: "usage", method: http.MethodGet, target: "/accounts/usage?platform=custom&ids=" + accountIDString, fn: accountHandler.GetAccountUsage, want: `"refreshing":false`},
 		{name: "capacity", method: http.MethodGet, target: "/accounts/capacity?ids=" + accountIDString + "," + accountIDString, fn: accountHandler.GetAccountCapacity, want: accountIDString},
 		{name: "single usage", method: http.MethodGet, target: "/accounts/" + accountIDString + "/usage", params: accountParams, fn: accountHandler.GetSingleAccountUsage, want: `"data":{`},
 		{name: "schema", method: http.MethodGet, target: "/accounts/schema/custom", params: gin.Params{{Key: "platform", Value: "custom"}}, fn: accountHandler.GetCredentialsSchema, want: `"key":"token"`},
 		{name: "stats", method: http.MethodGet, target: "/accounts/" + accountIDString + "/stats?tz=UTC", params: accountParams, fn: accountHandler.GetAccountStats, want: `"account_id":` + accountIDString},
-		{name: "bulk update", method: http.MethodPatch, target: "/accounts/bulk", body: fmt.Sprintf(`{"account_ids":[%d],"priority_offset":3,"max_concurrency":9}`, accountID), fn: accountHandler.BulkUpdateAccounts, want: `"success":1`},
+		{name: "bulk update", method: http.MethodPatch, target: "/accounts/bulk", body: fmt.Sprintf(`{"account_ids":[%d],"max_concurrency":9}`, accountID), fn: accountHandler.BulkUpdateAccounts, want: `"success":1`},
 		{name: "bulk clear cooldowns", method: http.MethodPost, target: "/accounts/cooldowns", body: fmt.Sprintf(`{"account_ids":[%d]}`, accountID), fn: accountHandler.BulkClearFamilyCooldowns, want: `"success":1`},
 	}
 	for _, tt := range routes {
@@ -312,12 +285,12 @@ func TestAccountAuxiliaryRoutesSuccessWithSQLite(t *testing.T) {
 			}
 		})
 	}
-	updatedPriority, err := db.Account.Query().Only(ctx)
+	updatedAccount, err := db.Account.Query().Only(ctx)
 	if err != nil {
 		t.Fatalf("query updated account: %v", err)
 	}
-	if updatedPriority.Priority != 99999 {
-		t.Fatalf("bulk priority offset result = %d, want 99999", updatedPriority.Priority)
+	if updatedAccount.MaxConcurrency != 9 {
+		t.Fatalf("bulk capacity = %d, want 9", updatedAccount.MaxConcurrency)
 	}
 
 	w = invokeHandlerForValidation(http.MethodPost, "/accounts/"+accountIDString+"/refresh-token", "", accountParams, nil, accountHandler.RefreshToken)

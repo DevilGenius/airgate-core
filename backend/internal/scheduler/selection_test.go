@@ -26,7 +26,7 @@ func (r *captureMonitorRecorder) ResolveBySubject(context.Context, monitoring.Re
 func TestExcludeAccountsDoesNotMutateCandidates(t *testing.T) {
 	t.Parallel()
 
-	candidates := []*ent.Account{{ID: 1}, {ID: 2}, {ID: 3}}
+	candidates := []*routegraph.AccountNode{{Account: &ent.Account{ID: 1}}, {Account: &ent.Account{ID: 2}}, {Account: &ent.Account{ID: 3}}}
 	got := excludeAccounts(candidates, []int{2})
 
 	if len(got) != 2 || got[0].ID != 1 || got[1].ID != 3 {
@@ -43,11 +43,11 @@ func TestSplitModelQualityCandidatesKeepsConfiguredPriorityUntouched(t *testing.
 		tracker.Record(1, "gpt-5", sdk.ForwardOutcome{Kind: sdk.OutcomeUpstreamTransient})
 		tracker.Record(2, "gpt-5", sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess})
 	}
-	primary := &ent.Account{ID: 1, Priority: 100, ModelDowngradeThreshold: 0.9}
-	backup := &ent.Account{ID: 2, Priority: 1, ModelDowngradeThreshold: 0.9}
+	primary := &routegraph.AccountNode{Account: &ent.Account{ID: 1, ModelDowngradeThreshold: 0.9}, Priority: 100}
+	backup := &routegraph.AccountNode{Account: &ent.Account{ID: 2, ModelDowngradeThreshold: 0.9}, Priority: 1}
 	s := &Scheduler{modelSuccessRate: tracker}
 	now := tracker.now()
-	healthy, demoted := s.splitModelQualityCandidates([]*ent.Account{primary, backup}, "gpt-5", now)
+	healthy, demoted := s.splitModelQualityCandidates([]*routegraph.AccountNode{primary, backup}, "gpt-5", now)
 	if len(healthy) != 1 || healthy[0].ID != backup.ID {
 		t.Fatalf("healthy candidates = %+v, want account 2", healthy)
 	}
@@ -74,7 +74,7 @@ func TestModelQualityDoesNotPromoteNegativeFallbackLayer(t *testing.T) {
 
 	s := newSelectionTestScheduler(Normal)
 	s.modelSuccessRate = tracker
-	seedSelectionTestGroup(t, 7, []*ent.Account{reserve, primary})
+	seedSelectionTestGroup(t, 7, []*routegraph.AccountNode{reserve, primary})
 
 	selected, err := s.SelectAccount(ctx, "openai", "gpt-5", 1, 7, "")
 	if err != nil {
@@ -88,7 +88,7 @@ func TestModelQualityDoesNotPromoteNegativeFallbackLayer(t *testing.T) {
 func BenchmarkSplitModelQualityCandidatesDisabled(b *testing.B) {
 	tracker := NewModelSuccessRateTracker(nil)
 	s := &Scheduler{modelSuccessRate: tracker}
-	candidates := make([]*ent.Account, 8)
+	candidates := make([]*routegraph.AccountNode, 8)
 	for index := range candidates {
 		candidates[index] = newSelectionTestAccount(index + 1)
 	}
@@ -114,8 +114,8 @@ func TestSplitModelQualityCandidatesPreservesNormalStickySubset(t *testing.T) {
 	stickyOnly.ModelDowngradeThreshold = 0.9
 	s := &Scheduler{modelSuccessRate: tracker}
 	now := tracker.now()
-	normalHealthy, normalDemoted := s.splitModelQualityCandidates([]*ent.Account{normal}, "gpt-5", now)
-	stickyHealthy, stickyDemoted := s.splitModelQualityCandidates([]*ent.Account{normal, stickyOnly}, "gpt-5", now)
+	normalHealthy, normalDemoted := s.splitModelQualityCandidates([]*routegraph.AccountNode{normal}, "gpt-5", now)
+	stickyHealthy, stickyDemoted := s.splitModelQualityCandidates([]*routegraph.AccountNode{normal, stickyOnly}, "gpt-5", now)
 	if len(normalHealthy) != 0 || len(normalDemoted) != 1 {
 		t.Fatalf("normal quality split healthy=%+v demoted=%+v", normalHealthy, normalDemoted)
 	}
@@ -131,7 +131,7 @@ func TestSplitModelQualityCandidatesPreservesNormalStickySubset(t *testing.T) {
 
 	disabled := newSelectionTestAccount(3)
 	healthy, demoted := (&Scheduler{modelSuccessRate: tracker}).splitModelQualityCandidates(
-		[]*ent.Account{disabled}, "gpt-5", now,
+		[]*routegraph.AccountNode{disabled}, "gpt-5", now,
 	)
 	if len(healthy) != 1 || healthy[0] != disabled || len(demoted) != 0 {
 		t.Fatalf("disabled quality split healthy=%+v demoted=%+v, want original slice and no demotions", healthy, demoted)
@@ -140,7 +140,7 @@ func TestSplitModelQualityCandidatesPreservesNormalStickySubset(t *testing.T) {
 
 func TestOAuthRetriesKeepPriorityRegardlessOfPlan(t *testing.T) {
 	s := newSelectionTestScheduler(Normal)
-	var accounts []*ent.Account
+	var accounts []*routegraph.AccountNode
 	for i, plan := range []string{"team", "team", "team", "plus", "k12", "prolite"} {
 		a := newSelectionTestAccount(i + 1)
 		a.Type, a.Priority = "oauth", 100-i
@@ -170,7 +170,7 @@ func TestOAuthRetryDoesNotReplaceNormalWithStickyOnly(t *testing.T) {
 	normal.Credentials = map[string]string{"plan_type": "team"}
 	degraded.Credentials = map[string]string{"plan_type": "plus"}
 	degraded.State, degraded.StateUntil = account.StateDegraded, new(time.Now().Add(time.Minute))
-	seedSelectionTestGroup(t, 71, []*ent.Account{normal, degraded})
+	seedSelectionTestGroup(t, 71, []*routegraph.AccountNode{normal, degraded})
 	got, err := s.SelectAccount(t.Context(), "openai", "model", 1, 71, "", 3, 4)
 	if err != nil || got == nil || got.ID != normal.ID {
 		t.Fatalf("normal credential lost to sticky-only fallback: %v, %v", got, err)
@@ -180,10 +180,10 @@ func TestOAuthRetryDoesNotReplaceNormalWithStickyOnly(t *testing.T) {
 func TestSelectSoftStickyAccountHonorsHighestPriority(t *testing.T) {
 	t.Parallel()
 
-	candidates := []*ent.Account{
-		{ID: 1, Priority: 10},
-		{ID: 2, Priority: 20},
-		{ID: 3, Priority: 20},
+	candidates := []*routegraph.AccountNode{
+		{Account: &ent.Account{ID: 1}, Priority: 10},
+		{Account: &ent.Account{ID: 2}, Priority: 20},
+		{Account: &ent.Account{ID: 3}, Priority: 20},
 	}
 
 	if got := selectSoftStickyAccount(candidates, 1); got != nil {
@@ -197,10 +197,10 @@ func TestSelectSoftStickyAccountHonorsHighestPriority(t *testing.T) {
 func TestSoftStickyPrefersNormalPriorityPool(t *testing.T) {
 	t.Parallel()
 
-	normalCandidates := []*ent.Account{{ID: 2, Priority: 20}}
-	stickyCandidates := []*ent.Account{
-		{ID: 1, Priority: 30},
-		{ID: 2, Priority: 20},
+	normalCandidates := []*routegraph.AccountNode{{Account: &ent.Account{ID: 2}, Priority: 20}}
+	stickyCandidates := []*routegraph.AccountNode{
+		{Account: &ent.Account{ID: 1}, Priority: 30},
+		{Account: &ent.Account{ID: 2}, Priority: 20},
 	}
 
 	pool := softStickyCandidates(normalCandidates, stickyCandidates)
@@ -215,10 +215,10 @@ func TestSoftStickyPrefersNormalPriorityPool(t *testing.T) {
 func TestSoftStickyKeepsNegativeFallbackBehindNonNegativeStickyOnly(t *testing.T) {
 	t.Parallel()
 
-	normalCandidates := []*ent.Account{{ID: 1, Priority: -1}}
-	stickyCandidates := []*ent.Account{
-		{ID: 1, Priority: -1},
-		{ID: 2, Priority: 0},
+	normalCandidates := []*routegraph.AccountNode{{Account: &ent.Account{ID: 1}, Priority: -1}}
+	stickyCandidates := []*routegraph.AccountNode{
+		{Account: &ent.Account{ID: 1}, Priority: -1},
+		{Account: &ent.Account{ID: 2}, Priority: 0},
 	}
 
 	pool := softStickyCandidates(normalCandidates, stickyCandidates)
@@ -271,30 +271,30 @@ func TestRecordNoAvailableAccountRecordsInitialExhaustion(t *testing.T) {
 	}
 }
 
-func TestSelectByWeightUsesNegativePriorityAsFallback(t *testing.T) {
+func TestSelectLeastBusyUsesNegativePriorityAsFallback(t *testing.T) {
 	t.Parallel()
 
 	s := newSelectionTestScheduler(Normal)
 
-	selected := s.selectByWeight(context.Background(), []*ent.Account{
-		{SchedulingWeight: 100, ID: 1, Priority: -1},
-		{SchedulingWeight: 100, ID: 2, Priority: 0},
-		{SchedulingWeight: 100, ID: 3, Priority: -2},
+	selected := s.selectLeastBusy(context.Background(), []*routegraph.AccountNode{
+		{Account: &ent.Account{ID: 1}, Priority: -1},
+		{Account: &ent.Account{ID: 2}, Priority: 0},
+		{Account: &ent.Account{ID: 3}, Priority: -2},
 	}, nil)
 	if selected == nil || selected.ID != 2 {
 		t.Fatalf("selected account = %+v, want priority 0 account", selected)
 	}
 
-	selected = s.selectByWeight(context.Background(), []*ent.Account{
-		{SchedulingWeight: 100, ID: 1, Priority: -2},
-		{SchedulingWeight: 100, ID: 2, Priority: -1},
+	selected = s.selectLeastBusy(context.Background(), []*routegraph.AccountNode{
+		{Account: &ent.Account{ID: 1}, Priority: -2},
+		{Account: &ent.Account{ID: 2}, Priority: -1},
 	}, nil)
 	if selected == nil || selected.ID != 2 {
 		t.Fatalf("selected account = %+v, want priority -1 account", selected)
 	}
 }
 
-func TestSelectByWeightUsesSamePriorityTier(t *testing.T) {
+func TestSelectLeastBusyUsesSamePriorityTier(t *testing.T) {
 	t.Parallel()
 
 	s := newSelectionTestScheduler(Normal)
@@ -306,7 +306,7 @@ func TestSelectByWeightUsesSamePriorityTier(t *testing.T) {
 		return 0
 	}
 
-	candidates := make([]*ent.Account, 0, 40)
+	candidates := make([]*routegraph.AccountNode, 0, 40)
 	for i := 1; i <= 40; i++ {
 		acc := newSelectionTestAccount(i)
 		acc.Priority = 5
@@ -317,7 +317,7 @@ func TestSelectByWeightUsesSamePriorityTier(t *testing.T) {
 		}
 		candidates = append(candidates, acc)
 	}
-	selected := s.selectByWeight(context.Background(), candidates, nil)
+	selected := s.selectLeastBusy(context.Background(), candidates, nil)
 	if selected == nil || selected.Priority != 5 {
 		t.Fatalf("selected account = %+v, want same priority candidate", selected)
 	}
@@ -333,7 +333,7 @@ func TestSelectAccountKeepsNegativeFallbackBehindNonNegativeStickyOnly(t *testin
 	fallback := newSelectionTestAccount(20)
 	fallback.Priority = -1
 	fallback.MaxConcurrency = 10
-	seedSelectionTestGroup(t, groupID, []*ent.Account{fallback, primary})
+	seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{fallback, primary})
 
 	s.currentLoad = func(_ context.Context, accountID int) int {
 		if accountID == primary.ID {
@@ -372,7 +372,7 @@ func TestSelectAccountRoutesNegativePriorityOnlyAfterNonNegativeUnavailable(t *t
 	primary.Priority = 0
 	fallback := newSelectionTestAccount(20)
 	fallback.Priority = -1
-	seedSelectionTestGroup(t, groupID, []*ent.Account{fallback, primary})
+	seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{fallback, primary})
 
 	selected, err := s.SelectAccount(ctx, "openai", "gpt-4.1", 1, groupID, "")
 	if err != nil {
@@ -404,7 +404,7 @@ func TestSelectAccountSkipsShortDegradedWindow(t *testing.T) {
 	primary.Extra = map[string]interface{}{transientAvoidStepExtraKey: 2}
 	fallback := newSelectionTestAccount(20)
 	fallback.Priority = 10
-	seedSelectionTestGroup(t, groupID, []*ent.Account{primary, fallback})
+	seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{primary, fallback})
 
 	selected, err := s.SelectAccount(ctx, "openai", "gpt-4.1", 1, groupID, "")
 	if err != nil {
@@ -418,7 +418,7 @@ func TestSelectAccountSkipsShortDegradedWindow(t *testing.T) {
 func TestContinuationBlockedErrorDistinguishesCapacityFromMissingAffinity(t *testing.T) {
 	t.Parallel()
 
-	candidates := []*ent.Account{{ID: 1}}
+	candidates := []*routegraph.AccountNode{{Account: &ent.Account{ID: 1}}}
 	if err := continuationBlockedError(candidates, 1); !errors.Is(err, ErrContinuationCapacityExceeded) {
 		t.Fatalf("continuationBlockedError(existing) = %v, want ErrContinuationCapacityExceeded", err)
 	}
@@ -430,19 +430,19 @@ func TestContinuationBlockedErrorDistinguishesCapacityFromMissingAffinity(t *tes
 func TestSelectionSmallBranchHelpers(t *testing.T) {
 	t.Parallel()
 
-	if got := findAccountByID([]*ent.Account{{ID: 1}}, 0); got != nil {
+	if got := findAccountByID([]*routegraph.AccountNode{{Account: &ent.Account{ID: 1}}}, 0); got != nil {
 		t.Fatalf("findAccountByID(0) = %+v, want nil", got)
 	}
-	filtered := filterPriorityCandidates([]*ent.Account{
+	filtered := filterPriorityCandidates([]*routegraph.AccountNode{
 		nil,
-		{ID: 1, Priority: -1},
-		{ID: 2, Priority: 0},
+		{Account: &ent.Account{ID: 1}, Priority: -1},
+		{Account: &ent.Account{ID: 2}, Priority: 0},
 	}, true)
 	if len(filtered) != 1 || filtered[0].ID != 1 {
 		t.Fatalf("filterPriorityCandidates negative = %+v", filtered)
 	}
-	affinity := &ent.Account{ID: 1, Priority: -2}
-	competitor := &ent.Account{ID: 2, Priority: -1}
+	affinity := &routegraph.AccountNode{Account: &ent.Account{ID: 1}, Priority: -2}
+	competitor := &routegraph.AccountNode{Account: &ent.Account{ID: 2}, Priority: -1}
 	if !softAffinityCompetitorBlocks(affinity, StickyOnly, competitor, StickyOnly) {
 		t.Fatal("negative sticky affinity should be blocked by higher negative sticky competitor")
 	}
@@ -457,10 +457,10 @@ func TestHardAffinityAllowsWindowCostOverflow(t *testing.T) {
 	now := time.Now()
 	acc := newSelectionTestAccount(10)
 
-	if got := s.checkSchedulability(ctx, acc, "gpt-4.1", now); got != NotSchedulable {
+	if got := s.checkSchedulability(ctx, acc.Account, "gpt-4.1", now); got != NotSchedulable {
 		t.Fatalf("checkSchedulability() = %v, want NotSchedulable", got)
 	}
-	if got := s.checkHardAffinitySchedulability(ctx, acc, "gpt-4.1", now); got != StickyOnly {
+	if got := s.checkHardAffinitySchedulability(ctx, acc.Account, "gpt-4.1", now); got != StickyOnly {
 		t.Fatalf("checkHardAffinitySchedulability() = %v, want StickyOnly", got)
 	}
 }
@@ -470,7 +470,7 @@ func TestSelectAccountHardPreviousResponseAllowsWindowCostOverflow(t *testing.T)
 	s := newSelectionTestScheduler(NotSchedulable)
 	groupID := 7
 	acc := newSelectionTestAccount(10)
-	seedSelectionTestGroup(t, groupID, []*ent.Account{acc})
+	seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{acc})
 
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_1", acc.ID, 1, 0)
 	if _, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -504,7 +504,7 @@ func TestSelectAccountHardPreviousResponseAllowsDegradedProbe(t *testing.T) {
 	until := time.Now().Add(time.Minute)
 	acc.State = account.StateDegraded
 	acc.StateUntil = &until
-	seedSelectionTestGroup(t, groupID, []*ent.Account{acc})
+	seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{acc})
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_probe", acc.ID, 1, 0)
 
 	selected, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -523,11 +523,11 @@ func TestSelectAccountHardPreviousResponseBlocksKnownCooldown(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
 		name      string
-		configure func(s *Scheduler, acc *ent.Account)
+		configure func(s *Scheduler, acc *routegraph.AccountNode)
 	}{
 		{
 			name: "account rate limited",
-			configure: func(_ *Scheduler, acc *ent.Account) {
+			configure: func(_ *Scheduler, acc *routegraph.AccountNode) {
 				until := time.Now().Add(time.Minute)
 				acc.State = account.StateRateLimited
 				acc.StateUntil = &until
@@ -535,13 +535,13 @@ func TestSelectAccountHardPreviousResponseBlocksKnownCooldown(t *testing.T) {
 		},
 		{
 			name: "family cooldown",
-			configure: func(s *Scheduler, _ *ent.Account) {
+			configure: func(s *Scheduler, _ *routegraph.AccountNode) {
 				s.familyCooldown = stubFamilyCooldownTracker{inCooldown: true}
 			},
 		},
 		{
 			name: "short degraded window",
-			configure: func(s *Scheduler, acc *ent.Account) {
+			configure: func(s *Scheduler, acc *routegraph.AccountNode) {
 				until := time.Now().Add(15 * time.Second)
 				acc.State = account.StateDegraded
 				acc.StateUntil = &until
@@ -557,7 +557,7 @@ func TestSelectAccountHardPreviousResponseBlocksKnownCooldown(t *testing.T) {
 			groupID := 7
 			acc := newSelectionTestAccount(10)
 			tt.configure(s, acc)
-			seedSelectionTestGroup(t, groupID, []*ent.Account{acc})
+			seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{acc})
 			s.BindResponseAccount(ctx, groupID, "openai", "resp_blocked", acc.ID, 1, 0)
 
 			_, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -579,7 +579,7 @@ func TestSoftPreviousResponseAffinityRequiresHighestPriority(t *testing.T) {
 	low.Priority = 10
 	high := newSelectionTestAccount(20)
 	high.Priority = 20
-	seedSelectionTestGroup(t, groupID, []*ent.Account{low, high})
+	seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{low, high})
 
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_low", low.ID, 1, 0)
 	_, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -611,7 +611,7 @@ func TestSoftPreviousResponseAffinityFastPathSkipsLowerPriorityCapacityChecks(t 
 	fallback.Priority = -1
 	high := newSelectionTestAccount(20)
 	high.Priority = 20
-	seedSelectionTestGroup(t, groupID, []*ent.Account{low, fallback, high})
+	seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{low, fallback, high})
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_high", high.ID, 1, 0)
 
 	windowCost := s.windowCost.(*stubWindowCostTracker)
@@ -637,7 +637,7 @@ func TestHardPreviousResponseAffinityFastPathSkipsUnrelatedCapacityChecks(t *tes
 	affinity := newSelectionTestAccount(10)
 	other := newSelectionTestAccount(20)
 	other.Priority = 100
-	seedSelectionTestGroup(t, groupID, []*ent.Account{other, affinity})
+	seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{other, affinity})
 	s.BindResponseAccount(ctx, groupID, "openai", "resp_affinity", affinity.ID, 1, 0)
 
 	windowCost := s.windowCost.(*stubWindowCostTracker)
@@ -662,30 +662,30 @@ func TestHardAffinityDoesNotBypassNonWindowConstraints(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		configure func(s *Scheduler, acc *ent.Account)
+		configure func(s *Scheduler, acc *routegraph.AccountNode)
 	}{
 		{
 			name: "rpm limit",
-			configure: func(s *Scheduler, _ *ent.Account) {
+			configure: func(s *Scheduler, _ *routegraph.AccountNode) {
 				s.rpm.(*stubRPMTracker).sched = NotSchedulable
 			},
 		},
 		{
 			name: "session limit",
-			configure: func(s *Scheduler, _ *ent.Account) {
+			configure: func(s *Scheduler, _ *routegraph.AccountNode) {
 				s.session.(*stubSessionTracker).sched = NotSchedulable
 			},
 		},
 		{
 			name: "concurrency limit",
-			configure: func(s *Scheduler, acc *ent.Account) {
+			configure: func(s *Scheduler, acc *routegraph.AccountNode) {
 				acc.MaxConcurrency = 1
 				s.currentLoad = func(context.Context, int) int { return 1 }
 			},
 		},
 		{
 			name: "disabled account",
-			configure: func(_ *Scheduler, acc *ent.Account) {
+			configure: func(_ *Scheduler, acc *routegraph.AccountNode) {
 				acc.State = account.StateDisabled
 			},
 		},
@@ -698,7 +698,7 @@ func TestHardAffinityDoesNotBypassNonWindowConstraints(t *testing.T) {
 			groupID := 7
 			acc := newSelectionTestAccount(10)
 			tt.configure(s, acc)
-			seedSelectionTestGroup(t, groupID, []*ent.Account{acc})
+			seedSelectionTestGroup(t, groupID, []*routegraph.AccountNode{acc})
 			s.BindResponseAccount(ctx, groupID, "openai", "resp_blocked", acc.ID, 1, 0)
 
 			_, err := s.SelectAccountWithOptions(ctx, "openai", "gpt-4.1", 1, groupID, "", AccountSelectionOptions{
@@ -718,7 +718,7 @@ func TestSelectAccountReportsCapacityExhaustion(t *testing.T) {
 	account := newSelectionTestAccount(10)
 	account.MaxConcurrency = 1
 	s.currentLoad = func(context.Context, int) int { return 1 }
-	seedSelectionTestGroup(t, 7, []*ent.Account{account})
+	seedSelectionTestGroup(t, 7, []*routegraph.AccountNode{account})
 
 	_, err := s.SelectAccount(ctx, "openai", "gpt-4.1", 1, 7, "")
 	if !errors.Is(err, ErrAccountCapacityExhausted) {
@@ -755,7 +755,7 @@ func TestMaybeRegisterSessionRetriesAndReportsExhaustion(t *testing.T) {
 	session := &scriptedSessionTracker{allowed: []bool{false, true}}
 	s := newSelectionTestScheduler(Normal)
 	s.session = session
-	selected, err := s.maybeRegisterSession(ctx, primary, 7, "openai", "sess", []*ent.Account{primary, fallback}, nil)
+	selected, err := s.maybeRegisterSession(ctx, primary, 7, "openai", "sess", []*routegraph.AccountNode{primary, fallback}, nil)
 	if err != nil {
 		t.Fatalf("maybeRegisterSession retry error = %v", err)
 	}
@@ -772,7 +772,7 @@ func TestMaybeRegisterSessionRetriesAndReportsExhaustion(t *testing.T) {
 	session = &scriptedSessionTracker{allowed: []bool{false}}
 	s = newSelectionTestScheduler(Normal)
 	s.session = session
-	if _, err := s.maybeRegisterSession(ctx, primary, 7, "openai", "sess", []*ent.Account{primary}, nil); !errors.Is(err, ErrNoAvailableAccount) {
+	if _, err := s.maybeRegisterSession(ctx, primary, 7, "openai", "sess", []*routegraph.AccountNode{primary}, nil); !errors.Is(err, ErrNoAvailableAccount) {
 		t.Fatalf("maybeRegisterSession exhausted error = %v, want ErrNoAvailableAccount", err)
 	}
 }
@@ -787,7 +787,7 @@ func TestRouteAccountsAndCurrentLoadEdges(t *testing.T) {
 
 	claude := newSelectionTestAccount(2)
 	claude.Platform = "claude"
-	seedSelectionTestGroup(t, 100, []*ent.Account{newSelectionTestAccount(1), claude})
+	seedSelectionTestGroup(t, 100, []*routegraph.AccountNode{newSelectionTestAccount(1), claude})
 	for platform, want := range map[string]int{"openai": 1, "claude": 2} {
 		accounts, err := s.routeAccounts(platform, "shared-model", 100)
 		if err != nil || len(accounts) != 1 || accounts[0].ID != want {
@@ -884,25 +884,19 @@ func newSelectionTestScheduler(windowCostSched Schedulability) *Scheduler {
 	}
 }
 
-func seedSelectionTestGroup(t *testing.T, groupID int, accounts []*ent.Account) {
+func seedSelectionTestGroup(t *testing.T, groupID int, accounts []*routegraph.AccountNode) {
 	t.Helper()
-	group := &ent.Group{
-		ID:   groupID,
-		Name: "selection test group",
-	}
-	group.Edges.Accounts = accounts
-	restore := routegraph.SetSnapshotForTesting([]*ent.Group{group})
+	restore := routegraph.SetMembersForTesting(groupID, accounts)
 	t.Cleanup(restore)
 }
 
-func newSelectionTestAccount(id int) *ent.Account {
-	return &ent.Account{
-		ID:               id,
-		Name:             "selection test",
-		SchedulingWeight: 100,
-		Platform:         "openai",
-		State:            account.StateActive,
-		MaxConcurrency:   DefaultAccountMaxConcurrency,
-		Extra:            map[string]interface{}{},
-	}
+func newSelectionTestAccount(id int) *routegraph.AccountNode {
+	return &routegraph.AccountNode{Account: &ent.Account{
+		ID:             id,
+		Name:           "selection test",
+		Platform:       "openai",
+		State:          account.StateActive,
+		MaxConcurrency: DefaultAccountMaxConcurrency,
+		Extra:          map[string]interface{}{},
+	}}
 }

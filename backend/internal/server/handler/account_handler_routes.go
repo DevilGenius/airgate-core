@@ -18,6 +18,27 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/server/response"
 )
 
+// Filtering, sorting and the editable schedule always refer to one membership.
+func accountGroupFilter(c *gin.Context) (int, bool, bool) {
+	raw := c.QueryArray("group_id")
+	ungrouped := parseOptionalBool(c.Query("ungrouped"))
+	id := 0
+	if len(raw) == 1 {
+		parsed, err := strconv.Atoi(raw[0])
+		if err != nil || parsed <= 0 {
+			response.BadRequest(c, "group_id must be a positive integer")
+			return 0, false, false
+		}
+		id = parsed
+	}
+	if len(raw) > 1 || (id > 0 && ungrouped) || c.Request.URL.Query().Has("sort_group_id") ||
+		(id == 0 && strings.EqualFold(c.Query("sort_by"), "priority")) {
+		response.BadRequest(c, "select one group for priority; group_id and ungrouped are exclusive")
+		return 0, false, false
+	}
+	return id, ungrouped, true
+}
+
 // ListAccounts 查询账号列表。
 func (h *AccountHandler) ListAccounts(c *gin.Context) {
 	var page dto.PageReq
@@ -26,18 +47,10 @@ func (h *AccountHandler) ListAccounts(c *gin.Context) {
 		return
 	}
 
-	groupIDs := parseIDList(c.Query("group_id"))
-	ungrouped := parseOptionalBool(c.Query("ungrouped"))
-	sortGroupID := 0
-	if raw := c.Query("sort_group_id"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed <= 0 {
-			response.BadRequest(c, "sort_group_id must be a positive integer")
-			return
-		}
-		sortGroupID = parsed
+	groupID, ungrouped, ok := accountGroupFilter(c)
+	if !ok {
+		return
 	}
-
 	result, familyCooldowns, err := h.listAccountsWithStateFilters(c.Request.Context(), appaccount.ListFilter{
 		Page:        page.Page,
 		PageSize:    page.PageSize,
@@ -46,12 +59,11 @@ func (h *AccountHandler) ListAccounts(c *gin.Context) {
 		State:       c.Query("state"),
 		AccountType: c.Query("account_type"),
 		AuthType:    c.Query("auth_type"),
-		GroupIDs:    groupIDs,
+		GroupID:     groupID,
 		Ungrouped:   ungrouped,
 		ProxyIDs:    parseIDList(c.Query("proxy_id")),
 		SortBy:      c.Query("sort_by"),
 		SortDir:     c.Query("sort_dir"),
-		SortGroupID: sortGroupID,
 	})
 	if err != nil {
 		httpCode, message := h.handleError("查询账号列表失败", "查询失败", err)
@@ -73,14 +85,18 @@ func (h *AccountHandler) ListAccounts(c *gin.Context) {
 // ExportAccounts 按当前筛选条件导出账号（返回 JSON 数据，前端落盘为文件）。
 // 当前端传入 ids=1,2,3 时只导出这些账号；否则按查询条件导出全部匹配的账号。
 func (h *AccountHandler) ExportAccounts(c *gin.Context) {
+	groupID, ungrouped, ok := accountGroupFilter(c)
+	if !ok {
+		return
+	}
 	filter := appaccount.ListFilter{
 		Keyword:     c.Query("keyword"),
 		Platform:    c.Query("platform"),
 		State:       c.Query("state"),
 		AccountType: c.Query("account_type"),
 		AuthType:    c.Query("auth_type"),
-		GroupIDs:    parseIDList(c.Query("group_id")),
-		Ungrouped:   parseOptionalBool(c.Query("ungrouped")),
+		GroupID:     groupID,
+		Ungrouped:   ungrouped,
 		ProxyIDs:    parseIDList(c.Query("proxy_id")),
 		IDs:         parseIDList(c.Query("ids")),
 	}
@@ -137,17 +153,16 @@ func (h *AccountHandler) ImportAccounts(c *gin.Context) {
 	inputs := make([]appaccount.CreateInput, 0, len(req.Accounts))
 	for _, item := range req.Accounts {
 		inputs = append(inputs, appaccount.CreateInput{
-			Name:                    item.Name,
-			Email:                   item.Email,
-			Platform:                item.Platform,
-			Type:                    item.Type,
-			Credentials:             item.Credentials,
-			ModelPolicy:             item.ModelPolicy,
-			Priority:                item.Priority,
+			Name:        item.Name,
+			Email:       item.Email,
+			Platform:    item.Platform,
+			Type:        item.Type,
+			Credentials: item.Credentials,
+			ModelPolicy: item.ModelPolicy,
+
 			MaxConcurrency:          item.MaxConcurrency,
 			RateMultiplier:          item.RateMultiplier.Ptr(),
 			ModelDowngradeThreshold: item.ModelDowngradeThreshold,
-			SchedulingWeight:        item.SchedulingWeight,
 		})
 	}
 	inputs, err := h.applyConfiguredImport(c.Request.Context(), inputs)
@@ -185,21 +200,21 @@ func (h *AccountHandler) CreateAccount(c *gin.Context) {
 	}
 
 	item, err := h.service.Create(c.Request.Context(), appaccount.CreateInput{
-		Name:                    req.Name,
-		Email:                   req.Email,
-		Platform:                req.Platform,
-		Type:                    req.Type,
-		Credentials:             req.Credentials,
-		ModelPolicy:             req.ModelPolicy,
-		Priority:                req.Priority,
+		Name:        req.Name,
+		Email:       req.Email,
+		Platform:    req.Platform,
+		Type:        req.Type,
+		Credentials: req.Credentials,
+		ModelPolicy: req.ModelPolicy,
+
 		MaxConcurrency:          req.MaxConcurrency,
 		ProxyID:                 req.ProxyID,
 		RateMultiplier:          req.RateMultiplier.Ptr(),
 		ModelDowngradeThreshold: req.ModelDowngradeThreshold,
-		SchedulingWeight:        req.SchedulingWeight,
-		UpstreamIsPool:          req.UpstreamIsPool,
-		Extra:                   req.Extra,
-		GroupIDs:                req.GroupIDs,
+
+		UpstreamIsPool: req.UpstreamIsPool,
+		Extra:          req.Extra,
+		GroupIDs:       req.GroupIDs,
 	})
 	if err != nil {
 		httpCode, message := h.handleError("创建账号失败", "创建失败", err)
@@ -246,20 +261,20 @@ func (h *AccountHandler) UpdateAccount(c *gin.Context) {
 		return
 	}
 	input := appaccount.UpdateInput{
-		Name:                    req.Name,
-		Email:                   req.Email,
-		Type:                    req.Type,
-		Credentials:             req.Credentials,
-		ModelPolicy:             req.ModelPolicy,
-		State:                   req.State,
-		Priority:                req.Priority,
+		Name:        req.Name,
+		Email:       req.Email,
+		Type:        req.Type,
+		Credentials: req.Credentials,
+		ModelPolicy: req.ModelPolicy,
+		State:       req.State,
+
 		MaxConcurrency:          req.MaxConcurrency,
 		RateMultiplier:          req.RateMultiplier.PtrOrDefault(1),
 		ModelDowngradeThreshold: req.ModelDowngradeThreshold,
-		SchedulingWeight:        req.SchedulingWeight,
-		UpstreamIsPool:          req.UpstreamIsPool,
-		GroupIDs:                req.GroupIDs,
-		HasGroupIDs:             req.GroupIDs != nil,
+
+		UpstreamIsPool: req.UpstreamIsPool,
+		GroupIDs:       req.GroupIDs,
+		HasGroupIDs:    req.GroupIDs != nil,
 	}
 	if _, ok := rawPayload["email"]; ok {
 		input.HasEmail = true
@@ -340,36 +355,25 @@ func (h *AccountHandler) BulkUpdateAccounts(c *gin.Context) {
 		response.BadRequest(c, "账号套餐由上游维护，不支持手动修改或锁定")
 		return
 	}
-	var prioritySequence *appaccount.PrioritySequenceInput
-	if req.PrioritySequence != nil {
-		prioritySequence = &appaccount.PrioritySequenceInput{
-			Initial:   req.PrioritySequence.Initial,
-			Step:      req.PrioritySequence.Step,
-			GroupSize: req.PrioritySequence.GroupSize,
-		}
-	}
-
 	_, hasProxyID := rawPayload["proxy_id"]
 	result := h.service.BulkUpdate(c.Request.Context(), appaccount.BulkUpdateInput{
-		UpstreamIsPool:          req.UpstreamIsPool,
-		IDs:                     req.AccountIDs,
-		State:                   req.State,
-		Priority:                req.Priority,
-		PriorityOffset:          req.PriorityOffset,
-		PrioritySequence:        prioritySequence,
+		UpstreamIsPool: req.UpstreamIsPool,
+		IDs:            req.AccountIDs,
+		State:          req.State,
+
 		MaxConcurrency:          req.MaxConcurrency,
 		RateMultiplier:          req.RateMultiplier.PtrOrDefault(1),
 		ModelDowngradeThreshold: req.ModelDowngradeThreshold,
-		SchedulingWeight:        req.SchedulingWeight,
-		ModelPolicy:             req.ModelPolicy,
-		GroupIDs:                req.GroupIDs,
-		HasGroupIDs:             req.GroupIDs != nil,
-		ProxyID:                 req.ProxyID,
-		HasProxyID:              hasProxyID,
-		ProxyAssignment:         req.ProxyAssignment,
-		ProxySlot:               req.ProxySlot,
-		Extra:                   req.Extra,
-		HasExtra:                req.Extra != nil,
+
+		ModelPolicy:     req.ModelPolicy,
+		GroupIDs:        req.GroupIDs,
+		HasGroupIDs:     req.GroupIDs != nil,
+		ProxyID:         req.ProxyID,
+		HasProxyID:      hasProxyID,
+		ProxyAssignment: req.ProxyAssignment,
+		ProxySlot:       req.ProxySlot,
+		Extra:           req.Extra,
+		HasExtra:        req.Extra != nil,
 	})
 	if result.Success > 0 {
 		h.refreshRouteGraphAccounts(c.Request.Context(), result.SuccessIDs)

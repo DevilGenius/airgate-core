@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Form, Input, Label, Spinner, TextField as HeroTextField, useOverlayState } from '@heroui/react';
-import { IdCard, Hash, Gauge } from 'lucide-react';
+import { IdCard, Gauge } from 'lucide-react';
 import type {
   PluginBatchAccountInput,
   PluginBatchImportResult,
@@ -39,20 +39,11 @@ import {
 } from '../../../shared/utils/rateMultiplier';
 import type { CreateAccountReq, AccountExportItem } from '../../../shared/types';
 import {
-  DEFAULT_SCHEDULING_WEIGHT,
-  MAX_SCHEDULING_WEIGHT,
-  parseSchedulingWeightInput,
-  ACCOUNT_PRIORITY_MAX,
-  ACCOUNT_PRIORITY_MIN,
-  commitAccountPriorityInput,
   DEFAULT_ACCOUNT_MAX_CONCURRENCY,
-  DEFAULT_ACCOUNT_PRIORITY,
   DEFAULT_MODEL_DOWNGRADE_THRESHOLD,
   getAccountMessageLockEnabled,
-  isAccountPriorityDraft,
   isValidModelDowngradeThresholdInput,
   parseModelDowngradeThresholdInput,
-  parseAccountPriorityInput,
   setAccountMessageLockEnabled,
 } from './accountDefaults';
 
@@ -80,7 +71,6 @@ export function CreateAccountModal({
   const [form, setForm] = useState<Omit<CreateAccountReq, 'platform' | 'credentials' | 'type'>>({
     name: '',
     email: null,
-    priority: DEFAULT_ACCOUNT_PRIORITY,
     max_concurrency: DEFAULT_ACCOUNT_MAX_CONCURRENCY,
     rate_multiplier: 1,
     model_downgrade_threshold: DEFAULT_MODEL_DOWNGRADE_THRESHOLD,
@@ -88,11 +78,7 @@ export function CreateAccountModal({
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [groupIds, setGroupIds] = useState<number[]>([]);
   const [batchMode, setBatchMode] = useState(false);
-  const [priorityInput, setPriorityInput] = useState(String(DEFAULT_ACCOUNT_PRIORITY));
   const [rateMultiplierInput, setRateMultiplierInput] = useState('1');
-  const [schedulingWeightInput, setSchedulingWeightInput] = useState(String(DEFAULT_SCHEDULING_WEIGHT));
-  const schedulingWeightValue = parseSchedulingWeightInput(schedulingWeightInput);
-  const schedulingWeightValid = schedulingWeightValue != null;
   const [modelDowngradeThresholdInput, setModelDowngradeThresholdInput] = useState(String(DEFAULT_MODEL_DOWNGRADE_THRESHOLD));
 
   // 根据平台获取凭证字段定义
@@ -130,11 +116,9 @@ export function CreateAccountModal({
     if (open) return;
     setPlatform('');
     setAccountType('');
-    setForm({ name: '', email: null, priority: DEFAULT_ACCOUNT_PRIORITY, max_concurrency: DEFAULT_ACCOUNT_MAX_CONCURRENCY, rate_multiplier: 1, model_downgrade_threshold: DEFAULT_MODEL_DOWNGRADE_THRESHOLD, upstream_is_pool: false });
-    setPriorityInput(String(DEFAULT_ACCOUNT_PRIORITY));
+    setForm({ name: '', email: null, max_concurrency: DEFAULT_ACCOUNT_MAX_CONCURRENCY, rate_multiplier: 1, model_downgrade_threshold: DEFAULT_MODEL_DOWNGRADE_THRESHOLD, upstream_is_pool: false });
     setRateMultiplierInput('1');
     setModelDowngradeThresholdInput(String(DEFAULT_MODEL_DOWNGRADE_THRESHOLD));
-    setSchedulingWeightInput(String(DEFAULT_SCHEDULING_WEIGHT));
     setCredentials({});
     setGroupIds([]);
     setBatchMode(false);
@@ -164,9 +148,8 @@ export function CreateAccountModal({
     accounts: PluginBatchAccountInput[],
   ): Promise<PluginBatchImportResult> => {
     if (!onBatchImport) return { imported: 0, failed: accounts.length };
-    if (!modelDowngradeThresholdValid || !schedulingWeightValid) return { imported: 0, failed: accounts.length };
+    if (!modelDowngradeThresholdValid) return { imported: 0, failed: accounts.length };
     const prefix = form.name.trim();
-    const priority = commitAccountPriorityInput(priorityInput, form.priority ?? DEFAULT_ACCOUNT_PRIORITY);
     const rateMultiplier = isEmptyRateMultiplierInput(rateMultiplierInput)
       ? null
       : parseRateMultiplier(rateMultiplierInput) ?? 1;
@@ -178,11 +161,9 @@ export function CreateAccountModal({
         platform,
         type: a.type || 'oauth',
         credentials: identity.credentials,
-        priority,
         max_concurrency: form.max_concurrency ?? DEFAULT_ACCOUNT_MAX_CONCURRENCY,
         rate_multiplier: rateMultiplier,
         model_downgrade_threshold: modelDowngradeThresholdValue ?? undefined,
-        scheduling_weight: schedulingWeightValue!,
       };
     });
     return onBatchImport(toImport);
@@ -196,20 +177,17 @@ export function CreateAccountModal({
 
   const handleSubmit = () => {
     if (loading || batchMode || !platform || !form.name) return;
-    const priority = commitAccountPriorityInput(priorityInput, form.priority ?? DEFAULT_ACCOUNT_PRIORITY);
     const rateMultiplierValue = parseRateMultiplier(rateMultiplierInput);
     const rateMultiplierEmpty = isEmptyRateMultiplierInput(rateMultiplierInput);
     if (!rateMultiplierEmpty && !isValidRateMultiplierValue(rateMultiplierValue)) return;
-    if (!modelDowngradeThresholdValid || !schedulingWeightValid) return;
+    if (!modelDowngradeThresholdValid) return;
     const rateMultiplier = rateMultiplierEmpty ? null : rateMultiplierValue;
     const identity = syncAccountIdentity(credentials, form.email);
     onSubmit({
       ...form,
       email: identity.email,
-      priority,
       rate_multiplier: rateMultiplier,
       model_downgrade_threshold: modelDowngradeThresholdValue,
-      scheduling_weight: schedulingWeightValue!,
       platform,
       type: accountType || undefined,
       credentials: identity.credentials,
@@ -221,28 +199,13 @@ export function CreateAccountModal({
   const handleClose = () => {
     setPlatform('');
     setAccountType('');
-    setForm({ name: '', email: null, priority: DEFAULT_ACCOUNT_PRIORITY, max_concurrency: DEFAULT_ACCOUNT_MAX_CONCURRENCY, rate_multiplier: 1, model_downgrade_threshold: DEFAULT_MODEL_DOWNGRADE_THRESHOLD, upstream_is_pool: false });
-    setPriorityInput(String(DEFAULT_ACCOUNT_PRIORITY));
+    setForm({ name: '', email: null, max_concurrency: DEFAULT_ACCOUNT_MAX_CONCURRENCY, rate_multiplier: 1, model_downgrade_threshold: DEFAULT_MODEL_DOWNGRADE_THRESHOLD, upstream_is_pool: false });
     setRateMultiplierInput('1');
     setModelDowngradeThresholdInput(String(DEFAULT_MODEL_DOWNGRADE_THRESHOLD));
-    setSchedulingWeightInput(String(DEFAULT_SCHEDULING_WEIGHT));
     setCredentials({});
     setGroupIds([]);
     setBatchMode(false);
     onClose();
-  };
-  const handlePriorityChange = (value: string) => {
-    if (!isAccountPriorityDraft(value)) return;
-    setPriorityInput(value);
-    const priority = parseAccountPriorityInput(value);
-    if (priority != null) {
-      setForm((prev) => ({ ...prev, priority }));
-    }
-  };
-  const commitPriorityChange = () => {
-    const priority = commitAccountPriorityInput(priorityInput, form.priority ?? DEFAULT_ACCOUNT_PRIORITY);
-    setPriorityInput(String(priority));
-    setForm((prev) => ({ ...prev, priority }));
   };
   const platformOptions = [
     { id: '', label: t('accounts.select_platform') },
@@ -290,7 +253,7 @@ export function CreateAccountModal({
             <Button
               aria-busy={loading}
               form={CREATE_ACCOUNT_FORM_ID}
-              isDisabled={loading || !platform || !form.name || !rateMultiplierValid || !modelDowngradeThresholdValid || !schedulingWeightValid}
+              isDisabled={loading || !platform || !form.name || !rateMultiplierValid || !modelDowngradeThresholdValid}
               type="submit"
               variant="primary"
             >
@@ -375,25 +338,6 @@ export function CreateAccountModal({
                 <section className="ag-create-account-advanced space-y-4">
                   <div className="grid gap-4 md:grid-cols-2">
                     <HeroTextField fullWidth>
-                      <Label>{t('accounts.priority_hint')}</Label>
-                      <div className="relative">
-                        <Hash className="pointer-events-none absolute left-3 top-1/2 z-10 w-4 h-4 -translate-y-1/2 text-text-tertiary" />
-                        <Input
-                          className="pl-9"
-                          type="text"
-                          inputMode="numeric"
-                          pattern="-?[0-9]*"
-                          min={ACCOUNT_PRIORITY_MIN}
-                          max={ACCOUNT_PRIORITY_MAX}
-                          step={1}
-                          value={priorityInput}
-                          onBlur={commitPriorityChange}
-                          onChange={(e) => handlePriorityChange(e.target.value)}
-                        />
-                      </div>
-                    </HeroTextField>
-
-                    <HeroTextField fullWidth>
                       <Label>{t('accounts.concurrency')}</Label>
                       <div className="relative">
                         <Gauge className="pointer-events-none absolute left-3 top-1/2 z-10 w-4 h-4 -translate-y-1/2 text-text-tertiary" />
@@ -418,14 +362,6 @@ export function CreateAccountModal({
                         value={rateMultiplierInput}
                         onChange={(e) => setRateMultiplierInput(e.target.value)}
                       />
-                    </HeroTextField>
-
-                    <HeroTextField fullWidth isInvalid={!schedulingWeightValid}>
-                      <Label>{t('accounts.scheduling_weight')}</Label>
-                      <Input aria-label={t('accounts.scheduling_weight')} type="number" min={0} max={MAX_SCHEDULING_WEIGHT} step={1}
-                        value={schedulingWeightInput} onChange={(event) => setSchedulingWeightInput(event.target.value)} />
-                      <p className="mt-1 text-[11px] leading-4 text-text-tertiary">{t('accounts.scheduling_weight_hint')}</p>
-                      {!schedulingWeightValid && <p className="mt-1 text-[11px] leading-4 text-danger">{t('accounts.scheduling_weight_invalid')}</p>}
                     </HeroTextField>
 
                     <HeroTextField fullWidth isInvalid={!modelDowngradeThresholdValid}>

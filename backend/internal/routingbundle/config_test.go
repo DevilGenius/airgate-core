@@ -33,7 +33,7 @@ func TestPublishedSwapPreservesBoundGroupsAndInflightSnapshots(t *testing.T) {
 	}
 	catalog := fixture()
 	catalog.ID = 3
-	catalog.Targets[0].UpstreamModel = "new"
+	catalog.Requests[0].Layers[0].Routes[0].UpstreamModel = "new"
 	next, err := Compile(catalog, testValidation{})
 	if err != nil {
 		t.Fatal(err)
@@ -41,8 +41,8 @@ func TestPublishedSwapPreservesBoundGroupsAndInflightSnapshots(t *testing.T) {
 	r := &Runtime{}
 	bindings := []GroupBinding{
 		{GroupID: 1, BundleID: 1, Revision: 1},
-		{GroupID: 2, BundleID: 1, Revision: 3, Priorities: map[int]int{10: 0}},
-		{GroupID: 3, BundleID: 2, Revision: 1, Priorities: map[int]int{10: 5}},
+		{GroupID: 2, BundleID: 1, Revision: 3},
+		{GroupID: 3, BundleID: 2, Revision: 1},
 	}
 	if err := r.replace(map[int64]*Snapshot{1: original}, bindings, map[int64]string{2: "unavailable"}); err != nil {
 		t.Fatal(err)
@@ -57,27 +57,27 @@ func TestPublishedSwapPreservesBoundGroupsAndInflightSnapshots(t *testing.T) {
 		t.Fatal("did not install new version", err)
 	}
 	second, err := r.CaptureGroup(2, 1)
-	if err != nil || second.ID() != 3 || second.EffectivePriority(10, 50) != 0 {
-		t.Fatal("lost priority", err)
+	if err != nil || second != next {
+		t.Fatal("bound group did not receive the shared plan", err)
 	}
 	if _, err := r.CaptureGroup(3, 2); err == nil {
 		t.Fatal("changed unrelated configuration")
 	}
 	r.swapPublished(2, original)
 	third, err := r.CaptureGroup(3, 2)
-	if err != nil || third.EffectivePriority(10, 50) != 5 {
-		t.Fatal("failed group did not recover with its priority", err)
+	if err != nil || third != original {
+		t.Fatal("failed group did not recover", err)
 	}
 }
 
-func TestConcurrentPublishedSwapsKeepAllGroupsAndPriorities(t *testing.T) {
+func TestConcurrentPublishedSwapsKeepAllGroups(t *testing.T) {
 	const configs = 16
 	r := &Runtime{}
 	bundles := make(map[int64]*Snapshot)
 	var bindings []GroupBinding
 	for id := int64(1); id <= configs; id++ {
 		bundles[id] = &Snapshot{id: id}
-		bindings = append(bindings, GroupBinding{GroupID: id, BundleID: id, Revision: 1}, GroupBinding{GroupID: id + configs, BundleID: id, Revision: 1, Priorities: map[int]int{7: int(id)}})
+		bindings = append(bindings, GroupBinding{GroupID: id, BundleID: id, Revision: 1}, GroupBinding{GroupID: id + configs, BundleID: id, Revision: 1})
 	}
 	if err := r.Replace(bundles, bindings); err != nil {
 		t.Fatal(err)
@@ -104,8 +104,8 @@ func TestConcurrentPublishedSwapsKeepAllGroupsAndPriorities(t *testing.T) {
 	final := r.root.Load()
 	for id := int64(1); id <= configs; id++ {
 		first, second := final.groups[id].snapshot, final.groups[id+configs].snapshot
-		if first.ID() != id+100 || second.ID() != first.ID() || second.EffectivePriority(7, 0) != int(id) || original.groups[id].snapshot.ID() != id {
-			t.Fatalf("lost update or priority for config %d", id)
+		if first.ID() != id+100 || second.ID() != first.ID() || original.groups[id].snapshot.ID() != id {
+			t.Fatalf("lost update for config %d", id)
 		}
 	}
 	r.Block("offline")

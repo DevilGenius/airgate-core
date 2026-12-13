@@ -5,39 +5,39 @@ import (
 	"strings"
 )
 
-type CredentialPriority struct {
+type GroupMember struct {
 	ID       int    `json:"id"`
 	Name     string `json:"name"`
 	Platform string `json:"platform"`
 	Type     string `json:"type"`
-	Base     int    `json:"base"`
-	Override *int   `json:"override"`
+	Pool     string `json:"pool"`
+	Priority int    `json:"priority"`
 }
 
-func (p CredentialPriority) Effective() int {
-	if p.Override != nil {
-		return *p.Override
-	}
-	return p.Base
+type MemberChange struct {
+	AccountID int64   `json:"account_id"`
+	Pool      *string `json:"pool,omitempty"`
+	Priority  *int    `json:"priority,omitempty"`
 }
 
-type CredentialPriorityChange struct {
-	AccountID int64 `json:"account_id"`
-	Priority  *int  `json:"priority"`
-}
-
-func PriorityAccounts(group int64, changes []CredentialPriorityChange) ([]int64, error) {
+func MemberAccounts(group int64, changes []MemberChange) ([]int64, error) {
 	if group <= 0 || len(changes) == 0 || len(changes) > 4096 {
-		return nil, &DraftError{errors.New("group and 1 to 4096 credential priority changes required")}
+		return nil, &DraftError{errors.New("group and 1 to 4096 member changes required")}
 	}
 	seen := make(map[int64]bool, len(changes))
 	ids := make([]int64, 0, len(changes))
 	for _, change := range changes {
 		if change.AccountID <= 0 || seen[change.AccountID] {
-			return nil, &DraftError{errors.New("each credential requires one priority change")}
+			return nil, &DraftError{errors.New("each member may be changed once")}
 		}
 		if change.Priority != nil && (*change.Priority < -99999 || *change.Priority > 99999) {
 			return nil, &DraftError{errors.New("priority outside supported range")}
+		}
+		if change.Pool == nil && change.Priority == nil {
+			return nil, &DraftError{errors.New("missing membership attributes")}
+		}
+		if change.Pool != nil && !poolKey.MatchString(*change.Pool) {
+			return nil, &DraftError{errors.New("invalid pool key")}
 		}
 		seen[change.AccountID] = true
 		ids = append(ids, change.AccountID)

@@ -22,27 +22,20 @@ type runtimeRoot struct {
 }
 
 type groupRoute struct {
-	bundleID   int64
-	snapshot   *Snapshot
-	failure    string
-	priorities map[int]int
+	bundleID int64
+	snapshot *Snapshot
+	failure  string
 }
 
 func (g *groupRoute) install(snapshot *Snapshot) {
 	g.snapshot, g.failure = snapshot, ""
-	if len(g.priorities) != 0 {
-		view := *snapshot
-		view.priorities = g.priorities
-		g.snapshot = &view
-	}
 }
 
 type GroupBinding struct {
-	GroupID    int64       `json:"group_id"`
-	BundleID   int64       `json:"bundle_id"`
-	Revision   int64       `json:"revision"`
-	VersionID  int64       `json:"-"` // immutable execution identity, not the editor ID
-	Priorities map[int]int `json:"-"`
+	GroupID   int64 `json:"group_id"`
+	BundleID  int64 `json:"bundle_id"`
+	Revision  int64 `json:"revision"`
+	VersionID int64 `json:"-"` // immutable execution identity, not the editor ID
 }
 
 func (b GroupBinding) version() int64 {
@@ -118,7 +111,7 @@ func (r *Runtime) replace(bundles map[int64]*Snapshot, bindings []GroupBinding, 
 		if _, exists := root.groups[b.GroupID]; exists {
 			return errors.New("duplicate group binding")
 		}
-		route := groupRoute{bundleID: b.BundleID, failure: failure, priorities: maps.Clone(b.Priorities)}
+		route := groupRoute{bundleID: b.BundleID, failure: failure}
 		if view != nil && failure == "" {
 			route.install(view)
 		}
@@ -179,7 +172,7 @@ func (r *Runtime) CaptureGroup(groupID, expectedBundle int64) (*Snapshot, error)
 
 type BaseCost struct {
 	BundleID       int64
-	TargetKey      string
+	RouteID        string
 	EffectiveModel string
 	Actual         pricing.Cost
 	Charge         pricing.Cost
@@ -199,5 +192,5 @@ func (p Plan) Calculate(candidateIndex int, usage metering.Measurement) (BaseCos
 	if charge.PriceKey != p.chargePriceKey || charge.MeterScheme != p.chargeMeter {
 		return BaseCost{}, errors.New("candidate does not belong to request price")
 	}
-	return BaseCost{BundleID: p.BundleID, TargetKey: target.TargetKey, EffectiveModel: target.RegisteredModel, Actual: actual, Charge: charge}, nil
+	return BaseCost{BundleID: p.BundleID, RouteID: target.RouteID, EffectiveModel: target.RegisteredModel, Actual: actual, Charge: charge}, nil
 }

@@ -13,7 +13,7 @@ func TestServiceKeepsAccountFieldsWithoutModelStatistics(t *testing.T) {
 	defer cancel()
 	zero := 0
 	no := false
-	service.PublishAccountChanged(7, AccountPatch{MaxConcurrency: &zero, Priority: &zero, SchedulingWeight: &zero, Cognition: &CognitionResult{Degraded: &no}})
+	service.PublishAccountChanged(7, AccountPatch{MaxConcurrency: &zero, Cognition: &CognitionResult{Degraded: &no}})
 	service.PublishAccountStateChanged(7, "disabled", nil, "manual")
 	threshold := .9
 	service.PublishAccountChanged(7, AccountPatch{ModelDowngradeThreshold: &threshold})
@@ -24,7 +24,7 @@ func TestServiceKeepsAccountFieldsWithoutModelStatistics(t *testing.T) {
 	if event.ModelDowngradeThreshold == nil || *event.ModelDowngradeThreshold != 0 {
 		t.Fatal("missing final threshold")
 	}
-	if event.MaxConcurrency == nil || *event.MaxConcurrency != 0 || event.Priority == nil || event.SchedulingWeight == nil || event.Cognition == nil || *event.Cognition.Degraded || event.AccountState != "disabled" {
+	if event.MaxConcurrency == nil || *event.MaxConcurrency != 0 || event.Cognition == nil || *event.Cognition.Degraded || event.AccountState != "disabled" {
 		t.Fatalf("missing account fields: %+v", event)
 	}
 	payload, err := json.Marshal(event)

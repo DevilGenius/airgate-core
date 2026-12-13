@@ -18,7 +18,7 @@ var ErrDenied = errors.New("model or route not authorized")
 
 type Validation interface {
 	MeterScheme(string, int) (metering.Scheme, error)
-	ResolveBinding(Target, Model) (ExecutionProfile, metering.Scheme, error)
+	ResolveBinding(Route, Model) (ExecutionProfile, metering.Scheme, error)
 }
 
 type ingressKey struct{ model, path string }
@@ -177,7 +177,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	if catalog.Requests == nil {
 		return nil, errors.New("requests array is required")
 	}
-	if len(catalog.Requests) > 4096 || len(catalog.Models) > 4096 || len(catalog.Contracts) > 4096 || len(catalog.Targets) > 16384 {
+	if len(catalog.Requests) > 4096 || len(catalog.Models) > 4096 || len(catalog.Contracts) > 4096 {
 		return nil, errors.New("routing catalog exceeds compilation limits")
 	}
 	policy, err := compilePolicy(catalog.PolicySnapshot)
@@ -209,8 +209,6 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	}
 	models := map[string]Model{}
 	prices := map[string]*priceCard{}
-	paths := map[string][]Binding{}
-	targets := make(map[string]*Target, len(catalog.Targets))
 	contracts := map[string]Contract{}
 	for _, model := range catalog.Models {
 		if !validKey(model.Key) || prices[model.Key] != nil || EffortLevel(model.Profile.MaxEffort) < 0 || !validSet(model.Profile.Tags) {
@@ -223,48 +221,6 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		models[model.Key] = model
 		prices[model.Key] = plan
 	}
-	for i := range catalog.Targets {
-		target := catalog.Targets[i]
-		model, ok := models[target.Model]
-		_, duplicate := targets[target.Key]
-		if !ok || target.Platform == "" || target.ExecutionTemplate == "" || target.Key == "" || target.UpstreamModel == "" || duplicate || EffortLevel(target.MaxEffort) < 0 {
-			return nil, fmt.Errorf("invalid target %q", target.Key)
-		}
-		targets[target.Key] = &catalog.Targets[i]
-		actual := prices[model.Key]
-		if target.ActualPricing != nil {
-			actual, err = price("target:"+target.Key, *target.ActualPricing)
-			if err != nil {
-				return nil, fmt.Errorf("targets.%s.actual_pricing: %w", target.Key, err)
-			}
-		}
-		if !target.Enabled {
-			continue
-		}
-		if !model.Enabled {
-			return nil, fmt.Errorf("targets.%s: disabled model", target.Key)
-		}
-		if target.Protocol == "" {
-			target.Protocol = "auto"
-		}
-		profile, schema, err := validation.ResolveBinding(target, model)
-		if err != nil {
-			return nil, fmt.Errorf("targets.%s: %w", target.Key, err)
-		}
-		if profile.Signature == "" {
-			return nil, fmt.Errorf("targets.%s: missing execution signature", target.Key)
-		}
-		cost, err := actual.compile(schema)
-		if err != nil {
-			return nil, fmt.Errorf("targets.%s: cost: %w", target.Key, err)
-		}
-		bound, err := pricing.BindCost(schema, cost)
-		if err != nil {
-			return nil, fmt.Errorf("targets.%s: cost %s: %w", target.Key, cost.Key(), err)
-		}
-		ceiling := effortCeiling(model.Profile.MaxEffort, target.MaxEffort)
-		paths[model.Key] = append(paths[model.Key], Binding{TargetKey: target.Key, RegisteredModel: model.Key, Platform: target.Platform, UpstreamModel: target.UpstreamModel, Protocol: target.Protocol, profile: cloneProfile(profile), MaxEffort: ceiling, effortMask: effortMask(profile, ceiling), prices: bound})
-	}
 	for _, contract := range catalog.Contracts {
 		_, exists := contracts[contract.Key]
 		empty := contract.MinSuccessRate == 0 && contract.Series == "" && contract.Edition == "" && len(contract.Tags) == 0 && contract.MinEffort == "" && !contract.Verified && !contract.CognitionPassed
@@ -276,20 +232,17 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	const maxCompiledBindings = 65536
 	size := 0
 	for _, request := range catalog.Requests {
-		if _, exists := snapshot.plans[request.Key]; exists || !validKey(request.Key) || request.CredentialTypes != nil && len(request.CredentialTypes) == 0 || !validSet(request.CredentialTypes) || !validSet(request.Models) {
+		if _, exists := snapshot.plans[request.Key]; exists || !validKey(request.Key) {
 			return nil, fmt.Errorf("invalid or duplicate request model %q", request.Key)
 		}
-		for _, kind := range request.CredentialTypes {
-			if kind != "apikey" && kind != "oauth" && kind != "session_key" {
-				return nil, fmt.Errorf("unknown credential type %q", kind)
-			}
-		}
 		contract, exists := contracts[request.Contract]
-		if request.Contract != "" && !exists || len(request.Models) == 0 && !exists {
-			return nil, fmt.Errorf("requests.%s: model targets or a known contract required", request.Key)
+		if request.Contract != "" && !exists {
+			return nil, fmt.Errorf("requests.%s: unknown contract %q", request.Key, request.Contract)
 		}
-		// Resolve once per request, including contract-only pools and requests
-		// with no eligible lines. A failed selection can never change this card.
+		if len(request.Layers) == 0 || len(request.Layers) > 32 {
+			return nil, fmt.Errorf("requests.%s: 1 to 32 layers required", request.Key)
+		}
+		// Resolve the sale once even if hard constraints remove every route.
 		var charge *priceCard
 		if request.Pricing != nil {
 			if request.PriceModel != "" {
@@ -312,17 +265,6 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		if charge.spec.Currency != "USD" {
 			return nil, fmt.Errorf("requests.%s: user ledger requires a USD sale price", request.Key)
 		}
-		keys := request.Models
-		ordered := len(keys) > 0
-		if !ordered {
-			keys = nil
-			for _, model := range catalog.Models {
-				if model.Enabled && contract.accepts(model) {
-					keys = append(keys, model.Key)
-				}
-			}
-			slices.Sort(keys)
-		}
 		sales, err := charge.sales()
 		if err != nil {
 			return nil, fmt.Errorf("requests.%s: %w", request.Key, err)
@@ -331,36 +273,70 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		for id, card := range sales {
 			plan.saleMeters[id] = card.MeterID()
 		}
-		for index, key := range keys {
-			model, ok := models[key]
-			if !ok {
-				return nil, fmt.Errorf("requests.%s: unknown model %q", request.Key, key)
+		seen := map[string]bool{}
+		for index, layer := range request.Layers {
+			if layer.MaxAttempts < 1 || layer.MaxAttempts > 32 || len(layer.Routes) == 0 || len(layer.Routes) > 128 {
+				return nil, fmt.Errorf("requests.%s.layers[%d]: require max_attempts 1..32 and 1..128 routes", request.Key, index)
 			}
-			if !model.Enabled || !contract.accepts(model) {
-				continue
+			size += len(layer.Routes)
+			if size > maxCompiledBindings {
+				return nil, errors.New("compiled routing catalog too large")
 			}
-			for _, binding := range paths[key] {
-				// Contract.accepts already checked the model's declaration. Check
-				// the target's own declaration, not its inherited request ceiling.
-				target := targets[binding.TargetKey]
-				if request.CredentialTypes != nil && !slices.Contains(request.CredentialTypes, binding.profile.AccountType) ||
-					contract.Verified && !target.Verified || EffortLevel(target.MaxEffort) < EffortLevel(contract.MinEffort) {
+			for pos, route := range layer.Routes {
+				location := fmt.Sprintf("requests.%s.layers[%d].routes[%d]", request.Key, index, pos)
+				if err := route.normalize(); err != nil {
+					return nil, fmt.Errorf("%s: %w", location, err)
+				}
+				if seen[route.Key] {
+					return nil, fmt.Errorf("%s: duplicate route id %q", location, route.Key)
+				}
+				seen[route.Key] = true
+				model, ok := models[route.Model]
+				if !ok {
+					return nil, fmt.Errorf("%s: unknown model %q", location, route.Model)
+				}
+				actual := prices[model.Key]
+				if route.ActualPricing != nil {
+					actual, err = price("route:"+request.Key+":"+route.Key, *route.ActualPricing)
+					if err != nil {
+						return nil, fmt.Errorf("%s.actual_pricing: %w", location, err)
+					}
+				}
+				if route.Disabled {
 					continue
 				}
-				if err := sales.bind(&binding); err != nil {
-					return nil, fmt.Errorf("requests.%s: target %s: %w", request.Key, binding.TargetKey, err)
+				if !model.Enabled {
+					return nil, fmt.Errorf("%s: disabled model %q", location, model.Key)
 				}
-				if ordered {
-					binding.Layer = index
+				if !contract.accepts(model) || contract.Verified && !route.Verified || EffortLevel(route.MaxEffort) < EffortLevel(contract.MinEffort) {
+					continue
+				}
+				profile, schema, err := validation.ResolveBinding(route, model)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", location, err)
+				}
+				if profile.Signature == "" {
+					return nil, fmt.Errorf("%s: missing execution signature", location)
+				}
+				cost, err := actual.compile(schema)
+				if err != nil {
+					return nil, fmt.Errorf("%s: cost: %w", location, err)
+				}
+				bound, err := pricing.BindCost(schema, cost)
+				if err != nil {
+					return nil, fmt.Errorf("%s: cost %s: %w", location, cost.Key(), err)
+				}
+				ceiling := effortCeiling(model.Profile.MaxEffort, route.MaxEffort)
+				binding := Binding{RouteID: route.Key, Pool: route.Pool, Layer: index, LayerAttempts: layer.MaxAttempts,
+					RegisteredModel: model.Key, Platform: route.Platform, UpstreamModel: route.UpstreamModel, Protocol: route.Protocol,
+					profile: cloneProfile(profile), MaxEffort: ceiling, effortMask: effortMask(profile, ceiling), prices: bound}
+				if err := sales.bind(&binding); err != nil {
+					return nil, fmt.Errorf("%s: route %s: %w", location, route.Key, err)
 				}
 				binding.RequireVerified = contract.Verified
 				binding.RequireCognitionPassed = contract.CognitionPassed
 				binding.MinSuccessRate = contract.MinSuccessRate
 				plan.Candidates = append(plan.Candidates, binding)
-				size++
-				if size > maxCompiledBindings {
-					return nil, errors.New("compiled routing catalog too large")
-				}
 				if err := snapshot.indexBinding(plan, binding); err != nil {
 					return nil, err
 				}
@@ -376,7 +352,22 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	return snapshot, nil
 }
 
-func (s *Snapshot) Resolve(request Request) (Plan, error) {
+// Resolve materializes all eligible layers for preview and inspection.
+func (s *Snapshot) Resolve(request Request) (Plan, error) { return s.resolve(request, false) }
+
+// ResolveFirst pins the same plan and sale card as Resolve, but does not copy
+// fallback bindings or resolve their efforts until the runner reaches them.
+func (s *Snapshot) ResolveFirst(request Request) (Plan, error) { return s.resolve(request, true) }
+
+type layerCursor struct {
+	pool                          []Binding
+	indices                       []int
+	executors                     map[string]execution.Executor
+	protocol                      protocol.ID
+	preferred, floor, next, limit int
+}
+
+func (s *Snapshot) resolve(request Request, lazy bool) (Plan, error) {
 	plan, ok := s.plans[canonicalModel(request.Model)]
 	requestedLevel := EffortLevel(request.Effort)
 	if !ok || !plan.Policy.Allows(request.Operation) || requestedLevel < 0 {
@@ -401,31 +392,63 @@ func (s *Snapshot) Resolve(request Request) (Plan, error) {
 		n = len(indices)
 	}
 	floor := EffortLevel(plan.MinEffort)
-	preferred := max(requestedLevel, floor)
-	plan.Candidates = make([]Binding, 0, n)
-	for i := range n {
-		if indices != nil {
-			i = indices[i]
-		}
-		binding := pool[i]
-		if binding.ingressPrices != nil {
-			selected, ok := binding.ingressPrices[request.Protocol]
-			if !ok {
-				continue
-			}
-			binding.prices = selected
-			binding.ingressPrices = nil
-		}
-		if !binding.resolveEffort(preferred, floor) {
-			continue
-		}
-		binding.executor = s.executors[binding.Platform]
-		plan.Candidates = append(plan.Candidates, binding)
-	}
-	if len(plan.Candidates) == 0 {
+	plan.cursor = layerCursor{pool: pool, indices: indices, executors: s.executors, protocol: request.Protocol, preferred: max(requestedLevel, floor), floor: floor, limit: n}
+	plan.Candidates = nil
+	if !plan.collect(lazy) {
 		return Plan{}, ErrDenied
 	}
 	plan.RuntimeDigest = s.digest
 	plan.Policy = clonePolicy(plan.Policy)
 	return plan, nil
+}
+
+// NextLayer advances the request-local cursor only. A caller must finish
+// pricing its current attempt before moving to a different candidate slice.
+func (p *Plan) NextLayer() bool { return p.collect(true) }
+
+func (c *layerCursor) index(pos int) int {
+	if c.indices != nil {
+		return c.indices[pos]
+	}
+	return pos
+}
+
+func (p *Plan) collect(oneLayer bool) bool {
+	c := &p.cursor
+	if c.next >= c.limit {
+		return false
+	}
+	var candidates []Binding
+	for c.next < c.limit && len(candidates) == 0 {
+		end := c.limit
+		if oneLayer {
+			layer := c.pool[c.index(c.next)].Layer
+			end = c.next + 1
+			for end < c.limit && c.pool[c.index(end)].Layer == layer {
+				end++
+			}
+		}
+		candidates = make([]Binding, 0, end-c.next)
+		for ; c.next < end; c.next++ {
+			binding := c.pool[c.index(c.next)]
+			if binding.ingressPrices != nil {
+				selected, ok := binding.ingressPrices[c.protocol]
+				if !ok {
+					continue
+				}
+				binding.prices = selected
+				binding.ingressPrices = nil
+			}
+			if !binding.resolveEffort(c.preferred, c.floor) {
+				continue
+			}
+			binding.executor = c.executors[binding.Platform]
+			candidates = append(candidates, binding)
+		}
+	}
+	if c.next >= c.limit {
+		*c = layerCursor{}
+	}
+	p.Candidates = candidates
+	return len(candidates) != 0
 }

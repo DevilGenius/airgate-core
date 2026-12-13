@@ -57,25 +57,6 @@
   align-items: start;
 }
 
-.sequenceInputs {
-  display: grid;
-  width: 100%;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-
-.sequenceInputs input {
-  width: 100%;
-  min-width: 0;
-}
-
-.sequence {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  gap: 0.375rem;
-}
-
 .switches {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

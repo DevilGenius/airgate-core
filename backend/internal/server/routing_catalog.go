@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -32,10 +33,10 @@ type routingPreviewCandidate struct {
 	CredentialType   string      `json:"credential_type"`
 	Model            string      `json:"model"`
 	Platform         string      `json:"platform"`
-	Target           string      `json:"target"`
+	RouteID          string      `json:"route_id"`
+	Pool             string      `json:"pool"`
 	Layer            int         `json:"layer"`
-	BasePriority     int         `json:"base_priority"`
-	Override         *int        `json:"override"`
+	LayerAttempts    int         `json:"layer_attempts"`
 	Priority         int         `json:"priority"`
 }
 
@@ -93,51 +94,45 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 	routes.GET("/runtime", func(c *gin.Context) {
 		response.Success(c, gin.H{"generation_ingress_attached": s.routingRuntime != nil})
 	})
-	routes.GET("/groups/:id/priorities", func(c *gin.Context) {
-		id, ok := routingID(c)
-		if !ok {
-			return
-		}
-		items, err := s.routingCatalog.CredentialPriorities(c.Request.Context(), id)
+	routes.GET("/pools", func(c *gin.Context) {
+		items, err := s.routingCatalog.PoolScopes(c.Request.Context())
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
 		response.Success(c, gin.H{"items": items})
 	})
-	routes.PUT("/groups/:id/priorities", func(c *gin.Context) {
+	routes.GET("/groups/:id/members", func(c *gin.Context) {
+		id, ok := routingID(c)
+		if !ok {
+			return
+		}
+		items, err := s.routingCatalog.GroupMembers(c.Request.Context(), id)
+		if err != nil {
+			routingCatalogError(c, err)
+			return
+		}
+		response.Success(c, gin.H{"items": items})
+	})
+	routes.PUT("/groups/:id/members", func(c *gin.Context) {
 		group, ok := routingID(c)
 		if !ok {
 			return
 		}
 		var req struct {
-			Changes []struct {
-				AccountID int64           `json:"account_id"`
-				Priority  json.RawMessage `json:"priority"`
-			} `json:"changes"`
+			Changes []routingbundle.MemberChange `json:"changes"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			response.BindError(c, err)
+		decoder := json.NewDecoder(c.Request.Body)
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+			response.BadRequest(c, "invalid group member changes; only account_id, pool and priority are supported")
 			return
 		}
-		changes := make([]routingbundle.CredentialPriorityChange, 0, len(req.Changes))
-		for _, item := range req.Changes {
-			var priority *int
-			if json.Unmarshal(item.Priority, &priority) != nil {
-				response.BadRequest(c, "each change requires an integer or null priority")
-				return
-			}
-			changes = append(changes, routingbundle.CredentialPriorityChange{AccountID: item.AccountID, Priority: priority})
-		}
-		if err := s.routingCatalog.SaveCredentialPriorities(c.Request.Context(), group, changes); err != nil {
+		if err := s.routingCatalog.SaveGroupMembers(c.Request.Context(), group, req.Changes); err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		loaded := s.routingPublisher != nil && s.routingRuntime != nil && s.routingPublisher.Reconcile(c.Request.Context()) == nil
-		if loaded {
-			_, err := s.routingRuntime.CaptureGroup(group, 0)
-			loaded = err == nil
-		}
+		loaded := s.db != nil && routegraph.RefreshGroup(c.Request.Context(), s.db, int(group)) == nil
 		response.Success(c, gin.H{"snapshot_loaded": loaded})
 	})
 	routes.POST("/requests/:request_id/adjustment/preview", s.routingAdjustment(false))
@@ -288,25 +283,12 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			response.Success(c, gin.H{"candidates": candidates, "reason": "请求名、入口或推理档位不匹配"})
 			return
 		}
-		priorities, err := s.routingCatalog.CredentialPriorities(c.Request.Context(), request.GroupID)
-		if err != nil {
-			routingCatalogError(c, err)
-			return
-		}
-		byID := map[int]routingbundle.CredentialPriority{}
-		for _, item := range priorities {
-			byID[item.ID] = item
-		}
 		group := routegraph.Group(int(request.GroupID))
 		resolver := attempt.NativeResolver{Filter: s.UpstreamFilter, GroupID: int(request.GroupID), Scheduler: s.scheduler, Interface: iface, Requirements: &request.Requirements}
 		for _, binding := range plan.Candidates {
 			accounts, endpoint := resolver.EligibleAccounts(group, binding)
 			for _, account := range accounts {
-				item, ok := byID[account.ID]
-				if !ok {
-					continue
-				}
-				candidates = append(candidates, routingPreviewCandidate{CostMeter: binding.CostMeter(), UpstreamProtocol: endpoint.Protocol, Effort: binding.Effort, AccountID: account.ID, AccountName: item.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, Target: binding.TargetKey, Layer: binding.Layer, BasePriority: item.Base, Override: item.Override, Priority: item.Effective()})
+				candidates = append(candidates, routingPreviewCandidate{CostMeter: binding.CostMeter(), UpstreamProtocol: endpoint.Protocol, Effort: binding.Effort, AccountID: account.ID, AccountName: account.Name, CredentialType: account.Type, Model: binding.RegisteredModel, Platform: binding.Platform, RouteID: binding.RouteID, Pool: binding.Pool, Layer: binding.Layer, LayerAttempts: binding.LayerAttempts, Priority: account.Priority})
 			}
 		}
 		slices.SortStableFunc(candidates, func(left, right routingPreviewCandidate) int {
