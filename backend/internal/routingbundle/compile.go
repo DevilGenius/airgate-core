@@ -223,7 +223,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 	}
 	for _, contract := range catalog.Contracts {
 		_, exists := contracts[contract.Key]
-		empty := contract.MinSuccessRate == 0 && contract.Series == "" && contract.Edition == "" && len(contract.Tags) == 0 && contract.MinEffort == "" && !contract.Verified && !contract.CognitionPassed
+		empty := contract.MinSuccessRate == 0 && contract.Series == "" && contract.Edition == "" && len(contract.Tags) == 0 && contract.MinEffort == "" && !contract.CognitionPassed
 		if empty || !validKey(contract.Key) || exists || EffortLevel(contract.MinEffort) < 0 || !validSet(contract.Tags) || !(contract.MinSuccessRate >= 0 && contract.MinSuccessRate <= 1) {
 			return nil, fmt.Errorf("invalid or empty capability contract %q", contract.Key)
 		}
@@ -308,7 +308,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				if !model.Enabled {
 					return nil, fmt.Errorf("%s: disabled model %q", location, model.Key)
 				}
-				if !contract.accepts(model) || contract.Verified && !route.Verified || EffortLevel(route.MaxEffort) < EffortLevel(contract.MinEffort) {
+				if !contract.accepts(model) || EffortLevel(route.MaxEffort) < EffortLevel(contract.MinEffort) {
 					continue
 				}
 				profile, schema, err := validation.ResolveBinding(route, model)
@@ -333,7 +333,6 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				if err := sales.bind(&binding); err != nil {
 					return nil, fmt.Errorf("%s: route %s: %w", location, route.Key, err)
 				}
-				binding.RequireVerified = contract.Verified
 				binding.RequireCognitionPassed = contract.CognitionPassed
 				binding.MinSuccessRate = contract.MinSuccessRate
 				plan.Candidates = append(plan.Candidates, binding)

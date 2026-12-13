@@ -42,11 +42,8 @@ export function ContractsPanel({ catalog, picker, onChange, disabled, selectedIn
           </div>
         </section>
         <section className={styles.card}>
-          <div><h4>线路与凭证条件</h4><p className={styles.hint}>管理员核验与账号降智检测是两项独立条件。</p></div>
-          <div className={styles.toggleGrid}>
-            <Toggle className={styles.toggleTile} label="仅允许核验过的线路和凭证" checked={!!contract.verified} disabled={disabled} onChange={(verified) => update({ verified })} />
-            <Toggle className={styles.toggleTile} label="账号必须已通过降智检测" checked={!!contract.cognition_passed} disabled={disabled} onChange={(cognition_passed) => update({ cognition_passed })} />
-          </div>
+          <h4>凭证条件</h4>
+          <Toggle className={styles.toggleTile} label="账号必须已通过降智检测" checked={!!contract.cognition_passed} disabled={disabled} onChange={(cognition_passed) => update({ cognition_passed })} />
           <Field className={styles.fieldCompact} label="最低成功率（%）" hint="按账号和上游模型统计，当前 30 分钟桶满 10 次有效请求后生效">
             <NumberInput value={contract.min_success_rate ? Number((contract.min_success_rate * 100).toFixed(6)) : undefined}
               disabled={disabled} placeholder="不限" onChange={(value) => {
@@ -54,7 +51,7 @@ export function ContractsPanel({ catalog, picker, onChange, disabled, selectedIn
                 else if (value > 0 && value <= 100) update({ min_success_rate: value / 100 });
               }} />
           </Field>
-          {!contract.min_success_rate && !contract.series && !contract.edition && !contract.min_effort && !contract.tags?.length && !contract.verified && !contract.cognition_passed && (
+          {!contract.min_success_rate && !contract.series && !contract.edition && !contract.min_effort && !contract.tags?.length && !contract.cognition_passed && (
             <p className={styles.hint}>至少设置一项条件，才能发布此接口。</p>
           )}
         </section>

@@ -40,7 +40,6 @@ export interface RoutingRoute {
   capability_overrides?: { features?: string[]; context_window?: number; max_output_tokens?: number };
   upstream_model?: string;
   protocol?: string;
-  verified?: boolean;
   max_effort?: string;
   /** Omitted means the route is priced by the model it executes. */
   actual_pricing?: RoutingPricing;
@@ -65,7 +64,6 @@ export interface RoutingContract {
   series?: string;
   edition?: string;
   min_effort?: string;
-  verified?: boolean;
   tags?: string[];
 }
 export interface PoolScope {

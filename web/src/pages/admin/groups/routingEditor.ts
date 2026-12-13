@@ -123,10 +123,10 @@ export function parseCatalog(text: string): RoutingCatalog {
         throw Error(`请求模型 ${request.key} 的顺位或尝试次数无效`);
       for (const route of layer.routes) {
         if (!object(route) || Object.keys(route).some((key) => !['id', 'pool', 'model', 'platform', 'execution_template', 'disabled',
-          'capability_overrides', 'upstream_model', 'protocol', 'verified', 'max_effort', 'actual_pricing'].includes(key)) ||
+          'capability_overrides', 'upstream_model', 'protocol', 'max_effort', 'actual_pricing'].includes(key)) ||
           typeof route.model !== 'string' || typeof route.pool !== 'string' || typeof route.platform !== 'string' ||
           typeof route.execution_template !== 'string' || !optionalStrings(route.id, route.upstream_model, route.protocol, route.max_effort) ||
-          (route.disabled !== undefined && typeof route.disabled !== 'boolean') || (route.verified !== undefined && typeof route.verified !== 'boolean') ||
+          (route.disabled !== undefined && typeof route.disabled !== 'boolean') ||
           (route.capability_overrides !== undefined && !object(route.capability_overrides))) throw Error(`请求模型 ${request.key} 的线路接入设置格式无效`);
         if (route.execution_template !== '' && !isExecutionTemplate(route.execution_template))
           throw Error(`请求模型 ${request.key} 的 execution_template 只能是 api_key 或 oauth`);
@@ -139,7 +139,9 @@ export function parseCatalog(text: string): RoutingCatalog {
     }
   }
   for (const contract of catalog.contracts)
-    if ((contract.min_success_rate !== undefined && (typeof contract.min_success_rate !== 'number' || contract.min_success_rate < 0 || contract.min_success_rate > 1)) ||
+    if (Object.keys(contract).some((key) => !['key', 'series', 'edition', 'min_effort', 'tags', 'min_success_rate', 'cognition_passed'].includes(key)) ||
+      (contract.cognition_passed !== undefined && typeof contract.cognition_passed !== 'boolean') ||
+      (contract.min_success_rate !== undefined && (typeof contract.min_success_rate !== 'number' || contract.min_success_rate < 0 || contract.min_success_rate > 1)) ||
       !optionalStrings(contract.series, contract.edition, contract.min_effort) || (contract.tags !== undefined && !strings(contract.tags)))
       throw Error(`接口 ${contract.key} 的模型条件格式无效`);
   return catalog;
@@ -154,7 +156,7 @@ export function renameModel(catalog: RoutingCatalog, index: number, key: string)
     ...catalog,
     models: catalog.models.map((model, pos) => (pos === index ? { ...model, key } : model)),
     requests: catalog.requests.map((request) => ({
-      ...mapRoutes(request, (r) => old && r.model === old ? { ...r, model: key, verified: false } : r),
+      ...mapRoutes(request, (r) => old && r.model === old ? { ...r, model: key } : r),
       price_model: old && priceModel(request) === old ? key : request.price_model,
     })),
   };

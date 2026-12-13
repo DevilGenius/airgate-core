@@ -12,7 +12,7 @@ export function applyLayers(catalog: RoutingCatalog, source: RoutingRequest, key
   remaining.delete(source.key);
   function layersFor(key: string) {
     return mapRoutes(structuredClone(source), (route) => route.model === source.key
-      ? { ...route, model: key, upstream_model: undefined, actual_pricing: undefined, verified: false }
+      ? { ...route, model: key, upstream_model: undefined, actual_pricing: undefined }
       : route).layers;
   }
   const requests = catalog.requests.map((item) => remaining.delete(item.key) ? { ...item, layers: layersFor(item.key) } : item);
@@ -38,7 +38,7 @@ export function BatchLayers({ catalog, source, onChange }: {
   return <details className={styles.card} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>批量应用到同名请求</summary>
     {open && <>
-      <p className={styles.hint}>仅将实际模型为「{source.key}」的线路替换为所选模型，并清除这些线路的上游别名、核验和自定义成本。其他回退线路原样复制。已有请求保留售价与接口；新请求采用同名售价和当前接口。</p>
+      <p className={styles.hint}>仅将实际模型为「{source.key}」的线路替换为所选模型，并清除这些线路的上游别名和自定义成本。其他回退线路原样复制。已有请求保留售价与接口；新请求采用同名售价和当前接口。</p>
       <div className={styles.row}>
         <Button size="sm" variant="ghost" onPress={() => setSelected(new Set(models.map((m) => m.key)))}>全选</Button>
         <Button size="sm" variant="ghost" onPress={() => setSelected(new Set())}>清空</Button>

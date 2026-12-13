@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowRight, Copy, Plus, SlidersHorizontal, Trash2 } from
 import { routingApi, type PoolScope, type RouteLayer, type RoutingModel, type RoutingRequest, type RoutingRoute } from '../../../../shared/api/routing';
 import { executionTemplates, isExecutionTemplate, newLayer, newRoute, routesOf, validPool } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
-import { EffortInput, Field, NumberInput, PriceFields, Select, SuggestedInput, TagsInput, TextInput, Toggle, replaceAt, type SelectOption } from './Fields';
+import { EffortInput, Field, NumberInput, PriceFields, Select, SuggestedInput, TagsInput, TextInput, replaceAt, type SelectOption } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 import { RouteRank } from './RouteRank';
 import { maxRanks, maxRoutesPerRank, stepRoute } from './routeOrder';
@@ -213,7 +213,7 @@ export function LayersPanel({ request, requests, models, platforms, platformName
                 rows.replace(updated, key);
                 setRoutes(replaceAt(layer.routes, pos, updated));
               }}
-              copy={() => setRoutes([...layer.routes, { ...route, id: crypto.randomUUID(), verified: false }])}
+              copy={() => setRoutes([...layer.routes, { ...route, id: crypto.randomUUID() }])}
               remove={() => confirm({ title: '删除线路？', message: `${route.pool} → ${route.model}`, confirmLabel: '删除线路',
                 onConfirm: () => layer.routes.length === 1 ? removeLayer(index) : setRoutes(layer.routes.filter((_, i) => i !== pos)) })} />
           </tbody>;
@@ -240,9 +240,9 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
   const [open, setOpen] = useState(false);
   const detailID = useId();
   const caps = route.capability_overrides;
-  const restrict = (patch: RoutingRoute['capability_overrides']) => update({ capability_overrides: { ...caps, ...patch }, verified: false });
+  const restrict = (patch: RoutingRoute['capability_overrides']) => update({ capability_overrides: { ...caps, ...patch } });
   const summary = `${route.protocol || '自动桥接'} · ${route.actual_pricing ? '自定义' : '模型'}`;
-  const custom = !!(route.protocol || route.actual_pricing || route.upstream_model || route.max_effort || route.verified || caps?.features?.length || caps?.context_window || caps?.max_output_tokens);
+  const custom = !!(route.protocol || route.actual_pricing || route.upstream_model || route.max_effort || caps?.features?.length || caps?.context_window || caps?.max_output_tokens);
   return <>
     <tr className={styles.routeRow} data-inactive={!!route.disabled} data-expanded={open}>
       {rank}
@@ -255,16 +255,16 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
         const matches = scopes.filter((s) => s.pool === pool);
         const unique = matches.length === 1 ? matches[0] : undefined;
         const template = unique?.type === 'apikey' ? 'api_key' : unique?.type;
-        update({ pool, verified: false, ...(unique && template && isExecutionTemplate(template)
+        update({ pool, ...(unique && template && isExecutionTemplate(template)
           ? { platform: unique.platform, execution_template: template, protocol: undefined } : {}) });
       }} /></Field></td>
       <td><Field label="实际模型"><Select disabled={disabled} value={route.model} placeholder={route.model || '选择模型'} options={modelOptions}
-        onChange={(value) => update({ model: value, upstream_model: undefined, verified: false })} /></Field></td>
+        onChange={(value) => update({ model: value, upstream_model: undefined })} /></Field></td>
       <td><Field label="平台"><Select disabled={disabled} options={platformOptions} value={route.platform}
-        onChange={(platform) => update({ platform, protocol: undefined, verified: false })} /></Field></td>
+        onChange={(platform) => update({ platform, protocol: undefined })} /></Field></td>
       <td><Field label="执行模板"><Select value={route.execution_template} placeholder="选择模板" options={executionTemplates} disabled={disabled}
         onChange={(execution_template) => {
-          if (isExecutionTemplate(execution_template)) update({ execution_template, protocol: undefined, verified: false });
+          if (isExecutionTemplate(execution_template)) update({ execution_template, protocol: undefined });
         }} /></Field></td>
       <td className={styles.routeSettings} title={`高级设置 · ${summary}成本`}>
         <Button size="sm" variant="ghost" aria-label="高级设置" aria-expanded={open} aria-controls={open ? detailID : undefined}
@@ -282,11 +282,11 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
       <div className={styles.routeDetails}>
         <div className={styles.formGrid}>
           <Field label="上游模型"><TextInput value={route.upstream_model ?? ''} placeholder={route.model} disabled={disabled}
-            onChange={(v) => update({ upstream_model: v || undefined, verified: false })} /></Field>
+            onChange={(v) => update({ upstream_model: v || undefined })} /></Field>
           <Field label="出站协议"><SuggestedInput value={route.protocol ?? ''} options={[{ value: 'bps', label: 'BPS' }]} placeholder="自动桥接" disabled={disabled}
-            onChange={(v) => update({ protocol: v || undefined, verified: false })} /></Field>
+            onChange={(v) => update({ protocol: v || undefined })} /></Field>
           <Field label="推理上限"><EffortInput value={route.max_effort} emptyLabel="继承模型" disabled={disabled}
-            onChange={(max_effort) => update({ max_effort, verified: false })} /></Field>
+            onChange={(max_effort) => update({ max_effort })} /></Field>
           <Field label="线路能力" hint="仅收窄"><TagsInput value={caps?.features} disabled={disabled}
             onChange={(features) => restrict({ features: features.length ? features : undefined })} /></Field>
           <Field label="线路上下文窗口"><NumberInput value={caps?.context_window} disabled={disabled} placeholder="继承模型"
@@ -295,7 +295,6 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
             onChange={(max_output_tokens) => restrict({ max_output_tokens })} /></Field>
         </div>
         <div className={styles.row}>
-          <Toggle checked={!!route.verified} label="模型与档位已核验" disabled={disabled} onChange={(verified) => update({ verified })} />
           <Button size="sm" variant="ghost" isDisabled={disabled || !model} onPress={() => update({ actual_pricing: route.actual_pricing ? undefined : model?.pricing })}>
             {route.actual_pricing ? '恢复模型成本' : '自定义成本'}
           </Button>

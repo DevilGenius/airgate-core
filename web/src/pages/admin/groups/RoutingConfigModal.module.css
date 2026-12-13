@@ -1323,12 +1323,6 @@ div.dropdownPopover:is([data-slot='select-popover'], [data-slot='combo-box-popov
 }
 
 /* Toggle tiles (ContractsPanel) */
-.toggleGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.625rem;
-}
-
 .toggleTile {
   display: flex;
   align-items: center;
@@ -2201,9 +2195,6 @@ div.dropdownPopover:is([data-slot='select-popover'], [data-slot='combo-box-popov
   }
   .priceGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .toggleGrid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

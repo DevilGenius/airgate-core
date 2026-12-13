@@ -30,6 +30,22 @@ func TestCredentialAccountIDsAreCanonicalAndBounded(t *testing.T) {
 	}
 }
 
+func TestCognitionRequiresAnExplicitPassingResult(t *testing.T) {
+	r := NativeResolver{}
+	b := &routingbundle.Binding{RequireCognitionPassed: true}
+	for _, extra := range []map[string]any{nil, {"cognition_degraded": true}, {"cognition_degraded": "false"}} {
+		if r.allows(b, &ent.Account{Extra: extra}) {
+			t.Fatal("accepted unqualified credential", extra)
+		}
+	}
+	if !r.allows(b, &ent.Account{Extra: map[string]any{"cognition_degraded": false}}) {
+		t.Fatal("rejected passing result")
+	}
+	if !r.allows(&routingbundle.Binding{}, &ent.Account{}) {
+		t.Fatal("unrestricted route required a cognition result")
+	}
+}
+
 func TestQualityFilterUsesOnlyValidSamplesAndCannotBypassCognition(t *testing.T) {
 	r := NativeResolver{GroupID: 7, Scheduler: scheduler.NewScheduler(nil, nil)}
 	b := &routingbundle.Binding{UpstreamModel: "M", MinSuccessRate: 0.9, RequireCognitionPassed: true}

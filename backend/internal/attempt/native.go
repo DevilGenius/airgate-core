@@ -74,7 +74,8 @@ type NativeResolver struct {
 }
 
 func (r *NativeResolver) allows(b *routingbundle.Binding, a *ent.Account) bool {
-	if (b.RequireVerified || b.RequireCognitionPassed) && !b.AllowsCredential(a.Extra) {
+	degraded, tested := a.Extra["cognition_degraded"].(bool)
+	if b.RequireCognitionPassed && (!tested || degraded) {
 		return false
 	}
 	if b.MinSuccessRate == 0 && r.Filter == nil {
@@ -88,7 +89,6 @@ func (r *NativeResolver) allows(b *routingbundle.Binding, a *ent.Account) bool {
 	if r.Filter == nil {
 		return true
 	}
-	degraded, tested := a.Extra["cognition_degraded"].(bool)
 	return r.Filter(UpstreamFacts{GroupID: r.GroupID, AccountID: a.ID, Platform: b.Platform, RouteID: b.RouteID, Pool: b.Pool, Model: b.UpstreamModel, CognitionTested: tested, Degraded: degraded, SuccessRate: rate, Samples: samples})
 }
 
@@ -312,7 +312,7 @@ func (r *NativeResolver) Limits(ctx context.Context, req execution.Request) (Lim
 		return Limits{}, fmt.Errorf("%w: credential proxy changed before admission", ErrNoCandidate)
 	}
 	if !r.allows(&r.selectedBinding, account.Account) {
-		return Limits{}, fmt.Errorf("%w: credential verification revoked", ErrNoCandidate)
+		return Limits{}, fmt.Errorf("%w: credential no longer meets routing conditions", ErrNoCandidate)
 	}
 	if err := r.Scheduler.CheckAuthorizedAccount(ctx, account.Account, req.Model, req.Continuation != nil); err != nil {
 		if errors.Is(err, scheduler.ErrNoAvailableAccount) {

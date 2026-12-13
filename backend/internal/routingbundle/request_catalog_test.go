@@ -10,18 +10,6 @@ import (
 
 type testValidation struct{}
 
-func TestCognitionAndVerificationAreIndependentHardConstraints(t *testing.T) {
-	binding := Binding{RequireCognitionPassed: true, RequireVerified: true}
-	for _, extra := range []map[string]any{nil, {"routing_verified": true}, {"cognition_degraded": false}, {"routing_verified": true, "cognition_degraded": true}, {"routing_verified": true, "cognition_degraded": "false"}} {
-		if binding.AllowsCredential(extra) {
-			t.Fatal("accepted unqualified credential", extra)
-		}
-	}
-	if !binding.AllowsCredential(map[string]any{"routing_verified": true, "cognition_degraded": false}) {
-		t.Fatal("expected verified healthy credential")
-	}
-}
-
 func (testValidation) ResolveBinding(Route, Model) (ExecutionProfile, metering.Scheme, error) {
 	return ExecutionProfile{Signature: "fixture", AccountType: "apikey"}, testMeterScheme(), nil
 }
@@ -73,13 +61,12 @@ func TestModelFallbackKeepsRequestPrice(t *testing.T) {
 }
 func TestContractPoolAndHardConstraints(t *testing.T) {
 	catalog := fixture()
-	catalog.Contracts = []Contract{{Key: "full", Series: "gpt-6", MinEffort: "high", Verified: true, Tags: []string{"tools"}}}
+	catalog.Contracts = []Contract{{Key: "full", Series: "gpt-6", MinEffort: "high", CognitionPassed: true, Tags: []string{"tools"}}}
 	catalog.Requests = []RequestModel{{Key: "coding", PriceModel: "a", Contract: "full", Layers: sameLayer(catalog)}}
 	for index := range catalog.Models {
 		catalog.Models[index].Profile = ModelProfile{Series: "gpt-6", Tags: []string{"tools"}, MaxEffort: "xhigh"}
 	}
 	for index := range catalog.Requests[0].Layers[0].Routes {
-		catalog.Requests[0].Layers[0].Routes[index].Verified = true
 		catalog.Requests[0].Layers[0].Routes[index].MaxEffort = "high"
 	}
 	snapshot, err := Compile(catalog, testValidation{})
@@ -87,7 +74,7 @@ func TestContractPoolAndHardConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan, err := snapshot.Resolve(Request{Model: "coding"})
-	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[1].Layer != 0 || !plan.Candidates[0].RequireVerified {
+	if err != nil || len(plan.Candidates) != 2 || plan.Candidates[1].Layer != 0 || !plan.Candidates[0].RequireCognitionPassed {
 		t.Fatal(plan, err)
 	}
 	for _, requested := range []string{"low", "high", "xhigh", "ultra"} {
@@ -96,7 +83,7 @@ func TestContractPoolAndHardConstraints(t *testing.T) {
 			t.Fatal("failed to respect contract floor and line ceiling", requested, p, err)
 		}
 	}
-	catalog.Requests[0].Layers[0].Routes[0].Verified = false
+	catalog.Requests[0].Layers[0].Routes[0].MaxEffort = "medium"
 	catalog.Models[2].Profile.Tags = nil
 	snapshot, err = Compile(catalog, testValidation{})
 	if err != nil {

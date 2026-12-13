@@ -52,11 +52,11 @@ describe('request-model catalog', () => {
   it('expands independent same-name layers and keeps sale overrides and other fallback models', () => {
     const catalog = emptyCatalog();
     catalog.models = ['a', 'b', 'c', 'fallback'].map((key) => ({ ...newModel(), key }));
-    const request = { key: 'a', layers: [{ max_attempts: 2, routes: [{ ...newRoute('a'), verified: true, actual_pricing: defaultPricing(), upstream_model: 'provider-a' }] }, newLayer('fallback')] };
+    const request = { key: 'a', layers: [{ max_attempts: 2, routes: [{ ...newRoute('a'), actual_pricing: defaultPricing(), upstream_model: 'provider-a' }] }, newLayer('fallback')] };
     catalog.requests = [request, { key: 'b', price_model: 'c', layers: [] }];
     const changed = applyLayers(catalog, request, new Set(['b', 'c']));
     expect(changed.requests[1]).toMatchObject({ key: 'b', price_model: 'c' });
-    expect(changed.requests[2]?.layers[0]?.routes[0]).toMatchObject({ model: 'c', verified: false, upstream_model: undefined, actual_pricing: undefined });
+    expect(changed.requests[2]?.layers[0]?.routes[0]).toMatchObject({ model: 'c', upstream_model: undefined, actual_pricing: undefined });
     expect(changed.requests[2]?.layers[1]?.routes[0]?.model).toBe('fallback');
     expect(changed.requests[2]?.layers[1]).not.toBe(request.layers[1]);
     expect(request.layers[0]?.routes[0]?.model).toBe('a');
@@ -84,6 +84,14 @@ describe('request-model catalog', () => {
     for (const retired of [{ channel_key: 'c' }, { allowed_protocols: ['chat'] }, { endpoint_config: {} }, { endpoint: 'https://relay.example/v1' }, { base_url: 'https://relay.example/v1' }])
       expect(() => parseCatalog(formatRouting({ ...catalog, requests: [{ key: 'a', layers: [{ max_attempts: 1, routes: [{ ...newRoute('a'), ...retired }] }] }] }))).toThrow();
     expect(() => parseCatalog(formatRouting({ ...catalog, contracts: [{ key: 'q', min_success_rate: 95 }] }))).toThrow();
+  });
+  it('accepts the cognition requirement and rejects unsupported routing conditions', () => {
+    const contract = { key: 'strict', cognition_passed: true, min_effort: 'high' };
+    const catalog = { ...emptyCatalog(), contracts: [contract] };
+    expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);
+    for (const extra of [{ cognition_passed: 'true' }, { unknown_condition: true }]) {
+      expect(() => parseCatalog(formatRouting({ ...catalog, contracts: [{ ...contract, ...extra }] }))).toThrow('接口 strict');
+    }
   });
   it('rejects malformed nested fields before mounting the form', () => {
     const model = { ...newModel(), key: 'broken', pricing: { ...defaultPricing(), rates: [null] } };

@@ -501,7 +501,7 @@ describe('routing editor steps', () => {
     const editor = await openJSON();
     const catalog = emptyCatalog();
     catalog.models = ['primary', 'backup', 'tertiary'].map((key) => ({ ...newModel(), key }));
-    catalog.contracts = [{ key: 'qualified', verified: true }];
+    catalog.contracts = [{ key: 'qualified', cognition_passed: true }];
     const backup = newLayer('backup');
     backup.routes.push(...newLayer('tertiary').routes);
     catalog.requests = [
@@ -574,7 +574,7 @@ describe('routing editor steps', () => {
     expect(JSON.parse(text.value).requests[0].layers).toEqual([
       { max_attempts: 2, routes: [primary] },
       { max_attempts: 3, routes: [last] },
-      { max_attempts: 1, routes: [{ ...peer, upstream_model: 'peer-alias', verified: false }] },
+      { max_attempts: 1, routes: [{ ...peer, upstream_model: 'peer-alias' }] },
     ]);
   });
 

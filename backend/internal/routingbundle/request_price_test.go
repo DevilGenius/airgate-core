@@ -15,9 +15,7 @@ func TestRequestSalePriceIndependentOfExecution(t *testing.T) {
 	c.Models[0].Enabled = false
 	c.Models[1].Pricing.Rates[0].Amount = "7"
 	c.Requests[0].Layers[1].Routes[0].ActualPricing = nil
-	c.Requests[0].Layers[0].Routes[0].Verified = true
-	c.Requests[0].Layers[1].Routes[0].Verified = true
-	c.Contracts = []Contract{{Key: "pool", Verified: true}}
+	c.Contracts = []Contract{{Key: "pool", CognitionPassed: true}}
 	custom := testPrice()
 	custom.Rates = []pricing.Rate{{Dimension: "input", Amount: "4", Per: "1", When: map[string]string{"service_tier": "standard"}}, {Dimension: "input", Amount: "9", Per: "1", When: map[string]string{"service_tier": "priority"}}}
 	c.Requests = append(c.Requests, RequestModel{Key: "alias", PriceModel: "b", Contract: "pool", Layers: sameLayer(c)}, RequestModel{Key: "custom", Pricing: &custom, Layers: []RouteLayer{c.Requests[0].Layers[1], c.Requests[0].Layers[0]}})

@@ -45,7 +45,6 @@ type Route struct {
 	CapabilityOverrides json.RawMessage `json:"capability_overrides,omitempty"`
 	UpstreamModel       string          `json:"upstream_model,omitempty"`
 	Protocol            protocol.ID     `json:"protocol,omitempty"`
-	Verified            bool            `json:"verified,omitempty"`
 	MaxEffort           string          `json:"max_effort,omitempty"`
 	// ActualPricing optionally overrides the actual cost of this execution
 	// route. Nil means the route is priced by the model it executes.
@@ -72,7 +71,6 @@ type Contract struct {
 	Edition         string   `json:"edition,omitempty"`
 	MinEffort       string   `json:"min_effort,omitempty"`
 	Tags            []string `json:"tags,omitempty"`
-	Verified        bool     `json:"verified,omitempty"`
 	MinSuccessRate  float64  `json:"min_success_rate,omitempty"`
 	CognitionPassed bool     `json:"cognition_passed,omitempty"`
 }
@@ -118,7 +116,6 @@ type Binding struct {
 	UpstreamModel          string
 	Protocol               protocol.ID
 	Layer                  int
-	RequireVerified        bool
 	RequireCognitionPassed bool
 	effortMask             uint16
 	MinSuccessRate         float64
@@ -130,12 +127,6 @@ type Binding struct {
 
 func (b Binding) CostMeter() string            { return b.prices.ActualMeter() }
 func (b Binding) Executor() execution.Executor { return b.executor }
-
-func (b Binding) AllowsCredential(extra map[string]any) bool {
-	verified, _ := extra["routing_verified"].(bool)
-	degraded, tested := extra["cognition_degraded"].(bool)
-	return (!b.RequireVerified || verified) && (!b.RequireCognitionPassed || tested && !degraded)
-}
 
 // ExecutionProfile is resolved at publication, not reconstructed from JSON or
 // plugin handshakes during routing. It contains no credentials or prices.
