@@ -5,6 +5,38 @@ import { AccountCapacityStore } from './accountRuntimeStores';
 import { AccountCapacityChip, AccountCapacityLiveChip, AccountStatusCell } from './accountStatusCapacity';
 import type { AccountResp } from '../../../shared/types';
 
+describe('account family cooldowns', () => {
+  it.each([
+    'model_access_denied (HTTP 400)', 'model_access_denied', 'transient', 'transient (HTTP 503)',
+    "HTTP 400: invalid_request_error: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.",
+    'HTTP 502', 'overloaded', '上游过载', 'gateway timeout', 'deadline exceeded',
+  ])(
+    'shows %s as family backoff, separate from rate limits', (reason) => {
+      const until = new Date(Date.now() + 120000).toISOString();
+      const row: AccountResp = {
+        id: 1, name: 'test-account', email: null, state: 'active',
+        platform: 'openai', type: 'oauth', credentials: {}, model_policy: {},
+        max_concurrency: 4, current_concurrency: 0, rate_multiplier: 1, upstream_is_pool: false,
+        group_ids: [], created_at: '', updated_at: '',
+        family_cooldowns: [{ family: 'gpt-5.5', until, reason }],
+      };
+      const { rerender } = render(<AccountStatusCell row={row} />);
+      const badge = screen.getByText(/^家族退避中 /);
+      expect(badge).toHaveStyle({ color: '#06b6d4' });
+      expect(badge.title).toContain('gpt-5.5');
+      expect(screen.queryByText('家族限流')).not.toBeInTheDocument();
+      rerender(<AccountStatusCell row={{ ...row, family_cooldowns: [
+        { family: 'gpt-5.5', until, reason: 'rate_limited (HTTP 429)' },
+        { family: 'gpt-5.4', until, reason: 'rate_limited (HTTP 400)' },
+      ] }} />);
+      const limited = screen.getByText('家族限流');
+      expect(limited.title).toContain('gpt-5.5');
+      expect(limited.title).toContain('gpt-5.4');
+      expect(screen.queryByText(/^家族退避中 /)).not.toBeInTheDocument();
+    },
+  );
+});
+
 describe('account cognition status', () => {
   it.each([true, false])('shows detected status %s in the second status row', (degraded) => {
     const row: AccountResp = {

@@ -66,13 +66,8 @@ function accountHasLiveCooldown(row: AccountResp, now: number): boolean {
   return (row.family_cooldowns || []).some((fc) => Date.parse(fc.until) > now);
 }
 
-const OAUTH_MODEL_UNSUPPORTED_REASON = 'not supported when using codex with a chatgpt account';
-
-function isModelUnsupportedCooldown(cooldown: FamilyCooldownDTO): boolean {
-  return cooldown.reason?.toLowerCase().includes(OAUTH_MODEL_UNSUPPORTED_REASON) ?? false;
-}
-
 const TRANSIENT_FAMILY_COOLDOWN_REASON_MARKERS = [
+  'not supported when using codex with a chatgpt account',
   'overload',
   '过载',
   '超载',
@@ -84,9 +79,11 @@ const TRANSIENT_FAMILY_COOLDOWN_REASON_MARKERS = [
   'deadline exceeded',
 ];
 
-function isTransientFamilyCooldown(cooldown: FamilyCooldownDTO): boolean {
+function isFamilyBackoff(cooldown: FamilyCooldownDTO): boolean {
   const reason = cooldown.reason?.trim().toLowerCase() ?? '';
-  if (isModelUnsupportedCooldown(cooldown)) return true;
+  // 同一个 HTTP 400 可能是模型权限不足，也可能是上游限流；优先使用执行分类。
+  if (/^(?:model_access_denied|transient)\b/.test(reason)) return true;
+  if (/^rate_limited\b/.test(reason)) return false;
   if (/\b5\d{2}\b/.test(reason)) return true;
   return TRANSIENT_FAMILY_COOLDOWN_REASON_MARKERS.some((marker) => reason.includes(marker));
 }
@@ -149,13 +146,13 @@ export function AccountStatusCell({ row }: { row: AccountResp }) {
   const hasCountdown = untilMs > 0 && remainingMs > 0;
 
   // 过滤出仍生效的家族冷却（后端可能返回刚到期的）。
-  const liveFamilyCooldowns = (row.family_cooldowns || []).filter(
-    (fc) => Date.parse(fc.until) > now,
-  );
-  const transientFamilyCooldowns = liveFamilyCooldowns.filter(isTransientFamilyCooldown);
-  const rateLimitedFamilyCooldowns = liveFamilyCooldowns.filter(
-    (cooldown) => !isTransientFamilyCooldown(cooldown),
-  );
+  const transientFamilyCooldowns: FamilyCooldownDTO[] = [];
+  const rateLimitedFamilyCooldowns: FamilyCooldownDTO[] = [];
+  for (const cooldown of row.family_cooldowns ?? []) {
+    if (!(Date.parse(cooldown.until) > now)) continue;
+    const group = isFamilyBackoff(cooldown) ? transientFamilyCooldowns : rateLimitedFamilyCooldowns;
+    group.push(cooldown);
+  }
   // showTotal=true 时 tooltip 展示本次冷却窗口的总退避时长（后端 duration_ms，
   // 来自系统设置的固定 N 秒或指数退避档位）；旧数据没有该字段时退化为剩余时间。
   const cooldownTooltip = (cooldowns: FamilyCooldownDTO[], showTotal: boolean) => cooldowns
