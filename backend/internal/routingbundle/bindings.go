@@ -30,7 +30,7 @@ func MemberAccounts(group int64, changes []MemberChange) ([]int64, error) {
 		if change.Pool == nil && change.Priority == nil {
 			return nil, &DraftError{errors.New("missing membership attributes")}
 		}
-		if change.Pool != nil && !poolKey.MatchString(*change.Pool) {
+		if change.Pool != nil && !ValidPool(*change.Pool) {
 			return nil, &DraftError{errors.New("invalid pool key")}
 		}
 	}

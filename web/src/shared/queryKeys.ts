@@ -14,6 +14,7 @@ export const queryKeys = {
   pluginsMenu: () => ['plugins-menu'] as const,
   marketplace: () => ['marketplace'] as const,
   platforms: () => ['installed-platforms'] as const,
+  accountPools: () => ['account-pools'] as const,
   accounts: (...args: unknown[]) => ['accounts', ...args] as const,
   accountImportConfig: () => ['account-import-config'] as const,
   accountUsage: (...args: unknown[]) => ['account-usage', ...args] as const,

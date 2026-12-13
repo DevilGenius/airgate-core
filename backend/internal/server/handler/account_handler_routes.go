@@ -13,6 +13,7 @@ import (
 
 	appaccount "github.com/DevilGenius/airgate-core/internal/app/account"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
 	"github.com/DevilGenius/airgate-core/internal/server/response"
@@ -39,6 +40,35 @@ func accountGroupFilter(c *gin.Context) (int, bool, bool) {
 	return id, ungrouped, true
 }
 
+// Listing and exporting must apply the same group, pool, state and proxy filters.
+func accountListFilter(c *gin.Context) (appaccount.ListFilter, bool) {
+	groupID, ungrouped, ok := accountGroupFilter(c)
+	if !ok {
+		return appaccount.ListFilter{}, false
+	}
+	filter := appaccount.ListFilter{
+		Keyword:     c.Query("keyword"),
+		Platform:    c.Query("platform"),
+		State:       c.Query("state"),
+		AccountType: c.Query("account_type"),
+		AuthType:    c.Query("auth_type"),
+		GroupID:     groupID,
+		Ungrouped:   ungrouped,
+		ProxyIDs:    parseIDList(c.Query("proxy_id")),
+	}
+	for _, raw := range c.QueryArray("pool") {
+		for _, part := range strings.Split(raw, ",") {
+			pool := strings.TrimSpace(part)
+			if !routingbundle.ValidPool(pool) || ungrouped {
+				response.BadRequest(c, "invalid pool filter or incompatible ungrouped selection")
+				return appaccount.ListFilter{}, false
+			}
+			filter.Pools = append(filter.Pools, pool)
+		}
+	}
+	return filter, true
+}
+
 // ListAccounts 查询账号列表。
 func (h *AccountHandler) ListAccounts(c *gin.Context) {
 	var page dto.PageReq
@@ -47,24 +77,13 @@ func (h *AccountHandler) ListAccounts(c *gin.Context) {
 		return
 	}
 
-	groupID, ungrouped, ok := accountGroupFilter(c)
+	filter, ok := accountListFilter(c)
 	if !ok {
 		return
 	}
-	result, familyCooldowns, err := h.listAccountsWithStateFilters(c.Request.Context(), appaccount.ListFilter{
-		Page:        page.Page,
-		PageSize:    page.PageSize,
-		Keyword:     page.Keyword,
-		Platform:    c.Query("platform"),
-		State:       c.Query("state"),
-		AccountType: c.Query("account_type"),
-		AuthType:    c.Query("auth_type"),
-		GroupID:     groupID,
-		Ungrouped:   ungrouped,
-		ProxyIDs:    parseIDList(c.Query("proxy_id")),
-		SortBy:      c.Query("sort_by"),
-		SortDir:     c.Query("sort_dir"),
-	})
+	filter.Page, filter.PageSize, filter.Keyword = page.Page, page.PageSize, page.Keyword
+	filter.SortBy, filter.SortDir = c.Query("sort_by"), c.Query("sort_dir")
+	result, familyCooldowns, err := h.listAccountsWithStateFilters(c.Request.Context(), filter)
 	if err != nil {
 		httpCode, message := h.handleError("查询账号列表失败", "查询失败", err)
 		response.Error(c, httpCode, httpCode, message)
@@ -85,21 +104,11 @@ func (h *AccountHandler) ListAccounts(c *gin.Context) {
 // ExportAccounts 按当前筛选条件导出账号（返回 JSON 数据，前端落盘为文件）。
 // 当前端传入 ids=1,2,3 时只导出这些账号；否则按查询条件导出全部匹配的账号。
 func (h *AccountHandler) ExportAccounts(c *gin.Context) {
-	groupID, ungrouped, ok := accountGroupFilter(c)
+	filter, ok := accountListFilter(c)
 	if !ok {
 		return
 	}
-	filter := appaccount.ListFilter{
-		Keyword:     c.Query("keyword"),
-		Platform:    c.Query("platform"),
-		State:       c.Query("state"),
-		AccountType: c.Query("account_type"),
-		AuthType:    c.Query("auth_type"),
-		GroupID:     groupID,
-		Ungrouped:   ungrouped,
-		ProxyIDs:    parseIDList(c.Query("proxy_id")),
-		IDs:         parseIDList(c.Query("ids")),
-	}
+	filter.IDs = parseIDList(c.Query("ids"))
 	accounts, _, err := h.listAllAccountsWithStateFilters(
 		c.Request.Context(),
 		filter,

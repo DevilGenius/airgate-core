@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ACCOUNT_PRIORITY_MAX, ACCOUNT_PRIORITY_MIN } from './accountDefaults';
-import styles from './AccountPriorityCell.module.css';
+import { validPool } from '../../../shared/utils/credentialPool';
+import styles from './AccountMemberCell.module.css';
 
-export function AccountPriorityCell({ name, priority, onSave }: {
+export function AccountMemberCell({ name, field, current, onSave }: {
   name: string;
-  priority: number;
-  onSave: (priority: number) => Promise<boolean>;
+  field: 'priority' | 'pool';
+  current: string | number;
+  onSave: (patch: { pool: string } | { priority: number }) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<{ input: string; badInput?: boolean } | null>(null);
@@ -16,10 +18,12 @@ export function AccountPriorityCell({ name, priority, onSave }: {
   const restoreFocus = useRef(false);
   const inFlight = useRef(false);
   const editing = draft !== null;
-  const value = Number(draft?.input);
-  const valid = editing && !draft.badInput && draft.input !== '' && Number.isInteger(value) && value >= ACCOUNT_PRIORITY_MIN && value <= ACCOUNT_PRIORITY_MAX;
-  const label = t('accounts.edit_group_priority', { name });
-  const hint = t('accounts.group_priority_hint');
+  const isPool = field === 'pool';
+  const text = draft?.input.trim() ?? '';
+  const value = Number(text);
+  const valid = isPool ? validPool(text) : editing && !draft.badInput && text !== '' && Number.isInteger(value) && value >= ACCOUNT_PRIORITY_MIN && value <= ACCOUNT_PRIORITY_MAX;
+  const label = t(isPool ? 'accounts.edit_group_pool' : 'accounts.edit_group_priority', { name });
+  const hint = t(isPool ? 'accounts.group_pool_hint' : 'accounts.group_priority_hint');
   const editHint = t('accounts.priority_inline_hint');
 
   useEffect(() => {
@@ -37,14 +41,14 @@ export function AccountPriorityCell({ name, priority, onSave }: {
 
   async function commit(fromKeyboard: boolean) {
     if (inFlight.current || (fromKeyboard && !valid)) return;
-    if (!valid || value === priority) {
+    if (!valid || (isPool ? text : value) === current) {
       closeEditor(fromKeyboard);
       return;
     }
     inFlight.current = true;
     setSaving(true);
     try {
-      if (await onSave(value)) closeEditor(fromKeyboard && editor.current === document.activeElement);
+      if (await onSave(isPool ? { pool: text } : { priority: value })) closeEditor(fromKeyboard && editor.current === document.activeElement);
     } finally {
       inFlight.current = false;
       setSaving(false);
@@ -55,8 +59,10 @@ export function AccountPriorityCell({ name, priority, onSave }: {
     <div className={styles.cell}>
       {editing ? (
         <div className={styles.content}>
-          <input ref={editor} className={styles.input} type="number" step={1} enterKeyHint="done"
-            min={ACCOUNT_PRIORITY_MIN} max={ACCOUNT_PRIORITY_MAX} value={draft.input} readOnly={saving}
+          <input ref={editor} className={styles.input} enterKeyHint="done"
+            {...(isPool ? { type: 'text', spellCheck: false, autoComplete: 'off' }
+              : { type: 'number', step: 1, min: ACCOUNT_PRIORITY_MIN, max: ACCOUNT_PRIORITY_MAX })}
+            value={draft.input} readOnly={saving}
             aria-label={label} aria-invalid={!valid} aria-busy={saving} aria-description={editHint} title={`${hint} ${editHint}`}
             onChange={({ currentTarget }) => setDraft({ input: currentTarget.value, badInput: currentTarget.validity.badInput })}
             onBlur={() => void commit(false)}
@@ -70,9 +76,9 @@ export function AccountPriorityCell({ name, priority, onSave }: {
         </div>
       ) : (
         <button type="button" ref={trigger} className={`${styles.content} ${styles.trigger}`}
-          aria-label={label} title={hint}
-          onClick={() => setDraft({ input: String(priority ?? '') })}>
-          <span className={styles.number}>{priority}</span>
+          aria-label={label} title={isPool ? `${current} · ${hint}` : hint}
+          onClick={() => setDraft({ input: String(current) })}>
+          <span className={styles.value}>{current}</span>
         </button>
       )}
     </div>

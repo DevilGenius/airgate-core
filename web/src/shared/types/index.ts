@@ -172,6 +172,7 @@ export interface AccountResp {
   state: AccountState;
   /** 当前 state 的到期时间（rate_limited / degraded 有值；active / disabled 为空）。 */
   state_until?: string;
+  group_pool?: string;
   group_priority?: number;
   max_concurrency: number;
   current_concurrency: number;

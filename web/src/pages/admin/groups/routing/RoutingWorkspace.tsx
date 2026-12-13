@@ -7,7 +7,6 @@ import styles from '../RoutingConfigModal.module.css';
 import { CatalogTrigger, type CatalogSelection, type Collection } from './CatalogSection';
 import { ContractsPanel } from './ContractsPanel';
 import { GroupsPanel } from './GroupsPanel';
-import { MembersPanel } from './MembersPanel';
 import { ModelsPanel } from './ModelsPanel';
 import { OrchestrationPanel } from './OrchestrationPanel';
 import { PreviewPanel } from './PreviewPanel';
@@ -16,7 +15,6 @@ import type { RoutingGroupList } from './types';
 
 const steps = [
   { key: 'models', label: '实际模型', hint: '登记模型与成本' },
-  { key: 'members', label: '分组凭证池', hint: '分配池与优先级' },
   { key: 'contracts', label: '模型路由接口', hint: '筛选条件 · 可选' },
   { key: 'requests', label: '请求模型', hint: '设置请求名与售价' },
   { key: 'layers', label: '线路编排', hint: '设置顺位与重试' },
@@ -129,7 +127,6 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
         <div key={view} className={view === 'overview' ? styles.overview : styles.editorScroll}>
           {view === 'models' && <ModelsPanel {...panelProps('models')}
             onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
-          {view === 'members' && <MembersPanel groupList={groupList} onRetry={onRetryGroups} />}
           {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
           {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models}
             onManageContracts={(index) => open('contracts', index)} onOpenModels={() => open('models')}

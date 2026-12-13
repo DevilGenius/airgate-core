@@ -35,6 +35,7 @@ type ModelDemotionDTO struct {
 // today_image_count / total_image_count 仅 OpenAI 平台账号在列表接口下填充；
 // 用户期望"账号管理页一眼看到今天/累计生了几张图"。
 type AccountResp struct {
+	GroupPool     string             `json:"group_pool,omitempty"`
 	GroupPriority *int               `json:"group_priority,omitempty"`
 	ID            int64              `json:"id"`
 	Name          string             `json:"name"`

@@ -21,6 +21,7 @@ import {
   createImportRule,
   parseImportConfigDSL,
   serializeImportConfigDSL,
+  setImportGroupPool,
   setImportGroupPriority,
   type ImportCondition,
   type ImportConditionOp,
@@ -728,7 +729,10 @@ export function ImportConfigModal({
                             onChange={(selected) => updateSelectedRule((rule) => {
                               const ids = rule.set.group_ids ?? [];
                               rule.set.group_ids = selected ? [...ids, groupId] : ids.filter((id) => id !== groupId);
-                              if (!selected) setImportGroupPriority(rule.set, groupId);
+                              if (!selected) {
+                                setImportGroupPool(rule.set, groupId, '');
+                                setImportGroupPriority(rule.set, groupId);
+                              }
                             })}
                           >
                             <span className="text-sm text-text">
@@ -742,12 +746,14 @@ export function ImportConfigModal({
                         ) : null}
                       </div>
                       <div className="space-y-1">
-                        <h4 className="text-sm font-semibold text-text">{t('accounts.group_priority')}</h4>
+                        <h4 className="text-sm font-semibold text-text">{t('accounts.import_membership')}</h4>
                         <p className="text-xs text-text-tertiary">{t('accounts.import_priority_hint')}</p>
                       </div>
                       {selectedRule.set.group_ids?.map((id) => (
                         <ImportGroupPriorityFields key={id} id={id}
                           name={visibleGroups.get(id) ?? t('accounts.group')}
+                          pool={selectedRule.set.group_pools?.find((p) => p.group_id === id)?.pool ?? ''}
+                          onPoolChange={(pool) => updateSelectedRule((rule) => setImportGroupPool(rule.set, id, pool))}
                           priority={selectedRule.set.group_priorities?.find((p) => p.group_id === id)}
                           onChange={(next) => updateSelectedRule((rule) => setImportGroupPriority(rule.set, id, next))} />
                       ))}

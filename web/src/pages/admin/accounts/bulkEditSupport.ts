@@ -3,10 +3,10 @@ import type { AccountResp, BulkUpdateAccountsReq } from '../../../shared/types';
 import { ACCOUNT_PRIORITY_MAX, ACCOUNT_PRIORITY_MIN, getAccountMessageLockEnabled } from './accountDefaults';
 
 export type BulkEditPatch = Omit<BulkUpdateAccountsReq, 'account_ids'> & {
-  memberPriority?: { groupID: number; operation: MemberPriorityOperation };
+  membership?: { groupID: number; operation?: MemberPriorityOperation; pool?: string };
 };
 
-export type PriorityScope = { groupID: number; min: number; max: number };
+export type PriorityScope = { groupID: number; min: number; max: number; pool?: string };
 
 export type PriorityDraft = {
   mode: 'priority' | 'priority_offset' | 'priority_sequence' | null;
@@ -102,7 +102,7 @@ export function getBulkEditInitialValues(rows: AccountResp[], selectedIds: numbe
   // Only a concrete list filter identifies the group behind group_priority.
   const priorities = selectedRows.map((row) => row.group_priority).filter((n): n is number => n != null);
   const priorityScope = groupID != null && groupID > 0 && commonGroupIds.has(groupID) && priorities.length === selectedIds.length
-    ? { groupID, min: Math.min(...priorities), max: Math.max(...priorities) } : undefined;
+    ? { groupID, min: Math.min(...priorities), max: Math.max(...priorities), pool: getCommonValue((row) => row.group_pool) } : undefined;
   return {
     groupIds,
     priorityScope,

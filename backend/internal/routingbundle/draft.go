@@ -74,6 +74,8 @@ func DecodeCatalog(payload json.RawMessage) (Catalog, error) {
 
 var poolKey = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
+func ValidPool(key string) bool { return poolKey.MatchString(key) }
+
 // JSON authors may omit IDs. Persist the generated value with the published
 // source. Reordering never changes identity or creates a second draw.
 func (r *Route) assignID() error {
@@ -98,7 +100,7 @@ func (r *Route) normalize() error {
 	if err := r.assignID(); err != nil {
 		return err
 	}
-	if !poolKey.MatchString(r.Pool) {
+	if !ValidPool(r.Pool) {
 		return errors.New("invalid pool key")
 	}
 	if r.UpstreamModel == "" {

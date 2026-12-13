@@ -69,12 +69,12 @@ it('selects asynchronously loaded platforms by default without rewriting stored 
   expect(props.onTypesChange).not.toHaveBeenCalled();
 });
 
-it('keeps the combined menu open while selecting across group, status, and proxy sections', async () => {
+it('keeps the combined menu open while selecting across pool, status, and proxy sections', async () => {
   const user = userEvent.setup();
   function Harness() {
     const [selection, setSelection] = useState<Record<string, string[]>>({});
-    return <MonitorMultiFilterSelect allLabel="全部筛选" ariaLabel="分组 / 状态 / 代理" label="筛选" collapsePlaceholder
-      groups={[{ id: 'group', label: '所属分组', options: [{ id: '1', label: '默认分组' }, { id: '2', label: '测试分组' }] },
+    return <MonitorMultiFilterSelect allLabel="全部筛选" ariaLabel="凭证池 / 状态 / 代理" label="筛选" collapsePlaceholder
+      groups={[{ id: 'pool', label: '凭证池', options: [{ id: 'default', label: 'default' }, { id: 'api-1', label: 'api-1' }] },
         { id: 'state', label: '账号状态', options: [{ id: 'active', label: '正常' }] },
         { id: 'proxy', label: '代理', options: [{ id: '3', label: '代理一' }] }].map((group) => ({ ...group, selectedValues: selection[group.id] ?? [] }))}
       onClear={() => setSelection({})}
@@ -84,10 +84,10 @@ it('keeps the combined menu open while selecting across group, status, and proxy
       })} />;
   }
   render(<Harness />);
-  await user.click(screen.getByRole('button', { name: '分组 / 状态 / 代理' }));
+  await user.click(screen.getByRole('button', { name: '凭证池 / 状态 / 代理' }));
   // JSDOM does not implement the native popover top layer.
   screen.getByRole('menu', { hidden: true }).parentElement?.removeAttribute('popover');
-  for (const name of ['默认分组', '测试分组', '正常', '代理一']) {
+  for (const name of ['default', 'api-1', '正常', '代理一']) {
     await user.click(screen.getByRole('menuitemcheckbox', { name }));
   }
   expect(within(screen.getByRole('menu')).getAllByRole('menuitemcheckbox', { checked: true })).toHaveLength(4);

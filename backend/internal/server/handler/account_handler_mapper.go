@@ -10,6 +10,7 @@ import (
 
 func toAccountResp(account appaccount.Account) dto.AccountResp {
 	resp := dto.AccountResp{
+		GroupPool:     account.GroupPool,
 		GroupPriority: account.GroupPriority,
 		ID:            int64(account.ID),
 		Name:          account.Name,

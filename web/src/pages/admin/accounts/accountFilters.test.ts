@@ -25,6 +25,13 @@ it('applies plans only when OAuth is enabled and preserves explicit empty select
   expect(normalizeAccountFilters(JSON.parse(JSON.stringify(empty)))).toEqual(empty);
 });
 
+it('combines multiple exact pool names with state and proxy filters and clears them for ungrouped accounts', () => {
+  const filters = normalizeAccountFilters({ pools: ['main', 'api-1', 'main', '*', 'a,b', 'UPPER'], states: ['active'], proxyIds: [9, 2] });
+  expect(accountFiltersToQuery(filters)).toMatchObject({ pool: 'api-1,main', state: 'active', proxy_id: '2,9' });
+  expect(accountFiltersToQuery({ ...filters, group: 7 })).toMatchObject({ group_id: 7, pool: 'api-1,main' });
+  expect(normalizeAccountFilters({ ...filters, group: 'ungrouped' }).pools).toEqual([]);
+});
+
 it('only sorts by priority within one concrete group', () => {
   for (const group of ['ungrouped', null, 0, -1, [2, 3]]) {
     const query = accountFiltersToQuery(normalizeAccountFilters({ group, prioritySort: 'asc' }));
@@ -39,6 +46,6 @@ it('validates persisted values and keeps unknown but well-formed plugin plans', 
     accountTypes: ['oauth', 'oauth', 'invalid'], group: [1, 3], states: ['unknown', 'disabled'],
     proxyIds: [2, 1.2, null], prioritySort: 'invalid', plans: [null, { platform: 'custom', key: 'future' }, { platform: '', key: 'x' }] });
   expect(filters).toEqual({ version: 2, keyword: '', platforms: ['openai', 'kiro'], accountTypes: ['oauth'],
-    plans: [{ platform: 'custom', key: 'future' }], group: null, states: ['disabled'], proxyIds: [2], prioritySort: '' });
+    plans: [{ platform: 'custom', key: 'future' }], group: null, pools: [], states: ['disabled'], proxyIds: [2], prioritySort: '' });
   expect(parseAccountPlanFilterIds(['oauth', 'oauth_plan:kiro:pro', 'oauth_plan::bad', 'oauth_plan:kiro:'])).toEqual([{ platform: 'kiro', key: 'pro' }]);
 });

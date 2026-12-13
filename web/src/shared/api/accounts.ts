@@ -16,8 +16,9 @@ export type AccountListFilter = {
   account_type?: string;
   /** Authentication types, intersected with plan and other filters. */
   auth_type?: string;
-  /** Comma-separated union of group ids. */
+  /** Limit membership projection and pool matches to this group. */
   group_id?: number;
+  pool?: string;
   ungrouped?: boolean;
   /** Comma-separated union of proxy ids. */
   proxy_id?: number | string;

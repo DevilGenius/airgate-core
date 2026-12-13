@@ -10,6 +10,7 @@ const (
 // MemberPriorityBatch uses request order for sequence assignment, never lock order.
 type MemberPriorityBatch struct {
 	AccountIDs []int64           `json:"account_ids"`
+	Pool       *string           `json:"pool,omitempty"`
 	Priority   *int              `json:"priority"`
 	Offset     *int              `json:"priority_offset"`
 	Sequence   *PrioritySequence `json:"priority_sequence"`
@@ -24,6 +25,9 @@ type PrioritySequence struct {
 func (b MemberPriorityBatch) Validate(group int64) error {
 	if err := validateMemberIDs(group, b.AccountIDs); err != nil {
 		return err
+	}
+	if b.Pool != nil && !ValidPool(*b.Pool) {
+		return &DraftError{errors.New("invalid pool key")}
 	}
 	modes := 0
 	if b.Priority != nil {
@@ -86,7 +90,7 @@ func (b MemberPriorityBatch) Changes(current map[int64]int, occupied map[int]int
 			occupied[level]++
 			value = level
 		}
-		changes[i] = MemberChange{AccountID: id, Priority: &value}
+		changes[i] = MemberChange{AccountID: id, Pool: b.Pool, Priority: &value}
 	}
 	return changes, nil
 }

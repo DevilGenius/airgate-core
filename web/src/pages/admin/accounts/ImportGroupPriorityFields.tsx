@@ -1,12 +1,15 @@
 import { Input } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
+import { validPool } from '../../../shared/utils/credentialPool';
 import { ACCOUNT_PRIORITY_MAX, ACCOUNT_PRIORITY_MIN } from './accountDefaults';
 import type { ImportGroupPriority } from './importConfigDsl';
 import styles from './ImportConfigModal.module.css';
 
-export function ImportGroupPriorityFields({ id, name, priority, onChange }: {
+export function ImportGroupPriorityFields({ id, name, pool, onPoolChange, priority, onChange }: {
   id: number;
   name: string;
+  pool: string;
+  onPoolChange: (pool: string) => void;
   priority?: ImportGroupPriority;
   onChange: (next?: ImportGroupPriority) => void;
 }) {
@@ -29,6 +32,12 @@ export function ImportGroupPriorityFields({ id, name, priority, onChange }: {
     <fieldset className={styles.priority} aria-label={`${name} #${id}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="truncate text-sm font-medium">{name} <span className="text-xs text-text-tertiary">#{id}</span></span>
+        <label className="flex min-w-0 items-center gap-2 text-xs text-text-secondary">
+          <span className="shrink-0">{t('accounts.group_pool')}</span>
+          <Input className="w-36" aria-label={t('accounts.group_pool')} title={t('accounts.group_pool_hint')}
+            placeholder="default" value={pool} onChange={(event) => onPoolChange(event.target.value)}
+            aria-invalid={!!pool && !validPool(pool)} />
+        </label>
         <div className="flex flex-wrap gap-3 text-xs">
           {modes.map(([key, label]) => (
             <label className="flex cursor-pointer items-center gap-1" key={key}>
@@ -43,6 +52,7 @@ export function ImportGroupPriorityFields({ id, name, priority, onChange }: {
           ))}
         </div>
       </div>
+      {pool && !validPool(pool) && <p className="text-xs text-danger">{t('accounts.group_pool_hint')}</p>}
       {priority?.mode === 'fixed' && (
         <div className="flex flex-wrap items-end gap-2">
           {numberField(t('accounts.priority'), priority.value, (value) => onChange({ ...priority, value }))}

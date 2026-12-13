@@ -45,6 +45,7 @@ type Condition struct {
 type Assignment struct {
 	MaxConcurrency  *int                             `json:"max_concurrency,omitempty"`
 	GroupIDs        []int64                          `json:"group_ids,omitempty"`
+	GroupPools      []appaccount.ImportGroupPool     `json:"group_pools,omitempty"`
 	GroupPriorities []appaccount.ImportGroupPriority `json:"group_priorities,omitempty"`
 	ProxyID         *int64                           `json:"proxy_id,omitempty"`
 	ProxySlot       *ProxySlotAssignment             `json:"proxy_slot,omitempty"`
@@ -58,6 +59,7 @@ func (a *Assignment) UnmarshalJSON(data []byte) error {
 	type assignmentWire struct {
 		MaxConcurrency          *int                             `json:"max_concurrency,omitempty"`
 		GroupIDs                []int64                          `json:"group_ids,omitempty"`
+		GroupPools              []appaccount.ImportGroupPool     `json:"group_pools,omitempty"`
 		GroupPriorities         []appaccount.ImportGroupPriority `json:"group_priorities,omitempty"`
 		ProxyID                 *int64                           `json:"proxy_id,omitempty"`
 		ProxySlot               *ProxySlotAssignment             `json:"proxy_slot,omitempty"`
@@ -75,6 +77,7 @@ func (a *Assignment) UnmarshalJSON(data []byte) error {
 	*a = Assignment{
 		MaxConcurrency:          wire.MaxConcurrency,
 		GroupIDs:                wire.GroupIDs,
+		GroupPools:              wire.GroupPools,
 		GroupPriorities:         wire.GroupPriorities,
 		ProxyID:                 wire.ProxyID,
 		ProxySlot:               wire.ProxySlot,
@@ -188,7 +191,7 @@ func validateRule(index int, rule Rule) error {
 		}
 		seenGroups[groupID] = struct{}{}
 	}
-	if err := appaccount.ValidateImportGroupPriorities(rule.Set.GroupIDs, rule.Set.GroupPriorities); err != nil {
+	if err := appaccount.ValidateImportMemberships(rule.Set.GroupIDs, rule.Set.GroupPools, rule.Set.GroupPriorities); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
 	if rule.Set.ProxyID == nil && rule.Set.ProxySlot != nil {
@@ -356,6 +359,7 @@ func applyAssignment(
 	if assignment.GroupIDs != nil {
 		item.GroupIDs = append([]int64(nil), assignment.GroupIDs...)
 	}
+	item.ImportGroupPools = assignment.GroupPools
 	item.ImportGroupPriorities = assignment.GroupPriorities
 	if assignment.ProxyID != nil {
 		proxyID := *assignment.ProxyID

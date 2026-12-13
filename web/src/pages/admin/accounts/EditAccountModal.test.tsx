@@ -308,9 +308,24 @@ describe('BulkEditAccountModal group priorities', () => {
   it('requires an explicit filter, not just a shared membership or a group replacement', () => {
     const onSubmit = setup(null);
     fireEvent.click(toggle('groups'));
-    for (const mode of ['priority', 'priority_offset', 'priority_sequence']) expect(toggle(mode)).toBeDisabled();
+    for (const mode of ['group_pool', 'priority', 'priority_offset', 'priority_sequence']) expect(toggle(mode)).toBeDisabled();
     fireEvent.click(save());
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ group_ids: [7] });
+  });
+
+  it('edits the selected group pool alone or with priority, never the upstream pool switch', () => {
+    const onSubmit = setup();
+    fireEvent.click(toggle('group_pool'));
+    const pool = screen.getByRole('textbox', { name: 'accounts.group_pool' });
+    fireEvent.change(pool, { target: { value: 'invalid*' } });
+    expect(save()).toBeDisabled();
+    fireEvent.change(pool, { target: { value: 'main' } });
+    fireEvent.click(save());
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ membership: { groupID: 7, pool: 'main' } });
+    fireEvent.click(toggle('priority'));
+    change('priority', '0');
+    fireEvent.click(save());
+    expect(onSubmit).toHaveBeenLastCalledWith({ membership: { groupID: 7, pool: 'main', operation: { priority: 0 } } });
   });
 
   it('cannot remove the priority target in the same edit', () => {
@@ -329,7 +344,7 @@ describe('BulkEditAccountModal group priorities', () => {
     fireEvent.click(toggle('priority'));
     change('priority', '0');
     fireEvent.click(save());
-    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ memberPriority: { groupID: 7, operation: { priority: 0 } } });
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ membership: { groupID: 7, operation: { priority: 0 } } });
   });
 
   it('only submits one mode and checks offsets against the selected group values', () => {
@@ -343,7 +358,7 @@ describe('BulkEditAccountModal group priorities', () => {
     }
     change('priority_offset', '-7');
     fireEvent.click(save());
-    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ memberPriority: { groupID: 7, operation: { priority_offset: -7 } } });
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ membership: { groupID: 7, operation: { priority_offset: -7 } } });
   });
 
   it('validates the sequence and keeps other edits independent', () => {
@@ -358,7 +373,7 @@ describe('BulkEditAccountModal group priorities', () => {
     change('priority_sequence_step', '2');
     fireEvent.click(save());
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
-      memberPriority: { groupID: 7, operation: { priority_sequence: { initial: -99999, step: 2, group_size: 1 } } },
+      membership: { groupID: 7, operation: { priority_sequence: { initial: -99999, step: 2, group_size: 1 } } },
       max_concurrency: 5,
     });
   });

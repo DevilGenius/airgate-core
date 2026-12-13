@@ -3,8 +3,14 @@ package account
 import (
 	"errors"
 	"fmt"
-	"slices"
+
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 )
+
+type ImportGroupPool struct {
+	GroupID int64  `json:"group_id"`
+	Pool    string `json:"pool"`
+}
 
 // ImportGroupPriority applies only when the import creates a membership.
 // An omitted group uses the membership default, not an account-wide value.
@@ -19,10 +25,24 @@ type ImportGroupPriority struct {
 	Max       *int   `json:"max,omitempty"`
 }
 
-func ValidateImportGroupPriorities(groups []int64, priorities []ImportGroupPriority) error {
-	seen := make(map[int64]bool, len(priorities))
+func ValidateImportMemberships(groups []int64, pools []ImportGroupPool, priorities []ImportGroupPriority) error {
+	if len(pools) == 0 && len(priorities) == 0 {
+		return nil
+	}
+	selected := make(map[int64]bool, len(groups))
+	for _, id := range groups {
+		selected[id] = id > 0
+	}
+	seen := make(map[int64]bool, len(pools))
+	for _, p := range pools {
+		if !selected[p.GroupID] || seen[p.GroupID] || !routingbundle.ValidPool(p.Pool) {
+			return fmt.Errorf("group_pools 的分组 %d 必须已勾选且只能配置一次，池名必须合法", p.GroupID)
+		}
+		seen[p.GroupID] = true
+	}
+	clear(seen)
 	for _, p := range priorities {
-		if p.GroupID <= 0 || !slices.Contains(groups, p.GroupID) || seen[p.GroupID] {
+		if !selected[p.GroupID] || seen[p.GroupID] {
 			return fmt.Errorf("group_priorities 的分组 %d 必须已勾选且只能配置一次", p.GroupID)
 		}
 		seen[p.GroupID] = true

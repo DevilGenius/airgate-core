@@ -64,7 +64,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const [dsl, setDSL] = useState(false);
   const [groupList, setGroupList] = useState<RoutingGroupList>();
   const selection = useCatalogSelection(document.catalog);
-  const collection = dsl || view === 'members' || view === 'overview' ? null : view === 'layers' ? 'requests' : view;
+  const collection = dsl || view === 'overview' ? null : view === 'layers' ? 'requests' : view;
   const showSelector = selection.pickerOpen && collection !== null && document.catalog[collection].length > 0;
   const [workspaceID, setWorkspaceID] = useState(0);
   const [busy, setBusy] = useState(true);
@@ -84,7 +84,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const pending = selected?.validation_status === 'pending';
   const validationLabel = failed ? '未通过' : pending ? '待校验' : '已发布';
   const hasPending = index.rows.some((item) => item.validation_status === 'pending');
-  const needsGroups = !dsl && (view === 'overview' || view === 'members');
+  const needsGroups = !dsl && view === 'overview';
 
   useEffect(() => {
     let active = true;

@@ -19,7 +19,7 @@ import {
 } from './AccountPageSupport';
 
 // 移动端卡片字段顺序：两列网格依次排列，用量窗口独占整行。
-const ACCOUNT_MOBILE_FIELD_KEYS = ['platform', 'groups', 'capacity', 'scheduling', 'priority', 'last_used_at'] as const;
+const ACCOUNT_MOBILE_FIELD_KEYS = ['platform', 'groups', 'capacity', 'scheduling', 'group_pool', 'priority', 'last_used_at'] as const;
 
 const AccountsBulkActionsOverlay = memo(function AccountsBulkActionsOverlay({
   onBulkClearRateLimitMarkers,

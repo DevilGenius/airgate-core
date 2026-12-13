@@ -86,6 +86,7 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
       "max_concurrency": 20,
       "model_downgrade_threshold": 0,
       "group_ids": [%[1]d],
+      "group_pools": [{"group_id":%[1]d,"pool":"plus"}],
       "group_priorities": [{"group_id":%[1]d,"mode":"sequence","initial":-4,"step":-1,"group_size":1}]
     }
   }]
@@ -117,8 +118,24 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
 		t.Fatalf("configured groups = %v, want [%d]", groups, group.ID)
 	}
 	rows, total, err := store.NewAccountStore(db).List(ctx, appaccount.ListFilter{GroupID: group.ID, Page: 1, PageSize: 10})
-	if err != nil || total != 1 || rows[0].GroupPriority == nil || *rows[0].GroupPriority != -4 {
+	if err != nil || total != 1 || rows[0].GroupPool != "plus" || rows[0].GroupPriority == nil || *rows[0].GroupPriority != -4 {
 		t.Fatalf("configured membership priority: %+v, %v", rows, err)
+	}
+	db.Account.Create().SetName("other-pool").SetPlatform("openai").SetType("apikey").AddGroupIDs(group.ID).SaveX(ctx)
+	for path, handler := range map[string]gin.HandlerFunc{"/accounts": accountHandler.ListAccounts, "/accounts/export": accountHandler.ExportAccounts} {
+		url := fmt.Sprintf("%s?page=1&page_size=10&group_id=%d&pool=missing,plus&state=active,disabled", path, group.ID)
+		response := invokeHandlerForValidation(http.MethodGet, url, "", nil, nil, handler)
+		body := response.Body.String()
+		if response.Code != http.StatusOK || !strings.Contains(body, "plus-import") || strings.Contains(body, "other-pool") {
+			t.Fatalf("%s: %s", path, body)
+		}
+		if strings.Contains(body, `"group_pool":"plus"`) != (path == "/accounts") {
+			t.Fatalf("membership projection on %s: %s", path, body)
+		}
+		invalid := invokeHandlerForValidation(http.MethodGet, path+"?page=1&page_size=10&pool=bad*", "", nil, nil, handler)
+		if invalid.Code != http.StatusBadRequest {
+			t.Fatalf("%s accepted invalid pool", path)
+		}
 	}
 }
 

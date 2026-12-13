@@ -18,8 +18,6 @@ vi.mock('../../../shared/api/groups', () => ({ groupsApi: { listAll: vi.fn().moc
 vi.mock('../../../shared/api/accounts', () => ({ accountsApi: { list: vi.fn().mockResolvedValue({ list: [], total: 0 }) } }));
 vi.mock('../../../shared/api/routing', () => ({ routingApi: {
   pools: vi.fn().mockResolvedValue({ items: [] }),
-  groupMembers: vi.fn().mockResolvedValue({ items: [] }),
-  saveGroupMembers: vi.fn().mockResolvedValue({ snapshot_loaded: true }),
   drafts: vi.fn().mockResolvedValue({ items: [] }),
   bundles: vi.fn().mockResolvedValue({ items: [], next_before: 0 }),
   bindings: vi.fn().mockResolvedValue({ items: [] }),
@@ -307,48 +305,6 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('textbox', { name: '模型 ID' })).toHaveValue('gpt-image-2.6-sunburst');
   });
 
-  it('keeps member scheduling independent of the selected bundle', async () => {
-    vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 3, name: 'Max' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
-    vi.mocked(routingApi.groupMembers).mockResolvedValueOnce({ items: [{ id: 42, name: 'Provider', platform: 'openai', type: 'apikey', pool: 'default', priority: 50 }] });
-    render(<RoutingConfigEditor onClose={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
-    fireEvent.click(step('分组凭证池'));
-    fireEvent.click(await screen.findByRole('checkbox', { name: /#42 Provider/ }));
-    fireEvent.change(screen.getByRole('textbox', { name: '凭证池' }), { target: { value: 'api-1' } });
-    fireEvent.change(screen.getByRole('spinbutton', { name: '优先级' }), { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存所选 (1)' }));
-    expect(await screen.findByText('已更新 1 个分组成员')).toBeInTheDocument();
-    expect(routingApi.saveGroupMembers).toHaveBeenCalledWith(3, [{ account_id: 42, priority: 0, pool: 'api-1' }]);
-  });
-
-  it('selects one page or all matching members from the compact toolbar', async () => {
-    vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 3, name: 'Max' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
-    const items = Array.from({ length: 51 }, (_, i) => ({ id: i + 1, name: `Provider ${i + 1}`, platform: 'openai', type: 'oauth', pool: i === 50 ? 'other' : 'main', priority: -i }));
-    vi.mocked(routingApi.groupMembers).mockResolvedValueOnce({ items });
-    render(<RoutingConfigEditor onClose={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
-    fireEvent.click(step('分组凭证池'));
-    const table = within(await screen.findByRole('table', { name: '分组凭证' }));
-    await table.findByRole('checkbox', { name: '#1 Provider 1' });
-    expect(table.getAllByRole('columnheader')).toHaveLength(5);
-    const page = table.getByRole('checkbox', { name: '选择本页' });
-    fireEvent.click(page);
-    expect(page).toBeChecked();
-    expect(screen.getByRole('button', { name: '保存所选 (50)' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    const nextPage = within(screen.getByRole('table', { name: '分组凭证' }));
-    expect(nextPage.getByText('-50')).toBeVisible();
-    expect(nextPage.getByRole('checkbox', { name: '选择本页' })).not.toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: '选择筛选结果 (51)' }));
-    expect(screen.getByRole('button', { name: '保存所选 (51)' })).toBeDisabled();
-    fireEvent.change(screen.getByRole('textbox', { name: '筛选凭证' }), { target: { value: 'other' } });
-    expect(screen.getByRole('button', { name: '保存所选 (0)' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument();
-    expect(screen.queryByText(/每个凭证在本组/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /仅当前分组/ }));
-    expect(screen.getByText(/每个凭证在本组/)).toBeVisible();
-  });
-
   it('keeps invalid JSON visible rather than discarding edits', async () => {
     const editor = await openJSON();
     fireEvent.change(editor, { target: { value: '{ invalid' } });
@@ -363,7 +319,10 @@ describe('routing editor steps', () => {
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
     expect(step('实际模型')).toHaveAttribute('aria-current', 'step');
-    fireEvent.click(screen.getByRole('button', { name: '添加模型' }));
+    const modelActions = within(screen.getByRole('group', { name: '实际模型操作' }));
+    expect(modelActions.queryByRole('button', { name: '删除模型' })).toBeNull();
+    fireEvent.click(modelActions.getByRole('button', { name: '添加模型' }));
+    expect(modelActions.getByRole('button', { name: '删除模型' })).toBeVisible();
     const key = screen.getByRole('textbox', { name: '模型 ID' });
     fireEvent.change(key, { target: { value: 'coding-upstream' } });
     fireEvent.blur(key);
@@ -518,7 +477,7 @@ describe('routing editor steps', () => {
     const priceSource = screen.getByRole('button', { name: /售价来源$/ });
     expect(priceSource).toHaveTextContent('请选择售价来源');
     await selectOption(user, priceSource, 'primary');
-    fireEvent.click(within(step('线路编排')).getByText('5'));
+    fireEvent.click(within(step('线路编排')).getByText('4'));
     fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
     fireEvent.click(screen.getByRole('button', { name: '图形化' }));
     expect(step('线路编排')).toHaveAttribute('aria-current', 'step');
@@ -722,10 +681,11 @@ describe('routing editor steps', () => {
     expect(await within(sidebar).findByRole('button', { name: /First draft.*#31/, pressed: true })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '配置名称' })).toHaveValue('First draft');
     const steps = within(screen.getByRole('navigation', { name: '编写步骤' })).getAllByRole('button');
-    expect(steps).toHaveLength(6);
-    expect(steps[0]).toHaveAccessibleName('第 1 步：实际模型');
+    expect(steps).toHaveLength(5);
+    ['实际模型', '模型路由接口', '请求模型', '线路编排', '预览与绑定'].forEach((label, index) => {
+      expect(steps[index]).toHaveAccessibleName(`第 ${index + 1} 步：${label}`);
+    });
     expect(steps[0]).toHaveAttribute('aria-current', 'step');
-    expect(steps[4]).toHaveAccessibleName('第 5 步：线路编排');
     fireEvent.click(step('预览与绑定'));
     expect(screen.getByText('1 个模型')).toBeInTheDocument();
   });
@@ -895,7 +855,7 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
   render(<RoutingConfigEditor onClose={vi.fn()} />);
   await screen.findByRole('button', { name: /Published bundle.*#12/, pressed: true });
   const overview = step('预览与绑定');
-  expect(overview).toHaveAccessibleName('第 6 步：预览与绑定');
+  expect(overview).toHaveAccessibleName('第 5 步：预览与绑定');
   expect(groupsApi.listAll).not.toHaveBeenCalled();
   fireEvent.click(overview);
   expect(overview).toHaveAttribute('aria-current', 'step');

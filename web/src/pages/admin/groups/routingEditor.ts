@@ -59,7 +59,6 @@ export const newRoute = (model: string, platform = 'openai', execution_template:
   id: crypto.randomUUID(), pool: 'default', model, platform, execution_template,
 });
 export const newLayer = (model: string): RouteLayer => ({ max_attempts: 1, routes: [newRoute(model)] });
-export const validPool = (key: string) => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(key);
 export const routesOf = (request: RoutingRequest) => request.layers.flatMap((layer) => layer.routes);
 export const mapRoutes = (request: RoutingRequest, fn: (route: RoutingRoute) => RoutingRoute): RoutingRequest => ({
   ...request, layers: request.layers.map((layer) => ({ ...layer, routes: layer.routes.map(fn) })),

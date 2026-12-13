@@ -1,9 +1,9 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"entgo.io/ent/dialect"
@@ -15,29 +15,48 @@ import (
 
 // Apply within the creation transaction. A failed import must not consume a
 // sequence slot, and credential-only refreshes must not move existing members.
-func setImportPriorities(ctx context.Context, tx *ent.Tx, accountID int, input appaccount.CreateInput) error {
-	if err := appaccount.ValidateImportGroupPriorities(input.GroupIDs, input.ImportGroupPriorities); err != nil {
+func setImportMemberships(ctx context.Context, tx *ent.Tx, accountID int, input appaccount.CreateInput) error {
+	if err := appaccount.ValidateImportMemberships(input.GroupIDs, input.ImportGroupPools, input.ImportGroupPriorities); err != nil {
 		return err
 	}
-	priorities := slices.Clone(input.ImportGroupPriorities)
-	slices.SortFunc(priorities, func(a, b appaccount.ImportGroupPriority) int { return cmp.Compare(a.GroupID, b.GroupID) })
-	for _, p := range priorities {
-		var full map[int]bool
-		if p.Mode == "sequence" {
-			var err error
-			full, err = fullImportLevels(ctx, tx, accountID, p)
-			if err != nil {
-				return err
-			}
+	// Merge both attributes so each membership is updated once, in lock order.
+	type change struct {
+		pool     string
+		priority *appaccount.ImportGroupPriority
+	}
+	updates := make(map[int64]change, len(input.ImportGroupPools)+len(input.ImportGroupPriorities))
+	for _, p := range input.ImportGroupPools {
+		updates[p.GroupID] = change{pool: p.Pool}
+	}
+	for i := range input.ImportGroupPriorities {
+		p := &input.ImportGroupPriorities[i]
+		updates[p.GroupID] = change{pool: updates[p.GroupID].pool, priority: p}
+	}
+	for _, id := range slices.Sorted(maps.Keys(updates)) {
+		entry := updates[id]
+		builder := sql.Dialect(tx.Driver().Dialect()).Update("account_groups").
+			Where(sql.And(sql.EQ("account_id", accountID), sql.EQ("group_id", id)))
+		if entry.pool != "" {
+			builder.Set("pool_key", entry.pool)
 		}
-		query, args := sql.Dialect(tx.Driver().Dialect()).Update("account_groups").Set("priority", p.NextPriority(full)).
-			Where(sql.And(sql.EQ("account_id", accountID), sql.EQ("group_id", p.GroupID))).Query()
+		if p := entry.priority; p != nil {
+			var full map[int]bool
+			if p.Mode == "sequence" {
+				var err error
+				full, err = fullImportLevels(ctx, tx, accountID, *p)
+				if err != nil {
+					return err
+				}
+			}
+			builder.Set("priority", p.NextPriority(full))
+		}
+		query, args := builder.Query()
 		var result sql.Result
 		if err := tx.Driver().Exec(ctx, query, args, &result); err != nil {
 			return err
 		}
 		if n, err := result.RowsAffected(); err != nil || n != 1 {
-			return fmt.Errorf("无法设置分组 %d 的成员优先级", p.GroupID)
+			return fmt.Errorf("无法设置分组 %d 的成员属性", id)
 		}
 	}
 	return nil

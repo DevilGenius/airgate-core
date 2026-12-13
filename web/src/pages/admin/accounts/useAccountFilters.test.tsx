@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); window.localStorage.clear(); window.history.replace
 it('persists all structured filter dimensions and restores them without a URL', () => {
   const expected = normalizeAccountFilters({ keyword: 'alice', platforms: ['kiro', 'openai'], accountTypes: ['apikey'],
     plans: [{ platform: 'openai', key: 'plus' }], group: 2,
-    states: ['disabled', 'working'], proxyIds: [8, 3], prioritySort: 'asc' });
+    pools: ['main', 'api-2'], states: ['disabled', 'working'], proxyIds: [8, 3], prioritySort: 'asc' });
   const first = renderHook(useAccountFilters);
   act(() => first.result.current.updateFilters(expected));
   expect(JSON.parse(window.localStorage.getItem(storageKey)!)).toEqual(expected);

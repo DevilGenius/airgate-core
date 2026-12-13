@@ -10,6 +10,7 @@ import {
   useOverlayState,
 } from '@heroui/react';
 import { Gauge } from 'lucide-react';
+import { validPool } from '../../../shared/utils/credentialPool';
 import { groupsApi } from '../../../shared/api/groups';
 import { proxiesApi } from '../../../shared/api/proxies';
 import { queryKeys } from '../../../shared/queryKeys';
@@ -75,6 +76,8 @@ export function BulkEditAccountModal({
     priority: String(priorityScope && priorityScope.min === priorityScope.max ? priorityScope.min : 1000),
     offset: '', initial: '1000', step: '-1', groupSize: '5',
   }));
+  const [enableGroupPool, setEnableGroupPool] = useState(false);
+  const [groupPool, setGroupPool] = useState(priorityScope?.pool ?? '');
   const [enableGroups, setEnableGroups] = useState(false);
   const [enableProxy, setEnableProxy] = useState(false);
   const [enableMessageLock, setEnableMessageLock] = useState(false);
@@ -113,8 +116,9 @@ export function BulkEditAccountModal({
     priority_sequence: t('accounts.priority_sequence_hint'),
   }[priority.mode];
   const removingTarget = priorityScope && enableGroups && !groupIds.includes(priorityScope.groupID);
+  const editingMember = enableGroupPool || priority.mode !== null;
   const hasAnyField =
-    priority.mode !== null ||
+    editingMember ||
     hasSchedulingChanges ||
     enableConcurrency ||
     enableModelDowngradeThreshold ||
@@ -126,7 +130,9 @@ export function BulkEditAccountModal({
   const proxies = proxiesData?.list ?? [];
   const proxyBinding = resolveProxyBinding(proxies, proxyId, proxySlotInput);
   const canSubmit = hasAnyField
-    && (priority.mode === null || (!!operation && !removingTarget))
+    && (!editingMember || (!!priorityScope && !removingTarget))
+    && (!enableGroupPool || validPool(groupPool.trim()))
+    && (priority.mode === null || !!operation)
     && modelDowngradeThresholdValid
     && (!enableProxy || proxyBinding.valid);
 
@@ -134,7 +140,13 @@ export function BulkEditAccountModal({
     if (!canSubmit) return;
 
     const patch: BulkEditPatch = {};
-    if (priorityScope && operation) patch.memberPriority = { groupID: priorityScope.groupID, operation };
+    if (priorityScope && editingMember) {
+      patch.membership = {
+        groupID: priorityScope.groupID,
+        ...(operation && { operation }),
+        ...(enableGroupPool && { pool: groupPool.trim() }),
+      };
+    }
     if (enableSchedulingOptions && enableDispatchState) patch.state = status;
     if (enableConcurrency) patch.max_concurrency = maxConcurrency;
     if (enableSchedulingOptions && enablePoolMode) patch.upstream_is_pool = poolMode;
@@ -238,13 +250,16 @@ export function BulkEditAccountModal({
 
         </div>
 
-        <div className={styles.field} data-enabled={priority.mode !== null || undefined}>
+        <div className={styles.field} data-enabled={editingMember || undefined}>
           <p className={styles.hint}>
             {priorityScope ? t('accounts.priority_target', {
               name: groupsData?.list.find((g) => g.id === priorityScope.groupID)?.name ?? `#${priorityScope.groupID}`,
             }) : t('accounts.priority_choose_group')}
           </p>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <NativeCheckbox isDisabled={!priorityScope} isSelected={enableGroupPool} onChange={setEnableGroupPool}>
+              {t('accounts.group_pool')}
+            </NativeCheckbox>
             {(['priority', 'priority_offset', 'priority_sequence'] as const).map((mode) => (
               <NativeCheckbox key={mode} isDisabled={!priorityScope} isSelected={priority.mode === mode}
                 onChange={(checked) => setPriority({ ...priority, mode: checked ? mode : null })}>
@@ -252,6 +267,12 @@ export function BulkEditAccountModal({
               </NativeCheckbox>
             ))}
           </div>
+          {enableGroupPool && <>
+            <Input aria-label={t('accounts.group_pool')} placeholder="default" value={groupPool}
+              onChange={(event) => setGroupPool(event.target.value)} aria-invalid={!validPool(groupPool.trim())} />
+            <p className={validPool(groupPool.trim()) ? styles.hint : 'text-xs text-danger'}>{t('accounts.group_pool_hint')}</p>
+          </>}
+          {editingMember && removingTarget && <p className="text-xs text-danger">{t('accounts.priority_keep_group')}</p>}
           {priorityScope && priority.mode && <>
             <div className="flex flex-wrap gap-2">
               {priorityFields[priority.mode].map((key) => {
@@ -265,9 +286,7 @@ export function BulkEditAccountModal({
                 );
               })}
             </div>
-            <p className={operation && !removingTarget ? styles.hint : 'text-xs text-danger'}>
-              {removingTarget ? t('accounts.priority_keep_group') : priorityHint}
-            </p>
+            <p className={operation ? styles.hint : 'text-xs text-danger'}>{priorityHint}</p>
           </>}
         </div>
 

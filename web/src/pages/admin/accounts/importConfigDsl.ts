@@ -1,3 +1,4 @@
+import { validPool } from '../../../shared/utils/credentialPool';
 import { ACCOUNT_PRIORITY_MAX, ACCOUNT_PRIORITY_MIN } from './accountDefaults';
 
 export type ImportGroupPriority =
@@ -16,6 +17,7 @@ export interface ImportCondition {
 export interface ImportAssignment {
   max_concurrency?: number;
   group_ids?: number[];
+  group_pools?: { group_id: number; pool: string }[];
   group_priorities?: ImportGroupPriority[];
   proxy_id?: number;
   proxy_slot?: number | 'random';
@@ -40,6 +42,7 @@ export const EMPTY_IMPORT_CONFIG: ImportConfigDSL = { version: 1, rules: [] };
 const IMPORT_ASSIGNMENT_FIELDS = new Set([
   'max_concurrency',
   'group_ids',
+  'group_pools',
   'group_priorities',
   'proxy_id',
   'proxy_slot',
@@ -89,6 +92,13 @@ function parseCondition(value: unknown, ruleIndex: number, conditionIndex: numbe
   const conditionValue = typeof source.value === 'string' ? source.value.trim() : '';
   if (!conditionValue) throw new Error(`rules[${ruleIndex}].when[${conditionIndex}].value is required`);
   return { field, op, value: conditionValue };
+}
+
+export function setImportGroupPool(set: ImportAssignment, id: number, pool: string) {
+  const next = (set.group_pools ?? []).filter((entry) => entry.group_id !== id);
+  if (pool && set.group_ids?.includes(id)) next.push({ group_id: id, pool });
+  if (next.length) set.group_pools = next.sort((a, b) => a.group_id - b.group_id);
+  else delete set.group_pools;
 }
 
 export function setImportGroupPriority(set: ImportAssignment, id: number, priority?: ImportGroupPriority) {
@@ -166,6 +176,19 @@ function parseRule(value: unknown, ruleIndex: number): ImportRule {
       throw new Error(`rules[${ruleIndex}].set.group_ids contains duplicates`);
     }
     assignment.group_ids = groupIDs;
+  }
+  if (set.group_pools !== undefined) {
+    const path = `rules[${ruleIndex}].set.group_pools`;
+    if (!Array.isArray(set.group_pools)) throw new Error(`${path} must be an array`);
+    const remaining = new Set(assignment.group_ids);
+    assignment.group_pools = set.group_pools.map((item, i) => {
+      const entry = asRecord(item);
+      if (!entry || typeof entry.group_id !== 'number' || !remaining.delete(entry.group_id)
+        || typeof entry.pool !== 'string' || !validPool(entry.pool) || Object.keys(entry).length !== 2) {
+        throw new Error(`${path}[${i}] invalid pool or unselected/duplicate group_id`);
+      }
+      return { group_id: entry.group_id, pool: entry.pool };
+    });
   }
   if (set.group_priorities !== undefined) {
     assignment.group_priorities = parseGroupPriorities(set.group_priorities, assignment.group_ids ?? [], `rules[${ruleIndex}].set.group_priorities`);

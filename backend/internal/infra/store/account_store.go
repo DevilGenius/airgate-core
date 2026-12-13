@@ -79,6 +79,9 @@ func applyAccountListFilters(query *ent.AccountQuery, filter appaccount.ListFilt
 	if filter.Ungrouped {
 		query = query.Where(entaccount.Not(entaccount.HasGroups()))
 	}
+	if filter.GroupID <= 0 && len(filter.Pools) > 0 {
+		query = query.Where(accountInPools(filter))
+	}
 	if len(filter.ProxyIDs) > 0 {
 		query = query.Where(entaccount.HasProxyWith(entproxy.IDIn(filter.ProxyIDs...)))
 	}
@@ -103,16 +106,40 @@ func splitCommaSeparated(raw string) []string {
 	return values
 }
 
+func poolPredicate(m *sql.SelectTable, pools []string) *sql.Predicate {
+	values := make([]any, len(pools))
+	for i, pool := range pools {
+		values[i] = pool
+	}
+	return sql.In(m.C("pool_key"), values...)
+}
+
+// A semi-join keeps the list and count unique across matching groups.
+func accountInPools(filter appaccount.ListFilter) predicate.Account {
+	return func(s *sql.Selector) {
+		m := sql.Table(entaccount.GroupsTable)
+		members := sql.Select(m.C("account_id")).From(m).Where(poolPredicate(m, filter.Pools))
+		if filter.GroupID > 0 {
+			members.Where(sql.EQ(m.C("group_id"), filter.GroupID))
+		}
+		s.Where(sql.In(s.C(entaccount.FieldID), members))
+	}
+}
+
 func applyAccountListOrder(query *ent.AccountQuery, filter appaccount.ListFilter) *ent.AccountQuery {
 	if filter.GroupID <= 0 {
 		return query.Order(ent.Desc(entaccount.FieldCreatedAt, entaccount.FieldID))
 	}
-	// A unique membership join projects just this page's priorities. No second
+	// A unique membership join projects this page's pools and priorities. No second
 	// inventory query and no possibility of sorting by a different group.
 	return query.Unique(false).Order(func(selector *sql.Selector) {
 		membership := sql.Table(entaccount.GroupsTable).As("member")
 		selector.Join(membership).OnP(sql.And(sql.ColumnsEQ(membership.C("account_id"), selector.C(entaccount.FieldID)), sql.EQ(membership.C("group_id"), filter.GroupID)))
+		if len(filter.Pools) > 0 {
+			selector.Where(poolPredicate(membership, filter.Pools))
+		}
 		priority := membership.C("priority")
+		selector.AppendSelectAs(membership.C("pool_key"), "group_pool")
 		selector.AppendSelectAs(priority, "group_priority")
 		if strings.EqualFold(filter.SortBy, "priority") {
 			direction := " DESC"
@@ -233,7 +260,9 @@ func (s *AccountStore) List(ctx context.Context, filter appaccount.ListFilter) (
 	// Count does not run the page's membership join. Avoid a redundant
 	// HasGroupsWith subquery on the projected page itself.
 	countQuery := query
-	if filter.GroupID > 0 {
+	if filter.GroupID > 0 && len(filter.Pools) > 0 {
+		countQuery = query.Clone().Where(accountInPools(filter))
+	} else if filter.GroupID > 0 {
 		countQuery = query.Clone().Where(entaccount.HasGroupsWith(entgroup.IDEQ(filter.GroupID)))
 	}
 	total, err := countQuery.Count(ctx)
@@ -261,6 +290,15 @@ func mapAccountList(accounts []*ent.Account, groupID int) ([]appaccount.Account,
 		return result, nil
 	}
 	for i, account := range accounts {
+		pool, err := account.Value("group_pool")
+		if err != nil {
+			return nil, err
+		}
+		key, ok := pool.(string)
+		if !ok {
+			return nil, fmt.Errorf("unexpected membership pool type %T", pool)
+		}
+		result[i].GroupPool = key
 		value, err := account.Value("group_priority")
 		if err != nil {
 			return nil, err
@@ -613,8 +651,8 @@ func (s *AccountStore) Create(ctx context.Context, input appaccount.CreateInput)
 	}
 
 	if writeAssignments {
-		if len(input.ImportGroupPriorities) != 0 {
-			if err := setImportPriorities(ctx, tx, accountID, input); err != nil {
+		if len(input.ImportGroupPriorities) != 0 || len(input.ImportGroupPools) != 0 {
+			if err := setImportMemberships(ctx, tx, accountID, input); err != nil {
 				return appaccount.Account{}, err
 			}
 		}

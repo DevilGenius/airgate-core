@@ -63,6 +63,15 @@ func testPostgresMemberPriorityBatch(t *testing.T, repo *store.Repository) {
 		t.Fatal("accepted a nonmember")
 	}
 	assertPriorities(1000, 1000)
+	pool := "changed"
+	batch.AccountIDs, batch.Pool, batch.Priority = []int64{10}, &pool, &offset
+	if err := repo.ApplyMemberPriorities(ctx, 1, batch); err != nil {
+		t.Fatal(err)
+	}
+	items, err := repo.GroupMembers(ctx, 1)
+	if err != nil || len(items) != 2 || items[0].ID != 10 || items[0].Pool != pool || items[0].Priority != offset || items[1].Pool != "default" {
+		t.Fatalf("combined change: %+v, err=%v", items, err)
+	}
 }
 
 func TestPostgresPublicationAndGroupPriority(t *testing.T) {

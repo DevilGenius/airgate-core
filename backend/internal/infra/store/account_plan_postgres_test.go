@@ -46,6 +46,7 @@ func TestPostgresProviderPlanSurvivesManualEdit(t *testing.T) {
 		}
 		initial, step, size := 1000, -5, 1
 		input := account.CreateInput{Name: "imported", Type: "apikey", Platform: "openai", GroupIDs: []int64{int64(group.ID)},
+			ImportGroupPools:      []account.ImportGroupPool{{GroupID: int64(group.ID), Pool: "secondary"}},
 			ImportGroupPriorities: []account.ImportGroupPriority{{GroupID: int64(group.ID), Mode: "sequence", Initial: &initial, Step: &step, GroupSize: &size}},
 		}
 		repo := store.NewAccountStore(client)
@@ -53,8 +54,8 @@ func TestPostgresProviderPlanSurvivesManualEdit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows, err = repo.ListAll(ctx, account.ListFilter{GroupID: group.ID, IDs: []int{created.ID}})
-		if err != nil || len(rows) != 1 || rows[0].GroupPriority == nil || *rows[0].GroupPriority != 995 {
+		rows, total, err = repo.List(ctx, account.ListFilter{GroupID: group.ID, Pools: []string{"secondary", "other"}, Page: 1, PageSize: 5})
+		if err != nil || total != 1 || len(rows) != 1 || rows[0].ID != created.ID || rows[0].GroupPool != "secondary" || rows[0].GroupPriority == nil || *rows[0].GroupPriority != 995 {
 			t.Fatalf("imported priority: %+v, err=%v", rows, err)
 		}
 	})

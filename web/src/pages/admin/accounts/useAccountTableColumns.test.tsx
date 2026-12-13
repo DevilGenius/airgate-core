@@ -5,7 +5,6 @@ import { useState, type ReactNode } from 'react';
 import { isObservedToday, useAccountTableColumns } from './useAccountTableColumns';
 import { AccountCapacityStore, AccountSelectionStore, type AccountTableSortDirection, type AccountUsageData } from './AccountPageSupport';
 import { AccountsTableSection } from './AccountsTableSection';
-import { useAccountPriorityColumn } from './useAccountPriorityColumn';
 import { parseAccountPoolAdjustmentPlans } from './accountPoolAdjustment';
 import { queryKeys } from '../../../shared/queryKeys';
 import type { AccountResp } from '../../../shared/types';
@@ -71,7 +70,6 @@ function Harness({ usageData, row = account, groupID = null, groupMap = new Map(
   groupMap?: Map<number, string>;
   columnKey?: string;
 }) {
-  const { priorityColumn } = useAccountPriorityColumn(groupID);
   const [sortDir, setSortDir] = useState<AccountTableSortDirection>();
   const { columns, rowMetaById } = useAccountTableColumns({
     accountPoolAdjustmentPlans: parseAccountPoolAdjustmentPlans(''),
@@ -88,15 +86,14 @@ function Harness({ usageData, row = account, groupID = null, groupMap = new Map(
     platformFilter: 'openai',
     platformName: (platform) => platform,
     platformsKey: 'openaiopenai',
-    priorityColumn,
+    groupID,
     rows: [row],
     usageData,
   });
-  const column = columns.find((column) => column.key === columnKey);
-  if (!column) throw new Error(`column ${columnKey} not found`);
-  if (columnKey === 'priority') {
+  if (columnKey === 'priority' || columnKey === 'group_pool') {
     const noop = () => {};
-    return <AccountsTableSection columns={[column]} rows={[row]} rowMetaById={rowMetaById}
+    const memberColumns = columns.filter(({ key }) => key === 'group_pool' || key === 'priority');
+    return <AccountsTableSection columns={memberColumns} rows={[row]} rowMetaById={rowMetaById}
       expandedUsageRowIds={new Set()} selectionStore={new AccountSelectionStore()} visibleRowIds={[row.id]}
       isLoading={false} selectAllAriaLabel="Select all" selectRowAriaLabel="Select row"
       tableAriaLabel="Credentials" tableEmptyText="Empty" sortBy={sortDir ? 'priority' : undefined} sortDir={sortDir}
@@ -104,12 +101,13 @@ function Harness({ usageData, row = account, groupID = null, groupMap = new Map(
       onBulkEdit={noop} onBulkDelete={noop} onBulkTest={noop} onBulkEnable={noop} onBulkDisable={noop}
       onBulkRefresh={noop} onBulkClearRateLimitMarkers={noop} onRowSelected={noop} onVisibleRowsSelected={noop} />;
   }
+  const column = columns.find((column) => column.key === columnKey);
+  if (!column) throw new Error(`column ${columnKey} not found`);
   return column.render(row, rowMetaById.get(row.id));
 }
 
 function RecentUsageHarness({ row }: { row: AccountResp }) {
   const groupMap = new Map<number, string>();
-  const { priorityColumn } = useAccountPriorityColumn(null);
   const { columns } = useAccountTableColumns({
     accountPoolAdjustmentPlans: parseAccountPoolAdjustmentPlans(''),
     showAccountPoolAdjustedBaseFiveHour: false,
@@ -125,7 +123,7 @@ function RecentUsageHarness({ row }: { row: AccountResp }) {
     platformFilter: 'openai',
     platformName: (platform) => platform,
     platformsKey: 'openaiopenai',
-    priorityColumn,
+    groupID: null,
     rows: [row],
     usageData: { accounts: {} },
   });
@@ -149,9 +147,14 @@ describe('inline group priority', () => {
 
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('shows a dash with no edit or sort outside a concrete group', () => {
-    setup(null);
-    expect(screen.getByText('—')).toBeInTheDocument();
+  it('only shows the pool and priority columns for a concrete group', () => {
+    const { change } = setup(null);
+    const headers = () => screen.queryAllByRole('columnheader', { name: /accounts\.group_(pool|priority)/ });
+    expect(headers()).toHaveLength(0);
+    change(7, 0);
+    expect(headers()).toHaveLength(2);
+    change(null);
+    expect(headers()).toHaveLength(0);
     expect(screen.queryByRole('button', { name: /priority/ })).toBeNull();
   });
 
@@ -167,6 +170,26 @@ describe('inline group priority', () => {
     expect(screen.getByText('-3')).toBeInTheDocument();
     expect(mocks.groupMembers).not.toHaveBeenCalled();
     expect(mocks.saveGroupMembers).not.toHaveBeenCalled();
+  });
+
+  it('validates pool names and writes only the selected membership pool', async () => {
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}>
+      <Harness usageData={{ accounts: {} }} columnKey="group_pool" groupID={7}
+        row={{ ...account, group_ids: [7, 8], group_pool: 'default', group_priority: 1 }} />
+    </QueryClientProvider>);
+    mocks.saveGroupMembers.mockResolvedValueOnce({ snapshot_loaded: true });
+    fireEvent.click(screen.getByText('default'));
+    const input = screen.getByRole('textbox', { name: 'accounts.edit_group_pool' });
+    for (const value of ['', '.bad', 'Bad', '*', 'too long', 'a'.repeat(65)]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(mocks.saveGroupMembers).not.toHaveBeenCalled();
+    }
+    fireEvent.change(input, { target: { value: 'upstream-2' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(input).not.toBeInTheDocument());
+    expect(mocks.saveGroupMembers).toHaveBeenCalledExactlyOnceWith(7, [{ account_id: 1, pool: 'upstream-2' }]);
   });
 
   it('writes zero to the selected group only and invalidates its pages', async () => {

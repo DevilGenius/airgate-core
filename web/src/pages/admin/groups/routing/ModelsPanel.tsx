@@ -45,7 +45,18 @@ export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex
 
   return (
     <CatalogSection picker={picker} count={catalog.models.length} title="实际模型" description="模型价用作默认上游成本，也可被请求模型引用为售价。"
-      selectedIndex={selectedIndex} addLabel="添加模型" onAdd={disabled ? undefined : addModel}
+      selectedIndex={selectedIndex}
+      actions={!disabled && <div className={styles.row} role="group" aria-label="实际模型操作">
+        <Button size="sm" variant="secondary" onPress={addModel}>
+          <Plus aria-hidden="true" size={16} /> 添加模型
+        </Button>
+        {model && <Button size="sm" variant="ghost" onPress={() => confirm({
+          title: '删除实际模型？',
+          message: `将删除「${model.key}」及其线路和仅路由到该模型的请求名。其他请求会移除此路由目标，引用的售价将保留为自定义售价。`,
+          confirmLabel: '删除模型',
+          onConfirm: () => onChange(removeModel(catalog, selectedIndex)),
+        })}><Trash2 aria-hidden="true" size={16} /> 删除模型</Button>}
+      </div>}
       empty="尚无实际模型。先添加一个模型，登记模型标识和模型价。">
       {model && <>
         <section className={styles.card}>
@@ -88,14 +99,6 @@ export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex
             </Button>)}
           </div> : <p className={styles.hint}>还没有请求直接引用此模型。</p>}
         </section>
-        {!disabled && <div className={styles.detailActions}>
-          <Button size="sm" variant="ghost" onPress={() => confirm({
-            title: '删除实际模型？',
-            message: `将删除「${model.key}」及其线路和仅路由到该模型的请求名。其他请求会移除此路由目标，引用的售价将保留为自定义售价。`,
-            confirmLabel: '删除模型',
-            onConfirm: () => onChange(removeModel(catalog, selectedIndex)),
-          })}><Trash2 aria-hidden="true" size={16} /> 删除模型</Button>
-        </div>}
       </>}
     </CatalogSection>
   );

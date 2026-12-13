@@ -782,7 +782,36 @@ func TestAccountStoreListSortsGroupPriorityBeforePagination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := db.Driver().Exec(ctx, `UPDATE account_groups SET pool_key='backup' WHERE group_id=?`, []any{other}, &result); err != nil {
+		t.Fatal(err)
+	}
 	store := NewAccountStore(db)
+	for _, test := range []struct {
+		group int
+		pools []string
+		want  int
+	}{
+		{selected, []string{"backup"}, 0},
+		{selected, []string{"default", "backup"}, 3},
+		{other, []string{"backup"}, 2},
+		{0, []string{"backup"}, 2},
+		{0, []string{"default", "backup"}, 4},
+	} {
+		filter := account.ListFilter{GroupID: test.group, Pools: test.pools, Page: 1, PageSize: 1}
+		items, total, err := store.List(ctx, filter)
+		if err != nil || int(total) != test.want || len(items) != min(1, test.want) {
+			t.Fatalf("pool page %+v: total %d, %v", test, total, err)
+		}
+		all, err := store.ListAll(ctx, filter)
+		if err != nil || len(all) != test.want {
+			t.Fatalf("pool export %+v: count %d, %v", test, len(all), err)
+		}
+		for _, item := range all {
+			if item.GroupPool != map[int]string{selected: "default", other: "backup"}[test.group] {
+				t.Fatalf("wrong group pool for %s: %q", item.Name, item.GroupPool)
+			}
+		}
+	}
 	for _, test := range []struct {
 		direction string
 		pages     [][]string

@@ -143,6 +143,7 @@ function sameAccountExceptCapacity(left: AccountResp, right: AccountResp) {
     && left.model_policy === right.model_policy
     && left.state === right.state
     && left.state_until === right.state_until
+    && left.group_pool === right.group_pool
     && left.group_priority === right.group_priority
     && left.max_concurrency === right.max_concurrency
     && left.proxy_id === right.proxy_id
@@ -203,6 +204,8 @@ export function accountTableCellRowsEqual(columnKey: string, left: AccountResp, 
     case 'scheduling':
       return left.id === right.id
         && left.state === right.state;
+    case 'group_pool':
+      return left.id === right.id && left.name === right.name && left.group_pool === right.group_pool;
     case 'priority':
       return left.id === right.id
         && left.name === right.name

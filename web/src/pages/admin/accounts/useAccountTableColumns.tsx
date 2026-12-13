@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Server } from 'lucide-react';
 import { getPluginPlatformIcon, getPlatformIconVersion, onPlatformIconChange } from '../../../app/plugin-frontend-registry';
+import { useAccountMemberColumns } from './useAccountMemberColumns';
 import { AccountIdentityCell } from './AccountIdentityCell';
 import { accountsApi } from '../../../shared/api/accounts';
 import { queryKeys } from '../../../shared/queryKeys';
@@ -382,7 +383,7 @@ type UseAccountTableColumnsArgs = {
   platformFilter: string;
   platformName: (platform: string) => string;
   platformsKey: string;
-  priorityColumn: AccountTableColumn;
+  groupID: number | null;
   rows: AccountResp[];
   usageData: AccountUsageData | undefined;
 };
@@ -466,13 +467,14 @@ export function useAccountTableColumns({
   platformFilter,
   platformName,
   platformsKey,
-  priorityColumn,
+  groupID,
   rows,
   usageData,
 }: UseAccountTableColumnsArgs): UseAccountTableColumnsResult {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const memberColumns = useAccountMemberColumns(groupID);
   // 图标注册表由整张表订阅一次，避免每个账号都挂载 PlatformIcon 的监听器。
   const platformIconVersion = useSyncExternalStore(onPlatformIconChange, getPlatformIconVersion, getPlatformIconVersion);
   const resetNow = useUsageResetClock(Boolean(usageData?.accounts));
@@ -655,13 +657,13 @@ export function useAccountTableColumns({
         />
       ),
     },
-    priorityColumn,
+    ...memberColumns,
     {
       key: 'usage_window',
       title: t('accounts.usage_window'),
-      width: '396px',
-      mobileWidth: '364px',
-      maxWidth: '396px',
+      width: '432px',
+      mobileWidth: '400px',
+      maxWidth: '432px',
       align: 'center',
       render: (row: AccountResp, rowMeta) => {
         const prepared = (rowMeta as AccountRowRenderMeta | undefined)?.usage;
@@ -796,8 +798,8 @@ export function useAccountTableColumns({
     {
       key: 'last_used_at',
       title: t('accounts.last_used'),
-      width: '132px',
-      mobileWidth: '124px',
+      width: '104px',
+      mobileWidth: '100px',
       align: 'center',
       render: (row) => {
         const access = prepareRequestTime(row.last_used_at);
@@ -891,7 +893,7 @@ export function useAccountTableColumns({
     platformIconVersion,
     platformsKey,
     queryClient,
-    priorityColumn,
+    memberColumns,
     t,
     toast,
   ]);

@@ -1,4 +1,4 @@
-.number, .input {
+.value, .input {
   font-family: var(--ag-font-mono);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
@@ -16,6 +16,7 @@
 
 .content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1.5rem;
   align-content: center;
   align-items: center;
@@ -43,7 +44,15 @@ td > .cell > .content {
   block-size: 100%;
 }
 
-.number { color: var(--ag-primary); }
+.value {
+  max-inline-size: calc(100% - 0.5rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ag-primary);
+}
+
+.input[type='text'] { inline-size: calc(100% - 0.5rem); }
 
 .input {
   appearance: textfield;

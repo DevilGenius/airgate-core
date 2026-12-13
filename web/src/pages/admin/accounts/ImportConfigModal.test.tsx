@@ -34,6 +34,12 @@ it('edits priorities per selected group and removes only the deselected assignme
   toggle(/Beta/);
   const first = within(screen.getByRole('group', { name: 'Alpha #1' }));
   const second = within(screen.getByRole('group', { name: 'Beta #2' }));
+  const firstPool = first.getByRole('textbox', { name: 'accounts.group_pool' });
+  fireEvent.change(firstPool, { target: { value: 'alpha' } });
+  const secondPool = second.getByRole('textbox', { name: 'accounts.group_pool' });
+  fireEvent.change(secondPool, { target: { value: 'bad*' } });
+  expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+  fireEvent.change(secondPool, { target: { value: 'beta' } });
   fireEvent.click(first.getByRole('radio', { name: 'accounts.import_priority_fixed' }));
   fireEvent.change(first.getByRole('spinbutton'), { target: { value: '0' } });
   fireEvent.click(second.getByRole('radio', { name: 'accounts.priority_sequence' }));
@@ -45,12 +51,15 @@ it('edits priorities per selected group and removes only the deselected assignme
   fireEvent.click(save);
   const saved = (index: number) => JSON.parse(onSubmit.mock.calls[index]![0]).rules[0].set;
   const sequence = { group_id: 2, mode: 'sequence', initial: 1000, step: -2, group_size: 5 };
+  expect(saved(0).group_pools).toEqual([{ group_id: 1, pool: 'alpha' }, { group_id: 2, pool: 'beta' }]);
   expect(saved(0).group_priorities).toEqual([{ group_id: 1, mode: 'fixed', value: 0 }, sequence]);
   toggle(/Alpha/);
   fireEvent.click(save);
-  expect(saved(1)).toMatchObject({ group_ids: [2], group_priorities: [sequence] });
+  expect(saved(1)).toMatchObject({ group_ids: [2], group_pools: [{ group_id: 2, pool: 'beta' }], group_priorities: [sequence] });
+  fireEvent.change(secondPool, { target: { value: '' } });
   fireEvent.click(second.getByRole('radio', { name: 'accounts.import_priority_default' }));
   fireEvent.click(save);
+  expect(saved(2)).not.toHaveProperty('group_pools');
   expect(saved(2)).not.toHaveProperty('group_priorities');
 });
 

@@ -140,7 +140,7 @@ const base = '/api/v1/admin/routing';
 export const routingApi = {
   pools: () => get<{ items: PoolScope[] }>(`${base}/pools`),
   groupMembers: (groupID: number) => get<{ items: GroupMember[] }>(`${base}/groups/${groupID}/members`),
-  applyMemberPriorities: (groupID: number, accountIDs: number[], operation: MemberPriorityOperation) =>
+  applyMemberPriorities: (groupID: number, accountIDs: number[], operation: MemberPriorityOperation & { pool?: string }) =>
     post<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/members/priority`, { account_ids: accountIDs, ...operation }),
   saveGroupMembers: (groupID: number, changes: MemberChange[]) =>
     put<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/members`, { changes }),

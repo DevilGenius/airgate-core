@@ -81,6 +81,20 @@ func TestPlanTypeConditionsUseCanonicalAliases(t *testing.T) {
 	}
 }
 
+func TestImportGroupPoolsRequireUniqueSelectedGroups(t *testing.T) {
+	for _, pools := range []string{
+		`{"group_id":4,"pool":"other"}`,
+		`{"group_id":2,"pool":"one"},{"group_id":2,"pool":"two"}`,
+		`{"group_id":2,"pool":"BAD"}`,
+		`{"group_id":2,"pool":"*"}`,
+		`{"group_id":2,"pool":""}`,
+	} {
+		if _, err := Parse(`{"version":1,"rules":[{"name":"test","when":[],"set":{"group_ids":[2],"model_downgrade_threshold":0,"group_pools":[` + pools + `]}}]}`); err == nil {
+			t.Fatalf("invalid pools accepted: %s", pools)
+		}
+	}
+}
+
 func TestImportGroupPrioritiesRequireSelectedGroups(t *testing.T) {
 	config := func(priorities string) (Config, error) {
 		return Parse(`{"version":1,"rules":[{"name":"test","when":[],"set":{"group_ids":[2,3],"model_downgrade_threshold":0,"group_priorities":[` + priorities + `]}}]}`)

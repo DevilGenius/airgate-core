@@ -27,7 +27,8 @@ type Proxy struct {
 // State 枚举：active / rate_limited / degraded / disabled
 // StateUntil rate_limited / degraded 的到期时间；disabled 无到期；active 为 nil
 type Account struct {
-	GroupPriority *int // list projection only, never an account property
+	GroupPool     string // list projection for the selected group
+	GroupPriority *int   // list projection only, never an account property
 	ID            int
 	Name          string
 	Email         *string
@@ -116,7 +117,8 @@ type ListFilter struct {
 	Credentials []CredentialStringFilter
 	GroupID     int
 	Ungrouped   bool
-	ProxyIDs    []int // 并集：使用任一代理即匹配
+	Pools       []string // union within GroupID, or any membership if no group is selected
+	ProxyIDs    []int    // 并集：使用任一代理即匹配
 	IDs         []int
 	SortBy      string
 	SortDir     string
@@ -160,6 +162,7 @@ type CreateInput struct {
 	ModelDowngradeThreshold float64
 
 	GroupIDs              []int64
+	ImportGroupPools      []ImportGroupPool
 	ImportGroupPriorities []ImportGroupPriority
 	UpstreamIsPool        bool
 	Extra                 map[string]any

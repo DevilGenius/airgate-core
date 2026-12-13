@@ -48,7 +48,6 @@ import { STORAGE_KEYS } from '../../shared/storageKeys';
 import { CreateAccountModal } from './accounts/CreateAccountModal';
 import { EditAccountModal } from './accounts/EditAccountModal';
 import { useAccountTableColumns } from './accounts/useAccountTableColumns';
-import { useAccountPriorityColumn } from './accounts/useAccountPriorityColumn';
 import {
   ACCOUNT_POOL_ADJUSTMENT_CONFIG_KEY,
   ACCOUNT_POOL_ADJUSTMENT_SHOW_5H_CONFIG_KEY,
@@ -233,7 +232,15 @@ export default function AccountsPageContent() {
   const { keyword, platforms: selectedPlatformFilters, states: selectedStateFilters, accountTypes: selectedAuthFilters, prioritySort: prioritySortDir } = filters;
   const selectedPlanFilters = useMemo(() => filters.plans.map(accountPlanFilterId), [filters.plans]);
   const groupID = typeof filters.group === 'number' ? filters.group : null;
-  const { priorityColumn } = useAccountPriorityColumn(groupID);
+  const { data: poolScopes } = useQuery({
+    queryKey: queryKeys.accountPools(),
+    queryFn: routingApi.pools,
+    enabled: filters.group !== 'ungrouped',
+    meta: { globalLoading: false },
+  });
+  const refreshPoolOptions = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.accountPools() });
+  }, [queryClient]);
   const selectedProxyFilters = useMemo(() => filters.proxyIds.map(String), [filters.proxyIds]);
   const platformFilter = selectedPlatformFilters.join(',');
   const stateFilter = selectedStateFilters.join(',');
@@ -332,7 +339,8 @@ export default function AccountsPageContent() {
     // Keep pagination smooth, but never render another group's editable rows.
     placeholderData: (previous, query) => {
       const scope = query?.queryKey[1] as AccountListFilter | undefined;
-      return scope?.group_id === filterQuery.group_id && scope?.ungrouped === filterQuery.ungrouped ? previous : undefined;
+      return scope?.group_id === filterQuery.group_id && scope?.ungrouped === filterQuery.ungrouped
+        && scope?.pool === filterQuery.pool ? previous : undefined;
     },
     meta: { globalLoading: false },
   });
@@ -700,6 +708,7 @@ export default function AccountsPageContent() {
     queryKey: queryKeys.accounts(),
     onSuccess: () => {
       setShowCreateModal(false);
+      refreshPoolOptions();
       // 创建账号后立即刷新用量窗口
       queryClient.invalidateQueries({ queryKey: queryKeys.accountUsage(platformFilter) });
     },
@@ -747,6 +756,7 @@ export default function AccountsPageContent() {
   const importMutation = useMutation({
     mutationFn: (accounts: AccountExportItem[]) => accountsApi.import(accounts),
     onSuccess: (res) => {
+      refreshPoolOptions();
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
       if (res.failed > 0) {
         toast('warning', t('accounts.import_partial', { imported: res.imported, failed: res.failed }));
@@ -878,6 +888,7 @@ export default function AccountsPageContent() {
         }));
       }
 
+      refreshPoolOptions();
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
       if (result.failed > 0) {
         toast('warning', t('accounts.import_partial', { imported: result.imported, failed: result.failed }));
@@ -899,7 +910,10 @@ export default function AccountsPageContent() {
       accountsApi.update(id, data),
     successMessage: t('accounts.update_success'),
     queryKey: queryKeys.accounts(),
-    onSuccess: () => setEditingAccount(null),
+    onSuccess: () => {
+      refreshPoolOptions();
+      setEditingAccount(null);
+    },
   });
 
   // 删除账号
@@ -908,6 +922,7 @@ export default function AccountsPageContent() {
     successMessage: t('accounts.delete_success'),
     queryKey: queryKeys.accounts(),
     onSuccess: (_data, id) => {
+      refreshPoolOptions();
       selectionStore.setRow(id, false);
       setDeletingAccount(null);
     },
@@ -1052,21 +1067,22 @@ export default function AccountsPageContent() {
   // 批量更新
   const bulkUpdateMutation = useMutation({
     retry: false,
-    mutationFn: async ({ memberPriority, account_ids, ...patch }: BulkEditPatch & { account_ids: number[] }) => {
-      const priority = memberPriority && await routingApi.applyMemberPriorities(
-        memberPriority.groupID, account_ids, memberPriority.operation,
-      );
+    mutationFn: async ({ membership, account_ids, ...patch }: BulkEditPatch & { account_ids: number[] }) => {
+      const saved = membership && (membership.operation
+        ? await routingApi.applyMemberPriorities(membership.groupID, account_ids, { ...membership.operation, pool: membership.pool })
+        : await routingApi.saveGroupMembers(membership.groupID, account_ids.map((account_id) => ({ account_id, pool: membership.pool }))));
       // A relative offset must not be resubmitted if the independent account edit fails.
-      if (priority && Object.keys(patch).length === 0) return { priority };
+      if (saved && Object.keys(patch).length === 0) return { saved };
       try {
         const accounts = await accountsApi.bulkUpdate({ account_ids, ...patch });
-        return { priority, accounts };
+        return { saved, accounts };
       } catch (error) {
-        if (!priority) throw error;
-        return { priority, accountError: error };
+        if (!saved) throw error;
+        return { saved, accountError: error };
       }
     },
-    onSuccess: ({ accounts, priority, accountError }, { account_ids }) => {
+    onSuccess: ({ accounts, saved, accountError }, { account_ids, membership, group_ids }) => {
+      if (membership?.pool || group_ids) refreshPoolOptions();
       if (accounts) {
         handleBulkResult(accounts, 'accounts.bulk_update_success');
       } else {
@@ -1074,8 +1090,8 @@ export default function AccountsPageContent() {
         clearSelection();
         if (!accountError) toast('success', t('accounts.bulk_update_success', { count: account_ids.length }));
       }
-      if (priority && (accountError || accounts?.failed)) toast('warning', t('accounts.priority_partial'));
-      if (priority && !priority.snapshot_loaded) toast('warning', t('accounts.group_priority_saved_without_snapshot'));
+      if (saved && (accountError || accounts?.failed)) toast('warning', t('accounts.membership_partial'));
+      if (saved && !saved.snapshot_loaded) toast('warning', t('accounts.membership_saved_without_snapshot'));
       setBulkEditSelection(null);
     },
     onError: (err: Error) => toast('error', err.message),
@@ -1085,6 +1101,7 @@ export default function AccountsPageContent() {
   const bulkDeleteMutation = useMutation({
     mutationFn: (ids: number[]) => accountsApi.bulkDelete(ids),
     onSuccess: (res) => {
+      refreshPoolOptions();
       handleBulkResult(res, 'accounts.bulk_delete_success');
       setBulkDeleteIds(null);
     },
@@ -1207,7 +1224,7 @@ export default function AccountsPageContent() {
     platformFilter,
     platformName,
     platformsKey,
-    priorityColumn,
+    groupID,
     rows,
     usageData,
   });
@@ -1281,10 +1298,11 @@ export default function AccountsPageContent() {
     ...oauthPlanOptions.map((option) => [option.id, option.label] as const),
   ]), [oauthPlanOptions]);
   const selectedPlanLabel = joinAccountFilterLabels(selectedPlanFilters, typeLabelByKey, t('accounts.plan_filter', '账号计划'));
-  const updateStateFilters = useCallback((states: string[]) => {
-    updateFilters({ states });
-    setPage(1);
-  }, [setPage, updateFilters]);
+  const poolOptions = useMemo(() => {
+    const pools = new Set(poolScopes?.items.map((item) => item.pool));
+    for (const pool of filters.pools) pools.add(pool);
+    return [...pools].sort().map((id) => ({ id, label: id }));
+  }, [poolScopes, filters.pools]);
   const updatePlatformFilters = useCallback((platforms: string[]) => {
     updateFilters({ platforms });
     setPage(1);
@@ -1293,26 +1311,26 @@ export default function AccountsPageContent() {
     updateFilters({ group: key === 'all' ? null : key === 'ungrouped' ? key : Number(key), prioritySort: '' });
     setPage(1);
   }, [setPage, updateFilters]);
-  const updateProxyFilters = useCallback((keys: string[]) => {
-    updateFilters({ proxyIds: keys.map(Number) });
-    setPage(1);
-  }, [setPage, updateFilters]);
   const combinedFilterGroups = useMemo(() => [
+    ...(filters.group === 'ungrouped' ? [] : [
+      { id: 'pool', label: t('accounts.group_pool'), options: poolOptions, selectedValues: filters.pools },
+    ]),
     { id: 'state', label: t('common.status'), options: STATE_OPTIONS, selectedValues: selectedStateFilters },
     { id: 'proxy', label: t('accounts.proxy'), options: proxyOptions, selectedValues: selectedProxyFilters },
-  ], [proxyOptions, selectedProxyFilters, selectedStateFilters, STATE_OPTIONS, t]);
+  ], [filters.group, filters.pools, poolOptions, proxyOptions, selectedProxyFilters, selectedStateFilters, STATE_OPTIONS, t]);
   const clearCombinedFilters = useCallback(() => {
-    updateFilters({ states: [], proxyIds: [] });
+    updateFilters({ pools: [], states: [], proxyIds: [] });
     setPage(1);
   }, [setPage, updateFilters]);
-  const toggleCombinedFilter = useCallback((groupID: string, value: string) => {
-    const current = groupID === 'state' ? selectedStateFilters : selectedProxyFilters;
-    const next = current.includes(value)
-      ? current.filter((item) => item !== value)
-      : [...current, value];
-    if (groupID === 'state') updateStateFilters(next);
-    else updateProxyFilters(next);
-  }, [selectedStateFilters, selectedProxyFilters, updateStateFilters, updateProxyFilters]);
+  const toggleCombinedFilter = useCallback((key: string, value: string) => {
+    updateFilters((current) => {
+      const toggle = <T,>(items: T[], item: T) => items.includes(item) ? items.filter((v) => v !== item) : [...items, item];
+      if (key === 'pool') return { pools: toggle(current.pools, value) };
+      if (key === 'state') return { states: toggle(current.states, value) };
+      return { proxyIds: toggle(current.proxyIds, Number(value)) };
+    });
+    setPage(1);
+  }, [setPage, updateFilters]);
   const updatePlanFilters = useCallback((keys: string[]) => {
     updateFilters({ plans: parseAccountPlanFilterIds(keys) });
     setPage(1);
@@ -1362,11 +1380,11 @@ export default function AccountsPageContent() {
           selectedKey={String(filters.group ?? 'all')} onSelectionChange={updateGroupFilter} />
       </div>
       <MultiFilterSelect
-        allLabel={t('accounts.combined_filters', '状态 / 代理')}
-        ariaLabel={t('accounts.combined_filters', '状态 / 代理')}
-        className="ag-toolbar-control"
+        allLabel={t('accounts.combined_filters')}
+        ariaLabel={t('accounts.combined_filters')}
+        className="ag-toolbar-control ag-account-combined-filters"
         collapsePlaceholder
-        label={t('accounts.combined_filters', '状态 / 代理')}
+        label={t('accounts.combined_filters')}
         groups={combinedFilterGroups}
         onClear={clearCombinedFilters}
         onToggle={toggleCombinedFilter}
@@ -1571,6 +1589,7 @@ export default function AccountsPageContent() {
           onSubmit={(data) => createMutation.mutate(data)}
           onBatchImport={async (accounts) => {
             const res = await accountsApi.import(accounts);
+            refreshPoolOptions();
             queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
             queryClient.invalidateQueries({ queryKey: queryKeys.accountUsage(platformFilter) });
             if (res.failed > 0) {

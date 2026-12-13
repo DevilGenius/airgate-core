@@ -608,6 +608,7 @@ func prepareImportAccount(input CreateInput, preserveAssignments bool) (CreateIn
 	}
 	if !preserveAssignments {
 		input.GroupIDs = nil
+		input.ImportGroupPools = nil
 		input.ImportGroupPriorities = nil
 		input.ProxyID = nil
 		input.ProxyAssignment = ""
