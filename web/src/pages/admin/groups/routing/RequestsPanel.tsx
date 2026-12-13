@@ -1,18 +1,13 @@
 import { Button } from '@heroui/react';
 import { ArrowRight, ArrowUpRight, Trash2 } from 'lucide-react';
 import type { RoutingRequest } from '../../../../shared/api/routing';
-import { defaultPricing, priceModel, routesOf, uniqueKey } from '../routingEditor';
+import { defaultPricing, priceModel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
-import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
+import { CatalogSection, requestSummary, type CatalogPanelProps } from './CatalogSection';
 import { Field, KeyField, PriceFields, Select, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-function summary(request: RoutingRequest) {
-  const routes = routesOf(request).filter((route) => !route.disabled);
-  return routes.length ? `${request.layers.length} 个顺位 · ${routes.length} 条线路` : '无启用线路';
-}
-
-export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview }: CatalogPanelProps & {
+export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview }: CatalogPanelProps & {
   onArrange: () => void;
   modelOrder: number[];
   onManageContracts: (index?: number) => void;
@@ -36,9 +31,8 @@ export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, 
     if (request) onChange({ ...catalog, requests: replaceAt(catalog.requests, selectedIndex, { ...request, ...patch }) });
   }
   return (
-    <CatalogSection singleLine order={order} title="请求模型" description="设置客户端请求名、售价来源和接口条件，再为每个请求编排线路。"
-      entries={catalog.requests.map((item) => ({ key: item.key, summary: summary(item) }))}
-      selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加请求模型" onAdd={disabled ? undefined : () => {
+    <CatalogSection picker={picker} count={catalog.requests.length} title="请求模型" description="设置客户端请求名、售价来源和接口条件，再为每个请求编排线路。"
+      selectedIndex={selectedIndex} addLabel="添加请求模型" onAdd={disabled ? undefined : () => {
         const key = uniqueKey('request', catalog.requests.map((item) => item.key));
         onChange({ ...catalog, requests: [...catalog.requests, { key, layers: [] }] });
         onSelect(catalog.requests.length);
@@ -46,7 +40,7 @@ export function RequestsPanel({ catalog, order, modelOrder, onChange, disabled, 
       {request && <>
         <section className={styles.card}>
           <div className={styles.sectionHead}>
-            <div><h4>客户端入口</h4><p className={styles.hint}>{summary(request)}</p></div>
+            <div><h4>客户端入口</h4><p className={styles.hint}>{requestSummary(request)}</p></div>
             <div className={styles.row}>
               <Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => onPreview(request.key)}>预览此请求 <ArrowUpRight aria-hidden="true" size={14} /></Button>
               <Button size="sm" variant="primary" isDisabled={disabled} onPress={onArrange}>编排线路 <ArrowRight aria-hidden="true" size={14} /></Button>

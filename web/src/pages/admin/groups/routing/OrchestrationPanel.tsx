@@ -1,6 +1,6 @@
 import { Button } from '@heroui/react';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
-import { priceModel, routesOf } from '../routingEditor';
+import { priceModel } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { BatchLayers } from './BatchLayers';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
@@ -8,7 +8,7 @@ import { useRoutingConfirmation } from './Confirmation';
 import { LayersPanel } from './LayersPanel';
 import { replaceAt } from './Fields';
 
-export function OrchestrationPanel({ catalog, order, modelOrder, onChange, disabled, selectedIndex, onSelect, onOpenRequests, onPreview, platforms, platformName }: CatalogPanelProps & {
+export function OrchestrationPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onOpenRequests, onPreview, platforms, platformName }: CatalogPanelProps & {
   modelOrder: number[];
   platforms: string[];
   platformName: (platform: string) => string;
@@ -29,11 +29,8 @@ export function OrchestrationPanel({ catalog, order, modelOrder, onChange, disab
     });
   }
 
-  return <CatalogSection title="顺位编排" description="按顺位依次回退，同一顺位内按凭证优先级、健康状态和负载分配。"
-    order={order} entries={catalog.requests.map((item) => ({
-      key: item.key, summary: `${item.layers.length} 个顺位 · ${routesOf(item).filter((route) => !route.disabled).length} 条启用线路`,
-    }))}
-    selectedIndex={selectedIndex} onSelect={onSelect}
+  return <CatalogSection picker={picker} title="顺位编排" description="按顺位依次回退，同一顺位内按凭证优先级、健康状态和负载分配。"
+    count={catalog.requests.length} selectedIndex={selectedIndex}
     actions={<div className={styles.row}>
       <Button size="sm" variant="ghost" isDisabled={disabled} onPress={onOpenRequests}>
         <ArrowLeft aria-hidden="true" size={14} />{request ? '编辑请求模型' : '前往添加请求模型'}

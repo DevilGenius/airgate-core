@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowUpRight, Plus, Trash2 } from 'lucide-react';
 import type { RoutingModel } from '../../../../shared/api/routing';
@@ -8,17 +7,12 @@ import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
 import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex, onSelect, onOpenRequest, onAddAlias }: CatalogPanelProps & {
+export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex, onSelect, onOpenRequest, onAddAlias }: CatalogPanelProps & {
   onOpenRequest: (index: number) => void;
   onAddAlias: (modelKey: string) => void;
 }) {
   const confirm = useRoutingConfirmation();
   const model = catalog.models[selectedIndex];
-  const lineCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const route of catalog.requests.flatMap(routesOf)) counts.set(route.model, (counts.get(route.model) ?? 0) + 1);
-    return counts;
-  }, [catalog.requests]);
   const linkedRequests = model ? catalog.requests.flatMap((request, index) =>
     routesOf(request).some((route) => route.model === model.key) || priceModel(request) === model.key ? [{ key: request.key, index }] : [],
   ) : [];
@@ -50,12 +44,8 @@ export function ModelsPanel({ catalog, order, onChange, disabled, selectedIndex,
   }
 
   return (
-    <CatalogSection singleLine order={order} title="实际模型" description="模型价用作默认上游成本，也可被请求模型引用为售价。"
-      entries={catalog.models.map((item) => ({
-        key: item.key, title: item.display_name, inactive: !item.enabled,
-        summary: `${lineCounts.get(item.key) ?? 0} 条线路${item.enabled ? '' : ' · 已停用'}`,
-      }))}
-      selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加模型" onAdd={disabled ? undefined : addModel}
+    <CatalogSection picker={picker} count={catalog.models.length} title="实际模型" description="模型价用作默认上游成本，也可被请求模型引用为售价。"
+      selectedIndex={selectedIndex} addLabel="添加模型" onAdd={disabled ? undefined : addModel}
       empty="尚无实际模型。先添加一个模型，登记模型标识和模型价。">
       {model && <>
         <section className={styles.card}>

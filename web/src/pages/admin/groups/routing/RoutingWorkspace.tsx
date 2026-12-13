@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { TextArea } from '@heroui/react';
 import { ChevronRight, GitBranch } from 'lucide-react';
 import type { RoutingBinding, RoutingBindingChange, RoutingCatalog, RoutingDraftSummary } from '../../../../shared/api/routing';
-import { modelOrder, newLayer, routesOf, uniqueKey } from '../routingEditor';
+import { newLayer, routesOf, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
+import { CatalogTrigger, type CatalogSelection, type Collection } from './CatalogSection';
 import { ContractsPanel } from './ContractsPanel';
 import { GroupsPanel } from './GroupsPanel';
 import { MembersPanel } from './MembersPanel';
@@ -22,9 +23,9 @@ const steps = [
   { key: 'overview', label: '预览与绑定', hint: '核对候选与分组' },
 ] as const;
 export type RoutingView = typeof steps[number]['key'];
-type Collection = 'models' | 'requests' | 'contracts';
 
 interface WorkspaceProps {
+  selection: CatalogSelection;
   catalog: RoutingCatalog;
   bindings: RoutingBinding[];
   bundles: RoutingDraftSummary[];
@@ -72,10 +73,8 @@ function WritingSteps({ view, dsl, busy, onNavigate, catalog }: Pick<WorkspacePr
   </nav>;
 }
 
-export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, groupList, onRetryGroups, onBind, view, dsl, onNavigate, onChange, busy, text, onTextChange, platforms, platformName }: WorkspaceProps) {
-  const [selected, setSelected] = useState<Partial<Record<Collection, number>>>({});
-  const models = useMemo(() => modelOrder(catalog.models), [catalog.models]);
-  const requests = useMemo(() => modelOrder(catalog.requests), [catalog.requests]);
+export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindingBundleID, groupList, onRetryGroups, onBind, view, dsl, onNavigate, onChange, busy, text, onTextChange, platforms, platformName }: WorkspaceProps) {
+  const { order: { models, requests }, selected, select } = selection;
   const [previewModel, setPreviewModel] = useState('');
   const previewSection = useRef<HTMLElement>(null);
   const jumpToPreview = useRef(false);
@@ -86,10 +85,6 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
       previewSection.current?.focus();
     }
   }, [view]);
-
-  function select(collection: Collection, index: number) {
-    setSelected((current) => ({ ...current, [collection]: index }));
-  }
 
   function open(collection: Collection, index?: number) {
     if (index !== undefined) select(collection, index);
@@ -110,13 +105,13 @@ export function RoutingWorkspace({ catalog, bindings, bundles, bindingBundleID, 
   }
 
   function panelProps(collection: Collection) {
-    const order = collection === 'models' ? models : collection === 'requests' ? requests : undefined;
-    const selectedIndex = Math.min(selected[collection] ?? order?.[0] ?? 0, Math.max(0, catalog[collection].length - 1));
+    const selectedIndex = selection.indexOf(collection);
     return {
-      catalog, disabled: busy, selectedIndex, order,
+      catalog, disabled: busy, selectedIndex,
+      picker: <CatalogTrigger catalog={catalog} collection={collection} selection={selection} disabled={busy} />,
       onChange: (next: RoutingCatalog) => {
         // Pin the first selection before a rename can move it down the list.
-        if (order && selected[collection] === undefined) select(collection, selectedIndex);
+        if (selection.order[collection] && selected[collection] === undefined) select(collection, selectedIndex);
         onChange(next);
       },
       onSelect: (index: number) => select(collection, index),

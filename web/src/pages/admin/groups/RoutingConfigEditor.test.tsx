@@ -42,6 +42,12 @@ function step(label: string) {
   return within(screen.getByRole('navigation', { name: '编写步骤' })).getByRole('button', { name: new RegExp(`步：${label}$`) });
 }
 
+function openPicker(name: string) {
+  const button = screen.getByRole('button', { name: `选择${name}`, expanded: false });
+  fireEvent.click(button);
+  return button;
+}
+
 async function openJSON() {
   render(<RoutingConfigEditor onClose={vi.fn()} />);
   await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
@@ -204,6 +210,39 @@ describe('routing editor steps', () => {
     expect(JSON.parse((screen.getByRole('textbox', { name: 'Bundle DSL（JSON）' }) as HTMLTextAreaElement).value).requests[0].key).toBe('edited-in-json');
   });
 
+  it('opens the picker over drafts only on demand and dismisses without closing the editor', async () => {
+    const editor = await openJSON();
+    const aside = within(screen.getByRole('complementary', { name: '配置和草稿' }));
+    const drafts = aside.getByRole('button', { name: '新建配置' });
+    fireEvent.change(editor, { target: { value: formatRouting({ ...emptyCatalog(),
+      models: [{ ...newModel(), key: 'one' }], requests: [{ key: 'request', layers: [newLayer('one')] }],
+    }) } });
+    fireEvent.click(step('实际模型'));
+    expect(aside.queryByRole('searchbox')).not.toBeInTheDocument();
+    const trigger = openPicker('实际模型');
+    const search = aside.getByRole('searchbox', { name: '搜索实际模型' });
+    expect(search).toHaveFocus();
+    expect(drafts.closest('[inert]')).not.toBeNull();
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(trigger).toHaveFocus();
+    expect(aside.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(aside.getByRole('button', { name: '新建配置' })).toBe(drafts);
+    fireEvent.click(step('模型路由接口'));
+    expect(screen.queryByRole('button', { name: '选择模型路由接口' })).not.toBeInTheDocument();
+    fireEvent.click(step('请求模型'));
+    openPicker('请求模型');
+    fireEvent.pointerDown(screen.getByRole('textbox', { name: '配置名称' }));
+    expect(aside.queryByRole('searchbox')).not.toBeInTheDocument();
+    fireEvent.click(step('顺位编排'));
+    openPicker('请求模型');
+    fireEvent.click(aside.getByRole('button', { name: '关闭选择框' }));
+    expect(aside.queryByRole('searchbox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
+    expect(screen.queryByRole('button', { name: '选择请求模型' })).not.toBeInTheDocument();
+    expect(drafts).toBeVisible();
+  });
+
   it('orders requests and actual models by descending natural ID without reordering the DSL or fallback chain', async () => {
     const editor = await openJSON();
     const catalog = emptyCatalog();
@@ -219,17 +258,25 @@ describe('routing editor steps', () => {
     ];
     fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
     fireEvent.click(step('请求模型'));
-    const requests = within(screen.getByRole('list', { name: '请求模型列表' })).getAllByRole('button');
+    const sidebar = within(screen.getByRole('complementary', { name: '配置和草稿' }));
+    openPicker('请求模型');
+    const requests = within(sidebar.getByRole('list', { name: '请求模型列表' })).getAllByRole('button');
     expect(requests.map((item) => item.textContent)).toEqual(['gpt-6.10', 'gpt-6.3', 'gpt-6.2']);
     expect(requests[0]).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(requests[2]!);
+    expect(sidebar.queryByRole('list', { name: '请求模型列表' })).not.toBeInTheDocument();
     fireEvent.click(step('顺位编排'));
+    expect(openPicker('请求模型')).toHaveTextContent('gpt-6.2');
+    expect(sidebar.getByRole('searchbox', { name: '搜索请求模型' })).toBeInTheDocument();
+    expect(sidebar.getByRole('button', { name: /^gpt-6\.2/, pressed: true })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: / 实际模型$/ })[0]!).toHaveTextContent('gpt-6.10');
     fireEvent.click(step('请求模型'));
+    openPicker('请求模型');
     fireEvent.click(screen.getByRole('button', { name: /^gpt-6\.3/ }));
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('gpt-6.3');
     fireEvent.click(step('实际模型'));
-    const models = within(screen.getByRole('list', { name: '实际模型列表' })).getAllByRole('button');
+    openPicker('实际模型');
+    const models = within(sidebar.getByRole('list', { name: '实际模型列表' })).getAllByRole('button');
     expect(models.map((item) => item.textContent)).toEqual(['A', 'B', 'Z']);
     expect(models[0]).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(models[1]!);
@@ -247,6 +294,7 @@ describe('routing editor steps', () => {
     ];
     fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
     fireEvent.click(step('实际模型'));
+    openPicker('实际模型');
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索实际模型' }), { target: { value: '2.6-sunburst' } });
     const list = within(screen.getByRole('list', { name: '实际模型列表' }));
     const item = list.getByRole('button');
@@ -254,7 +302,8 @@ describe('routing editor steps', () => {
     expect(list.getByRole('listitem')).toHaveAttribute('title', 'GPT Image 2.6 Sunburst · gpt-image-2.6-sunburst · 0 条线路');
     expect(item).toHaveAttribute('data-single-line', 'true');
     fireEvent.click(item);
-    expect(item).toHaveAttribute('aria-pressed', 'true');
+    expect(item).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '选择实际模型', expanded: false })).toHaveTextContent('GPT Image 2.6 Sunburst');
     expect(screen.getByRole('textbox', { name: '模型 ID' })).toHaveValue('gpt-image-2.6-sunburst');
   });
 
@@ -270,6 +319,34 @@ describe('routing editor steps', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存所选 (1)' }));
     expect(await screen.findByText('已更新 1 个分组成员')).toBeInTheDocument();
     expect(routingApi.saveGroupMembers).toHaveBeenCalledWith(3, [{ account_id: 42, priority: 0, pool: 'api-1' }]);
+  });
+
+  it('selects one page or all matching members from the compact toolbar', async () => {
+    vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 3, name: 'Max' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
+    const items = Array.from({ length: 51 }, (_, i) => ({ id: i + 1, name: `Provider ${i + 1}`, platform: 'openai', type: 'oauth', pool: i === 50 ? 'other' : 'main', priority: -i }));
+    vi.mocked(routingApi.groupMembers).mockResolvedValueOnce({ items });
+    render(<RoutingConfigEditor onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
+    fireEvent.click(step('分组凭证池'));
+    const table = within(await screen.findByRole('table', { name: '分组凭证' }));
+    await table.findByRole('checkbox', { name: '#1 Provider 1' });
+    expect(table.getAllByRole('columnheader')).toHaveLength(5);
+    const page = table.getByRole('checkbox', { name: '选择本页' });
+    fireEvent.click(page);
+    expect(page).toBeChecked();
+    expect(screen.getByRole('button', { name: '保存所选 (50)' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    const nextPage = within(screen.getByRole('table', { name: '分组凭证' }));
+    expect(nextPage.getByText('-50')).toBeVisible();
+    expect(nextPage.getByRole('checkbox', { name: '选择本页' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '选择筛选结果 (51)' }));
+    expect(screen.getByRole('button', { name: '保存所选 (51)' })).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox', { name: '筛选凭证' }), { target: { value: 'other' } });
+    expect(screen.getByRole('button', { name: '保存所选 (0)' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/每个凭证在本组/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /仅当前分组/ }));
+    expect(screen.getByText(/每个凭证在本组/)).toBeVisible();
   });
 
   it('keeps invalid JSON visible rather than discarding edits', async () => {
@@ -308,12 +385,20 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('button', { name: /售价来源$/ })).toHaveTextContent('同名模型 · coding-upstream');
     fireEvent.click(screen.getByRole('button', { name: '编排线路' }));
     expect(step('顺位编排')).toHaveAttribute('aria-current', 'step');
-    fireEvent.click(screen.getByText(/高级设置 ·/));
+    const table = within(screen.getByRole('table', { name: 'coding-upstream 顺位线路' }));
+    expect(table.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['启用', '凭证池', '实际模型', '平台', '执行模板', '协议 / 成本', '操作']);
+    expect(table.queryByRole('textbox', { name: '上游模型' })).not.toBeInTheDocument();
+    fireEvent.click(table.getByRole('button', { name: '高级设置', expanded: false }));
     expect(screen.getByRole('textbox', { name: '上游模型' })).toHaveAttribute('placeholder', 'coding-upstream');
     expect(screen.getByPlaceholderText('自动桥接')).toHaveAccessibleName('出站协议');
     expect(screen.queryByRole('textbox', { name: /Base URL/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /添加同顺位线路/ }));
-    expect(screen.getAllByRole('combobox', { name: '凭证池' })).toHaveLength(2);
+    expect(table.getAllByRole('combobox', { name: '凭证池' })).toHaveLength(2);
+    expect(table.getAllByRole('button', { name: '高级设置', expanded: true })).toHaveLength(1);
+    expect(table.getAllByRole('textbox', { name: '上游模型' })).toHaveLength(1);
+    fireEvent.click(table.getByRole('button', { name: '高级设置', expanded: true }));
+    expect(table.getAllByRole('row')).toHaveLength(4); // Header, layer, two routes.
+    expect(table.getAllByRole('checkbox', { name: '启用' })).toHaveLength(2);
     expect(screen.queryByRole('textbox', { name: '请求名' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: / 实际模型$/ })[0]!).toHaveTextContent('coding-upstream');
     fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));
@@ -341,6 +426,7 @@ describe('routing editor steps', () => {
     fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
     fireEvent.click(step('请求模型'));
     expect(screen.getAllByRole('textbox', { name: '请求名' })).toHaveLength(1);
+    openPicker('请求模型');
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索请求模型' }), { target: { value: 'coding' } });
     expect(screen.queryByRole('button', { name: /^other/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^coding/ }));

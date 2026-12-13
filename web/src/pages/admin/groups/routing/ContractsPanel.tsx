@@ -7,25 +7,20 @@ import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
 import { EffortInput, Field, KeyField, NumberInput, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-export function ContractsPanel({ catalog, onChange, disabled, selectedIndex, onSelect, onOpenRequest }: CatalogPanelProps & {
+export function ContractsPanel({ catalog, picker, onChange, disabled, selectedIndex, onSelect, onOpenRequest }: CatalogPanelProps & {
   onOpenRequest: (index: number) => void;
 }) {
   const confirm = useRoutingConfirmation();
   const contract = catalog.contracts[selectedIndex];
   const linked = contract ? catalog.requests.flatMap((request, index) => request.contract === contract.key ? [{ key: request.key, index }] : []) : [];
-  const counts = new Map<string, number>();
-  for (const request of catalog.requests) {
-    if (request.contract) counts.set(request.contract, (counts.get(request.contract) ?? 0) + 1);
-  }
 
   function update(patch: Partial<RoutingContract>) {
     if (contract) onChange({ ...catalog, contracts: replaceAt(catalog.contracts, selectedIndex, { ...contract, ...patch }) });
   }
 
   return (
-    <CatalogSection title="模型路由接口" description="把复用的资格条件集中定义，供请求模型引用。它不会创建新的 HTTP 入口。"
-      entries={catalog.contracts.map((item) => ({ key: item.key, summary: `${counts.get(item.key) ?? 0} 个请求引用` }))}
-      selectedIndex={selectedIndex} onSelect={onSelect} addLabel="添加模型路由接口" onAdd={disabled ? undefined : () => {
+    <CatalogSection picker={picker} title="模型路由接口" description="把复用的资格条件集中定义，供请求模型引用。它不会创建新的 HTTP 入口。"
+      count={catalog.contracts.length} selectedIndex={selectedIndex} addLabel="添加模型路由接口" onAdd={disabled ? undefined : () => {
         const key = uniqueKey('interface', catalog.contracts.map((item) => item.key));
         onChange({ ...catalog, contracts: [...catalog.contracts, { key }] });
         onSelect(catalog.contracts.length);

@@ -8,6 +8,7 @@ import { routingApi, type RoutingBinding, type RoutingBindingChange, type Routin
 import { usePlatforms } from '../../../shared/hooks/usePlatforms';
 import { emptyCatalog, formatRouting, parseCatalog, timestampConfigName } from './routingEditor';
 import { RoutingConfirmationContext, type Confirmation } from './routing/Confirmation';
+import { CatalogSidebar, useCatalogSelection } from './routing/CatalogSection';
 import { DraftsPanel, routingConfigRows } from './routing/DraftsPanel';
 import { RoutingWorkspace, type RoutingView } from './routing/RoutingWorkspace';
 import type { GroupOption, RoutingGroupList } from './routing/types';
@@ -62,6 +63,9 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const [view, setView] = useState<RoutingView>('models');
   const [dsl, setDSL] = useState(false);
   const [groupList, setGroupList] = useState<RoutingGroupList>();
+  const selection = useCatalogSelection(document.catalog);
+  const collection = dsl || view === 'members' || view === 'overview' ? null : view === 'layers' ? 'requests' : view;
+  const showSelector = selection.pickerOpen && collection !== null && document.catalog[collection].length > 0;
   const [workspaceID, setWorkspaceID] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -180,6 +184,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     setDocument(next);
     setView('models');
     setDSL(false);
+    selection.reset();
     setWorkspaceID((current) => current + 1);
     setError('');
     setNotice('');
@@ -221,6 +226,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
         setDocument({ ...document, catalog: parsed, text: formatRouting(parsed) });
         setDSL(false);
       }
+      selection.setPickerOpen(false);
       setView(next);
       setError('');
     } catch (reason) {
@@ -350,10 +356,13 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
         <div className={`${styles.root} ${styles.editorRoot}`}>
           <div className={styles.editorLayout}>
             <aside className={styles.editorSidebar} aria-label="配置和草稿">
-              <DraftsPanel rows={index.rows} bindings={index.bindings} currentId={row?.id} busy={busy} onLoad={load}
-                localTitle={!published && (!row || !index.rows.some((item) => item.id === row.id)) ? title.trim() : undefined}
-                dirty={dirty} baseBundleID={baseBundleID} draftTitle={!published && dirty ? title.trim() : undefined}
-                onRemove={remove} onCopy={copy} onPublish={publish} onRefresh={() => void run(refresh)} onNew={() => leave(() => install(makeDocument()))} />
+              <div className={styles.draftSurface} inert={showSelector} aria-hidden={showSelector || undefined}>
+                <DraftsPanel rows={index.rows} bindings={index.bindings} currentId={row?.id} busy={busy} onLoad={load}
+                  localTitle={!published && (!row || !index.rows.some((item) => item.id === row.id)) ? title.trim() : undefined}
+                  dirty={dirty} baseBundleID={baseBundleID} draftTitle={!published && dirty ? title.trim() : undefined}
+                  onRemove={remove} onCopy={copy} onPublish={publish} onRefresh={() => void run(refresh)} onNew={() => leave(() => install(makeDocument()))} />
+              </div>
+              {showSelector && <CatalogSidebar collection={collection} catalog={catalog} selection={selection} />}
             </aside>
             <section className={styles.editorMain} aria-label="配置内容">
               <header className={styles.bundleHeader}>
@@ -370,7 +379,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
                   <button type="button" disabled={busy} aria-pressed={!dsl} onClick={() => navigate(view)}>
                     <PanelsTopLeft aria-hidden="true" size={15} />图形化
                   </button>
-                  <button type="button" disabled={busy} aria-pressed={dsl} onClick={() => setDSL(true)}>
+                  <button type="button" disabled={busy} aria-pressed={dsl} onClick={() => { selection.setPickerOpen(false); setDSL(true); }}>
                     <Braces aria-hidden="true" size={15} />DSL
                   </button>
                 </div>
@@ -378,7 +387,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
               {failed && !error && <p role="alert" className={styles.workspaceError}>已发布配置校验未通过：{selected?.validation_error || '请检查模型、价格和插件配置。'}</p>}
               {error && <p role="alert" className={styles.workspaceError}>{error}</p>}
               {notice && <p role="status" className={styles.workspaceNotice}>{notice}</p>}
-              <RoutingWorkspace key={workspaceID} catalog={catalog} bindings={index.bindings} bundles={index.rows} bindingBundleID={bindingBundle?.id ?? null}
+              <RoutingWorkspace key={workspaceID} catalog={catalog} selection={selection} bindings={index.bindings} bundles={index.rows} bindingBundleID={bindingBundle?.id ?? null}
                 groupList={groupList} onRetryGroups={() => { groupsRequest.current = null; setGroupList(undefined); }}
                 onBind={bind} view={view} dsl={dsl} onNavigate={navigate}
                 onChange={(next) => edit({ catalog: next, text: formatRouting(next) })} busy={busy}
