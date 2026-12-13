@@ -19,7 +19,7 @@ const steps = [
   { key: 'members', label: '分组凭证池', hint: '分配池与优先级' },
   { key: 'contracts', label: '模型路由接口', hint: '筛选条件 · 可选' },
   { key: 'requests', label: '请求模型', hint: '设置请求名与售价' },
-  { key: 'layers', label: '顺位编排', hint: '安排线路与回退' },
+  { key: 'layers', label: '线路编排', hint: '设置顺位与重试' },
   { key: 'overview', label: '预览与绑定', hint: '核对候选与分组' },
 ] as const;
 export type RoutingView = typeof steps[number]['key'];

@@ -131,10 +131,10 @@ body::selection {
   color: var(--ag-success);
 }
 
-#root input[type="number"]::-webkit-inner-spin-button,
-#root input[type="number"]::-webkit-outer-spin-button,
-.ag-elevation-modal input[type="number"]::-webkit-inner-spin-button,
-.ag-elevation-modal input[type="number"]::-webkit-outer-spin-button {
+#root input[type="number"]:not([data-show-stepper])::-webkit-inner-spin-button,
+#root input[type="number"]:not([data-show-stepper])::-webkit-outer-spin-button,
+.ag-elevation-modal input[type="number"]:not([data-show-stepper])::-webkit-inner-spin-button,
+.ag-elevation-modal input[type="number"]:not([data-show-stepper])::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }

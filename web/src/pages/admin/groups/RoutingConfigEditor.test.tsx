@@ -234,7 +234,7 @@ describe('routing editor steps', () => {
     openPicker('请求模型');
     fireEvent.pointerDown(screen.getByRole('textbox', { name: '配置名称' }));
     expect(aside.queryByRole('searchbox')).not.toBeInTheDocument();
-    fireEvent.click(step('顺位编排'));
+    fireEvent.click(step('线路编排'));
     openPicker('请求模型');
     fireEvent.click(aside.getByRole('button', { name: '关闭选择框' }));
     expect(aside.queryByRole('searchbox')).not.toBeInTheDocument();
@@ -265,7 +265,7 @@ describe('routing editor steps', () => {
     expect(requests[0]).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(requests[2]!);
     expect(sidebar.queryByRole('list', { name: '请求模型列表' })).not.toBeInTheDocument();
-    fireEvent.click(step('顺位编排'));
+    fireEvent.click(step('线路编排'));
     expect(openPicker('请求模型')).toHaveTextContent('gpt-6.2');
     expect(sidebar.getByRole('searchbox', { name: '搜索请求模型' })).toBeInTheDocument();
     expect(sidebar.getByRole('button', { name: /^gpt-6\.2/, pressed: true })).toBeInTheDocument();
@@ -384,20 +384,24 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('coding-upstream');
     expect(screen.getByRole('button', { name: /售价来源$/ })).toHaveTextContent('同名模型 · coding-upstream');
     fireEvent.click(screen.getByRole('button', { name: '编排线路' }));
-    expect(step('顺位编排')).toHaveAttribute('aria-current', 'step');
-    const table = within(screen.getByRole('table', { name: 'coding-upstream 顺位线路' }));
-    expect(table.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['启用', '凭证池', '实际模型', '平台', '执行模板', '协议 / 成本', '操作']);
+    expect(step('线路编排')).toHaveAttribute('aria-current', 'step');
+    const table = within(screen.getByRole('table', { name: 'coding-upstream 线路编排' }));
+    expect(table.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['顺位', '启用', '凭证池', '实际模型', '平台', '执行模板', '协议 / 成本', '操作']);
     expect(table.queryByRole('textbox', { name: '上游模型' })).not.toBeInTheDocument();
     fireEvent.click(table.getByRole('button', { name: '高级设置', expanded: false }));
     expect(screen.getByRole('textbox', { name: '上游模型' })).toHaveAttribute('placeholder', 'coding-upstream');
     expect(screen.getByPlaceholderText('自动桥接')).toHaveAccessibleName('出站协议');
     expect(screen.queryByRole('textbox', { name: /Base URL/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /添加同顺位线路/ }));
+    expect(table.queryByRole('button', { name: /添加同级线路|顺位 1 操作/ })).not.toBeInTheDocument();
+    expect(table.getByRole('cell', { name: /^顺位 1：/ }).querySelector('[draggable]')).toBeNull();
+    await user.click(table.getByRole('button', { name: '复制线路' }));
     expect(table.getAllByRole('combobox', { name: '凭证池' })).toHaveLength(2);
     expect(table.getAllByRole('button', { name: '高级设置', expanded: true })).toHaveLength(1);
     expect(table.getAllByRole('textbox', { name: '上游模型' })).toHaveLength(1);
     fireEvent.click(table.getByRole('button', { name: '高级设置', expanded: true }));
-    expect(table.getAllByRole('row')).toHaveLength(4); // Header, layer, two routes.
+    expect(table.getAllByRole('row')).toHaveLength(3); // Header and two routes sharing a rank.
+    expect(table.getAllByRole('cell', { name: /^顺位 1：/ })).toHaveLength(2);
+    expect(screen.getByText('已分配 1 / 3 次')).toBeInTheDocument();
     expect(table.getAllByRole('checkbox', { name: '启用' })).toHaveLength(2);
     expect(screen.queryByRole('textbox', { name: '请求名' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: / 实际模型$/ })[0]!).toHaveTextContent('coding-upstream');
@@ -413,15 +417,96 @@ describe('routing editor steps', () => {
     expect(request?.layers[0]?.routes[0]).toMatchObject({ platform: 'openai', model: 'coding-upstream', pool: 'default' });
   });
 
-  it('reorders entire layers while keeping price and interface independent', async () => {
+  it('removes a rank and its budget only when its last route is deleted', async () => {
+    const editor = await openJSON();
+    const primary = newLayer('primary');
+    primary.max_attempts = 2;
+    primary.routes.push(...newLayer('peer').routes);
+    const fallback = newLayer('fallback');
+    fireEvent.change(editor, { target: { value: formatRouting({ ...emptyCatalog(),
+      models: ['primary', 'peer', 'fallback'].map((key) => ({ ...newModel(), key })),
+      requests: [{ key: 'coding', layers: [primary, fallback] }],
+    }) } });
+    fireEvent.click(step('线路编排'));
+    const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
+    async function deleteFirst() {
+      fireEvent.click(table.getAllByRole('button', { name: '删除线路' })[0]!);
+      const dialog = within(await screen.findByRole('alertdialog'));
+      fireEvent.click(dialog.getByRole('button', { name: '删除线路' }));
+    }
+    await deleteFirst();
+    expect(screen.getByText('已分配 3 / 3 次')).toBeInTheDocument();
+    expect(table.getAllByRole('button', { name: / 实际模型$/ })[0]).toHaveTextContent('peer');
+    await deleteFirst();
+    expect(screen.getByText('已分配 1 / 3 次')).toBeInTheDocument();
+    expect(table.getByRole('cell', { name: /顺位 1：.*fallback$/ })).toBeInTheDocument();
+    expect(table.getByRole('button', { name: /增加顺位：.*fallback$/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
+    const text = screen.getByRole('textbox', { name: 'Bundle DSL（JSON）' }) as HTMLTextAreaElement;
+    expect(JSON.parse(text.value).requests[0].layers).toEqual([fallback]);
+  });
+
+  it('merges rank 1 into rank 2 immediately and only allows splitting a shared last rank', async () => {
+    const editor = await openJSON();
+    const first = newLayer('first');
+    const second = { ...newLayer('second'), max_attempts: 3 };
+    fireEvent.change(editor, { target: { value: formatRouting({ ...emptyCatalog(),
+      models: ['first', 'second'].map((key) => ({ ...newModel(), key })), requests: [{ key: 'coding', layers: [first, second] }],
+    }) } });
+    fireEvent.click(step('线路编排'));
+    const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
+    const increaseFirst = table.getByRole('button', { name: /增加顺位：.*first$/ });
+    const increaseSecond = table.getByRole('button', { name: /增加顺位：.*second$/ });
+    expect(increaseSecond).toBeDisabled();
+    fireEvent.click(increaseFirst);
+    expect(table.getAllByRole('cell', { name: /^顺位 1：/ })).toHaveLength(2);
+    expect(screen.getByRole('spinbutton', { name: '顺位 1 最多尝试' })).toHaveValue(3);
+    expect(screen.queryByRole('spinbutton', { name: '顺位 2 最多尝试' })).not.toBeInTheDocument();
+    expect(screen.getByText('已分配 3 / 3 次')).toBeInTheDocument();
+    expect(increaseSecond).toBeEnabled();
+    fireEvent.click(increaseSecond);
+    expect(table.getByRole('cell', { name: /顺位 2：.*second$/ })).toBeInTheDocument();
+    expect(increaseSecond).toBeDisabled();
+    expect(screen.getByRole('spinbutton', { name: '顺位 2 最多尝试' })).toHaveValue(1);
+  });
+
+  it('changes 2 to 1 without swapping the first route, and writes one shared DSL layer', async () => {
+    const editor = await openJSON();
+    const first = { ...newLayer('first'), max_attempts: 2 };
+    const second = newLayer('second');
+    fireEvent.change(editor, { target: { value: formatRouting({ ...emptyCatalog(),
+      models: ['first', 'second'].map((key) => ({ ...newModel(), key })), requests: [{ key: 'coding', layers: [first, second] }],
+    }) } });
+    fireEvent.click(step('线路编排'));
+    const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
+    const ranks = () => table.getAllByRole('cell', { name: /^顺位 / }).map((cell) => cell.textContent);
+    expect(ranks()).toEqual(['1', '2']);
+    fireEvent.click(table.getByRole('button', { name: /减小顺位：.*second$/ }));
+    expect(ranks()).toEqual(['1', '1']);
+    expect(screen.getByText('已分配 2 / 3 次')).toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', { name: '顺位 2 最多尝试' })).not.toBeInTheDocument();
+    fireEvent.click(table.getByRole('button', { name: /增加顺位：.*first$/ }));
+    expect(ranks()).toEqual(['1', '2']);
+    expect(table.getAllByRole('cell', { name: /^顺位 / })[0]).toHaveAccessibleName(/顺位 1：.*second$/);
+    expect(table.getAllByRole('cell', { name: /^顺位 / })[1]).toHaveAccessibleName(/顺位 2：.*first$/);
+    fireEvent.click(table.getByRole('button', { name: /减小顺位：.*first$/ }));
+    expect(ranks()).toEqual(['1', '1']);
+    fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
+    const text = screen.getByRole('textbox', { name: 'Bundle DSL（JSON）' }) as HTMLTextAreaElement;
+    expect(JSON.parse(text.value).requests[0].layers).toEqual([{ max_attempts: 2, routes: [...first.routes, ...second.routes] }]);
+  });
+
+  it('moves only the selected peer while keeping price and interface independent', async () => {
     const user = userEvent.setup();
     const editor = await openJSON();
     const catalog = emptyCatalog();
     catalog.models = ['primary', 'backup', 'tertiary'].map((key) => ({ ...newModel(), key }));
     catalog.contracts = [{ key: 'qualified', verified: true }];
+    const backup = newLayer('backup');
+    backup.routes.push(...newLayer('tertiary').routes);
     catalog.requests = [
       { key: 'other', layers: ['primary'].map(newLayer) },
-      { key: 'coding', contract: 'qualified', layers: ['primary', 'backup', 'tertiary'].map(newLayer) },
+      { key: 'coding', contract: 'qualified', layers: [newLayer('primary'), backup] },
     ];
     fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
     fireEvent.click(step('请求模型'));
@@ -433,19 +518,20 @@ describe('routing editor steps', () => {
     const priceSource = screen.getByRole('button', { name: /售价来源$/ });
     expect(priceSource).toHaveTextContent('请选择售价来源');
     await selectOption(user, priceSource, 'primary');
-    fireEvent.click(within(step('顺位编排')).getByText('5'));
+    fireEvent.click(within(step('线路编排')).getByText('5'));
     fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
     fireEvent.click(screen.getByRole('button', { name: '图形化' }));
-    expect(step('顺位编排')).toHaveAttribute('aria-current', 'step');
+    expect(step('线路编排')).toHaveAttribute('aria-current', 'step');
     expect(screen.getByRole('heading', { name: 'coding' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '上移顺位 2' }));
+    await user.click(screen.getByRole('button', { name: /减小顺位：.*tertiary$/ }));
     expect(screen.getByText(/售价：primary/)).toBeInTheDocument();
     const first = screen.getAllByRole('button', { name: / 实际模型$/ })[0]!;
-    expect(first).toHaveTextContent('backup');
-    fireEvent.click(screen.getByRole('button', { name: '删除顺位 1' }));
-    expect(await screen.findByRole('alertdialog')).toHaveTextContent('将同时移除顺位 1');
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(first).toHaveTextContent('backup');
+    expect(first).toHaveTextContent('primary');
+    expect(screen.getByRole('cell', { name: /顺位 1：.*tertiary$/ })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: /顺位 2：.*backup$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /减小顺位：.*tertiary$/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '删除整个顺位 1' })).not.toBeInTheDocument();
+    expect(first).toHaveTextContent('primary');
     fireEvent.click(step('请求模型'));
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('coding');
     await selectOption(user, screen.getByRole('button', { name: /售价来源$/ }), '自定义售价');
@@ -455,8 +541,41 @@ describe('routing editor steps', () => {
     const routeInterface = screen.getByRole('button', { name: / 模型路由接口$/ });
     await selectOption(user, routeInterface, '无额外条件');
     expect(routeInterface).toHaveTextContent('无额外条件');
-    fireEvent.click(step('顺位编排'));
-    expect(screen.getAllByRole('button', { name: / 实际模型$/ })[0]!).toHaveTextContent('backup');
+    fireEvent.click(step('线路编排'));
+    expect(screen.getByRole('cell', { name: /顺位 1：.*tertiary$/ })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: /顺位 2：.*backup$/ })).toBeInTheDocument();
+  });
+
+  it('keeps expanded fields attached to an ID-less row when sharing and leaving ranks', async () => {
+    const editor = await openJSON();
+    const [primary, peer, last] = ['primary', 'peer', 'last'].map((model) => ({ ...newLayer(model).routes[0]!, id: undefined }));
+    const layers = [{ max_attempts: 2, routes: [primary, peer] }, { max_attempts: 3, routes: [last] }];
+    fireEvent.change(editor, { target: { value: formatRouting({ ...emptyCatalog(),
+      models: ['primary', 'peer', 'last'].map((key) => ({ ...newModel(), key })), requests: [{ key: 'coding', layers }],
+    }) } });
+    fireEvent.click(step('线路编排'));
+    const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
+    fireEvent.click(table.getAllByRole('button', { name: '高级设置' })[1]!);
+    const upstream = table.getByRole('textbox', { name: '上游模型' });
+    fireEvent.change(upstream, { target: { value: 'peer-alias' } });
+    const increase = table.getByRole('button', { name: /增加顺位：.*peer$/ });
+    fireEvent.click(increase);
+    expect(table.getByRole('cell', { name: /顺位 1：.*primary$/ })).toBeInTheDocument();
+    expect(table.getByRole('cell', { name: /顺位 2：.*peer$/ })).toBeInTheDocument();
+    expect(table.getByRole('textbox', { name: '上游模型' })).toBe(upstream);
+    fireEvent.click(increase);
+    expect(table.getAllByRole('cell', { name: /^顺位 / }).map((cell) => cell.textContent)).toEqual(['1', '2', '3']);
+    expect(table.getByRole('cell', { name: /顺位 3：.*peer$/ })).toBeInTheDocument();
+    expect(table.getByRole('textbox', { name: '上游模型' })).toBe(upstream);
+    expect(upstream).toHaveValue('peer-alias');
+    expect(screen.getByRole('spinbutton', { name: '顺位 2 最多尝试' })).toHaveValue(3);
+    fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
+    const text = screen.getByRole('textbox', { name: 'Bundle DSL（JSON）' }) as HTMLTextAreaElement;
+    expect(JSON.parse(text.value).requests[0].layers).toEqual([
+      { max_attempts: 2, routes: [primary] },
+      { max_attempts: 3, routes: [last] },
+      { max_attempts: 1, routes: [{ ...peer, upstream_model: 'peer-alias', verified: false }] },
+    ]);
   });
 
   it('saves and publishes only after confirmation, then shows the config as published', async () => {
@@ -606,7 +725,7 @@ describe('routing editor steps', () => {
     expect(steps).toHaveLength(6);
     expect(steps[0]).toHaveAccessibleName('第 1 步：实际模型');
     expect(steps[0]).toHaveAttribute('aria-current', 'step');
-    expect(steps[4]).toHaveAccessibleName('第 5 步：顺位编排');
+    expect(steps[4]).toHaveAccessibleName('第 5 步：线路编排');
     fireEvent.click(step('预览与绑定'));
     expect(screen.getByText('1 个模型')).toBeInTheDocument();
   });
@@ -843,4 +962,54 @@ it('refreshes the overview bindings for the selected Bundle and does not offer b
   expect(step('实际模型')).toHaveAttribute('aria-current', 'step');
   fireEvent.click(step('预览与绑定'));
   expect(within(screen.getByRole('region', { name: '分组绑定' })).queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
+it('manages global and per-layer attempt budgets together in one unified panel', async () => {
+  const editor = await openJSON();
+  const catalog = emptyCatalog();
+  catalog.models = ['primary', 'backup'].map((key) => ({ ...newModel(), key }));
+  catalog.requests = [{ key: 'coding', layers: [] }];
+  fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
+  fireEvent.click(step('线路编排'));
+  expect(screen.queryByRole('button', { name: '添加顺位' })).not.toBeInTheDocument();
+  const add = screen.getByRole('button', { name: '添加线路' });
+  fireEvent.click(add);
+  fireEvent.click(add);
+
+  const budget = within(screen.getByRole('region', { name: '重试与尝试预算' }));
+  expect(budget.getByText('已分配 2 / 3 次')).toBeInTheDocument();
+  expect(budget.queryByText('重试预算')).not.toBeInTheDocument();
+  expect(budget.queryByText('整份配置共享')).not.toBeInTheDocument();
+  expect(budget.queryByRole('status')).not.toBeInTheDocument();
+
+  const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
+  expect(table.queryByRole('button', { name: /最多尝试$/ })).not.toBeInTheDocument();
+  expect(table.getAllByRole('row')).toHaveLength(3);
+  expect(table.getByRole('cell', { name: /^顺位 1：/ })).toBeInTheDocument();
+  expect(table.getByRole('cell', { name: /^顺位 2：/ })).toBeInTheDocument();
+
+  const inputs = budget.getAllByRole('spinbutton');
+  expect(inputs).toHaveLength(3);
+  for (const input of inputs) {
+    expect(input).toHaveAttribute('data-show-stepper', 'true');
+    expect(input).toHaveAttribute('min', '1');
+    expect(input).toHaveAttribute('max', '32');
+    expect(input).toHaveAttribute('step', '1');
+  }
+  const layer1Input = budget.getByRole('spinbutton', { name: '顺位 1 最多尝试' });
+  fireEvent.change(layer1Input, { target: { value: '3' } });
+  expect(budget.getByText('已分配 4 / 3 次')).toBeInTheDocument();
+  expect(budget.getByRole('status')).toHaveTextContent('总上限为 3 次，当前各顺位之和为 4 次');
+  expect(layer1Input).toHaveValue(3);
+
+  const totalInput = budget.getByRole('spinbutton', { name: '总尝试上限' });
+  fireEvent.change(totalInput, { target: { value: '5' } });
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(budget.getByText('已分配 4 / 5 次')).toBeInTheDocument();
+  expect(budget.queryByRole('status')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
+  const parsed = JSON.parse((screen.getByRole('textbox', { name: 'Bundle DSL（JSON）' }) as HTMLTextAreaElement).value);
+  expect(parsed.policy_snapshot.max_attempts).toBe(5);
+  expect(parsed.requests[0].layers.map((l: { max_attempts: number }) => l.max_attempts)).toEqual([3, 1]);
 });

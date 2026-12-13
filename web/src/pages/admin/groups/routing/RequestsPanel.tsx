@@ -46,7 +46,7 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
               <Button size="sm" variant="primary" isDisabled={disabled} onPress={onArrange}>编排线路 <ArrowRight aria-hidden="true" size={14} /></Button>
             </div>
           </div>
-          <div className={styles.formGrid}>
+          <div className={styles.grid3}>
             <Field label="请求名">
               <KeyField value={request.key} ariaLabel="请求名" taken={catalog.requests.map((item) => item.key)} disabled={disabled} onCommit={(key) => {
                 const keepPrice = !request.pricing && !request.price_model && price && !models.some((item) => item.key === key);
@@ -74,8 +74,8 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
             </Button>
             {!models.length && <Button size="sm" variant="ghost" onPress={onOpenModels}>查看实际模型 <ArrowUpRight aria-hidden="true" size={14} /></Button>}
           </div>
-          {request.pricing && <PriceFields label="请求售价" pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
         </section>
+        {request.pricing && <PriceFields label="请求售价" pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
         {!disabled && <div className={styles.detailActions}>
           <Button size="sm" variant="ghost" onPress={() => confirm({
             title: '移除请求名？', message: `将移除「${request.key}」和它的全部编排，不影响其他请求名。`, confirmLabel: '移除请求名',

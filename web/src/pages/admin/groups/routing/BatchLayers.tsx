@@ -43,7 +43,7 @@ export function BatchLayers({ catalog, source, onChange }: {
         <Button size="sm" variant="ghost" onPress={() => setSelected(new Set(models.map((m) => m.key)))}>全选</Button>
         <Button size="sm" variant="ghost" onPress={() => setSelected(new Set())}>清空</Button>
         <Button size="sm" variant="secondary" isDisabled={!keys.size} onPress={() => confirm({
-          title: '批量应用顺位编排？', message: `将在当前编辑内容中新建 ${keys.size - replacements} 个请求，并替换 ${replacements} 个已有请求的编排。保存发布后才生效。`, confirmLabel: '应用编排',
+          title: '批量应用线路编排？', message: `将在当前编辑内容中新建 ${keys.size - replacements} 个请求，并替换 ${replacements} 个已有请求的编排。保存发布后才生效。`, confirmLabel: '应用编排',
           onConfirm: () => { onChange(applyLayers(catalog, source, keys)); setSelected(new Set()); },
         })}>应用到所选 ({keys.size})</Button>
       </div>

@@ -116,15 +116,19 @@ export function PreviewPanel({ catalog, requestOrder, groupList, onRetryGroups, 
           <Select ariaLabel="推理档位" value={effort} onChange={setEffort}
             options={efforts.map((value) => ({ value, label: `推理：${value || '默认'}` }))} />
         </fieldset>
-        {entrypoint === 'custom' && <Field label="自定义入口路径" hint="以 / 开头">
+        {entrypoint === 'custom' && <Field className={styles.fieldCompact} label="自定义入口路径" hint="以 / 开头">
           <TextInput value={customPath} onChange={setCustomPath} placeholder="例如 /responses" />
         </Field>}
         {groupError && <div className={styles.row}>
           <p role="alert" className={styles.error}>无法加载分组：{groupError}</p>
           <Button size="sm" variant="secondary" onPress={onRetryGroups}>重试</Button>
         </div>}
-        {chargePrice && <span className={styles.hint}>售价来源：{chargePrice.startsWith('request:') ? '自定义售价' : chargePrice.slice('model:'.length)}</span>}
-        {current?.result?.charge_meter && <span className={styles.hint}>售价计量：{current.result.charge_meter}</span>}
+        {(chargePrice || current?.result?.charge_meter) && (
+          <div className={styles.previewMeta}>
+            {chargePrice && <span className={styles.metaPill}>售价来源：{chargePrice.startsWith('request:') ? '自定义售价' : chargePrice.slice('model:'.length)}</span>}
+            {current?.result?.charge_meter && <span className={styles.metaPill}>售价计量：{current.result.charge_meter}</span>}
+          </div>
+        )}
         {current?.error && <p role="alert" className={styles.error}>{current.error}</p>}
       </div>
       <PreviewResults result={current?.result} busy={!!query && !current} />

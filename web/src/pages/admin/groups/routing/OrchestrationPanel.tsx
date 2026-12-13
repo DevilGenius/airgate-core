@@ -4,7 +4,6 @@ import { priceModel } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { BatchLayers } from './BatchLayers';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
-import { useRoutingConfirmation } from './Confirmation';
 import { LayersPanel } from './LayersPanel';
 import { replaceAt } from './Fields';
 
@@ -15,21 +14,15 @@ export function OrchestrationPanel({ catalog, picker, modelOrder, onChange, disa
   onOpenRequests: () => void;
   onPreview: (model: string) => void;
 }) {
-  const confirm = useRoutingConfirmation();
   const request = catalog.requests[selectedIndex];
   const policy = catalog.policy_snapshot as { max_attempts?: number; max_repairs?: number } | undefined;
 
   function changeLimit(limit: number) {
     const repairs = policy?.max_repairs ?? 1;
-    confirm({
-      title: '调整全局尝试上限？',
-      message: `此配置下所有请求将最多尝试 ${limit} 次。${repairs >= limit ? `续接上限同时降至 ${limit - 1} 次。` : ''}`,
-      confirmLabel: '调整上限',
-      onConfirm: () => onChange({ ...catalog, policy_snapshot: { ...policy, max_attempts: limit, max_repairs: Math.min(repairs, limit - 1) } }),
-    });
+    onChange({ ...catalog, policy_snapshot: { ...policy, max_attempts: limit, max_repairs: Math.min(repairs, limit - 1) } });
   }
 
-  return <CatalogSection picker={picker} title="顺位编排" description="按顺位依次回退，同一顺位内按凭证优先级、健康状态和负载分配。"
+  return <CatalogSection picker={picker} title="线路编排" description="用上下箭头调整顺位。数字越小越优先，同顺位共享尝试次数。合并后自动连续编号。"
     count={catalog.requests.length} selectedIndex={selectedIndex}
     actions={<div className={styles.row}>
       <Button size="sm" variant="ghost" isDisabled={disabled} onPress={onOpenRequests}>

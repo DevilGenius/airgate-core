@@ -1,14 +1,68 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Checkbox } from '@heroui/react';
-import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
+import { Button, Checkbox, Input } from '@heroui/react';
+import { AlertTriangle, ArrowRight, Copy, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { routingApi, type PoolScope, type RouteLayer, type RoutingModel, type RoutingRequest, type RoutingRoute } from '../../../../shared/api/routing';
 import { executionTemplates, isExecutionTemplate, newLayer, newRoute, routesOf, validPool } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { EffortInput, Field, NumberInput, PriceFields, Select, SuggestedInput, TagsInput, TextInput, Toggle, replaceAt, type SelectOption } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
+import { RouteRank } from './RouteRank';
+import { maxRanks, maxRoutesPerRank, stepRoute } from './routeOrder';
 
-const budgets = Array.from({ length: 32 }, (_, index) => ({ value: String(index + 1), label: `${index + 1} 次` }));
-const columns = ['启用', '凭证池', '实际模型', '平台', '执行模板', '协议 / 成本', '操作'];
+const columns = ['顺位', '启用', '凭证池', '实际模型', '平台', '执行模板', '协议 / 成本', '操作'];
+
+function AttemptInput({ value, onChange, disabled, ariaLabel }: {
+  value: number;
+  onChange: (value: number) => void;
+  disabled: boolean;
+  ariaLabel: string;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  function commit(raw: string) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(32, Math.max(1, Math.round(parsed)));
+    setDraft(String(clamped));
+    if (clamped !== value) onChange(clamped);
+  }
+  return (
+    <span className={styles.budgetInputGroup}>
+      <Input
+        className={`${styles.controlInput} ${styles.numericInput} ${styles.budgetInput}`}
+        type="number"
+        data-show-stepper="true"
+        inputMode="numeric"
+        min={1}
+        max={32}
+        step={1}
+        aria-label={ariaLabel}
+        value={draft}
+        disabled={disabled}
+        onChange={(event) => {
+          const raw = event.target.value;
+          setDraft(raw);
+          if (!raw.trim()) return;
+          const next = Number(raw);
+          if (Number.isInteger(next) && next >= 1 && next <= 32 && next !== value) onChange(next);
+        }}
+        onBlur={() => commit(draft)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+      />
+      <span className={styles.budgetUnit} aria-hidden="true">次</span>
+    </span>
+  );
+}
 
 export function LayersPanel({ request, requests, models, platforms, platformName, disabled, maxAttempts, priceSource, onLimitChange, onChange }: {
   priceSource: string;
@@ -23,7 +77,18 @@ export function LayersPanel({ request, requests, models, platforms, platformName
   onChange: (layers: RouteLayer[]) => void;
 }) {
   const confirm = useRoutingConfirmation();
-  const dragging = useRef<number | null>(null);
+  // Keep identity and same-rank order stable even for DSL routes without IDs.
+  const [rows] = useState(() => {
+    const keys = new WeakMap<RoutingRoute, number>();
+    let next = 0;
+    return {
+      key(route: RoutingRoute) {
+        if (!keys.has(route)) keys.set(route, next++);
+        return keys.get(route)!;
+      },
+      replace(route: RoutingRoute, key: number) { keys.set(route, key); },
+    };
+  });
   const [scopes, setScopes] = useState<PoolScope[]>([]);
   useEffect(() => {
     let active = true;
@@ -32,6 +97,10 @@ export function LayersPanel({ request, requests, models, platforms, platformName
     return () => { active = false; };
   }, []);
   const { layers } = request;
+  const tableRows = layers.flatMap((layer, index) => {
+    const routes = layer.routes.length ? layer.routes : [undefined];
+    return routes.map((route, pos) => ({ layer, index, route, pos, key: route ? rows.key(route) : -index - 1 }));
+  });
   const modelKey = models.find((m) => m.key === request.key)?.key ?? request.price_model ?? models.find((m) => m.enabled)?.key ?? '';
   const pools = [...new Set(['default', ...scopes.map((s) => s.pool), ...requests.flatMap(routesOf).map((r) => r.pool)])]
     .filter(validPool).map((value) => ({ value, label: value }));
@@ -39,82 +108,114 @@ export function LayersPanel({ request, requests, models, platforms, platformName
     .filter(Boolean).map((value) => ({ value, label: platformName(value) }));
   const modelOptions = models.map((item) => ({ value: item.key, label: item.key + (item.enabled ? '' : '（已停用）') }));
   const sources = requests.filter((r) => r !== request && r.layers.length).map((r) => ({ value: r.key, label: r.key }));
-  function move(from: number, to: number) {
-    const next = [...layers];
-    next.splice(to, 0, ...next.splice(from, 1));
-    onChange(next);
+  const allocated = layers.reduce((sum, layer) => sum + layer.max_attempts, 0);
+  const overflow = allocated > maxAttempts;
+
+  function setLayerAt(index: number, patch: Partial<RouteLayer>) {
+    const target = layers[index];
+    if (target) onChange(replaceAt(layers, index, { ...target, ...patch }));
   }
+
+  function removeLayer(index: number) {
+    onChange(layers.filter((_, i) => i !== index));
+  }
+
   return <>
-    <section className={`${styles.card} ${styles.layerToolbar}`}>
-      <div className={styles.requestIdentity}>
-        <h4>{request.key}</h4>
-        <p className={styles.hint}>售价：{priceSource} · 接口：{request.contract || '无额外条件'}</p>
+    <section className={`${styles.card} ${styles.orchestrationCard}`}>
+      <div className={styles.layerToolbar}>
+        <div className={styles.requestIdentity}>
+          <h4>{request.key}</h4>
+          <p className={styles.hint}>售价：{priceSource} · 接口：{request.contract || '无额外条件'}</p>
+        </div>
+        <div className={styles.layerToolbarActions}>
+          {sources.length > 0 && (
+            <div className={styles.copyOrchestration}>
+              <Select ariaLabel="复制其他请求的编排" value="" placeholder="复制其他请求的编排" disabled={disabled} options={sources} onChange={(key) => {
+                const source = requests.find((r) => r.key === key);
+                if (!source) return;
+                confirm({ title: '复制线路编排？', message: `使用「${key}」的全部线路和顺位替换当前编排，不更改售价或接口。`, confirmLabel: '复制编排',
+                  onConfirm: () => onChange(structuredClone(source.layers)) });
+              }} />
+            </div>
+          )}
+          <Button size="sm" variant="primary" isDisabled={disabled || layers.length >= maxRanks} onPress={() => onChange([...layers, newLayer(modelKey)])}>
+            <Plus size={15} aria-hidden="true" />添加线路
+          </Button>
+        </div>
       </div>
-      <Field label="总尝试上限" hint="整份配置共享">
-        <Select value={String(maxAttempts)} options={budgets} disabled={disabled} onChange={(value) => onLimitChange(Number(value))} />
-      </Field>
-      {sources.length > 0 && <Field label="复制其他请求的编排">
-        <Select value="" placeholder="选择请求模型" disabled={disabled} options={sources} onChange={(key) => {
-          const source = requests.find((r) => r.key === key);
-          if (!source) return;
-          confirm({ title: '复制顺位编排？', message: `使用「${key}」的全部顺位替换当前编排，不更改售价或接口。`, confirmLabel: '复制编排',
-            onConfirm: () => onChange(structuredClone(source.layers)) });
-        }} />
-      </Field>}
-      <Button size="sm" variant="primary" isDisabled={disabled || layers.length >= 32} onPress={() => onChange([...layers, newLayer(modelKey)])}>
-        <Plus size={15} aria-hidden="true" />添加顺位
-      </Button>
-      {!layers.length && <p className={styles.hint}>添加第一个顺位作为首选，再添加回退顺位。</p>}
-      {layers.reduce((sum, layer) => sum + layer.max_attempts, 0) > maxAttempts &&
-        <p className={styles.hint} role="status">总上限为 {maxAttempts} 次，前面的顺位可能用完预算。</p>}
+
+      <div className={styles.retryBudgetBand} role="region" aria-label="重试与尝试预算">
+        <div className={styles.retryBudgetRow}>
+          <div className={styles.retryLayerItem}>
+            <span className={styles.retryLayerMeta}>
+              <span className={styles.retryLayerName}>总尝试上限</span>
+            </span>
+            <AttemptInput ariaLabel="总尝试上限" value={maxAttempts} disabled={disabled} onChange={onLimitChange} />
+          </div>
+          <span className={styles.inlineDivider} aria-hidden="true" />
+          {layers.length > 0 ? (
+            <div className={styles.retryLayerStrip}>
+              {layers.map((layer, index) => {
+                const name = `顺位 ${index + 1}`;
+                return (
+                  <Fragment key={index}>
+                    {index > 0 && <ArrowRight size={13} className={styles.retryLayerArrow} aria-hidden="true" />}
+                    <div className={styles.retryLayerItem} data-primary={index === 0 || undefined}>
+                      <span className={styles.retryLayerDot} aria-hidden="true" />
+                      <span className={styles.retryLayerMeta}>
+                        <span className={styles.retryLayerName}>{name}</span>
+                        <small className={styles.retryLayerRole}>{index === 0 ? '首选' : '回退'}</small>
+                      </span>
+                      <AttemptInput ariaLabel={`${name} 最多尝试`} disabled={disabled} value={layer.max_attempts}
+                        onChange={(v) => setLayerAt(index, { max_attempts: v })} />
+                    </div>
+                  </Fragment>
+                );
+              })}
+            </div>
+          ) : (
+            <p className={styles.hint}>添加第一条线路作为首选，后续添加的线路依次回退。</p>
+          )}
+          <span className={styles.budgetSummary} data-overflow={overflow || undefined}>
+            {layers.length ? `已分配 ${allocated} / ${maxAttempts} 次` : `上限 ${maxAttempts} 次`}
+          </span>
+        </div>
+
+        {overflow && (
+          <p className={styles.budgetWarning} role="status">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>总上限为 {maxAttempts} 次，当前各顺位之和为 {allocated} 次，前面的顺位可能用完预算。</span>
+          </p>
+        )}
+      </div>
     </section>
+
     {layers.length > 0 && <div className={styles.routeSheet}>
-      <table key={request.key} className={styles.routeTable} aria-label={`${request.key} 顺位线路`}>
+      <table key={request.key} className={styles.routeTable} aria-label={`${request.key} 线路编排`}>
         <thead><tr>{columns.map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
-        {layers.map((layer, index) => {
-          const setLayer = (patch: Partial<RouteLayer>) => onChange(replaceAt(layers, index, { ...layer, ...patch }));
-          const setRoutes = (routes: RoutingRoute[]) => setLayer({ routes });
-          const removeLayer = () => onChange(layers.filter((_, i) => i !== index));
-          const full = layer.routes.length >= 128;
-          const name = `顺位 ${index + 1}`;
-          return <tbody key={layer.routes[0]?.id ?? index} aria-label={name}
-            onDragOver={(event) => { if (!disabled && dragging.current !== null) event.preventDefault(); }}
-            onDrop={(event) => {
-              if (disabled || dragging.current === null) return;
-              event.preventDefault();
-              if (dragging.current !== index) move(dragging.current, index);
-              dragging.current = null;
-            }}>
-            <tr><th scope="rowgroup" colSpan={columns.length} className={styles.layerHeading}>
-              <div className={styles.layerBar}>
-                <h4 draggable={!disabled} title="拖动调整顺位"
-                  onDragStart={(event) => { dragging.current = index; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(index)); }}
-                  onDragEnd={() => { dragging.current = null; }}>
-                  <GripVertical size={15} aria-hidden="true" />{name} · {index === 0 ? '首选' : '回退'}
-                  <small>{layer.routes.length} 条线路</small>
-                </h4>
-                <div className={styles.layerBudget}>
-                  最多尝试<Select ariaLabel={`${name} 最多尝试`} disabled={disabled} value={String(layer.max_attempts)} options={budgets}
-                    onChange={(v) => setLayer({ max_attempts: Number(v) })} />
-                </div>
-                <div className={styles.layerActions}>
-                  <Button size="sm" variant="ghost" aria-label="添加同顺位线路" isDisabled={disabled || full} onPress={() => setRoutes([...layer.routes, newRoute(modelKey)])}>
-                    <Plus size={14} aria-hidden="true" />添加线路
-                  </Button>
-                  <span title="上移顺位"><Button isIconOnly size="sm" variant="ghost" aria-label={`上移${name}`} isDisabled={disabled || !index} onPress={() => move(index, index - 1)}><ArrowUp size={15} /></Button></span>
-                  <span title="下移顺位"><Button isIconOnly size="sm" variant="ghost" aria-label={`下移${name}`} isDisabled={disabled || index === layers.length - 1} onPress={() => move(index, index + 1)}><ArrowDown size={15} /></Button></span>
-                  <span title="删除顺位"><Button isIconOnly size="sm" variant="ghost" aria-label={`删除${name}`} isDisabled={disabled} onPress={() => confirm({
-                    title: '删除此顺位？', message: `将同时移除${name} 的 ${layer.routes.length} 条线路。`, confirmLabel: '删除顺位', onConfirm: removeLayer,
-                  })}><Trash2 size={15} /></Button></span>
-                </div>
-              </div>
-            </th></tr>
-            {layer.routes.map((route, pos) => <RouteRow key={route.id ?? pos} route={route} model={models.find((m) => m.key === route.model)}
-              disabled={disabled} full={full} pools={pools} scopes={scopes} platformOptions={platformOptions} modelOptions={modelOptions}
-              update={(patch) => setRoutes(replaceAt(layer.routes, pos, { ...route, ...patch }))}
+        {tableRows.map(({ layer, index, route, pos, key }) => {
+          const setRoutes = (routes: RoutingRoute[]) => setLayerAt(index, { routes });
+          if (!route) return <tbody key={key}><tr className={styles.routeRow}>
+            <td className={styles.routeRank}>顺位 {index + 1}</td>
+            <td colSpan={columns.length - 1}>
+              <Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => setRoutes([newRoute(modelKey)])}>补充线路</Button>
+              <Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => removeLayer(index)}>删除空顺位</Button>
+            </td>
+          </tr></tbody>;
+
+          return <tbody key={key} data-primary={index === 0 || undefined}>
+            <RouteRow route={route} model={models.find((m) => m.key === route.model)}
+              rank={<RouteRank layers={layers} index={index} label={`${route.pool} → ${route.model}`} disabled={disabled}
+                onStep={(delta) => onChange(stepRoute(layers, index, route, delta, rows.key))} />}
+              disabled={disabled} full={layer.routes.length >= maxRoutesPerRank} pools={pools} scopes={scopes} platformOptions={platformOptions} modelOptions={modelOptions}
+              update={(patch) => {
+                const updated = { ...route, ...patch };
+                rows.replace(updated, key);
+                setRoutes(replaceAt(layer.routes, pos, updated));
+              }}
               copy={() => setRoutes([...layer.routes, { ...route, id: crypto.randomUUID(), verified: false }])}
-              remove={() => confirm({ title: '删除线路？', message: `${route.pool} → ${route.model}${layer.routes.length === 1 ? '。同时删除空顺位。' : ''}`, confirmLabel: '删除线路',
-                onConfirm: () => layer.routes.length === 1 ? removeLayer() : setRoutes(layer.routes.filter((_, i) => i !== pos)) })} />)}
+              remove={() => confirm({ title: '删除线路？', message: `${route.pool} → ${route.model}`, confirmLabel: '删除线路',
+                onConfirm: () => layer.routes.length === 1 ? removeLayer(index) : setRoutes(layer.routes.filter((_, i) => i !== pos)) })} />
           </tbody>;
         })}
       </table>
@@ -122,7 +223,8 @@ export function LayersPanel({ request, requests, models, platforms, platformName
   </>;
 }
 
-function RouteRow({ route, model, disabled, full, pools, scopes, platformOptions, modelOptions, update, copy, remove }: {
+function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformOptions, modelOptions, update, copy, remove }: {
+  rank: ReactNode;
   route: RoutingRoute;
   model?: RoutingModel;
   disabled: boolean;
@@ -143,6 +245,7 @@ function RouteRow({ route, model, disabled, full, pools, scopes, platformOptions
   const custom = !!(route.protocol || route.actual_pricing || route.upstream_model || route.max_effort || route.verified || caps?.features?.length || caps?.context_window || caps?.max_output_tokens);
   return <>
     <tr className={styles.routeRow} data-inactive={!!route.disabled} data-expanded={open}>
+      {rank}
       <td className={styles.routeEnabled}>
         <Checkbox aria-label="启用" isSelected={!route.disabled} isDisabled={disabled || (!!route.disabled && !model?.enabled)} onChange={(enabled) => update({ disabled: !enabled })}>
           <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
@@ -170,7 +273,7 @@ function RouteRow({ route, model, disabled, full, pools, scopes, platformOptions
         </Button>
       </td>
       <td><div className={styles.routeActions}>
-        <span title="复制线路"><Button isIconOnly size="sm" variant="ghost" aria-label="复制线路" isDisabled={disabled || full} onPress={copy}><Copy size={14} /></Button></span>
+        <span title="复制为同级线路"><Button isIconOnly size="sm" variant="ghost" aria-label="复制线路" isDisabled={disabled || full} onPress={copy}><Copy size={14} /></Button></span>
         <span title="删除线路"><Button isIconOnly size="sm" variant="ghost" aria-label="删除线路" isDisabled={disabled} onPress={remove}><Trash2 size={14} /></Button></span>
       </div></td>
     </tr>

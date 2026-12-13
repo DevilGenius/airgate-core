@@ -11,30 +11,33 @@ export function replaceAt<T>(rows: T[], index: number, next: T): T[] {
 
 const FieldLabelContext = createContext<string | undefined>(undefined);
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({ label, hint, className, children }: { label: string; hint?: string; className?: string; children: ReactNode }) {
   const labelId = useId();
   return (
-    <div className={styles.field}>
-      <span>
+    <div className={className ? `${styles.field} ${className}` : styles.field}>
+      <span className={styles.fieldLabel}>
         <span id={labelId}>{label}</span>
-        {hint ? <small className={styles.hint}> {hint}</small> : null}
+        {hint ? <small className={styles.hint}>{hint}</small> : null}
       </span>
       <FieldLabelContext.Provider value={labelId}>{children}</FieldLabelContext.Provider>
     </div>
   );
 }
 
-export function TextInput({ value, onChange, placeholder, disabled, inputMode }: {
+export function TextInput({ value, onChange, placeholder, disabled, inputMode, className }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
   inputMode?: 'decimal';
+  className?: string;
 }) {
   const labelId = useContext(FieldLabelContext);
+  const inputClass = [styles.controlInput, inputMode === 'decimal' && styles.numericInput, className].filter(Boolean).join(' ');
   return (
     <Input
       fullWidth
+      className={inputClass}
       aria-labelledby={labelId}
       inputMode={inputMode}
       value={value}
@@ -62,7 +65,7 @@ export function KeyField({ value, onCommit, placeholder, disabled, ariaLabel, ta
       <Input
         fullWidth
         aria-label={ariaLabel}
-        className={styles.mono}
+        className={`${styles.controlInput} ${styles.mono}`}
         value={draft}
         placeholder={placeholder}
         disabled={disabled}
@@ -100,7 +103,7 @@ export function TagsInput({ value, onChange, disabled }: {
   const [text, setText] = useState(committed);
   useEffect(() => setText(committed), [committed]);
   return (
-    <Input fullWidth aria-labelledby={labelId} value={text} disabled={disabled} placeholder="例如 tools, vision"
+    <Input fullWidth className={styles.controlInput} aria-labelledby={labelId} value={text} disabled={disabled} placeholder="例如 tools, vision"
       onChange={(event) => setText(event.target.value)}
       onBlur={() => {
         const tags = [...new Set(text.toLowerCase().split(/[,，\s]+/).filter(Boolean))];
@@ -121,16 +124,19 @@ export function EffortInput({ value, onChange, emptyLabel, disabled }: {
     options={efforts.map((effort) => ({ value: effort, label: effort || emptyLabel }))} />;
 }
 
-export function NumberInput({ value, onChange, placeholder, disabled }: {
+export function NumberInput({ value, onChange, placeholder, disabled, className }: {
   value: number | undefined;
   onChange: (value: number | undefined) => void;
   placeholder?: string;
   disabled?: boolean;
+  className?: string;
 }) {
   const labelId = useContext(FieldLabelContext);
+  const inputClass = [styles.controlInput, styles.numericInput, className].filter(Boolean).join(' ');
   return (
     <Input
       fullWidth
+      className={inputClass}
       aria-labelledby={labelId}
       type="number"
       value={value ?? ''}
@@ -149,14 +155,15 @@ export function NumberInput({ value, onChange, placeholder, disabled }: {
   );
 }
 
-export function Toggle({ checked, onChange, label, disabled }: {
+export function Toggle({ checked, onChange, label, disabled, className }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label: string;
   disabled?: boolean;
+  className?: string;
 }) {
   return (
-    <Checkbox isSelected={checked} isDisabled={disabled} onChange={onChange}>
+    <Checkbox className={className} isSelected={checked} isDisabled={disabled} onChange={onChange}>
       <Checkbox.Content>
         <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
         <Label>{label}</Label>
@@ -170,20 +177,21 @@ export interface SelectOption {
   label: string;
 }
 
-export function Select({ value, onChange, options, placeholder, disabled, ariaLabel }: {
+export function Select({ value, onChange, options, placeholder, disabled, ariaLabel, className }: {
   value: string;
   onChange: (value: string) => void;
   options: readonly SelectOption[];
   placeholder?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  className?: string;
 }) {
   const labelId = useContext(FieldLabelContext);
   const selected = options.some((option) => option.value === value) ? `value:${value}` : null;
   return (
     <HeroSelect
       fullWidth
-      className={styles.dropdownField}
+      className={className ? `${styles.dropdownField} ${className}` : styles.dropdownField}
       aria-label={ariaLabel}
       aria-labelledby={labelId}
       placeholder={placeholder}
@@ -228,7 +236,7 @@ export function SuggestedInput({ value, onChange, options, disabled, placeholder
       inputValue={value} items={options} selectedKey={options.some((option) => option.value === value) ? value : null}
       onInputChange={onChange} onSelectionChange={(key) => { if (key != null && key !== value) onChange(String(key)); }}>
       <ComboBox.InputGroup>
-        <Input className={styles.dropdownInput} autoComplete="off" placeholder={placeholder} />
+        <Input className={`${styles.controlInput} ${styles.dropdownInput}`} autoComplete="off" placeholder={placeholder} />
         <ComboBox.Trigger aria-label="查看建议"><DropdownIndicator slot="combo-box-trigger-default-icon" /></ComboBox.Trigger>
       </ComboBox.InputGroup>
       <ComboBox.Popover className={styles.dropdownPopover} placement="bottom start" offset={4}>
@@ -288,7 +296,7 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
         })}
       </div>
       <Collapsible title={`高级计价设置${conditional > 0 ? ` · ${conditional} 条条件价` : ''}${pricing.tiering ? ' · 阶梯价' : ''}`}>
-        <div className={styles.grid3}>
+        <div className={styles.priceMetaGrid} data-manual={!automatic || undefined}>
           <Field label="货币">
             <TextInput value={pricing.currency} disabled={disabled} onChange={currency => onChange({ ...pricing, currency })} />
           </Field>

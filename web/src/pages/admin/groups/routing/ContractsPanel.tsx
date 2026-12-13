@@ -28,7 +28,7 @@ export function ContractsPanel({ catalog, picker, onChange, disabled, selectedIn
       {contract && <>
         <section className={styles.card}>
           <div><h4>模型条件</h4><p className={styles.hint}>已填写的条件必须全部满足。只登记限额不会主动改写客户端指定的更高推理要求。</p></div>
-          <div className={styles.formGrid}>
+          <div className={styles.grid3}>
             <Field label="接口标识"><KeyField value={contract.key} ariaLabel="接口标识" disabled={disabled}
               taken={catalog.contracts.map((item) => item.key)} onCommit={(key) => onChange({
                 ...catalog,
@@ -38,14 +38,16 @@ export function ContractsPanel({ catalog, picker, onChange, disabled, selectedIn
             <Field label="最低推理档位"><EffortInput value={contract.min_effort} emptyLabel="不限" disabled={disabled} onChange={(min_effort) => update({ min_effort })} /></Field>
             <Field label="模型系列"><TextInput value={contract.series ?? ''} disabled={disabled} onChange={(series) => update({ series })} /></Field>
             <Field label="模型版本"><TextInput value={contract.edition ?? ''} disabled={disabled} onChange={(edition) => update({ edition })} /></Field>
-            <Field label="必需标签"><TagsInput value={contract.tags} disabled={disabled} onChange={(tags) => update({ tags })} /></Field>
+            <Field label="必需标签" className={styles.fieldSpan2}><TagsInput value={contract.tags} disabled={disabled} onChange={(tags) => update({ tags })} /></Field>
           </div>
         </section>
         <section className={styles.card}>
           <div><h4>线路与凭证条件</h4><p className={styles.hint}>管理员核验与账号降智检测是两项独立条件。</p></div>
-          <Toggle label="仅允许核验过的线路和凭证" checked={!!contract.verified} disabled={disabled} onChange={(verified) => update({ verified })} />
-          <Toggle label="账号必须已通过降智检测" checked={!!contract.cognition_passed} disabled={disabled} onChange={(cognition_passed) => update({ cognition_passed })} />
-          <Field label="最低成功率（%）" hint="按账号和上游模型统计，当前 30 分钟桶满 10 次有效请求后生效">
+          <div className={styles.toggleGrid}>
+            <Toggle className={styles.toggleTile} label="仅允许核验过的线路和凭证" checked={!!contract.verified} disabled={disabled} onChange={(verified) => update({ verified })} />
+            <Toggle className={styles.toggleTile} label="账号必须已通过降智检测" checked={!!contract.cognition_passed} disabled={disabled} onChange={(cognition_passed) => update({ cognition_passed })} />
+          </div>
+          <Field className={styles.fieldCompact} label="最低成功率（%）" hint="按账号和上游模型统计，当前 30 分钟桶满 10 次有效请求后生效">
             <NumberInput value={contract.min_success_rate ? Number((contract.min_success_rate * 100).toFixed(6)) : undefined}
               disabled={disabled} placeholder="不限" onChange={(value) => {
                 if (!value) update({ min_success_rate: undefined });

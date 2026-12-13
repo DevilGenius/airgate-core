@@ -327,6 +327,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   const status = busy ? '处理中…' : published ? (dirty ? '保存后将同步更新所有已绑定分组' : validationLabel)
     : dirty ? '临时草稿 · 关闭后不保留' : row ? '草稿已保存到服务器' : '新配置尚未保存';
+  const statusTone = busy ? 'busy' : failed ? 'failed' : dirty ? 'dirty' : pending ? 'pending' : published ? 'published' : 'draft';
 
   return (
     <RoutingConfirmationContext.Provider value={setConfirmation}>
@@ -336,7 +337,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
           width: 'min(1680px, calc(100vw - 1.5rem))', maxWidth: 'calc(100vw - 1.5rem)', display: 'flex', flexDirection: 'column',
         }}
         footer={<div className={styles.editorFooter}>
-          <p role="status" className={styles.footerStatus}>{status}</p>
+          <p role="status" className={styles.footerStatus} data-tone={statusTone}>{status}</p>
           <div className={styles.footerActions}>
             <Button variant="ghost" isDisabled={busy} onPress={close}>关闭</Button>
             {published ? (
@@ -403,7 +404,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
             <AlertDialog.Dialog className="ag-elevation-modal">
               <AlertDialog.Header><AlertDialog.Icon status="warning" /><AlertDialog.Heading>{confirmation?.title}</AlertDialog.Heading></AlertDialog.Header>
               <AlertDialog.Body>{confirmation?.message}</AlertDialog.Body>
-              <AlertDialog.Footer>
+              <AlertDialog.Footer className={styles.confirmFooter}>
                 <Button variant="secondary" onPress={() => setConfirmation(null)}>{confirmation?.cancelLabel ?? '取消'}</Button>
                 <Button variant={confirmation?.variant ?? 'danger'} onPress={() => {
                   const action = confirmation?.onConfirm;

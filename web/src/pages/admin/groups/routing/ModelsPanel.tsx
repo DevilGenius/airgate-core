@@ -53,7 +53,7 @@ export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex
             <h4>模型资料</h4>
             <Toggle checked={model.enabled} label="启用模型" disabled={disabled} onChange={setEnabled} />
           </div>
-          <div className={styles.formGrid}>
+          <div className={styles.grid2}>
             <Field label="模型 ID" hint="供线路和请求引用">
               <KeyField value={model.key} ariaLabel="模型 ID" placeholder="例如 gpt-6.1-sol" disabled={disabled}
                 taken={catalog.models.map((item) => item.key)} onCommit={(key) => onChange(renameModel(catalog, selectedIndex, key))} />
@@ -64,7 +64,7 @@ export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex
           </div>
           <Collapsible title="能力与用量限制">
             <p className={styles.hint}>接口要求最低推理档位时，模型和线路均需登记上限。</p>
-            <div className={styles.formGrid}>
+            <div className={styles.grid3}>
               <Field label="模型系列"><TextInput value={model.profile?.series ?? ''} disabled={disabled} onChange={(series) => update({ profile: { ...model.profile, series } })} /></Field>
               <Field label="模型版本"><TextInput value={model.profile?.edition ?? ''} disabled={disabled} onChange={(edition) => update({ profile: { ...model.profile, edition } })} /></Field>
               <Field label="推理上限"><EffortInput value={model.profile?.max_effort} emptyLabel="不限制" disabled={disabled} onChange={(max_effort) => update({ profile: { ...model.profile, max_effort } })} /></Field>

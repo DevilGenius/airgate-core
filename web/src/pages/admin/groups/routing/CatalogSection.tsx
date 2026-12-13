@@ -43,8 +43,10 @@ export function useCatalogSelection(catalog: RoutingCatalog) {
 export type CatalogSelection = ReturnType<typeof useCatalogSelection>;
 
 export function requestSummary(request: RoutingRequest) {
-  const routes = routesOf(request).filter((route) => !route.disabled);
-  return routes.length ? `${request.layers.length} 个顺位 · ${routes.length} 条线路` : '无启用线路';
+  const active = request.layers.map(({ routes }) => routes.filter((route) => !route.disabled).length).filter(Boolean);
+  if (!active.length) return '无启用线路';
+  const count = active.reduce((sum, n) => sum + n, 0);
+  return `${count} 条启用线路` + (active.length < count ? ` · ${active.length} 个顺位` : '');
 }
 
 interface Entry {

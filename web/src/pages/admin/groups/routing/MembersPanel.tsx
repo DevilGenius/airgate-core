@@ -15,7 +15,7 @@ export function MembersPanel({ groupList, onRetry }: { groupList?: RoutingGroupL
   const groups = groupList?.items ?? [];
   const group = groups.find((item) => item.id === selection) ?? groups[0];
   if (!groupList) return <p>正在读取分组…</p>;
-  if (groupList.error) return <Button onPress={onRetry}>重新读取分组</Button>;
+  if (groupList.error) return <Button size="sm" variant="secondary" onPress={onRetry}>重新读取分组</Button>;
   if (!group) return <p>请先创建分组并授权凭证。</p>;
   return <MemberList key={group.id} groupID={group.id} groups={groups} onGroupChange={setSelection} />;
 }
@@ -76,32 +76,34 @@ function MemberList({ groupID, groups, onGroupChange }: {
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
   return <section className={styles.memberPanel} aria-label="分组凭证池">
-    <div className={styles.memberToolbar}>
-      <Field label="编辑分组"><Select disabled={busy} value={String(groupID)} options={groups.map((g) => ({ value: String(g.id), label: `${g.name} (#${g.id})` }))}
-        onChange={(id) => onGroupChange(Number(id))} /></Field>
-      <Field label="筛选凭证"><TextInput value={filter} placeholder="名称、ID、平台、类型或凭证池" disabled={busy}
-        onChange={(v) => { setFilter(v); setPage(0); setSelected(new Set()); }} /></Field>
-      <Field label="凭证池"><TextInput disabled={busy} value={pool} placeholder="不修改" onChange={setPool} /></Field>
-      <Field label="优先级"><NumberInput disabled={busy} value={priority} placeholder="不修改" onChange={setPriority} /></Field>
-      <Button size="sm" variant="primary" isDisabled={!canSave} onPress={() => void save()}>保存所选 ({selected.size})</Button>
+    <div className={`${styles.card} ${styles.memberToolbarCard}`}>
+      <div className={styles.memberToolbar}>
+        <Field label="编辑分组"><Select disabled={busy} value={String(groupID)} options={groups.map((g) => ({ value: String(g.id), label: `${g.name} (#${g.id})` }))}
+          onChange={(id) => onGroupChange(Number(id))} /></Field>
+        <Field label="筛选凭证"><TextInput value={filter} placeholder="名称、ID、平台、类型或凭证池" disabled={busy}
+          onChange={(v) => { setFilter(v); setPage(0); setSelected(new Set()); }} /></Field>
+        <Field label="凭证池"><TextInput disabled={busy} value={pool} placeholder="不修改" onChange={setPool} /></Field>
+        <Field label="优先级"><NumberInput disabled={busy} value={priority} placeholder="不修改" onChange={setPriority} /></Field>
+        <Button size="sm" variant="primary" isDisabled={!canSave} onPress={() => void save()}>保存所选 ({selected.size})</Button>
+      </div>
+      <div className={styles.memberActions}>
+        <Button size="sm" variant="ghost" isDisabled={busy || !filtered.length || filtered.length > batchLimit} onPress={() => select(filtered, true)}>选择筛选结果 ({filtered.length})</Button>
+        <Button size="sm" variant="ghost" isDisabled={busy || !selected.size} onPress={() => setSelected(new Set())}>清空选择</Button>
+        <Button size="sm" variant="ghost" aria-label="仅当前分组 · 保存即生效" aria-expanded={showHelp} onPress={() => setShowHelp(!showHelp)}>
+          <Info aria-hidden="true" size={14} /><span>仅当前分组 · 保存即生效</span>
+        </Button>
+        {pages > 1 && <div className={styles.memberPages}>
+          <Button size="sm" isIconOnly variant="ghost" aria-label="上一页" isDisabled={busy || !page} onPress={() => setPage(page - 1)}><ChevronLeft size={15} /></Button>
+          {page + 1} / {pages}
+          <Button size="sm" isIconOnly variant="ghost" aria-label="下一页" isDisabled={busy || page + 1 >= pages} onPress={() => setPage(page + 1)}><ChevronRight size={15} /></Button>
+        </div>}
+      </div>
+      {showHelp && <p className={styles.hint}>每个凭证在本组只属于一个池，留空的字段不修改。设置与左侧配置无关，无需发布。同一顺位内优先级越大越优先，同级按健康状态和并发占用率选择，条件相同则随机分配。</p>}
     </div>
-    <div className={styles.memberActions}>
-      <Button size="sm" variant="ghost" isDisabled={busy || !filtered.length || filtered.length > batchLimit} onPress={() => select(filtered, true)}>选择筛选结果 ({filtered.length})</Button>
-      <Button size="sm" variant="ghost" isDisabled={busy || !selected.size} onPress={() => setSelected(new Set())}>清空选择</Button>
-      <Button size="sm" variant="ghost" aria-label="仅当前分组 · 保存即生效" aria-expanded={showHelp} onPress={() => setShowHelp(!showHelp)}>
-        <Info aria-hidden="true" size={14} /><span>仅当前分组 · 保存即生效</span>
-      </Button>
-      {pages > 1 && <div className={styles.memberPages}>
-        <Button size="sm" isIconOnly variant="ghost" aria-label="上一页" isDisabled={busy || !page} onPress={() => setPage(page - 1)}><ChevronLeft size={15} /></Button>
-        {page + 1} / {pages}
-        <Button size="sm" isIconOnly variant="ghost" aria-label="下一页" isDisabled={busy || page + 1 >= pages} onPress={() => setPage(page + 1)}><ChevronRight size={15} /></Button>
-      </div>}
-    </div>
-    {showHelp && <p className={styles.hint}>每个凭证在本组只属于一个池，留空的字段不修改。设置与左侧配置无关，无需发布。同一顺位内优先级越大越优先，同级按健康状态和并发占用率选择，条件相同则随机分配。</p>}
     {!valid && <p role="alert" className={styles.error}>池名需为 1–64 位小写字母、数字或 . _ -，首位为字母或数字；优先级为 ±99999 内整数。</p>}
     {selected.size > batchLimit && <p role="alert" className={styles.error}>一次最多保存 {batchLimit} 个成员。</p>}
     {notice && <p role="status">{notice}</p>}
-    {error && <p role="alert" className={styles.error}>{error} <Button size="sm" onPress={() => { setError(''); setSelected(new Set()); setRevision((n) => n + 1); }}>刷新</Button></p>}
+    {error && <p role="alert" className={styles.error}>{error} <Button size="sm" variant="secondary" onPress={() => { setError(''); setSelected(new Set()); setRevision((n) => n + 1); }}>刷新</Button></p>}
     <div className={styles.memberScroll} key={page}>
       <table className={styles.memberTable} aria-label="分组凭证">
         <thead><tr>
