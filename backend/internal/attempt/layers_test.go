@@ -45,7 +45,7 @@ func TestOrderedPoolsReachAlternateModel(t *testing.T) {
 			resolver.accounts = append(resolver.accounts, execution.Account{ID: id, Type: "oauth", Credentials: map[string]string{"plan_type": "team"}})
 		}
 		req.MaxAttempts = budget
-		_, err = runner.Run(t.Context(), plan, req, fakeSink{})
+		_, err = runner.Run(t.Context(), plan, req, fakeSink{}, nil)
 		if (err == nil) != (budget == 3) || len(j.records) != budget || resolver.calls != budget {
 			t.Fatalf("budget=%d attempts=%+v calls=%d: %v", budget, j.records, resolver.calls, err)
 		}

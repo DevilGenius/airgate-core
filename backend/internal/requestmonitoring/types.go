@@ -28,27 +28,65 @@ type AttemptRef struct {
 	Completed  bool   `json:"completed"`
 }
 
+// Dispatch retains only the keys required for ordered timeline and filtering.
+// Never retain AttemptRecord, request body, credential or plugin result here.
+type Dispatch struct {
+	AttemptRef
+	AccountID  string
+	HTTPStatus int
+}
+
+// Report keeps the common single dispatch inline. Heap storage for history is
+// needed only when another Execute actually starts. Only the last model and
+// timing are projected; the authoritative history stays in the journal.
+type Report struct {
+	Started                                                bool
+	Blocked                                                int
+	Prior                                                  []Dispatch
+	Last                                                   Dispatch
+	Platform, EffectiveModel, ExecutionModel, FailureClass string
+	FirstEventMS                                           int64
+}
+
+func (r *Report) Count() int {
+	if r.Last.ID == "" {
+		return 0
+	}
+	return len(r.Prior) + 1
+}
+
+func (r *Report) Append(d Dispatch) {
+	if r.Last.ID != "" {
+		r.Prior = append(r.Prior, r.Last)
+	}
+	r.Last = d
+}
+
+// EventInput is transferred by value. Zero IDs and statuses mean absent.
+// The producer relinquishes all writes to history and detail on submission.
 type EventInput struct {
+	Stage, Protocol, Operation                               string
+	BundleID                                                 int64
+	Stream, OutputWritten, PendingReconciliation             bool
+	WireStatus                                               int
+	Report                                                   Report
 	Type, Severity, Source                                   string
 	Title, Message                                           string
 	RequestID, Fingerprint                                   string
-	APIKeyID                                                 *int
+	APIKeyID                                                 int
 	APIKeyNameSnapshot                                       string
-	UserID                                                   *int
+	UserID                                                   int
 	UserEmailSnapshot                                        string
-	GroupID, AccountID                                       *int
+	GroupID, AccountID                                       int
 	AccountNameSnapshot                                      string
 	Platform, PluginID, Method, Endpoint, RequestPath, Model string
-	HTTPStatus, UpstreamStatus                               *int
+	HTTPStatus, UpstreamStatus                               int
 	ErrorCode                                                string
 	DurationMS                                               int64
 	HashMaterial                                             string
 	ObservedAt                                               time.Time
 	Detail                                                   map[string]interface{}
-	Attempts                                                 []AttemptRef
-	// Filter keys for non-terminal attempts; the last values have indexed columns.
-	PriorAccounts []int
-	PriorStatuses []int
+	TraceDropped                                             string
 }
 
 type Recorder interface {

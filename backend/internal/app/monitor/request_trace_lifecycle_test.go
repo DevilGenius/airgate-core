@@ -41,7 +41,7 @@ func TestTraceCapacityFallsBackToOneTerminalRow(t *testing.T) {
 	if len(s.queue) != 1 || len(s.traceQueue) != 0 {
 		t.Fatal("expected only ordinary event")
 	}
-	event := (<-s.queue).RequestEvent
+	event := s.normalizeRequestInput((<-s.queue).Request).RequestEvent
 	if event.RequestID != "r" || event.Detail["trace_dropped"] != "capacity" || event.TraceHash != "" {
 		t.Fatalf("fallback=%+v", event)
 	}

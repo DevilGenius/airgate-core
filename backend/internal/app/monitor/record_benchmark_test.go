@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"encoding/json"
 	"runtime"
 	"testing"
 	"time"
@@ -17,16 +18,16 @@ func BenchmarkMonitorRecord(b *testing.B) {
 	}{{"Success", "succeeded", 200}, {"Rejected", "rejected", 429}, {"Failed", "failed", 502}} {
 		b.Run(tc.name, func(b *testing.B) {
 			s := NewService(nil, WithQueueSize(1))
-			account, user, key, group := 123, 42, 55, 7
 			e := rm.EventInput{
 				RequestID: "01MANYREQUESTSBENCHMARK", Type: tc.kind, Severity: "info", Source: "http",
-				Method: "POST", Endpoint: "/v1/responses", Model: "gpt-test", UserID: &user,
-				APIKeyID: &key, GroupID: &group, HTTPStatus: &tc.status, ObservedAt: time.Unix(1700000000, 0),
+				Method: "POST", Endpoint: "/v1/responses", Model: "gpt-test", ObservedAt: time.Unix(1700000000, 0),
 				Detail: map[string]any{"stage": "rpm", "protocol": "responses", "wire_status": tc.status,
 					"stream": false, "journal_started": false, "blocked_count": 0, "output_written": false},
 			}
+			// Decode the same fixture on both revisions, outside the timed loop.
+			ids := map[string]int{"UserID": 42, "APIKeyID": 55, "GroupID": 7, "HTTPStatus": tc.status}
 			if tc.status != 429 {
-				e.AccountID = &account
+				ids["AccountID"] = 123
 				e.Platform = "openai"
 				e.DurationMS = 1530
 				e.Detail["stage"] = "execution"
@@ -36,6 +37,13 @@ func BenchmarkMonitorRecord(b *testing.B) {
 				e.Detail["first_event_ms"] = 107
 				e.Detail["operation"] = "generate"
 				e.Detail["bundle_id"] = int64(76)
+			}
+			fixture, err := json.Marshal(ids)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err = json.Unmarshal(fixture, &e); err != nil {
+				b.Fatal(err)
 			}
 			if tc.status >= 400 {
 				e.Severity = "warning"

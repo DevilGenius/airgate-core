@@ -38,8 +38,13 @@ func TestRequestProjectionUsesJournalWithoutOwningIt(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); service.StartAggregatorLoop(worker) }()
 	defer func() { stop(); <-done }()
-	service.RecordRequest(ctx, rm.EventInput{RequestID: "r", Type: rm.TypeSucceeded, PriorAccounts: []int{1, 2}, PriorStatuses: []int{429, 400}, Detail: map[string]any{"journal_started": true, "blocked_count": 1}, Attempts: []rm.AttemptRef{{ID: "a", Kind: "initial"}, {ID: "b", Kind: "retry"}, {ID: "c", Kind: "retry", Completed: true}}})
-	service.RecordRequest(ctx, rm.EventInput{RequestID: "denied", Type: rm.TypeRejected, Detail: map[string]any{"stage": "rpm"}})
+	var report rm.Report
+	report.Started, report.Blocked = true, 1
+	report.Append(rm.Dispatch{AccountID: "1", HTTPStatus: 429, AttemptRef: rm.AttemptRef{ID: "a", Kind: "initial"}})
+	report.Append(rm.Dispatch{AccountID: "2", HTTPStatus: 400, AttemptRef: rm.AttemptRef{ID: "b", Kind: "retry"}})
+	report.Append(rm.Dispatch{AccountID: "3", AttemptRef: rm.AttemptRef{ID: "c", Kind: "retry", Completed: true}})
+	service.RecordRequest(ctx, rm.EventInput{RequestID: "r", Type: rm.TypeSucceeded, Stage: "execution", Report: report})
+	service.RecordRequest(ctx, rm.EventInput{RequestID: "denied", Type: rm.TypeRejected, Stage: "rpm"})
 	var summary appmonitor.RequestSummary
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
 		var err error

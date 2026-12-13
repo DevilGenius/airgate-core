@@ -94,8 +94,8 @@ func TestServiceOptionsRecordAndNormalize(t *testing.T) {
 		RequestPath:    "/actual/request/path",
 		DurationMS:     -5,
 		ObservedAt:     observed,
-		HTTPStatus:     &accountID,
-		UpstreamStatus: &accountID,
+		HTTPStatus:     accountID,
+		UpstreamStatus: accountID,
 		Detail:         map[string]interface{}{"cookie": "session=secret"},
 	}).RequestEvent
 	if request.Type != requestmonitoring.TypeCanceled || request.Severity != requestmonitoring.SeverityInfo ||
@@ -314,7 +314,7 @@ func (m *monitorRepoStub) InsertBatch(_ context.Context, events []QueuedEvent) e
 }
 
 func (m *monitorRepoStub) InsertRequestBatch(_ context.Context, events []QueuedRequestEvent) error {
-	m.insertedRequests = append(m.insertedRequests, events)
+	m.insertedRequests = append(m.insertedRequests, append([]QueuedRequestEvent(nil), events...))
 	notifyTestChannel(m.insertRequestCh)
 	return m.insertRequestErr
 }

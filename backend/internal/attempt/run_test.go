@@ -9,6 +9,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
+	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
@@ -133,7 +134,7 @@ func TestEndpointParameterFallbackPreservesFinalRejection(t *testing.T) {
 			}}
 		}}
 		r, journal, _, plan, req := runnerFixture(t, provider)
-		result, err := r.Run(context.Background(), plan, req, fakeSink{})
+		result, err := r.Run(context.Background(), plan, req, fakeSink{}, nil)
 		if len(journal.records) != 2 || journal.costs[0] != nil {
 			t.Fatal("unexpected attempt count or cost for an unsent request")
 		}
@@ -156,7 +157,7 @@ func TestRunnerFeedbackPrecedesSettlementAndDoesNotDelayFallback(t *testing.T) {
 	}}
 	r, _, resolver, plan, req := runnerFixture(t, provider)
 	req.Deadline = time.Now().Add(2 * time.Second)
-	if _, err := r.Run(t.Context(), plan, req, fakeSink{}); err != nil || len(resolver.observed) != 2 || resolver.observed[0].Failure.Class != execution.RateLimited || resolver.observed[1].Status != execution.Completed {
+	if _, err := r.Run(t.Context(), plan, req, fakeSink{}, nil); err != nil || len(resolver.observed) != 2 || resolver.observed[0].Failure.Class != execution.RateLimited || resolver.observed[1].Status != execution.Completed {
 		t.Fatal(err, resolver.observed)
 	}
 	for _, cancelled := range []bool{false, true} {
@@ -168,7 +169,7 @@ func TestRunnerFeedbackPrecedesSettlementAndDoesNotDelayFallback(t *testing.T) {
 			return execution.HTTPFailure(503, nil)
 		}
 		r, j, resolver, plan, req := runnerFixture(t, provider)
-		_, err := r.Run(ctx, plan, req, fakeSink{})
+		_, err := r.Run(ctx, plan, req, fakeSink{}, nil)
 		cancel()
 		want := 1
 		if cancelled {
@@ -188,19 +189,22 @@ func TestRunnerRotatesCredentialsWithinLayerWithoutChangingPlan(t *testing.T) {
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
 	r, journal, resolver, plan, req := runnerFixture(t, provider)
-	r.Report = &Report{}
+	var report rm.Report
 	for _, id := range []string{"1", "2", "3"} {
 		resolver.accounts = append(resolver.accounts, execution.Account{ID: id, Type: "oauth", Credentials: map[string]string{"plan_type": "team"}})
 	}
-	if _, err := r.Run(t.Context(), plan, req, fakeSink{}); err != nil || !journal.completed || len(journal.records) != 3 {
+	if _, err := r.Run(t.Context(), plan, req, fakeSink{}, &report); err != nil || !journal.completed || len(journal.records) != 3 {
 		t.Fatal(err, journal.records)
 	}
-	if !r.Report.Started || len(r.Report.Attempts) != 3 || r.Report.Blocked != 0 {
-		t.Fatalf("report: %+v", r.Report)
+	if !report.Started || report.Count() != 3 || report.FailureClass != "" || report.Blocked != 0 {
+		t.Fatalf("report: %+v", report)
 	}
 	for i, record := range journal.records {
-		a := r.Report.Attempts[i]
-		if a.Record.AttemptID != record.AttemptID || a.Completed != (i == 2) || a.Repair || (i < 2 && a.HTTPStatus != 429) {
+		a := report.Last
+		if i < len(report.Prior) {
+			a = report.Prior[i]
+		}
+		if a.ID != record.AttemptID || a.Completed != (i == 2) || a.Kind == "repair" || (i < 2 && a.HTTPStatus != 429) {
 			t.Fatalf("dispatch %d: %+v", i, a)
 		}
 		if record.AccountID != resolver.accounts[i].ID || record.ExecutionModel != "first" {
@@ -217,7 +221,7 @@ func TestRunnerFallbackKeepsChargeIdentity(t *testing.T) {
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
 	r, j, _, plan, req := runnerFixture(t, p)
-	if _, err := r.Run(context.Background(), plan, req, fakeSink{}); err != nil {
+	if _, err := r.Run(context.Background(), plan, req, fakeSink{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(j.records) != 2 || j.records[1].ExecutionModel != "second" || j.records[1].EffectiveModel != "backup" || j.costs[1].Charge.Amount.RatString() != "2" || j.costs[1].Charge.PriceKey != "model:client" || j.costs[1].Actual.PriceKey != "model:backup" || j.costs[1].Actual.Amount.RatString() != "1/2" {
@@ -248,8 +252,12 @@ func testRunnerRepair(t *testing.T, usage *metering.Measurement) {
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
 	r, j, resolver, plan, req := runnerFixture(t, p)
-	if _, err := r.Run(context.Background(), plan, req, fakeSink{}); err != nil {
+	var report rm.Report
+	if _, err := r.Run(context.Background(), plan, req, fakeSink{}, &report); err != nil {
 		t.Fatal(err)
+	}
+	if report.Count() != 2 || report.Last.Kind != "repair" || report.Prior[0].Kind != "initial" {
+		t.Fatalf("unexpected repair telemetry: %+v", report)
 	}
 	if resolver.calls != 1 || len(j.records) != 2 || j.records[0].RouteID != j.records[1].RouteID {
 		t.Fatal("repair changed captured binding")
@@ -289,7 +297,7 @@ func TestRunnerReleasesSuccessOnlyAfterUsageCommit(t *testing.T) {
 		if fail {
 			r.Journal = failingFinishJournal{j}
 		}
-		_, err := r.Run(t.Context(), plan, req, sink)
+		_, err := r.Run(t.Context(), plan, req, sink, nil)
 		if (err != nil) != fail || sink.released == fail {
 			t.Fatal(err, sink.released)
 		}
@@ -308,7 +316,7 @@ func TestRunnerRecordsSuccessfulDeliveryEvenWhenUnpriceable(t *testing.T) {
 		}}
 		r, j, _, plan, req := runnerFixture(t, provider)
 		sink := &gatedSink{journal: j}
-		result, err := r.Run(t.Context(), plan, req, sink)
+		result, err := r.Run(t.Context(), plan, req, sink, nil)
 		if !errors.Is(err, ErrPendingSettlement) || !sink.released || result.Status != execution.Completed || calls != 1 || !j.completed || len(j.delivered) != 1 || j.delivered[0] != j.records[0].AttemptID || j.costs[0] != nil || j.records[0].Platform != "test" {
 			t.Fatalf("lost delivery or replayed: %+v %v", j, err)
 		}
@@ -325,7 +333,7 @@ func TestRunnerPricesKnownQuantitiesWithoutReplay(t *testing.T) {
 	}}
 	r, j, _, plan, req := runnerFixture(t, provider)
 	sink := &gatedSink{journal: j}
-	_, err := r.Run(t.Context(), plan, req, sink)
+	_, err := r.Run(t.Context(), plan, req, sink, nil)
 	if err != nil || !sink.released || calls != 1 || len(j.costs) != 1 || j.costs[0] == nil || !j.costs[0].Charge.Provisional || j.costs[0].Charge.Amount.RatString() != "2" {
 		t.Fatal(j, err)
 	}
@@ -336,7 +344,7 @@ func TestRunnerJournalFailurePreventsSending(t *testing.T) {
 	p := &runnerProvider{run: func(execution.Request) execution.Result { calls++; return execution.Result{} }}
 	r, j, _, plan, req := runnerFixture(t, p)
 	j.err = errors.New("disk unavailable")
-	if _, err := r.Run(context.Background(), plan, req, fakeSink{}); err == nil || calls != 0 {
+	if _, err := r.Run(context.Background(), plan, req, fakeSink{}, nil); err == nil || calls != 0 {
 		t.Fatal("sent without durable attempt record")
 	}
 }
@@ -358,13 +366,13 @@ func TestRunnerFallsBackWhenCredentialWasRevokedBeforeSend(t *testing.T) {
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
 	runner, journal, _, plan, req := runnerFixture(t, provider)
-	runner.Report = &Report{}
+	var report rm.Report
 	runner.Controller.Admission = revokeFirstAdmission{fakeAdmission{&fakePermit{}}}
-	if _, err := runner.Run(t.Context(), plan, req, fakeSink{}); err != nil {
+	if _, err := runner.Run(t.Context(), plan, req, fakeSink{}, &report); err != nil {
 		t.Fatal(err)
 	}
-	if runner.Report.Blocked != 1 || len(runner.Report.Attempts) != 1 || runner.Report.Attempts[0].Record.EffectiveModel != "backup" {
-		t.Fatalf("admission counted as Execute: %+v", runner.Report)
+	if report.Blocked != 1 || report.Count() != 1 || report.EffectiveModel != "backup" {
+		t.Fatalf("admission counted as Execute: %+v", report)
 	}
 	if len(journal.records) != 2 || journal.records[1].EffectiveModel != "backup" || len(journal.delivered) != 1 {
 		t.Fatalf("unexpected fallback journal: %+v", journal.records)

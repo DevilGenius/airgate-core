@@ -9,6 +9,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
+	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -57,25 +58,7 @@ type Journal interface {
 	Finish(context.Context, AttemptRecord, execution.Result, *routingbundle.BaseCost, error) error
 }
 
-// Report is a request-local observation buffer. It has no callbacks, credentials,
-// request bodies or continuation data, and cannot participate in retry decisions.
-type Report struct {
-	Started  bool
-	Blocked  int
-	Attempts []Observation
-}
-
-type Observation struct {
-	Record                       AttemptRecord
-	Repair, Committed, Completed bool
-	DurationMS                   int64
-	Timing                       execution.Timing
-	FailureClass                 execution.FailureClass
-	HTTPStatus                   int
-}
-
 type Runner struct {
-	Report     *Report
 	Controller *Controller
 	Resolver   Resolver
 	Journal    Journal
@@ -94,7 +77,11 @@ type RunRequest struct {
 }
 
 // Run owns the retry budget and uses the pre-resolved route and prices for every attempt.
-func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunRequest, sink OutputSink) (result execution.Result, runErr error) {
+// The optional report belongs to this call, not the resolver or the provider.
+func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunRequest, sink OutputSink, report *rm.Report) (result execution.Result, runErr error) {
+	if report != nil {
+		*report = rm.Report{}
+	}
 	if r.Controller == nil || r.Resolver == nil || r.Journal == nil || sink == nil {
 		return result, errors.New("execution runner dependencies missing")
 	}
@@ -118,8 +105,8 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	if err := r.Journal.BeginRequest(ctx, root); err != nil {
 		return result, err
 	}
-	if r.Report != nil {
-		r.Report.Started = true
+	if report != nil {
+		report.Started = true
 	}
 	var delivered []string
 	completed := false
@@ -213,20 +200,32 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		// A continuation consumes one repair from the same root budget. It keeps
 		// the selected account/interface/route; it is never passed to Select.
 		var dispatched bool
-		started := time.Now()
+		var started time.Time
+		if report != nil {
+			started = time.Now()
+		}
 		control := Control{dispatched: &dispatched, RemainingRepairs: req.MaxRepairs - repairs, AllowCommittedContinuation: selected.AllowCommittedContinuation}
 		result, err = r.Controller.Execute(ctx, selected.Executor, attempt, sink, control)
-		if r.Report != nil {
+		if report != nil {
 			if !dispatched {
-				r.Report.Blocked++
+				report.Blocked++
 			} else {
-				o := Observation{Record: record, Repair: continuing, Committed: sink.Committed(),
-					Completed:  err == nil && result.Status == execution.Completed && result.Evidence == execution.Executed,
-					DurationMS: time.Since(started).Milliseconds(), Timing: result.Timing}
-				if result.Failure != nil {
-					o.FailureClass, o.HTTPStatus = result.Failure.Class, result.Failure.HTTPStatus
+				kind := "initial"
+				if continuing {
+					kind = "repair"
+				} else if report.Count() != 0 {
+					kind = "retry"
 				}
-				r.Report.Attempts = append(r.Report.Attempts, o)
+				d := rm.Dispatch{AccountID: record.AccountID, AttemptRef: rm.AttemptRef{
+					ID: record.AttemptID, Kind: kind, DurationMS: time.Since(started).Milliseconds(), Committed: sink.Committed(),
+					Completed: err == nil && result.Status == execution.Completed && result.Evidence == execution.Executed,
+				}}
+				report.Platform, report.EffectiveModel, report.ExecutionModel = record.Platform, record.EffectiveModel, record.ExecutionModel
+				report.FirstEventMS, report.FailureClass = result.Timing.FirstEventMs, ""
+				if result.Failure != nil {
+					report.FailureClass, d.HTTPStatus = string(result.Failure.Class), result.Failure.HTTPStatus
+				}
+				report.Append(d)
 			}
 		}
 		// Only validated terminal facts describe credential health. Admission,

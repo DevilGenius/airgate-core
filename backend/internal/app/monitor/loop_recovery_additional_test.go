@@ -40,8 +40,7 @@ func TestAdditionalAggregatorLoopProcessesOperations(t *testing.T) {
 	service.queue <- queuedOperation{Kind: queuedOperationRecord, Event: QueuedEvent{Event: Event{Hash: "event-hash"}}}
 	waitForMonitorTestSignal(t, repo.insertCh, "event insert")
 
-	service.queue <- queuedOperation{Kind: queuedOperationRecordRequest, RequestEvent: QueuedRequestEvent{}}
-	service.queue <- queuedOperation{Kind: queuedOperationRecordRequest, RequestEvent: QueuedRequestEvent{RequestEvent: RequestEvent{Hash: "request-hash"}}}
+	service.RecordRequest(ctx, requestmonitoring.EventInput{RequestID: "r", Type: requestmonitoring.TypeFailed})
 	waitForMonitorTestSignal(t, repo.insertRequestCh, "request insert")
 
 	service.queue <- queuedOperation{Kind: queuedOperationResolve, Resolve: monitoring.ResolveQuery{Hash: "event-hash"}}

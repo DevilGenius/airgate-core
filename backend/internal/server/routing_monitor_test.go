@@ -3,14 +3,13 @@ package server
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
-	"github.com/DevilGenius/airgate-core/internal/attempt"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
-	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/gin-gonic/gin"
 )
 
@@ -25,6 +24,13 @@ func (r *observationRepo) InsertRequestBatch(_ context.Context, batch []appmonit
 	}
 	return nil
 }
+func TestOversizedMonitorLabelsDoNotRetainIngress(t *testing.T) {
+	value := strings.Repeat("测", 4096)
+	if got := boundedLabel(value, 128); got != strings.Repeat("测", 128) {
+		t.Fatalf("bad label length: %d", len(got))
+	}
+}
+
 func TestNativeObservationAcrossIngressRetryAndCancellation(t *testing.T) {
 	repo := &observationRepo{rows: make(chan appmonitor.QueuedRequestEvent, 10)}
 	s := Server{monitor: appmonitor.NewService(repo, appmonitor.WithFlushBatchSize(1))}
@@ -56,13 +62,12 @@ func TestNativeObservationAcrossIngressRetryAndCancellation(t *testing.T) {
 		t.Fatalf("host %+v", e)
 	}
 	o := s.observeNative(rm.SourceHTTP, "POST", "/v1/responses")
-	o.stage = "execution"
-	o.report.Started = true
-	o.report.Attempts = []attempt.Observation{
-		{Record: attempt.AttemptRecord{AttemptID: "a", AccountID: "1"}, FailureClass: execution.RateLimited, HTTPStatus: 429},
-		{Record: attempt.AttemptRecord{AttemptID: "b", AccountID: "2"}, FailureClass: execution.ContextExceeded, HTTPStatus: 400},
-		{Record: attempt.AttemptRecord{AttemptID: "c", AccountID: "3", ExecutionModel: "selected"}, Completed: true, Committed: true},
-	}
+	o.event.Stage = "execution"
+	o.event.Report.Started = true
+	o.event.Report.ExecutionModel = "selected"
+	o.event.Report.Append(rm.Dispatch{AccountID: "1", HTTPStatus: 429, AttemptRef: rm.AttemptRef{ID: "a", Kind: "initial"}})
+	o.event.Report.Append(rm.Dispatch{AccountID: "2", HTTPStatus: 400, AttemptRef: rm.AttemptRef{ID: "b", Kind: "retry"}})
+	o.event.Report.Append(rm.Dispatch{AccountID: "3", AttemptRef: rm.AttemptRef{ID: "c", Kind: "retry", Completed: true, Committed: true}})
 	o.finish(ctx, 0)
 	if e := next(); e.Type != rm.TypeSucceeded || e.Detail["attempt_count"] != 3 || e.Detail["completed_count"] != 1 || e.Detail["retry_count"] != 2 || e.ErrorCode != "" || e.UpstreamStatus != nil || *e.AccountID != 3 {
 		t.Fatalf("retry projection %+v", e)
@@ -70,8 +75,8 @@ func TestNativeObservationAcrossIngressRetryAndCancellation(t *testing.T) {
 	closed, closeClient := context.WithCancel(ctx)
 	closeClient()
 	o = s.observeNative(rm.SourceHTTP, "POST", "/v1/responses")
-	o.stage = "execution"
-	o.outputWritten = true
+	o.event.Stage = "execution"
+	o.event.OutputWritten = true
 	o.finish(closed, 502)
 	if e := next(); e.Type != rm.TypeCanceled || *e.HTTPStatus != 499 || e.Detail["output_written"] != true {
 		t.Fatalf("client cancellation: %+v", e)

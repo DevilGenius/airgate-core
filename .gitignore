@@ -19,6 +19,9 @@ backend/.gocache-test/
 .gocache-tests/
 backend/web
 
+# 本地测试脚本
+/backend/scripts/local/
+
 # TypeScript
 *.tsbuildinfo
 

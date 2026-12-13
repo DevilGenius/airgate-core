@@ -36,19 +36,19 @@ func (w *hostWriter) Write(p []byte) (int, error) {
 // broker send, not just the call into the routing runtime.
 func (s *Server) beginHostGeneration(ctx context.Context, pluginID string) (plugin.HostGenerator, func(int)) {
 	o := s.observeNative(requestmonitoring.SourceHost, http.MethodPost, "")
-	o.stage, o.event.PluginID = "host_envelope", pluginID
+	o.event.Stage, o.event.PluginID = "host_envelope", pluginID
 	return func(ctx context.Context, req plugin.HostGeneration, emit func(http.Header, []byte) error) (int, string) {
-		return s.generateForHost(ctx, req, emit, o)
+		return s.generateForHost(ctx, req, emit, &o)
 	}, func(status int) { o.finish(ctx, status) }
 }
 
 func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration, emit func(http.Header, []byte) error, o *nativeObservation) (int, string) {
-	o.stage = "authentication"
+	o.event.Stage = "authentication"
 	if _, ok := standardGenerationPaths[req.Path]; ok {
 		o.event.Endpoint = req.Path
 	}
-	o.event.Model, o.stream = req.Model, req.Stream
-	o.event.UserID, o.event.GroupID, o.event.APIKeyID = positiveID(int(req.UserID)), positiveID(int(req.GroupID)), positiveID(int(req.APIKeyID))
+	o.event.Model, o.event.Stream = req.Model, req.Stream
+	o.event.UserID, o.event.GroupID, o.event.APIKeyID = int(req.UserID), int(req.GroupID), int(req.APIKeyID)
 	if req.TaskID > 0 {
 		o.event.RequestID = "task:" + strconv.FormatInt(req.TaskID, 10)
 	}
@@ -73,7 +73,7 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 		info.KeyMaxConcurrency, info.KeyMaxRPM, info.KeyMaxNonResponsesRPM = key.MaxConcurrency, key.MaxRpm, key.MaxNonResponsesRpm
 		principal = ""
 	}
-	o.stage = "routing"
+	o.event.Stage = "routing"
 	groupID, snapshot, err := s.routingRuntime.CaptureRequest(req.GroupID, req.Path, req.Model, func(id int64) (int, bool) {
 		group := routegraph.Group(int(id))
 		if group == nil {
@@ -85,7 +85,7 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 	if err != nil {
 		return 403, "no authorized routing bundle for request"
 	}
-	o.stage = "interface"
+	o.event.Stage = "interface"
 	iface, ok := snapshot.NativeHTTP(req.Path)
 	if !ok || string(iface.Operation) != req.Operation {
 		return 400, "unsupported generation interface"
@@ -93,5 +93,5 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 	o.event.Endpoint = req.Path
 	info.GroupID = int(groupID)
 	writer := &hostWriter{header: make(http.Header), emit: emit}
-	return s.executeNative(ctx, nativeCall{info: info, snapshot: snapshot, iface: iface, path: req.Path, writer: writer, plugin: principal, observation: o, expectedModel: req.Model, expectedStream: &req.Stream}, req.Body)
+	return s.executeNative(ctx, o, nativeCall{info: info, snapshot: snapshot, iface: iface, path: req.Path, writer: writer, plugin: principal, expectedModel: req.Model, expectedStream: &req.Stream}, req.Body)
 }

@@ -15,21 +15,19 @@ func BenchmarkMonitorAttempts(b *testing.B) {
 			s := NewService(nil, WithQueueSize(1))
 			event := rm.EventInput{RequestID: "root", Type: rm.TypeSucceeded, Severity: rm.SeverityInfo, Source: rm.SourceHTTP,
 				Method: "POST", Endpoint: "/v1/responses", Model: "alias", Platform: "openai",
-				Detail: map[string]any{"stage": "execution", "journal_started": true, "stream": true, "protocol": "responses",
-					"execution_model": "wire", "effective_model": "selected", "operation": "generate", "first_event_ms": 123, "output_written": true}}
+				Stage: "execution", Stream: true, Protocol: "responses", Operation: "generate", OutputWritten: true,
+				Report: rm.Report{Started: true, ExecutionModel: "wire", EffectiveModel: "selected", FirstEventMS: 123}}
 			for i := 0; i < n; i++ {
 				ref := rm.AttemptRef{ID: fmt.Sprintf("attempt-%d", i), DurationMS: 100, Kind: "initial", Completed: i == n-1, Committed: i == n-1}
 				if i > 0 {
 					ref.Kind = "retry"
-					event.PriorAccounts = append(event.PriorAccounts, i)
-					event.PriorStatuses = append(event.PriorStatuses, 429)
 				}
-				event.Attempts = append(event.Attempts, ref)
+				event.Report.Append(rm.Dispatch{AccountID: "1", HTTPStatus: 429, AttemptRef: ref})
 			}
 			b.ReportAllocs()
 			for b.Loop() {
 				s.RecordRequest(b.Context(), event)
-				item := (<-s.queue).RequestEvent
+				item := s.normalizeRequestInput((<-s.queue).Request)
 				if item.Detail["attempt_count"] != n || item.Detail["retry_count"] != n-1 || item.Detail["completed_count"] != 1 {
 					b.Fatal("lost attempt")
 				}

@@ -63,6 +63,7 @@ type Service struct {
 	flushBatchSize    int
 
 	droppedEvents      atomic.Int64
+	traceDrops         atomic.Int64
 	queuedEvents       atomic.Int64
 	flushedEvents      atomic.Int64
 	aggregatorPanics   atomic.Int64
@@ -194,21 +195,25 @@ func (s *Service) RecordRequest(ctx context.Context, input requestmonitoring.Eve
 	if s == nil {
 		return
 	}
-	event := s.normalizeRequestInput(input)
-	s.enqueueRequestEvent(event)
+	s.enqueueRequestEvent(input)
 }
 
-func (s *Service) enqueueRequestEvent(event QueuedRequestEvent) bool {
+// The bounded channel owns a value snapshot. Never project a row before we
+// know the queue accepted it; overload must be cheaper than normal operation.
+func (s *Service) enqueueRequestEvent(event requestmonitoring.EventInput) bool {
 	if s == nil {
 		return false
 	}
+	if event.ObservedAt.IsZero() {
+		event.ObservedAt = time.Now()
+	}
 	select {
-	case s.queue <- queuedOperation{Kind: queuedOperationRecordRequest, RequestEvent: event}:
+	case s.queue <- queuedOperation{Kind: queuedOperationRecordRequest, Request: event}:
 		s.queuedEvents.Add(1)
 		return true
 	default:
-		dropped := s.droppedEvents.Add(1)
-		s.logDrop(dropped)
+		// Even a slow log sink must not stall a generation on overload.
+		s.droppedEvents.Add(1)
 		return false
 	}
 }
@@ -216,33 +221,33 @@ func (s *Service) enqueueRequestEvent(event QueuedRequestEvent) bool {
 // RecordRequestTrace queues a final-error event and its raw diagnostic as one
 // unit. Serialization, hashing, compression and database writes occur only in
 // the dedicated trace worker.
-func (s *Service) RecordRequestTrace(ctx context.Context, input requestmonitoring.EventInput, trace requestmonitoring.TraceInput) bool {
+func (s *Service) RecordRequestTrace(ctx context.Context, event requestmonitoring.EventInput, trace requestmonitoring.TraceInput) bool {
 	if s == nil {
 		return false
 	}
-	event := s.normalizeRequestInput(input)
-	trace.Attempts = input.Attempts
+	if event.ObservedAt.IsZero() {
+		event.ObservedAt = time.Now()
+	}
 	if ctx != nil && ctx.Err() != nil {
-		event.Detail["trace_dropped"] = "context_canceled"
+		event.TraceDropped = "context_canceled"
 		s.enqueueRequestEvent(event)
 		return false
 	}
 	if !s.RequestTraceEnabled() {
-		event.Detail["trace_dropped"] = "disabled"
+		event.TraceDropped = "disabled"
 		s.enqueueRequestEvent(event)
 		return false
 	}
 	if _, ok := s.repo.(RequestTraceRepository); !ok {
-		event.Detail["trace_dropped"] = "repository_unsupported"
+		event.TraceDropped = "repository_unsupported"
 		s.enqueueRequestEvent(event)
 		return false
 	}
 	queuedBytes := requestTraceReferencedBytes(trace)
 	if queuedBytes > maxRequestTraceRawBytes || !s.reserveTraceBytes(queuedBytes) {
-		event.Detail["trace_dropped"] = "capacity"
+		event.TraceDropped = "capacity"
 		s.enqueueRequestEvent(event)
-		dropped := s.droppedEvents.Add(1)
-		s.logTraceDrop(dropped)
+		s.traceDrops.Add(1)
 		return false
 	}
 	select {
@@ -251,10 +256,9 @@ func (s *Service) RecordRequestTrace(ctx context.Context, input requestmonitorin
 		return true
 	default:
 		s.traceQueuedBytes.Add(-queuedBytes)
-		event.Detail["trace_dropped"] = "queue_full"
+		event.TraceDropped = "queue_full"
 		s.enqueueRequestEvent(event)
-		dropped := s.droppedEvents.Add(1)
-		s.logTraceDrop(dropped)
+		s.traceDrops.Add(1)
 		return false
 	}
 }
@@ -412,7 +416,7 @@ func (s *Service) RuntimeStats() RuntimeStats {
 		QueueCap:        cap(s.queue),
 		QueuedTotal:     s.queuedEvents.Load(),
 		FlushedTotal:    s.flushedEvents.Load(),
-		DroppedTotal:    s.droppedEvents.Load(),
+		DroppedTotal:    s.droppedEvents.Load() + s.traceDrops.Load(),
 		AggregatorPanic: s.aggregatorPanics.Load(),
 		WorkerPanic:     s.workerPanics.Load(),
 	}
@@ -496,6 +500,13 @@ func (s *Service) normalizeInput(input monitoring.EventInput) QueuedEvent {
 	return QueuedEvent{Event: event}
 }
 
+func optionalPositive(v int) *int {
+	if v <= 0 {
+		return nil
+	}
+	return new(v)
+}
+
 func (s *Service) normalizeRequestInput(input requestmonitoring.EventInput) QueuedRequestEvent {
 	observedAt := input.ObservedAt
 	if observedAt.IsZero() {
@@ -504,32 +515,14 @@ func (s *Service) normalizeRequestInput(input requestmonitoring.EventInput) Queu
 	eventType := normalizeRequestType(input.Type)
 	severity := normalizeRequestSeverity(input.Severity)
 	source := truncateString(defaultString(input.Source, requestmonitoring.SourceHTTP), maxSourceLength)
-	// Reserve room for counters, references and filter keys in the same map.
-	detail := sanitizeDetailSized(detailWithRequestPath(input.Detail, input.RequestPath), 8)
-	// Typed references are bounded by the execution budget, not by the generic
-	// diagnostic sanitizer's five-item limit.
-	refs := input.Attempts[:min(len(input.Attempts), 32)]
-	completed, retries, repairs := 0, 0, 0
-	for _, ref := range refs {
-		if ref.Completed {
-			completed++
-		}
-		switch ref.Kind {
-		case "retry":
-			retries++
-		case "repair":
-			repairs++
-		}
+	if input.Report.Count() > 0 {
+		input.AccountID, _ = strconv.Atoi(input.Report.Last.AccountID)
+		input.UpstreamStatus = input.Report.Last.HTTPStatus
 	}
-	if len(input.PriorAccounts) > 0 {
-		detail["prior_accounts"] = input.PriorAccounts
+	detail := projectRequestDetail(&input)
+	if input.ErrorCode == "" && input.HTTPStatus >= 400 && input.Stage != "" {
+		input.ErrorCode = input.Stage + "_" + strconv.Itoa(input.HTTPStatus)
 	}
-	if len(input.PriorStatuses) > 0 {
-		detail["prior_statuses"] = input.PriorStatuses
-	}
-	detail["attempt_refs"] = refs
-	detail["attempt_count"], detail["completed_count"] = len(refs), completed
-	detail["retry_count"], detail["repair_count"] = retries, repairs
 
 	title := scrubText(input.Title)
 	if strings.TrimSpace(title) == "" {
@@ -545,20 +538,20 @@ func (s *Service) normalizeRequestInput(input requestmonitoring.EventInput) Queu
 		Title:               truncateString(title, maxTitleLength),
 		Message:             truncateString(message, maxMessageLength),
 		RequestID:           truncateString(input.RequestID, maxRequestIDLength),
-		APIKeyID:            cloneIntPtr(input.APIKeyID),
+		APIKeyID:            optionalPositive(input.APIKeyID),
 		APIKeyNameSnapshot:  truncateString(input.APIKeyNameSnapshot, maxSnapshotLength),
-		UserID:              cloneIntPtr(input.UserID),
+		UserID:              optionalPositive(input.UserID),
 		UserEmailSnapshot:   truncateString(input.UserEmailSnapshot, maxSnapshotLength),
-		GroupID:             cloneIntPtr(input.GroupID),
-		AccountID:           cloneIntPtr(input.AccountID),
+		GroupID:             optionalPositive(input.GroupID),
+		AccountID:           optionalPositive(input.AccountID),
 		AccountNameSnapshot: truncateString(input.AccountNameSnapshot, maxSnapshotLength),
 		Platform:            truncateString(input.Platform, maxPlatformLength),
 		PluginID:            truncateString(input.PluginID, maxPlatformLength),
 		Method:              truncateString(strings.ToUpper(strings.TrimSpace(input.Method)), maxCodeLength),
 		Endpoint:            truncateString(input.Endpoint, maxEndpointLength),
 		Model:               truncateString(usagemodel.Normalize(input.Model), maxPlatformLength),
-		HTTPStatus:          cloneIntPtr(input.HTTPStatus),
-		UpstreamStatus:      cloneIntPtr(input.UpstreamStatus),
+		HTTPStatus:          optionalPositive(input.HTTPStatus),
+		UpstreamStatus:      optionalPositive(input.UpstreamStatus),
 		ErrorCode:           truncateString(input.ErrorCode, maxCodeLength),
 		DurationMS:          maxInt64(input.DurationMS, 0),
 		CreatedAt:           observedAt,

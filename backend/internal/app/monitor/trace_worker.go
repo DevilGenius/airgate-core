@@ -3,6 +3,9 @@ package monitor
 import (
 	"context"
 	"log/slog"
+	"net/http"
+
+	"github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 )
 
 // StartRequestTraceLoop runs the dedicated raw request trace encoder/persister.
@@ -55,25 +58,33 @@ func (s *Service) persistRequestTrace(ctx context.Context, item queuedRequestTra
 	}
 	repo, ok := s.repo.(RequestTraceRepository)
 	if !ok {
-		item.Event.Detail["trace_dropped"] = "repository_unsupported"
+		item.Event.TraceDropped = "repository_unsupported"
 		s.enqueueRequestEvent(item.Event)
 		return
+	}
+	event := s.normalizeRequestInput(item.Event)
+	item.Trace.Attempts, _ = event.Detail["attempt_refs"].([]requestmonitoring.AttemptRef)
+	if event.ErrorCode != "" {
+		item.Trace.Final.ErrorCode = event.ErrorCode
+	}
+	if item.Trace.RequestHeaders == nil {
+		item.Trace.RequestHeaders = http.Header{"Content-Type": {"application/json"}}
 	}
 	stored, err := encodeRequestTrace(item.Trace)
 	if err != nil {
 		slog.Warn("monitor_request_trace_encode_failed", "error", err)
-		item.Event.Detail["trace_dropped"] = "encode_failed"
-		if flushErr := s.flushRequestBatch(ctx, []QueuedRequestEvent{item.Event}); flushErr != nil {
+		event.Detail["trace_dropped"] = "encode_failed"
+		if flushErr := s.flushRequestBatch(ctx, []QueuedRequestEvent{event}); flushErr != nil {
 			slog.Warn("monitor_request_trace_event_fallback_failed", "error", flushErr)
 		}
 		return
 	}
-	item.Event.TraceHash = stored.Hash
-	if err := repo.UpsertRequestTrace(ctx, stored, item.Event); err != nil {
+	event.TraceHash = stored.Hash
+	if err := repo.UpsertRequestTrace(ctx, stored, event); err != nil {
 		slog.Warn("monitor_request_trace_persist_failed", "trace_hash", stored.Hash, "error", err)
-		item.Event.TraceHash = ""
-		item.Event.Detail["trace_dropped"] = "persist_failed"
-		if flushErr := s.flushRequestBatch(ctx, []QueuedRequestEvent{item.Event}); flushErr != nil {
+		event.TraceHash = ""
+		event.Detail["trace_dropped"] = "persist_failed"
+		if flushErr := s.flushRequestBatch(ctx, []QueuedRequestEvent{event}); flushErr != nil {
 			slog.Warn("monitor_request_trace_event_fallback_failed", "error", flushErr)
 		}
 		return

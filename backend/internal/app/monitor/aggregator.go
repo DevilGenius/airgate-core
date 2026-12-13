@@ -53,50 +53,74 @@ func (s *Service) runAggregatorLoop(ctx context.Context) {
 		if len(pendingRequests) == 0 {
 			return
 		}
-		batch := pendingRequests
-		pendingRequests = make([]QueuedRequestEvent, 0, s.flushBatchSize)
-		if err := s.flushRequestBatch(flushCtx, batch); err != nil {
-			slog.Warn("monitor_request_aggregator_flush_failed", "events", len(batch), "error", err)
+		// Repository calls are synchronous and must not retain the batch.
+		if err := s.flushRequestBatch(flushCtx, pendingRequests); err != nil {
+			slog.Warn("monitor_request_aggregator_flush_failed", "events", len(pendingRequests), "error", err)
 		}
+		clear(pendingRequests)
+		pendingRequests = pendingRequests[:0]
 	}
 	flushAll := func(flushCtx context.Context) {
 		flush(flushCtx)
 		flushRequests(flushCtx)
 	}
 
+	var drops, traceDrops int64
+	logDrops := func() {
+		if n := s.droppedEvents.Load(); n != drops {
+			s.logDrop(n)
+			drops = n
+		}
+		if n := s.traceDrops.Load(); n != traceDrops {
+			s.logTraceDrop(n)
+			traceDrops = n
+		}
+	}
+	consume := func(ctx context.Context, op queuedOperation) {
+		switch op.Kind {
+		case queuedOperationRecord:
+			if op.Event.Hash == "" {
+				return
+			}
+			pending = append(pending, op.Event)
+			if len(pending) >= s.flushBatchSize {
+				flush(ctx)
+			}
+		case queuedOperationRecordRequest:
+			pendingRequests = append(pendingRequests, s.normalizeRequestInput(op.Request))
+			if len(pendingRequests) >= s.flushBatchSize {
+				flushRequests(ctx)
+			}
+		case queuedOperationResolve:
+			flushAll(ctx)
+			s.resolveBySubject(ctx, op.Resolve)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			tailCtx, cancel := context.WithTimeout(context.Background(), tailFlushTimeout)
+			defer cancel()
+			// Snapshot the backlog: late producers cannot prolong shutdown.
+		drain:
+			for range len(s.queue) {
+				select {
+				case <-tailCtx.Done():
+					break drain
+				case op := <-s.queue:
+					consume(tailCtx, op)
+				default:
+					break drain
+				}
+			}
 			flushAll(tailCtx)
-			cancel()
+			logDrops()
 			return
 		case op := <-s.queue:
-			switch op.Kind {
-			case queuedOperationRecord:
-				if op.Event.Hash == "" {
-					continue
-				}
-				pending = append(pending, op.Event)
-				if len(pending) >= s.flushBatchSize {
-					flush(ctx)
-				}
-			case queuedOperationRecordRequest:
-				if op.RequestEvent.Hash == "" {
-					continue
-				}
-				pendingRequests = append(pendingRequests, op.RequestEvent)
-				if len(pendingRequests) >= s.flushBatchSize {
-					flushRequests(ctx)
-				}
-			case queuedOperationResolve:
-				flushAll(ctx)
-				s.resolveBySubject(ctx, op.Resolve)
-			default:
-				continue
-			}
+			consume(ctx, op)
 		case <-ticker.C:
 			flushAll(ctx)
+			logDrops()
 		}
 	}
 }

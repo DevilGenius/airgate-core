@@ -115,7 +115,7 @@ type RequestTrace struct {
 
 type queuedRequestTrace struct {
 	Trace requestmonitoring.TraceInput
-	Event QueuedRequestEvent
+	Event requestmonitoring.EventInput
 	Bytes int64
 }
 
@@ -133,10 +133,10 @@ const (
 )
 
 type queuedOperation struct {
-	Kind         queuedOperationKind
-	Event        QueuedEvent
-	RequestEvent QueuedRequestEvent
-	Resolve      monitoring.ResolveQuery
+	Kind    queuedOperationKind
+	Event   QueuedEvent
+	Request requestmonitoring.EventInput
+	Resolve monitoring.ResolveQuery
 }
 
 // ListFilter filters monitor events.
@@ -256,6 +256,7 @@ type RuntimeStats struct {
 // Repository defines monitor event persistence.
 type Repository interface {
 	InsertBatch(context.Context, []QueuedEvent) error
+	// InsertRequestBatch borrows the batch only for the duration of this call.
 	InsertRequestBatch(context.Context, []QueuedRequestEvent) error
 	ResolveBySubject(context.Context, monitoring.ResolveQuery) error
 	Get(context.Context, int) (Event, error)
