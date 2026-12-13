@@ -73,8 +73,8 @@ function Restore-LocalPostgres([string]$Workspace, [string]$PostgresData, [strin
   Assert-RestoreDirectory $PostgresData $dataRoot
   $tag = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
   $staging = Join-Path $dataRoot "postgres-restore-$tag"
-  $previous = Join-Path $dataRoot "postgres-before-restore-$tag"
-  if ((Test-Path -LiteralPath $staging) -or (Test-Path -LiteralPath $previous)) { throw 'Restore paths already exist.' }
+  $rollback = "$staging-rollback"
+  if ((Test-Path -LiteralPath $staging) -or (Test-Path -LiteralPath $rollback)) { throw 'Restore paths already exist.' }
 
   $wasRunning = (Get-Service -Name $serviceName).Status -eq 'Running'
   $savedEnvironment = @{}
@@ -148,7 +148,8 @@ CREATE DATABASE airgate OWNER appuser TEMPLATE template0;
 
     Assert-RestoreDirectory $PostgresData $dataRoot
     Assert-RestoreDirectory $staging $dataRoot
-    [IO.Directory]::Move($PostgresData, $previous)
+    # Rename in place only until the replacement passes its live check.
+    [IO.Directory]::Move($PostgresData, $rollback)
     $installed = $false
     try {
       [IO.Directory]::Move($staging, $PostgresData)
@@ -162,13 +163,15 @@ CREATE DATABASE airgate OWNER appuser TEMPLATE template0;
         Assert-RestoreDirectory $PostgresData $dataRoot
         [IO.Directory]::Move($PostgresData, $staging)
       }
-      Assert-RestoreDirectory $previous $dataRoot
-      [IO.Directory]::Move($previous, $PostgresData)
+      Assert-RestoreDirectory $rollback $dataRoot
+      [IO.Directory]::Move($rollback, $PostgresData)
       throw
     }
 
+    # Cleanup must not trigger rollback once deletion of the old data starts.
+    Assert-RestoreDirectory $rollback $dataRoot
+    Remove-Item -LiteralPath $rollback -Recurse -Force -ErrorAction Stop
     Write-Host "==> restored $($archive.Name) ($restoredTables public tables)"
-    Write-Host "==> previous PostgreSQL data: $previous"
   } finally {
     foreach ($name in $savedEnvironment.Keys) {
       if ($null -eq $savedEnvironment[$name]) {
