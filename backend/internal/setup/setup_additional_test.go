@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -256,10 +256,13 @@ func TestSetupRouteSuccessFailureAndGuardBranches(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status code = %d body=%s", w.Code, w.Body.String())
 	}
+	type hostHint struct {
+		Host string `json:"host"`
+	}
 	var statusResp struct {
 		Data struct {
-			EnvDB    *struct{ Host string } `json:"env_db"`
-			EnvRedis *struct{ Host string } `json:"env_redis"`
+			EnvDB    *hostHint `json:"env_db"`
+			EnvRedis *hostHint `json:"env_redis"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &statusResp); err != nil {

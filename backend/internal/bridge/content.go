@@ -3,7 +3,8 @@ package bridge
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/url"
 	"strings"
 
@@ -12,20 +13,23 @@ import (
 
 // Only inspect actual content blocks; an example in a text prompt or a tool
 // schema is not a request for vision. Avoid reparsing ordinary text requests.
-func hasImage(raw json.RawMessage) bool {
+func hasImage(raw jsontext.Value) bool {
 	if !bytes.Contains(raw, []byte("image")) {
 		return false
 	}
 	type block struct {
-		Type    string          `json:"type"`
-		Content json.RawMessage `json:"content"`
+		Type    string         `json:"type"`
+		Content jsontext.Value `json:"content"`
 	}
-	var items []struct{ Content, Output json.RawMessage }
+	var items []struct {
+		Content jsontext.Value `json:"content"`
+		Output  jsontext.Value `json:"output"`
+	}
 	if json.Unmarshal(raw, &items) != nil {
 		return false
 	}
-	var contains func(json.RawMessage, bool) bool
-	contains = func(data json.RawMessage, nested bool) bool {
+	var contains func(jsontext.Value, bool) bool
+	contains = func(data jsontext.Value, nested bool) bool {
 		var blocks []block
 		if len(data) == 0 || data[0] != '[' || json.Unmarshal(data, &blocks) != nil {
 			return false

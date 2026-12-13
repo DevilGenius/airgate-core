@@ -8,6 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
 	"github.com/DevilGenius/airgate-core/internal/runtimefeatures"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
@@ -27,7 +29,7 @@ func (h *MonitorHandler) GetMonitorRuntimeFeatures(c *gin.Context) {
 // UpdateMonitorRuntimeFeatures applies and persists runtime feature changes.
 func (h *MonitorHandler) UpdateMonitorRuntimeFeatures(c *gin.Context) {
 	var input dto.MonitorRuntimeFeatureUpdateReq
-	if err := c.ShouldBindJSON(&input); err != nil {
+	if err := c.ShouldBindWith(&input, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

@@ -2,7 +2,7 @@ package bridge
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"strings"
 	"time"
@@ -34,7 +34,7 @@ type Response struct {
 	blockType                                 string
 }
 
-func number(v any) int64 { n, _ := v.(json.Number); i, _ := n.Int64(); return i }
+func number(v any) int64 { n, _ := v.(protocol.JSONNumber); i, _ := n.Int64(); return i }
 func (r *Response) metadata(m object) {
 	if r.id == "" {
 		r.id = str(m["id"])
@@ -302,7 +302,11 @@ func (r *Response) Frame(frame []byte) ([]byte, error) {
 		return nil, nil
 	}
 	var buf bytes.Buffer
+	var encodeErr error
 	emit := func(name string, m object) {
+		if encodeErr != nil {
+			return
+		}
 		if name != "" {
 			m["type"] = name
 			buf.WriteString("event: " + name + "\n")
@@ -312,8 +316,8 @@ func (r *Response) Frame(frame []byte) ([]byte, error) {
 			}
 		}
 		buf.WriteString("data: ")
-		_ = json.NewEncoder(&buf).Encode(m)
-		buf.WriteByte('\n')
+		encodeErr = json.MarshalWrite(&buf, m)
+		buf.WriteString("\n\n")
 	}
 	if !r.started {
 		r.start(emit)
@@ -336,6 +340,9 @@ func (r *Response) Frame(frame []byte) ([]byte, error) {
 			buf.WriteString("data: [DONE]\n\n")
 		}
 		r.done = true
+	}
+	if encodeErr != nil {
+		return nil, encodeErr
 	}
 	return buf.Bytes(), nil
 }

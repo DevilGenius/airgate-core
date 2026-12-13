@@ -2,7 +2,8 @@ package traceredaction
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"mime"
@@ -11,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 const imageRedactionReason = "image_input"
@@ -96,7 +99,7 @@ func sanitizeBody(body []byte, contentType string, forceImage bool) BodySnapshot
 		if flags != 0 {
 			return sanitized(result, "application/json", len(body), flags)
 		}
-	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") || json.Valid(body):
+	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") || jsontext.Value(body).IsValid():
 		result, flags, err := redactJSON(body)
 		if err != nil {
 			flags = sensitiveHints(body)
@@ -133,14 +136,9 @@ func sensitiveHints(body []byte) redactions {
 }
 
 func redactJSON(body []byte) ([]byte, redactions, error) {
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
 	var value any
-	if err := decoder.Decode(&value); err != nil {
+	if err := json.Unmarshal(body, &value, protocol.PreserveNumbers()); err != nil {
 		return nil, 0, err
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return nil, 0, errors.New("trailing JSON data")
 	}
 	result, keep, flags := redactJSONValue(value)
 	if flags == 0 {

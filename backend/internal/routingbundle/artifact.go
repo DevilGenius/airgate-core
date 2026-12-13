@@ -1,10 +1,10 @@
 package routingbundle
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 
@@ -33,7 +33,7 @@ type artifactPlan struct {
 	ChargePrice  string                 `json:"charge_price"`
 	Requested    string                 `json:"requested"`
 	MinEffort    string                 `json:"min_effort,omitempty"`
-	Candidates   []artifactBinding      `json:"candidates"`
+	Candidates   []artifactBinding      `json:"candidates,omitzero"`
 }
 
 type artifactBinding struct {
@@ -51,16 +51,9 @@ type artifactBinding struct {
 	ExecutionMeter    string      `json:"execution_meter_digest"`
 }
 
-// Canonical JSON survives PostgreSQL jsonb whitespace and object-key rewriting.
-// UseNumber preserves integer precision, including large credential identifiers.
+// Sort object members recursively without converting large integers to float64.
 func canonical(data []byte) ([]byte, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, err
-	}
-	return json.Marshal(value)
+	return jsontext.AppendFormat(nil, data, jsontext.ReorderRawObjects(true))
 }
 
 func digest(value any) (string, []byte, error) {
@@ -109,8 +102,8 @@ type StoredArtifact struct {
 	Compiler       string
 	SourceDigest   string
 	ArtifactDigest string
-	Requirements   json.RawMessage
-	Artifact       json.RawMessage
+	Requirements   jsontext.Value
+	Artifact       jsontext.Value
 }
 
 // The stored artifact is the immutable publication receipt, not executable

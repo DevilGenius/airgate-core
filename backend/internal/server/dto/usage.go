@@ -5,7 +5,7 @@ type UsageLogResp struct {
 	ID                    int64             `json:"id"`
 	UserID                int64             `json:"user_id"`
 	UserEmail             string            `json:"user_email,omitempty"`
-	UserDeleted           bool              `json:"user_deleted,omitempty"`
+	UserDeleted           bool              `json:"user_deleted,omitzero"`
 	APIKeyID              int64             `json:"api_key_id"`
 	APIKeyName            string            `json:"api_key_name,omitempty"`
 	APIKeyHint            string            `json:"api_key_hint,omitempty"`
@@ -14,7 +14,7 @@ type UsageLogResp struct {
 	AccountName           string            `json:"account_name,omitempty"`
 	AccountEmail          string            `json:"account_email,omitempty"`
 	AccountType           string            `json:"account_type,omitempty"`
-	AccountDeleted        bool              `json:"account_deleted,omitempty"`
+	AccountDeleted        bool              `json:"account_deleted,omitzero"`
 	GroupID               int64             `json:"group_id"`
 	Platform              string            `json:"platform"`
 	Model                 string            `json:"model"`
@@ -126,7 +126,7 @@ type UsageStatsResp struct {
 	TotalTokens     int64          `json:"total_tokens"`
 	TotalCost       float64        `json:"total_cost"`
 	TotalActualCost float64        `json:"total_actual_cost"`
-	TotalBilledCost float64        `json:"total_billed_cost,omitempty"` // 客户视角 / reseller scope 的账面费用；admin scope omit
+	TotalBilledCost float64        `json:"total_billed_cost,omitzero"` // 客户视角 / reseller scope 的账面费用；admin scope omit
 	ByModel         []ModelStats   `json:"by_model,omitempty"`
 	ByUser          []UserStats    `json:"by_user,omitempty"`
 	ByAccount       []AccountStats `json:"by_account,omitempty"`
@@ -140,7 +140,7 @@ type ModelStats struct {
 	Tokens     int64   `json:"tokens"`
 	TotalCost  float64 `json:"total_cost"`
 	ActualCost float64 `json:"actual_cost"`
-	BilledCost float64 `json:"billed_cost,omitempty"`
+	BilledCost float64 `json:"billed_cost,omitzero"`
 }
 
 // UserStats 按用户统计
@@ -151,7 +151,7 @@ type UserStats struct {
 	Tokens     int64   `json:"tokens"`
 	TotalCost  float64 `json:"total_cost"`
 	ActualCost float64 `json:"actual_cost"`
-	BilledCost float64 `json:"billed_cost,omitempty"`
+	BilledCost float64 `json:"billed_cost,omitzero"`
 }
 
 // AccountStats 按账号统计
@@ -162,7 +162,7 @@ type AccountStats struct {
 	Tokens     int64   `json:"tokens"`
 	TotalCost  float64 `json:"total_cost"`
 	ActualCost float64 `json:"actual_cost"`
-	BilledCost float64 `json:"billed_cost,omitempty"`
+	BilledCost float64 `json:"billed_cost,omitzero"`
 }
 
 // GroupStats 按分组统计
@@ -173,7 +173,7 @@ type GroupStats struct {
 	Tokens     int64   `json:"tokens"`
 	TotalCost  float64 `json:"total_cost"`
 	ActualCost float64 `json:"actual_cost"`
-	BilledCost float64 `json:"billed_cost,omitempty"`
+	BilledCost float64 `json:"billed_cost,omitzero"`
 }
 
 // UsageStatsQuery 统计查询参数
@@ -210,5 +210,5 @@ type UsageTrendBucket struct {
 	CacheRead     int64   `json:"cache_read"`
 	ActualCost    float64 `json:"actual_cost"`
 	StandardCost  float64 `json:"standard_cost"`
-	BilledCost    float64 `json:"billed_cost,omitempty"`
+	BilledCost    float64 `json:"billed_cost,omitzero"`
 }

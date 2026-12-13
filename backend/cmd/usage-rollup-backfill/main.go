@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"flag"
 	"fmt"
 	"os"
@@ -53,7 +54,7 @@ func main() {
 				return
 			}
 			lastReport = time.Now()
-			_ = json.NewEncoder(os.Stdout).Encode(progress)
+			_ = json.MarshalEncode(jsontext.NewEncoder(os.Stdout), progress)
 		},
 	})
 	if err != nil {

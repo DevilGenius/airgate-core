@@ -6,6 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	"github.com/DevilGenius/airgate-core/internal/config"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
 	"github.com/DevilGenius/airgate-core/internal/server/response"
@@ -78,7 +80,7 @@ func handleStatus(c *gin.Context) {
 
 func handleTestDB(c *gin.Context) {
 	var req dto.TestDBReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BadRequest(c, err.Error())
 		return
 	}
@@ -92,7 +94,7 @@ func handleTestDB(c *gin.Context) {
 
 func handleTestRedis(c *gin.Context) {
 	var req dto.TestRedisReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BadRequest(c, err.Error())
 		return
 	}
@@ -106,7 +108,7 @@ func handleTestRedis(c *gin.Context) {
 
 func handleInstall(c *gin.Context) {
 	var req dto.InstallReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BadRequest(c, err.Error())
 		return
 	}

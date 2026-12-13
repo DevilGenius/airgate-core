@@ -2,7 +2,7 @@ package account
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -36,14 +36,20 @@ func TestCognitionTestPolicy(t *testing.T) {
 					return 200, nil, body, nil
 				},
 				execute: func(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
-					var body struct{ Messages []struct{ Content string } }
-					_ = json.Unmarshal(req.Input.Native.Body, &body)
+					var body struct {
+						Messages []struct {
+							Content string `json:"content"`
+						} `json:"messages"`
+					}
+					if err := json.Unmarshal(req.Input.Native.Body, &body); err != nil {
+						return execution.Result{}, err
+					}
 					want := "hi"
 					if tc.enabled {
 						want = "compute"
 					}
 					if len(body.Messages) != 1 || body.Messages[0].Content != want {
-						t.Fatalf("wrong prompt: %s", req.Input.Native.Body)
+						t.Errorf("wrong prompt: %s", req.Input.Native.Body)
 					}
 					for _, ch := range tc.text {
 						event, _ := json.Marshal(map[string]any{"type": "response.output_text.delta", "delta": string(ch)})

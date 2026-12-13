@@ -7,6 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	"github.com/DevilGenius/airgate-core/ent/apikey"
 	"github.com/DevilGenius/airgate-core/internal/auth"
 )
@@ -87,7 +89,7 @@ func (s *Server) loadAPIKeyUsageSnapshot(c *gin.Context) (*apiKeyUsageSnapshot, 
 }
 
 func writeAPIKeyUsageAuthError(c *gin.Context, message string) {
-	c.JSON(http.StatusUnauthorized, gin.H{
+	httpjson.Write(c, http.StatusUnauthorized, gin.H{
 		"is_active": false,
 		"balance":   0,
 		"message":   message,
@@ -122,7 +124,7 @@ func (s *Server) handleAPIKeyUsage(c *gin.Context) {
 	if usage.InactiveReason != "" {
 		response["message"] = usage.InactiveReason
 	}
-	c.JSON(http.StatusOK, response)
+	httpjson.Write(c, http.StatusOK, response)
 }
 
 // handleNewAPICompatSubscription 响应 new-api 查询渠道总额度的兼容请求。
@@ -132,7 +134,7 @@ func (s *Server) handleNewAPICompatSubscription(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
+	httpjson.Write(c, http.StatusOK, gin.H{
 		"object":                "billing_subscription",
 		"has_payment_method":    true,
 		"soft_limit_usd":        usage.HardLimit,
@@ -149,7 +151,7 @@ func (s *Server) handleNewAPICompatUsage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
+	httpjson.Write(c, http.StatusOK, gin.H{
 		"object":      "list",
 		"total_usage": usage.UsedQuota * 100,
 	})

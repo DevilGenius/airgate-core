@@ -121,7 +121,7 @@ type PaginationInfo struct {
 	Total      int64     `json:"total"`
 	CreatedAt  time.Time `json:"created_at,omitempty"`
 	ExpiresAt  time.Time `json:"expires_at,omitempty"`
-	Refreshing bool      `json:"refreshing,omitempty"`
+	Refreshing bool      `json:"refreshing,omitzero"`
 }
 
 type PaginationRepository interface {
@@ -218,7 +218,7 @@ type TrendBucket struct {
 	CacheRead     int64   `json:"cache_read"`
 	ActualCost    float64 `json:"actual_cost"`
 	StandardCost  float64 `json:"standard_cost"`
-	BilledCost    float64 `json:"billed_cost,omitempty"`
+	BilledCost    float64 `json:"billed_cost,omitzero"`
 }
 
 // Repository 使用记录仓储接口。

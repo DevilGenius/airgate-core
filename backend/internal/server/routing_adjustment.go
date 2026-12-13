@@ -1,17 +1,17 @@
 package server
 
 import (
-	"encoding/json"
-	"io"
+	"encoding/json/v2"
 	"math/big"
 	"regexp"
 	"strings"
 
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/DevilGenius/airgate-core/internal/server/response"
-	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 )
 
 var adjustmentBase = regexp.MustCompile(`^(0|[1-9][0-9]{0,11})(\.[0-9]{1,12})?$`)
@@ -33,9 +33,7 @@ func (s *Server) routingAdjustment(confirm bool) gin.HandlerFunc {
 			Expected    *billing.Adjustment `json:"expected_delta"`
 		}
 		id := c.Param("request_id")
-		d := json.NewDecoder(c.Request.Body)
-		d.DisallowUnknownFields()
-		if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF || req.Version <= 0 || len(id) == 0 || len(id) > 128 || !adjustmentBase.MatchString(req.Base) {
+		if json.UnmarshalRead(c.Request.Body, &req, json.RejectUnknownMembers(true)) != nil || req.Version <= 0 || len(id) == 0 || len(id) > 128 || !adjustmentBase.MatchString(req.Base) {
 			response.BadRequest(c, "invalid adjustment identity or decimal amount")
 			return
 		}

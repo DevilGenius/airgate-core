@@ -6,9 +6,9 @@ type SetupStatusResp struct {
 	// EnvDB 当 DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME 全部由环境变量提供且实际可连通时填充
 	// 前端检测到此字段非 nil 时跳过数据库配置步骤；后端 install 时会忽略前端传入的 database 字段
 	// password 字段始终不返回，避免 wizard 页面在浏览器里能读出明文
-	EnvDB *EnvDBHint `json:"env_db,omitempty"`
+	EnvDB *EnvDBHint `json:"env_db,omitzero"`
 	// EnvRedis 当 REDIS_HOST/REDIS_PORT/REDIS_PASSWORD 全部由环境变量提供且实际可连通时填充
-	EnvRedis *EnvRedisHint `json:"env_redis,omitempty"`
+	EnvRedis *EnvRedisHint `json:"env_redis,omitzero"`
 }
 
 // EnvDBHint 环境变量预填的数据库配置（仅展示用，不含密码）

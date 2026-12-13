@@ -5,6 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	appuser "github.com/DevilGenius/airgate-core/internal/app/user"
 	corauth "github.com/DevilGenius/airgate-core/internal/auth"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
@@ -57,7 +59,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 	}
 
 	var req dto.UpdateProfileReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -82,7 +84,7 @@ func (h *UserHandler) UpdateBalanceAlert(c *gin.Context) {
 	var req struct {
 		Threshold float64 `json:"threshold"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -103,7 +105,7 @@ func (h *UserHandler) ChangePassword(c *gin.Context) {
 	}
 
 	var req dto.ChangePasswordReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -175,7 +177,7 @@ func (h *UserHandler) ListUsers(c *gin.Context) {
 // CreateUser 管理员创建用户。
 func (h *UserHandler) CreateUser(c *gin.Context) {
 	var req dto.CreateUserReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -211,7 +213,7 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 	}
 
 	var req dto.UpdateUserReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -245,7 +247,7 @@ func (h *UserHandler) AdjustBalance(c *gin.Context) {
 	}
 
 	var req dto.AdjustBalanceReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

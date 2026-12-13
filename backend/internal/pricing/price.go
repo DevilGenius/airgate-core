@@ -5,7 +5,7 @@ package pricing
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -39,7 +39,7 @@ type Spec struct {
 	Scheme   string   `json:"meter_scheme"`
 	Version  int      `json:"meter_scheme_version"`
 	Rates    []Rate   `json:"rates"`
-	Tiering  *Tiering `json:"tiering,omitempty"`
+	Tiering  *Tiering `json:"tiering,omitzero"`
 }
 
 // Tiering switches the entire attempt to a complete rate table, not marginal
@@ -83,7 +83,7 @@ func (p *Plan) SchemaDigest() string { return p.meter.digest }
 func MeterDigest(s metering.Scheme) string { return canonicalDigest(s.Canonical()) }
 
 func canonicalDigest(s metering.Scheme) string {
-	b, _ := json.Marshal(s)
+	b, _ := json.Marshal(s, json.Deterministic(true))
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

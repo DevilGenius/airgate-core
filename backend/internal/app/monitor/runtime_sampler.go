@@ -3,11 +3,12 @@ package monitor
 import (
 	"context"
 	stdsql "database/sql"
-	"github.com/redis/go-redis/v9"
 	"math"
 	"runtime"
 	"sync/atomic"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/lib/pq"
 
@@ -142,7 +143,7 @@ type RuntimeRedisStats struct {
 }
 
 type RuntimeProcessStats struct {
-	CPUPercent                        *float64 `json:"cpu_percent,omitempty"`
+	CPUPercent                        *float64 `json:"cpu_percent,omitzero"`
 	HeapAllocBytes                    uint64   `json:"heap_alloc_bytes"`
 	SysBytes                          uint64   `json:"sys_bytes"`
 	Goroutines                        int      `json:"goroutines"`

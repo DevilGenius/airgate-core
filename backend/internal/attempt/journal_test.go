@@ -1,10 +1,12 @@
 package attempt
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
@@ -34,6 +36,23 @@ func TestAttemptJournalPreservesExactCostsAndExcludesContinuation(t *testing.T) 
 	copy, err := prepareCompletion(r, result, cost, nil)
 	if err != nil || copy.Digest != c.Digest {
 		t.Fatal("completion digest unstable")
+	}
+}
+
+func TestStoredAttemptFailureRoundTrip(t *testing.T) {
+	const stored = `{"status":"failed","evidence":"rejected_before_execution","failure":{"Class":"rate_limited","Scope":"account","http_status":429,"RetryAfter":17000000001,"Message":"limited"}}`
+	var outcome recordedOutcome
+	if err := json.Unmarshal([]byte(stored), &outcome); err != nil {
+		t.Fatal(err)
+	}
+	want := execution.Failure{Class: execution.RateLimited, Scope: execution.ScopeAccount, HTTPStatus: 429, RetryAfter: 17*time.Second + time.Nanosecond, Message: "limited"}
+	if outcome.Failure == nil || *outcome.Failure != want {
+		t.Fatalf("lost stored rejection: %+v", outcome.Failure)
+	}
+	r, _, _ := journalFixture()
+	c, err := prepareCompletion(r, execution.Result{Status: outcome.Status, Evidence: outcome.Evidence, Failure: outcome.Failure}, nil, nil)
+	if err != nil || !strings.Contains(string(c.Outcome), `"RetryAfter":17000000001`) {
+		t.Fatalf("retry duration not persisted in nanoseconds: %s (%v)", c.Outcome, err)
 	}
 }
 

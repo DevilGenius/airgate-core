@@ -10,7 +10,7 @@ const (
 // MemberPriorityBatch uses request order for sequence assignment, never lock order.
 type MemberPriorityBatch struct {
 	AccountIDs []int64           `json:"account_ids"`
-	Pool       *string           `json:"pool,omitempty"`
+	Pool       *string           `json:"pool,omitzero"`
 	Priority   *int              `json:"priority"`
 	Offset     *int              `json:"priority_offset"`
 	Sequence   *PrioritySequence `json:"priority_sequence"`

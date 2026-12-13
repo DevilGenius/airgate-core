@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"io"
 	"math"
 	"net/http"
@@ -86,7 +86,7 @@ func TestLocalDashboardPerformance(t *testing.T) {
 			}
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 			_ = resp.Body.Close()
-			if err != nil || resp.StatusCode != http.StatusOK || !json.Valid(body) {
+			if err != nil || resp.StatusCode != http.StatusOK || !jsontext.Value(body).IsValid() {
 				t.Fatalf("local HTTP response invalid: status=%d", resp.StatusCode)
 			}
 			t.Logf("HTTP trend request %d: %s, bytes=%d", i+1, time.Since(started).Round(time.Millisecond), len(body))

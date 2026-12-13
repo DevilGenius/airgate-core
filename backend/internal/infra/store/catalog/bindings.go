@@ -3,12 +3,13 @@ package catalog
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 
-	rb "github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/lib/pq"
+
+	rb "github.com/DevilGenius/airgate-core/internal/routingbundle"
 )
 
 func (r *Repository) Bindings(ctx context.Context) ([]rb.GroupBinding, error) {

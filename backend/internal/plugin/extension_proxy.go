@@ -9,6 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	pb "github.com/DevilGenius/airgate-sdk/protocol/proto"
 	sdkgrpc "github.com/DevilGenius/airgate-sdk/runtimego/grpc"
 
@@ -173,24 +175,24 @@ func (ep *ExtensionProxy) handle(c *gin.Context, pluginName, subPath, entry stri
 
 	reference := ep.manager.GetInstance(pluginName)
 	if reference == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "extension 插件未找到或未运行"})
+		httpjson.Write(c, http.StatusNotFound, gin.H{"error": "extension 插件未找到或未运行"})
 		return
 	}
 	inst, release, acquireErr := reference.Acquire()
 	if acquireErr != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "plugin unavailable"})
+		httpjson.Write(c, http.StatusServiceUnavailable, gin.H{"error": "plugin unavailable"})
 		return
 	}
 	defer release()
 	ext := inst.Extension
 	if ext == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "extension 插件未找到或未运行"})
+		httpjson.Write(c, http.StatusNotFound, gin.H{"error": "extension 插件未找到或未运行"})
 		return
 	}
 
 	req, err := ep.buildProxyRequest(c, subPath, entry)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "读取请求体失败（可能超过大小限制）"})
+		httpjson.Write(c, http.StatusBadRequest, gin.H{"error": "读取请求体失败（可能超过大小限制）"})
 		return
 	}
 
@@ -206,7 +208,7 @@ func (ep *ExtensionProxy) handle(c *gin.Context, pluginName, subPath, entry stri
 		if entry == "admin" || entry == "user" {
 			msg = msg + ": " + err.Error()
 		}
-		c.JSON(http.StatusBadGateway, gin.H{"error": msg})
+		httpjson.Write(c, http.StatusBadGateway, gin.H{"error": msg})
 		return
 	}
 
@@ -243,7 +245,7 @@ func (ep *ExtensionProxy) handleStream(c *gin.Context, ext *sdkgrpc.ExtensionGRP
 		if entry == "admin" || entry == "user" {
 			msg = msg + ": " + err.Error()
 		}
-		c.JSON(http.StatusBadGateway, gin.H{"error": msg})
+		httpjson.Write(c, http.StatusBadGateway, gin.H{"error": msg})
 		return
 	}
 
@@ -252,7 +254,7 @@ func (ep *ExtensionProxy) handleStream(c *gin.Context, ext *sdkgrpc.ExtensionGRP
 		chunk, err := stream.Recv()
 		if err != nil {
 			if !headersSent {
-				c.JSON(http.StatusBadGateway, gin.H{"error": "extension 插件流式读取失败"})
+				httpjson.Write(c, http.StatusBadGateway, gin.H{"error": "extension 插件流式读取失败"})
 			}
 			return
 		}

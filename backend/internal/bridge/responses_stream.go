@@ -2,9 +2,11 @@ package bridge
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"slices"
 	"strings"
+
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 // Responses output_index counts all output items, not just calls. Some
@@ -26,7 +28,7 @@ type responseCalls struct {
 func (s *responseCalls) observe(m, item object, terminal bool) error {
 	index := int64(-1)
 	if v := m["output_index"]; v != nil {
-		n, ok := v.(json.Number)
+		n, ok := v.(protocol.JSONNumber)
 		if !ok {
 			return unsupported("output index")
 		}
@@ -160,7 +162,7 @@ func (r *Response) finishResponses(final object) error {
 		return 1
 	})
 	for _, item := range r.responseTools.items {
-		if !json.Valid(item.args) {
+		if !jsontext.Value(item.args).IsValid() {
 			return unsupported("incomplete tool arguments")
 		}
 		item.Arguments = string(item.args)

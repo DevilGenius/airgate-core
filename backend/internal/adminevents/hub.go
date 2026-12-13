@@ -22,7 +22,7 @@ type Event struct {
 	Type               string `json:"type"`
 	TS                 string `json:"ts"`
 	Seq                uint64 `json:"seq"`
-	AccountID          int    `json:"account_id,omitempty"`
+	AccountID          int    `json:"account_id,omitzero"`
 	CurrentConcurrency int    `json:"current_concurrency"`
 	Reason             string `json:"reason,omitempty"`
 	AccountPatch
@@ -30,7 +30,7 @@ type Event struct {
 	Family           string `json:"family,omitempty"`
 	FamilyUntil      string `json:"family_until,omitempty"`
 	FamilyReason     string `json:"family_reason,omitempty"`
-	FamilyDurationMs int64  `json:"family_duration_ms,omitempty"`
+	FamilyDurationMs int64  `json:"family_duration_ms,omitzero"`
 }
 
 // AccountPatch carries only changed, non-secret fields. Cognition distinguishes
@@ -39,13 +39,13 @@ type CognitionResult struct {
 	Degraded *bool `json:"degraded"`
 }
 type AccountPatch struct {
-	ModelDowngradeThreshold *float64 `json:"model_downgrade_threshold,omitempty"`
-	MaxConcurrency          *int     `json:"max_concurrency,omitempty"`
+	ModelDowngradeThreshold *float64 `json:"model_downgrade_threshold,omitzero"`
+	MaxConcurrency          *int     `json:"max_concurrency,omitzero"`
 
 	AccountState string           `json:"state,omitempty"`
-	StateUntil   *string          `json:"state_until,omitempty"`
-	ErrorMsg     *string          `json:"error_msg,omitempty"`
-	Cognition    *CognitionResult `json:"cognition,omitempty"`
+	StateUntil   *string          `json:"state_until,omitzero"`
+	ErrorMsg     *string          `json:"error_msg,omitzero"`
+	Cognition    *CognitionResult `json:"cognition,omitzero"`
 }
 
 func (p AccountPatch) Merge(next AccountPatch) AccountPatch {

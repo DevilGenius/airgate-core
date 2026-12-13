@@ -6,18 +6,20 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
 )
 
 // R 统一响应结构
 type R struct {
 	Code    int         `json:"code"`
-	Data    interface{} `json:"data,omitempty"`
+	Data    interface{} `json:"data,omitzero"`
 	Message string      `json:"message"`
 }
 
 // Success 返回成功响应
 func Success(c *gin.Context, data interface{}) {
-	c.JSON(http.StatusOK, R{
+	httpjson.Write(c, http.StatusOK, R{
 		Code:    0,
 		Data:    data,
 		Message: "ok",
@@ -26,7 +28,7 @@ func Success(c *gin.Context, data interface{}) {
 
 // Error 返回错误响应
 func Error(c *gin.Context, httpCode int, code int, msg string) {
-	c.JSON(httpCode, R{
+	httpjson.Write(c, httpCode, R{
 		Code:    code,
 		Message: msg,
 	})

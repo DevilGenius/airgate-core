@@ -2,7 +2,8 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -362,8 +363,8 @@ type hostProbeForwardRequest struct {
 type hostForwardRequest struct {
 	UserID         int64                  `json:"user_id"`
 	GroupID        int64                  `json:"group_id"`
-	APIKeyID       int64                  `json:"api_key_id,omitempty"`
-	TaskID         int64                  `json:"task_id,omitempty"`
+	APIKeyID       int64                  `json:"api_key_id,omitzero"`
+	TaskID         int64                  `json:"task_id,omitzero"`
 	UpstreamTaskID string                 `json:"upstream_task_id,omitempty"`
 	Model          string                 `json:"model"`
 	Method         string                 `json:"method"`
@@ -1283,7 +1284,7 @@ func hostForwardBody(raw interface{}) []byte {
 		return v
 	case string:
 		return []byte(v)
-	case json.RawMessage:
+	case jsontext.Value:
 		return []byte(v)
 	default:
 		body, _ := json.Marshal(v)

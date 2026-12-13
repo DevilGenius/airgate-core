@@ -2,10 +2,11 @@ package monitor
 
 import (
 	"bytes"
-	"encoding/json"
-	"github.com/DevilGenius/airgate-core/internal/requestmonitoring"
+	"encoding/json/v2"
 	"net/http"
 	"testing"
+
+	"github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 )
 
 func TestNativeTraceIsBoundedRedactedAndVersioned(t *testing.T) {

@@ -1,7 +1,8 @@
 package bridge
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -44,7 +45,7 @@ func TestToolNamesAreBijectiveAndRequestScoped(t *testing.T) {
 
 func TestMessagesStructuredToolDiscoveryAndMedia(t *testing.T) {
 	const body = `{"model":"agent","tools":[{"name":"read","defer_loading":true,"input_schema":{"type":"object"}},{"name":"hidden","custom":{"defer_loading":true},"input_schema":{"type":"object"}}],"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"search","content":[{"type":"tool_reference","tool_name":"read"},{"type":"text","text":"hidden"}]},{"type":"tool_result","tool_use_id":"a","is_error":true,"content":[{"type":"text","text":"failed"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}}]},{"type":"image","source":{"type":"url","url":"https://example.org/image.png"}}]}]}`
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal([]byte(body), &fields); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestParallelChoiceAndNonportableTools(t *testing.T) {
 		if c := obj(m["tool_choice"]); c["type"] != "auto" || c["disable_parallel_tool_use"] != !flag {
 			t.Fatal(m)
 		}
-		var fields map[string]json.RawMessage
+		var fields map[string]jsontext.Value
 		if err := json.Unmarshal(wire.Body, &fields); err != nil {
 			t.Fatal(err)
 		}

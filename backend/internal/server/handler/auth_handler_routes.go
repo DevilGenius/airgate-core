@@ -10,6 +10,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	appauth "github.com/DevilGenius/airgate-core/internal/app/auth"
 	"github.com/DevilGenius/airgate-core/internal/auth"
 	"github.com/DevilGenius/airgate-core/internal/infra/mailer"
@@ -20,7 +22,7 @@ import (
 // Login 用户登录。
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req dto.LoginReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -56,7 +58,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // LoginByAPIKey 使用 API Key 登录（仅能查看该 Key 的使用记录）。
 func (h *AuthHandler) LoginByAPIKey(c *gin.Context) {
 	var req dto.APIKeyLoginReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -128,7 +130,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	var req dto.RegisterReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -174,7 +176,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 // SendVerifyCode 发送邮箱验证码。
 func (h *AuthHandler) VerifyCode(c *gin.Context) {
 	var req dto.VerifyCodeReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -187,7 +189,7 @@ func (h *AuthHandler) VerifyCode(c *gin.Context) {
 
 func (h *AuthHandler) SendVerifyCode(c *gin.Context) {
 	var req dto.SendVerifyCodeReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

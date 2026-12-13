@@ -1,7 +1,8 @@
 package dto
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
 )
 
@@ -38,7 +39,7 @@ type MonitorEventResp struct {
 	Hash                string                 `json:"hash"`
 	Title               string                 `json:"title"`
 	Message             string                 `json:"message"`
-	AccountID           *int                   `json:"account_id,omitempty"`
+	AccountID           *int                   `json:"account_id,omitzero"`
 	AccountNameSnapshot string                 `json:"account_name_snapshot,omitempty"`
 	Platform            string                 `json:"platform,omitempty"`
 	PluginID            string                 `json:"plugin_id,omitempty"`
@@ -46,8 +47,8 @@ type MonitorEventResp struct {
 	ErrorCode           string                 `json:"error_code,omitempty"`
 	CreatedAt           string                 `json:"created_at"`
 	UpdatedAt           string                 `json:"updated_at"`
-	ResolvedAt          *string                `json:"resolved_at,omitempty"`
-	AutoResolveAt       *string                `json:"auto_resolve_at,omitempty"`
+	ResolvedAt          *string                `json:"resolved_at,omitzero"`
+	AutoResolveAt       *string                `json:"auto_resolve_at,omitzero"`
 	ExpiresAt           string                 `json:"expires_at"`
 	Detail              map[string]interface{} `json:"detail,omitempty"`
 }
@@ -62,7 +63,7 @@ type MonitorCursorResp struct {
 type MonitorListResp struct {
 	List       []MonitorEventResp `json:"list"`
 	HasMore    bool               `json:"has_more"`
-	NextCursor *MonitorCursorResp `json:"next_cursor,omitempty"`
+	NextCursor *MonitorCursorResp `json:"next_cursor,omitzero"`
 }
 
 // MonitorRequestListQuery describes admin request monitor event list filters.
@@ -107,22 +108,22 @@ type MonitorRequestEventResp struct {
 	Title               string                        `json:"title"`
 	Message             string                        `json:"message"`
 	RequestID           string                        `json:"request_id,omitempty"`
-	APIKeyID            *int                          `json:"api_key_id,omitempty"`
+	APIKeyID            *int                          `json:"api_key_id,omitzero"`
 	APIKeyNameSnapshot  string                        `json:"api_key_name_snapshot,omitempty"`
-	UserID              *int                          `json:"user_id,omitempty"`
+	UserID              *int                          `json:"user_id,omitzero"`
 	UserEmailSnapshot   string                        `json:"user_email_snapshot,omitempty"`
-	GroupID             *int                          `json:"group_id,omitempty"`
-	AccountID           *int                          `json:"account_id,omitempty"`
+	GroupID             *int                          `json:"group_id,omitzero"`
+	AccountID           *int                          `json:"account_id,omitzero"`
 	AccountNameSnapshot string                        `json:"account_name_snapshot,omitempty"`
 	Platform            string                        `json:"platform,omitempty"`
 	PluginID            string                        `json:"plugin_id,omitempty"`
 	Method              string                        `json:"method,omitempty"`
 	Endpoint            string                        `json:"endpoint,omitempty"`
 	Model               string                        `json:"model,omitempty"`
-	HTTPStatus          *int                          `json:"http_status,omitempty"`
-	UpstreamStatus      *int                          `json:"upstream_status,omitempty"`
+	HTTPStatus          *int                          `json:"http_status,omitzero"`
+	UpstreamStatus      *int                          `json:"upstream_status,omitzero"`
 	ErrorCode           string                        `json:"error_code,omitempty"`
-	DurationMS          int64                         `json:"duration_ms,omitempty"`
+	DurationMS          int64                         `json:"duration_ms,omitzero"`
 	CreatedAt           string                        `json:"created_at"`
 	ExpiresAt           string                        `json:"expires_at"`
 	Detail              map[string]interface{}        `json:"detail,omitempty"`
@@ -138,7 +139,7 @@ type MonitorRequestCursorResp struct {
 type MonitorRequestListResp struct {
 	List       []MonitorRequestEventResp `json:"list"`
 	HasMore    bool                      `json:"has_more"`
-	NextCursor *MonitorRequestCursorResp `json:"next_cursor,omitempty"`
+	NextCursor *MonitorRequestCursorResp `json:"next_cursor,omitzero"`
 }
 
 // MonitorRequestClearResp is returned after clearing request monitor rows.
@@ -162,16 +163,16 @@ type MonitorRuntimeFeatureUpdateReq struct {
 
 // MonitorRequestTraceResp is one verified, decompressed raw request trace.
 type MonitorRequestTraceResp struct {
-	Hash           string          `json:"hash"`
-	HashAlgorithm  string          `json:"hash_algorithm"`
-	SchemaVersion  int             `json:"schema_version"`
-	Encoding       string          `json:"encoding"`
-	RawSize        int64           `json:"raw_size"`
-	CompressedSize int64           `json:"compressed_size"`
-	SeenCount      int64           `json:"seen_count"`
-	FirstSeenAt    string          `json:"first_seen_at"`
-	LastSeenAt     string          `json:"last_seen_at"`
-	Payload        json.RawMessage `json:"payload"`
+	Hash           string         `json:"hash"`
+	HashAlgorithm  string         `json:"hash_algorithm"`
+	SchemaVersion  int            `json:"schema_version"`
+	Encoding       string         `json:"encoding"`
+	RawSize        int64          `json:"raw_size"`
+	CompressedSize int64          `json:"compressed_size"`
+	SeenCount      int64          `json:"seen_count"`
+	FirstSeenAt    string         `json:"first_seen_at"`
+	LastSeenAt     string         `json:"last_seen_at"`
+	Payload        jsontext.Value `json:"payload"`
 }
 
 // MonitorTypeCountResp is a grouped count row.

@@ -17,9 +17,9 @@ type SubscriptionResp struct {
 type SubscriptionProgressResp struct {
 	GroupID   int64        `json:"group_id"`
 	GroupName string       `json:"group_name"`
-	Daily     *UsageWindow `json:"daily,omitempty"`
-	Weekly    *UsageWindow `json:"weekly,omitempty"`
-	Monthly   *UsageWindow `json:"monthly,omitempty"`
+	Daily     *UsageWindow `json:"daily,omitzero"`
+	Weekly    *UsageWindow `json:"weekly,omitzero"`
+	Monthly   *UsageWindow `json:"monthly,omitzero"`
 }
 
 // UsageWindow 使用量窗口

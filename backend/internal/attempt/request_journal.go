@@ -4,7 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"math/big"
 	"time"
@@ -20,7 +21,7 @@ var ErrPendingSettlement = errors.New("usage recorded pending reconciliation")
 
 type RecordedAttempt struct {
 	ID, State               string
-	Identity, Outcome, Cost json.RawMessage
+	Identity, Outcome, Cost jsontext.Value
 }
 
 type RequestHistory struct {
@@ -85,7 +86,7 @@ func (j *DurableJournal) FinishRequest(ctx context.Context, record billing.Reque
 		Delivered []string
 		Completed bool
 		Failure   string
-	}{delivered, completed, failure})
+	}{delivered, completed, failure}, json.Deterministic(true))
 	if err != nil {
 		return err
 	}

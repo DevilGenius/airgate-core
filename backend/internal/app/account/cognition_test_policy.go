@@ -3,7 +3,8 @@ package account
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -92,8 +93,8 @@ func (w *cognitionResponseWriter) text() string {
 			continue
 		}
 		var event struct {
-			Type    string          `json:"type"`
-			Delta   json.RawMessage `json:"delta"`
+			Type    string         `json:"type"`
+			Delta   jsontext.Value `json:"delta"`
 			Choices []struct {
 				Index int `json:"index"`
 				Delta struct {

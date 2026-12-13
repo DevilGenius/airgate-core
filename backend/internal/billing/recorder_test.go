@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"reflect"
 	"strings"
@@ -543,7 +544,11 @@ func TestRecorderHelperBranches(t *testing.T) {
 		t.Fatalf("validateUsageRecordForInsert valid: %v", err)
 	}
 
-	if value, err := usageMetadataValue(nil); err != nil || value != nil {
+	var absent map[string]string
+	if err := json.Unmarshal([]byte("null"), &absent); err != nil || absent != nil {
+		t.Fatalf("stored JSON null should remain absent: %v (%v)", absent, err)
+	}
+	if value, err := usageMetadataValue(absent); err != nil || value != nil {
 		t.Fatalf("empty metadata = (%#v, %v), want nil nil", value, err)
 	}
 	value, err := usageMetadataValue(map[string]string{"trace": "abc"})

@@ -312,7 +312,7 @@ vet: ## 静态分析
 	@cd $(BACKEND_DIR) && $(GO) vet ./...
 
 verify-ent: ## 验证 Ent 生成代码是否最新
-	@cd $(BACKEND_DIR) && GOWORK=off go run entgo.io/ent/cmd/ent generate ./ent/schema
+	@cd $(BACKEND_DIR) && GOWORK=off $(GO) generate ./ent
 	@cd $(BACKEND_DIR) && \
 	if ! git diff --quiet ent/; then \
 		echo "❌ Ent 生成代码不一致，请运行: make ent"; \

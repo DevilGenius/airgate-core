@@ -2,7 +2,8 @@ package routingbundle
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -210,7 +211,7 @@ func (d *Discovery) ModelInterfaces(target Route, m Model, selected protocol.ID)
 	}
 	var model, override protocol.Capabilities
 	for _, entry := range []struct {
-		raw json.RawMessage
+		raw jsontext.Value
 		dst *protocol.Capabilities
 	}{{m.Capabilities, &model}, {target.CapabilityOverrides, &override}} {
 		if len(entry.raw) == 0 {

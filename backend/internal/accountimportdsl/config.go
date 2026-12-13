@@ -1,11 +1,10 @@
 package accountimportdsl
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"strconv"
 	"strings"
@@ -13,6 +12,8 @@ import (
 	appaccount "github.com/DevilGenius/airgate-core/internal/app/account"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
 	"github.com/DevilGenius/airgate-core/internal/plantype"
+
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 const (
@@ -30,7 +31,7 @@ type Config struct {
 
 type Rule struct {
 	Name    string      `json:"name"`
-	Enabled *bool       `json:"enabled,omitempty"`
+	Enabled *bool       `json:"enabled,omitzero"`
 	When    []Condition `json:"when"`
 	Set     Assignment  `json:"set"`
 }
@@ -43,32 +44,30 @@ type Condition struct {
 }
 
 type Assignment struct {
-	MaxConcurrency  *int                             `json:"max_concurrency,omitempty"`
+	MaxConcurrency  *int                             `json:"max_concurrency,omitzero"`
 	GroupIDs        []int64                          `json:"group_ids,omitempty"`
 	GroupPools      []appaccount.ImportGroupPool     `json:"group_pools,omitempty"`
 	GroupPriorities []appaccount.ImportGroupPriority `json:"group_priorities,omitempty"`
-	ProxyID         *int64                           `json:"proxy_id,omitempty"`
-	ProxySlot       *ProxySlotAssignment             `json:"proxy_slot,omitempty"`
+	ProxyID         *int64                           `json:"proxy_id,omitzero"`
+	ProxySlot       *ProxySlotAssignment             `json:"proxy_slot,omitzero"`
 	// 模型降级阈值始终应用：0 表示关闭，0～1 之间的其它值表示开启。
 	ModelDowngradeThreshold float64 `json:"model_downgrade_threshold"`
 }
 
-// UnmarshalJSON keeps model_downgrade_threshold required and non-null while
+// UnmarshalJSONFrom keeps model_downgrade_threshold required and non-null while
 // preserving value semantics in the runtime Assignment type.
-func (a *Assignment) UnmarshalJSON(data []byte) error {
+func (a *Assignment) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	type assignmentWire struct {
-		MaxConcurrency          *int                             `json:"max_concurrency,omitempty"`
+		MaxConcurrency          *int                             `json:"max_concurrency,omitzero"`
 		GroupIDs                []int64                          `json:"group_ids,omitempty"`
 		GroupPools              []appaccount.ImportGroupPool     `json:"group_pools,omitempty"`
 		GroupPriorities         []appaccount.ImportGroupPriority `json:"group_priorities,omitempty"`
-		ProxyID                 *int64                           `json:"proxy_id,omitempty"`
-		ProxySlot               *ProxySlotAssignment             `json:"proxy_slot,omitempty"`
+		ProxyID                 *int64                           `json:"proxy_id,omitzero"`
+		ProxySlot               *ProxySlotAssignment             `json:"proxy_slot,omitzero"`
 		ModelDowngradeThreshold *float64                         `json:"model_downgrade_threshold"`
 	}
 	var wire assignmentWire
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&wire); err != nil {
+	if err := json.UnmarshalDecode(dec, &wire, json.RejectUnknownMembers(true)); err != nil {
 		return err
 	}
 	if wire.ModelDowngradeThreshold == nil {
@@ -91,9 +90,12 @@ type ProxySlotAssignment struct {
 	Value  *int
 }
 
-func (p *ProxySlotAssignment) UnmarshalJSON(data []byte) error {
-	var random string
-	if err := json.Unmarshal(data, &random); err == nil {
+func (p *ProxySlotAssignment) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() == jsontext.KindString {
+		var random string
+		if err := json.UnmarshalDecode(dec, &random); err != nil {
+			return err
+		}
 		if strings.EqualFold(strings.TrimSpace(random), appproxy.AssignmentRandom) {
 			p.Random = true
 			p.Value = nil
@@ -102,7 +104,7 @@ func (p *ProxySlotAssignment) UnmarshalJSON(data []byte) error {
 		return errors.New("proxy_slot 字符串只能是 random")
 	}
 	var value int
-	if err := json.Unmarshal(data, &value); err != nil || value < 0 || value > appproxy.MaxSlot {
+	if err := json.UnmarshalDecode(dec, &value); err != nil || value < 0 || value > appproxy.MaxSlot {
 		return errors.New("proxy_slot 必须是 random 或 0～65535 的整数")
 	}
 	p.Random = false
@@ -110,14 +112,11 @@ func (p *ProxySlotAssignment) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (p ProxySlotAssignment) MarshalJSON() ([]byte, error) {
+func (p ProxySlotAssignment) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if p.Random {
-		return json.Marshal(appproxy.AssignmentRandom)
+		return enc.WriteToken(jsontext.String(appproxy.AssignmentRandom))
 	}
-	if p.Value == nil {
-		return []byte("null"), nil
-	}
-	return json.Marshal(*p.Value)
+	return json.MarshalEncode(enc, p.Value)
 }
 
 func Parse(raw string) (Config, error) {
@@ -127,29 +126,14 @@ func Parse(raw string) (Config, error) {
 	if strings.TrimSpace(raw) == "" {
 		raw = DefaultConfigJSON
 	}
-	decoder := json.NewDecoder(bytes.NewBufferString(raw))
-	decoder.DisallowUnknownFields()
 	var config Config
-	if err := decoder.Decode(&config); err != nil {
+	if err := json.Unmarshal([]byte(raw), &config, json.RejectUnknownMembers(true)); err != nil {
 		return Config{}, fmt.Errorf("导入配置 JSON 无效: %w", err)
-	}
-	if err := ensureJSONEOF(decoder); err != nil {
-		return Config{}, err
 	}
 	if err := config.Validate(); err != nil {
 		return Config{}, err
 	}
 	return config, nil
-}
-
-func ensureJSONEOF(decoder *json.Decoder) error {
-	var trailing any
-	if err := decoder.Decode(&trailing); errors.Is(err, io.EOF) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("导入配置 JSON 无效: %w", err)
-	}
-	return errors.New("导入配置只能包含一个 JSON 对象")
 }
 
 func (c Config) Validate() error {
@@ -305,7 +289,7 @@ func fieldValue(item appaccount.CreateInput, field string) string {
 			return strconv.Itoa(typed)
 		case int64:
 			return strconv.FormatInt(typed, 10)
-		case json.Number:
+		case protocol.JSONNumber:
 			return typed.String()
 		}
 	}

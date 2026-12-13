@@ -3,7 +3,7 @@ package account
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/DevilGenius/airgate-sdk/protocol"
 
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
@@ -967,7 +969,7 @@ func usageNumber(value any) (float64, bool) {
 		return float64(v), true
 	case int32:
 		return float64(v), true
-	case json.Number:
+	case protocol.JSONNumber:
 		n, err := v.Float64()
 		return n, err == nil
 	default:

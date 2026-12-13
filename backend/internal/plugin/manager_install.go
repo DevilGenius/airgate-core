@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"log/slog"
@@ -197,7 +197,7 @@ func fetchGithubReleaseByURL(ctx context.Context, apiURL string) (githubRelease,
 	}
 
 	var release githubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &release); err != nil {
 		return githubRelease{}, resp.StatusCode, fmt.Errorf("解析 Release 数据失败: %w", err)
 	}
 	return release, resp.StatusCode, nil

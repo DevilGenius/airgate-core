@@ -3,6 +3,8 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	appsubscription "github.com/DevilGenius/airgate-core/internal/app/subscription"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
 	"github.com/DevilGenius/airgate-core/internal/server/response"
@@ -116,7 +118,7 @@ func (h *SubscriptionHandler) AdminListSubscriptions(c *gin.Context) {
 // AdminAssign 管理员分配订阅。
 func (h *SubscriptionHandler) AdminAssign(c *gin.Context) {
 	var req dto.AssignSubscriptionReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -138,7 +140,7 @@ func (h *SubscriptionHandler) AdminAssign(c *gin.Context) {
 // AdminBulkAssign 管理员批量分配订阅。
 func (h *SubscriptionHandler) AdminBulkAssign(c *gin.Context) {
 	var req dto.BulkAssignReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -171,7 +173,7 @@ func (h *SubscriptionHandler) AdminAdjust(c *gin.Context) {
 	}
 
 	var req dto.AdjustSubscriptionReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

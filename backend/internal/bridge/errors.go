@@ -1,7 +1,7 @@
 package bridge
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )

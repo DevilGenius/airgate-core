@@ -15,7 +15,7 @@ type APIKeyLoginReq struct {
 type LoginResp struct {
 	Token      string   `json:"token"`
 	User       UserResp `json:"user"`
-	APIKeyID   int64    `json:"api_key_id,omitempty"`
+	APIKeyID   int64    `json:"api_key_id,omitzero"`
 	APIKeyName string   `json:"api_key_name,omitempty"`
 }
 

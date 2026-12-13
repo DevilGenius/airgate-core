@@ -35,7 +35,7 @@ type ExecutionAttempt struct {
 	Evidence       string              `json:"evidence"`
 	FailureClass   string              `json:"failure_class,omitempty"`
 	FailureScope   string              `json:"failure_scope,omitempty"`
-	HTTPStatus     int                 `json:"upstream_status,omitempty"`
+	HTTPStatus     int                 `json:"upstream_status,omitzero"`
 	Timing         execution.Timing    `json:"timing"`
 	MeterState     string              `json:"meter_state"`
 	MeterScheme    string              `json:"meter_scheme,omitempty"`

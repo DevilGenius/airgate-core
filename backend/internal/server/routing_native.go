@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"log/slog"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/auth"
@@ -73,7 +76,7 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		for _, model := range snapshot.NativeModels() {
 			data = append(data, gin.H{"id": model, "object": "model", "owned_by": "airgate"})
 		}
-		c.JSON(200, gin.H{"object": "list", "data": data})
+		httpjson.Write(c, 200, gin.H{"object": "list", "data": data})
 		return 200
 	}
 	o.event.Stage = "interface"
@@ -126,7 +129,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	defer func() { o.event.OutputWritten = call.writer.Written() }()
 	o.event.BundleID = snapshot.ID()
 	o.event.Operation = string(iface.Operation)
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if json.Unmarshal(body, &fields) != nil {
 		return 400, "invalid JSON request"
 	}
@@ -230,7 +233,7 @@ func classifyNativeFailure(result execution.Result, err, bridgeErr error) (int, 
 	return http.StatusBadGateway, "native execution failed; inspect request diagnostics"
 }
 
-func nativeEffort(fields map[string]json.RawMessage, id protocol.ID) (string, error) {
+func nativeEffort(fields map[string]jsontext.Value, id protocol.ID) (string, error) {
 	value, err := bridge.ReadEffort(id, fields)
 	if err != nil {
 		return "", err
@@ -324,6 +327,22 @@ func (s *nativeHTTPSink) Complete() error {
 	}
 	return nil
 }
+
+// sseFrameEnd returns the exclusive end of the first LF or CRLF frame.
+func sseFrameEnd(data []byte, start int) int {
+	for start < len(data) {
+		n := bytes.IndexByte(data[start:], '\n')
+		if n < 0 {
+			break
+		}
+		start += n + 1
+		if bytes.HasSuffix(data[:start], []byte("\n\n")) || bytes.HasSuffix(data[:start], []byte("\r\n\r\n")) {
+			return start
+		}
+	}
+	return -1
+}
+
 func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -341,46 +360,76 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 	if s.resolver != nil && s.bridge == nil && s.resolver.Upstream != s.resolver.Interface.Protocol {
 		s.bridge = &bridge.Response{From: s.resolver.Upstream, To: s.resolver.Interface.Protocol, Model: s.model, Names: s.resolver.ToolNames}
 	}
-	if !s.stream {
-		if s.Committed() {
-			return errors.New("multiple nonstream response documents")
-		}
-		s.pending = append(s.pending, out.Native.Data...)
-		if len(s.pending) > 32<<20 {
-			return errors.New("native JSON exceeds limit")
-		}
-		// gRPC chunks are transport fragments, not complete JSON documents.
-		if !json.Valid(s.pending) {
-			return nil
-		}
-		var data []byte
-		var err error
-		if s.bridge != nil {
-			data, err = s.bridge.JSON(s.pending)
-		} else {
-			data, err = bridge.RewriteModel(s.pending, s.model)
-		}
-		if err != nil {
-			return err
-		}
-		s.pending = nil
-		s.terminal = data
+	if s.stream {
+		return s.emitFrames(out.Native.Data)
+	}
+	return s.emitDocument(out.Native.Data)
+}
+
+func (s *nativeHTTPSink) emitDocument(chunk []byte) error {
+	if s.Committed() {
+		return errors.New("multiple nonstream response documents")
+	}
+	if len(chunk) > (32<<20)-len(s.pending) {
+		return errors.New("native JSON exceeds limit")
+	}
+	// Only try decoding at a possible object boundary. Text or base64 fields
+	// may span many transport fragments, none of which need rescanning.
+	if !bytes.HasSuffix(bytes.TrimRight(chunk, " \t\r\n"), []byte("}")) {
+		s.pending = append(s.pending, chunk...)
 		return nil
 	}
-	s.pending = append(s.pending, out.Native.Data...)
-	for {
-		end, width := bytes.Index(s.pending, []byte("\n\n")), 2
-		if crlf := bytes.Index(s.pending, []byte("\r\n\r\n")); crlf >= 0 && (end < 0 || crlf < end) {
-			end, width = crlf, 4
+	document := chunk
+	if len(s.pending) > 0 {
+		document = append(s.pending, chunk...)
+	}
+	var data []byte
+	var err error
+	if s.bridge != nil {
+		data, err = s.bridge.JSON(document)
+	} else {
+		data, err = bridge.RewriteModel(document, s.model)
+	}
+	if err != nil {
+		// The brace may have ended a nested object or occurred inside a string.
+		if jsontext.Value(document).IsValid() {
+			return err
 		}
-		if end < 0 && len(s.pending) > generation.MaxSSEFrame || end+width > generation.MaxSSEFrame {
+		if len(s.pending) == 0 {
+			document = bytes.Clone(chunk)
+		}
+		s.pending = document
+		return nil
+	}
+	s.pending = nil
+	s.terminal = data
+	return nil
+}
+
+func (s *nativeHTTPSink) emitFrames(remaining []byte) error {
+	// Only new bytes can complete a delimiter. Its prefix may be in pending.
+	scan := len(s.pending)
+	if scan > 0 {
+		remaining = append(s.pending, remaining...)
+		s.pending = nil
+	}
+	for len(remaining) > 0 {
+		end := sseFrameEnd(remaining, scan)
+		if end > generation.MaxSSEFrame || end < 0 && len(remaining) > generation.MaxSSEFrame {
 			return errors.New("native SSE frame exceeds limit")
 		}
 		if end < 0 {
+			// Only incomplete frames outlive this Emit call. Borrow complete frames
+			// from the transport and never retain its buffer across calls.
+			if scan == 0 {
+				remaining = bytes.Clone(remaining)
+			}
+			s.pending = remaining
 			return nil
 		}
-		frame := s.pending[:end+width]
-		s.pending = s.pending[end+width:]
+		frame := remaining[:end]
+		remaining = remaining[end:]
+		scan = 0
 		var data []byte
 		var err error
 		var terminal bool
@@ -407,4 +456,5 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 			return err
 		}
 	}
+	return nil
 }

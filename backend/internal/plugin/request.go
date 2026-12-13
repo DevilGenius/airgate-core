@@ -2,7 +2,8 @@ package plugin
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 
 	"fmt"
 	"io"
@@ -65,7 +66,7 @@ func mergeSignals(dst *continuationSignals, src continuationSignals) {
 	dst.hasCompactionReplay = dst.hasCompactionReplay || src.hasCompactionReplay
 }
 
-func analyzeResponsesInputSignals(raw json.RawMessage) continuationSignals {
+func analyzeResponsesInputSignals(raw jsontext.Value) continuationSignals {
 	var signals continuationSignals
 	if len(raw) == 0 {
 		return signals
@@ -107,7 +108,7 @@ func analyzeResponsesInputItemSignals(item map[string]any, signals *continuation
 	}
 }
 
-func analyzeMessagesSignals(raw json.RawMessage) continuationSignals {
+func analyzeMessagesSignals(raw jsontext.Value) continuationSignals {
 	var signals continuationSignals
 	if len(raw) == 0 {
 		return signals

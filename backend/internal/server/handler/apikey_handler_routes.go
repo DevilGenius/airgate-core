@@ -3,6 +3,8 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	appapikey "github.com/DevilGenius/airgate-core/internal/app/apikey"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
 	"github.com/DevilGenius/airgate-core/internal/server/response"
@@ -81,7 +83,7 @@ func (h *APIKeyHandler) CreateKey(c *gin.Context) {
 	}
 
 	var req dto.CreateAPIKeyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -126,7 +128,7 @@ func (h *APIKeyHandler) UpdateKey(c *gin.Context) {
 	}
 
 	var req dto.UpdateAPIKeyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -192,7 +194,7 @@ func (h *APIKeyHandler) AdminUpdateKey(c *gin.Context) {
 	}
 
 	var req dto.AdminUpdateAPIKeyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

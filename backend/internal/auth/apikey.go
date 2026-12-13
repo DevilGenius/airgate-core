@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -96,7 +96,7 @@ const (
 )
 
 type apiKeyRedisEntry struct {
-	Info *APIKeyInfo `json:"info,omitempty"`
+	Info *APIKeyInfo `json:"info,omitzero"`
 	Err  string      `json:"err,omitempty"`
 }
 

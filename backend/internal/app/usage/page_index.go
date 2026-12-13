@@ -3,7 +3,8 @@ package usage
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -105,7 +106,7 @@ func (p *PageIndex) Page(page, size int) ([]int64, int) {
 func encodePageIndex(p *PageIndex) ([]byte, error) {
 	var out bytes.Buffer
 	writer := gzip.NewWriter(&out)
-	if err := json.NewEncoder(writer).Encode(p); err != nil {
+	if err := json.MarshalEncode(jsontext.NewEncoder(writer), p); err != nil {
 		_ = writer.Close()
 		return nil, err
 	}

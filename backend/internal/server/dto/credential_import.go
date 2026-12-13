@@ -4,7 +4,7 @@ package dto
 type CompatibleAccountImportIssueResp struct {
 	Stage   string `json:"stage"`
 	File    string `json:"file,omitempty"`
-	Index   *int   `json:"index,omitempty"`
+	Index   *int   `json:"index,omitzero"`
 	Name    string `json:"name,omitempty"`
 	Level   string `json:"level"`
 	Message string `json:"message"`

@@ -2,7 +2,8 @@ package bridge
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"strings"
 	"testing"
@@ -101,7 +102,7 @@ func TestStreamMatrix(t *testing.T) {
 					}
 				}
 				for line := range strings.SplitSeq(result.String(), "\n") {
-					if strings.HasPrefix(line, "data: ") && line != "data: [DONE]" && !json.Valid([]byte(line[6:])) {
+					if strings.HasPrefix(line, "data: ") && line != "data: [DONE]" && !jsontext.Value(line[6:]).IsValid() {
 						t.Fatal(line)
 					}
 				}
@@ -112,7 +113,7 @@ func TestStreamMatrix(t *testing.T) {
 
 func TestNormalizeAndRejectLossyHistory(t *testing.T) {
 	raw := []byte(`{"model":"m","vendor":true,"messages":[{"role":"user","content":"a"}],"max_tokens":22}`)
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestResponsesIncludeAcrossProtocols(t *testing.T) {
 func TestNormalizeNullableLimitsBeforeConverting(t *testing.T) {
 	for _, id := range []protocol.ID{"chat", "responses", "messages"} {
 		body := []byte(`{"model":"m","input":"hello","max_output_tokens":null,"max_completion_tokens":17,"max_tokens":null}`)
-		var fields map[string]json.RawMessage
+		var fields map[string]jsontext.Value
 		if err := json.Unmarshal(body, &fields); err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +166,7 @@ func TestNormalizeNullableLimitsBeforeConverting(t *testing.T) {
 		if err != nil || string(fields[key]) != "17" || bytes.Contains(wire, []byte("null")) {
 			t.Fatal(id, string(wire), err)
 		}
-		fields = map[string]json.RawMessage{"max_tokens": json.RawMessage(`42`), "max_completion_tokens": json.RawMessage(`17`)}
+		fields = map[string]jsontext.Value{"max_tokens": jsontext.Value(`42`), "max_completion_tokens": jsontext.Value(`17`)}
 		if _, err := Normalize(id, nil, fields); err == nil {
 			t.Fatal(id, "accepted ambiguous limit")
 		}

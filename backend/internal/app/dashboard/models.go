@@ -114,13 +114,13 @@ type TrendQuery struct {
 
 // Trend 表示仪表盘趋势结果。
 type Trend struct {
-	ModelDistribution   []ModelStats
-	UserRanking         []UserRanking
-	AccountDistribution []DistributionStats
-	GroupDistribution   []DistributionStats
-	TokenTrend          []TimeBucket
-	TopUsers            []UserTrend
-	TopAPIKeys          []APIKeyTrend
+	ModelDistribution   []ModelStats        `json:",omitzero"`
+	UserRanking         []UserRanking       `json:",omitzero"`
+	AccountDistribution []DistributionStats `json:",omitzero"`
+	GroupDistribution   []DistributionStats `json:",omitzero"`
+	TokenTrend          []TimeBucket        `json:",omitzero"`
+	TopUsers            []UserTrend         `json:",omitzero"`
+	TopAPIKeys          []APIKeyTrend       `json:",omitzero"`
 }
 
 // DistributionSnapshot 表示小时汇总中按上游凭证和分组聚合的统计。

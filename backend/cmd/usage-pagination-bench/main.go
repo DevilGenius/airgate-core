@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"flag"
 	"fmt"
 	"io"
@@ -42,7 +43,7 @@ type metadata struct {
 	Refreshing bool      `json:"refreshing"`
 }
 
-var output = json.NewEncoder(os.Stdout)
+var output = jsontext.NewEncoder(os.Stdout)
 
 func must(err error) {
 	if err != nil {
@@ -115,9 +116,9 @@ func main() {
 			return time.Since(start), body, response.StatusCode
 		}
 		var envelope struct {
-			Code    int             `json:"code"`
-			Data    json.RawMessage `json:"data"`
-			Message string          `json:"message"`
+			Code    int            `json:"code"`
+			Data    jsontext.Value `json:"data"`
+			Message string         `json:"message"`
 		}
 		must(json.Unmarshal(body, &envelope))
 		if envelope.Code != 0 {
@@ -134,7 +135,7 @@ func main() {
 	var live page
 	duration, body, status := get(endpoint, params, &live)
 	check(status, body)
-	must(output.Encode(map[string]any{"case": "latest", "role": *role, "key": *key, "model": *model, "duration_ms": float64(duration.Microseconds()) / 1000, "rows": len(live.List)}))
+	must(json.MarshalEncode(output, map[string]any{"case": "latest", "role": *role, "key": *key, "model": *model, "duration_ms": float64(duration.Microseconds()) / 1000, "rows": len(live.List)}))
 	started := time.Now()
 	var meta metadata
 	if *refresh {
@@ -159,7 +160,7 @@ func main() {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	must(output.Encode(map[string]any{"case": "metadata", "role": *role, "key": *key, "model": *model, "prepare_ms": float64(time.Since(started).Microseconds()) / 1000, "total": meta.Total, "snapshot_at": meta.CreatedAt}))
+	must(json.MarshalEncode(output, map[string]any{"case": "metadata", "role": *role, "key": *key, "model": *model, "prepare_ms": float64(time.Since(started).Microseconds()) / 1000, "total": meta.Total, "snapshot_at": meta.CreatedAt}))
 	last := max(1, int((meta.Total+19)/20))
 	middle := max(1, last/2)
 	params.Del("refresh_pagination")
@@ -195,7 +196,7 @@ func main() {
 					panic("pinned page shifted")
 				}
 			}
-			must(output.Encode(map[string]any{"case": "page", "role": *role, "key": *key, "model": *model, "page": target, "repeat": repeat, "duration_ms": float64(duration.Microseconds()) / 1000, "rows": len(ids)}))
+			must(json.MarshalEncode(output, map[string]any{"case": "page", "role": *role, "key": *key, "model": *model, "page": target, "repeat": repeat, "duration_ms": float64(duration.Microseconds()) / 1000, "rows": len(ids)}))
 		}
 	}
 	if *verify {
@@ -218,7 +219,7 @@ func main() {
 		if count != meta.Total {
 			panic(fmt.Sprintf("count=%d index=%d", count, meta.Total))
 		}
-		must(output.Encode(map[string]any{"case": "verified_count", "role": *role, "total": count, "duration_ms": float64(time.Since(started).Microseconds()) / 1000}))
+		must(json.MarshalEncode(output, map[string]any{"case": "verified_count", "role": *role, "total": count, "duration_ms": float64(time.Since(started).Microseconds()) / 1000}))
 		started = time.Now()
 		rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT id FROM usage_logs WHERE %s ORDER BY id DESC OFFSET %d LIMIT 20", predicates, (middle-1)*20), args...)
 		must(err)
@@ -233,7 +234,7 @@ func main() {
 		if !reflect.DeepEqual(want, middleIDs) {
 			panic(fmt.Sprintf("deep page mismatch got=%v expected=%v", middleIDs, want))
 		}
-		must(output.Encode(map[string]any{"case": "verified_deep_offset", "role": *role, "page": middle, "duration_ms": float64(time.Since(started).Microseconds()) / 1000}))
+		must(json.MarshalEncode(output, map[string]any{"case": "verified_deep_offset", "role": *role, "page": middle, "duration_ms": float64(time.Since(started).Microseconds()) / 1000}))
 	}
 	if *concurrency > 0 {
 		samples := make([]float64, *requests)
@@ -267,7 +268,7 @@ func main() {
 		workers.Wait()
 		wall := time.Since(started)
 		sort.Float64s(samples)
-		must(output.Encode(map[string]any{"case": "concurrent_pages", "role": *role, "readers": *concurrency, "requests": *requests, "p50_ms": samples[len(samples)/2], "p95_ms": samples[(len(samples)-1)*95/100], "max_ms": samples[len(samples)-1], "requests_per_second": float64(*requests) / wall.Seconds()}))
+		must(json.MarshalEncode(output, map[string]any{"case": "concurrent_pages", "role": *role, "readers": *concurrency, "requests": *requests, "p50_ms": samples[len(samples)/2], "p95_ms": samples[(len(samples)-1)*95/100], "max_ms": samples[len(samples)-1], "requests_per_second": float64(*requests) / wall.Seconds()}))
 	}
 	params.Set("model", "different-filter")
 	params.Set("page", "2")
@@ -275,5 +276,5 @@ func main() {
 	if status != 409 {
 		panic(fmt.Sprintf("changed filter accepted snapshot: HTTP %d %s", status, body))
 	}
-	must(output.Encode(map[string]any{"case": "filter_binding_verified", "role": *role}))
+	must(json.MarshalEncode(output, map[string]any{"case": "filter_binding_verified", "role": *role}))
 }

@@ -2,7 +2,7 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"net/http"
 
 	"strings"
@@ -149,7 +149,7 @@ func TestHostForwardPureHelpers(t *testing.T) {
 	if got := string(hostForwardBody("text")); got != "text" {
 		t.Fatalf("string body = %q", got)
 	}
-	if got := string(hostForwardBody(json.RawMessage(`{"ok":true}`))); got != `{"ok":true}` {
+	if got := string(hostForwardBody(jsontext.Value(`{"ok":true}`))); got != `{"ok":true}` {
 		t.Fatalf("raw body = %q", got)
 	}
 	if got := string(hostForwardBody(map[string]any{"ok": true})); got != `{"ok":true}` {

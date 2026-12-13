@@ -2,7 +2,7 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"os"
@@ -46,7 +46,7 @@ func TestLocalGatewayGenerationReload(t *testing.T) {
 			t.Fatalf("%s: HTTP %d", path, resp.StatusCode)
 		}
 		if decode != nil {
-			if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(decode); err != nil {
+			if err := json.UnmarshalRead(io.LimitReader(resp.Body, 2<<20), decode); err != nil {
 				t.Fatal(err)
 			}
 		} else {

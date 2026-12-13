@@ -3,7 +3,8 @@ package accountcredentials
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -48,13 +49,13 @@ func UpdateAutomatic(ctx context.Context, db *ent.Client, id int, patch map[stri
 		if emailEqual && maps.Equal(credentials, current.Credentials) {
 			return current, nil
 		}
-		previous, err := json.Marshal(current.Credentials)
+		previous, err := json.Marshal(current.Credentials, json.Deterministic(true))
 		if err != nil {
 			return nil, err
 		}
 		builder := accountscope.UpdateOneID(db, id).
 			Where(func(selector *sql.Selector) {
-				selector.Where(sql.EQ(entaccount.FieldCredentials, json.RawMessage(previous)))
+				selector.Where(sql.EQ(entaccount.FieldCredentials, jsontext.Value(previous)))
 			}).SetCredentials(credentials)
 		if current.Email == nil {
 			builder.Where(entaccount.EmailIsNil())

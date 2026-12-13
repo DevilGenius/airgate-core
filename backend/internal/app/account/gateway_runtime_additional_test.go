@@ -2,7 +2,7 @@ package account
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"net"
 	"net/http"
@@ -448,8 +448,9 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 		models:   []sdk.ModelInfo{{ID: "gpt-test"}},
 		execute: func(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
 			var body struct {
-				Model, Input string
-				Stream       bool
+				Model  string `json:"model"`
+				Input  string `json:"input"`
+				Stream bool   `json:"stream"`
 			}
 			if json.Unmarshal(req.Input.Native.Body, &body) != nil || body.Model != "gpt-test" || !body.Stream || body.Input != "hi" || req.Protocol != "responses" || req.Account.ID != "11" || req.Model != "gpt-test" {
 				t.Error("unexpected probe request")

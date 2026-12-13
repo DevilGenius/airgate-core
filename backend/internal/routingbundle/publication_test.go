@@ -2,7 +2,8 @@ package routingbundle
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"testing"
 
@@ -166,6 +167,16 @@ func TestDraftPublicationRequiresValidOperation(t *testing.T) {
 		t.Fatal("invalid operation accepted")
 	}
 }
+func TestCanonicalJSONPreservesLargeIDsAndSortsNestedObjects(t *testing.T) {
+	got, err := canonical([]byte(`{ "z": 1, "a": {"z": 9007199254740993, "a": 1.2500} }`))
+	if err != nil || string(got) != `{"a":{"a":1.2500,"z":9007199254740993},"z":1}` {
+		t.Fatalf("canonical JSON: %s (%v)", got, err)
+	}
+	if _, err := canonical([]byte(`{"x":1,"x":2}`)); err == nil {
+		t.Fatal("ambiguous object accepted")
+	}
+}
+
 func TestArtifactJSONBNormalizationAndContract(t *testing.T) {
 	c := fixture()
 	_, a, err := compileArtifact(c, testValidation{})
@@ -181,7 +192,7 @@ func TestArtifactJSONBNormalizationAndContract(t *testing.T) {
 	if err := json.Unmarshal(data, &object); err != nil {
 		t.Fatal(err)
 	}
-	indented, err := json.MarshalIndent(object, "", "  ")
+	indented, err := json.Marshal(object, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,8 @@
 package bridge
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 
@@ -29,7 +30,7 @@ func Standard(i protocol.Interface) bool {
 
 // ReadEffort extracts the wire value. Ranking, ceilings and minimums are
 // routing policy and are not applied here.
-func ReadEffort(id protocol.ID, fields map[string]json.RawMessage) (string, error) {
+func ReadEffort(id protocol.ID, fields map[string]jsontext.Value) (string, error) {
 	var value string
 	var err error
 	switch id {

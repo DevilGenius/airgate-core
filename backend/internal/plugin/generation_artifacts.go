@@ -2,7 +2,8 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -130,7 +131,7 @@ func (m *Manager) writeActiveArtifact(name string, a *pluginArtifact) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(a, "", "  ")
+	data, err := json.Marshal(a, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		return err
 	}

@@ -15,12 +15,12 @@ type AccountUsageWindow struct {
 	Group             string  `json:"group,omitempty"`
 	UsedPercent       float64 `json:"used_percent"`
 	ResetAt           string  `json:"reset_at,omitempty"`
-	ResetSeconds      int64   `json:"reset_seconds,omitempty"`
-	ResetAfterSeconds int64   `json:"reset_after_seconds,omitempty"`
+	ResetSeconds      int64   `json:"reset_seconds,omitzero"`
+	ResetAfterSeconds int64   `json:"reset_after_seconds,omitzero"`
 	UpdatedAt         string  `json:"updated_at,omitempty"`
-	IgnoreLimit       bool    `json:"ignore_limit,omitempty"`
-	EnforceLimit      *bool   `json:"enforce_limit,omitempty"`
-	SortOrder         int     `json:"sort_order,omitempty"`
+	IgnoreLimit       bool    `json:"ignore_limit,omitzero"`
+	EnforceLimit      *bool   `json:"enforce_limit,omitzero"`
+	SortOrder         int     `json:"sort_order,omitzero"`
 }
 
 type AccountUsageCredits struct {
@@ -31,7 +31,7 @@ type AccountUsageCredits struct {
 type AccountUsageInfo struct {
 	UpdatedAt string               `json:"updated_at,omitempty"`
 	Windows   []AccountUsageWindow `json:"windows,omitempty"`
-	Credits   *AccountUsageCredits `json:"credits,omitempty"`
+	Credits   *AccountUsageCredits `json:"credits,omitzero"`
 }
 
 type accountUsageError struct {

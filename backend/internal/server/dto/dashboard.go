@@ -65,9 +65,9 @@ type DashboardUsageEstimate struct {
 type DashboardUsageEstimateWindow struct {
 	AccountCount  int      `json:"account_count"`
 	Status        string   `json:"status"`
-	RemainingCost *float64 `json:"remaining_cost,omitempty"`
+	RemainingCost *float64 `json:"remaining_cost,omitzero"`
 	// RemainingMinutes 在状态为 ready 且仍有剩余标准额度时为空，表示可用时长无上限。
-	RemainingMinutes *float64 `json:"remaining_minutes,omitempty"`
+	RemainingMinutes *float64 `json:"remaining_minutes,omitzero"`
 }
 
 // DashboardStatsReq 仪表盘统计查询参数

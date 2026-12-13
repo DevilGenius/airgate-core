@@ -27,7 +27,7 @@ type APIKeyResp struct {
 	TodayActualCost       float64  `json:"today_actual_cost"`       // 今日消耗金额（sum(actual_cost)，不含 sell_rate）
 	ThirtyDayCost         float64  `json:"thirty_day_cost"`         // 近 30 天销售金额（sum(billed_cost)，含 sell_rate）
 	ThirtyDayActualCost   float64  `json:"thirty_day_actual_cost"`  // 近 30 天消耗金额（sum(actual_cost)，不含 sell_rate）
-	ExpiresAt             *string  `json:"expires_at,omitempty"`
+	ExpiresAt             *string  `json:"expires_at,omitzero"`
 	Status                string   `json:"status"`
 	TimeMixin
 }

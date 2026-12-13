@@ -1,8 +1,8 @@
 package dto
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 )
@@ -22,42 +22,32 @@ func NewOptionalFloat(value float64) OptionalFloat {
 	return OptionalFloat{Set: true, Value: value}
 }
 
-func (o *OptionalFloat) UnmarshalJSON(data []byte) error {
-	o.Set = true
-	o.Null = false
-	o.Value = 0
-
-	trimmed := bytes.TrimSpace(data)
-	if bytes.Equal(trimmed, []byte("null")) {
-		o.Null = true
-		return nil
-	}
-
-	var rawString string
-	if len(trimmed) >= 2 && trimmed[0] == '"' {
-		if err := json.Unmarshal(trimmed, &rawString); err != nil {
+func (o *OptionalFloat) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	switch dec.PeekKind() {
+	case jsontext.KindNull, jsontext.KindString:
+		token, err := dec.ReadToken()
+		if err != nil {
 			return err
 		}
-		if strings.TrimSpace(rawString) == "" {
-			o.Null = true
-			return nil
+		if token.Kind() == jsontext.KindString && strings.TrimSpace(token.String()) != "" {
+			return fmt.Errorf("must be a number or null")
 		}
-		return fmt.Errorf("must be a number or null")
+		*o = OptionalFloat{Set: true, Null: true}
+	default:
+		var value float64
+		if err := json.UnmarshalDecode(dec, &value); err != nil {
+			return err
+		}
+		*o = NewOptionalFloat(value)
 	}
-
-	var value float64
-	if err := json.Unmarshal(trimmed, &value); err != nil {
-		return err
-	}
-	o.Value = value
 	return nil
 }
 
-func (o OptionalFloat) MarshalJSON() ([]byte, error) {
+func (o OptionalFloat) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !o.Set || o.Null {
-		return []byte("null"), nil
+		return enc.WriteToken(jsontext.Null)
 	}
-	return json.Marshal(o.Value)
+	return json.MarshalEncode(enc, o.Value)
 }
 
 func (o OptionalFloat) Ptr() *float64 {

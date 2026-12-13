@@ -1,7 +1,8 @@
 package handler
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"strconv"
@@ -9,7 +10,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gin-gonic/gin/binding"
+
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
 
 	appaccount "github.com/DevilGenius/airgate-core/internal/app/account"
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
@@ -145,7 +147,7 @@ var beijingTZ = func() *time.Location {
 // ImportAccounts 批量导入账号。
 func (h *AccountHandler) ImportAccounts(c *gin.Context) {
 	var req dto.ImportAccountsReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -203,7 +205,7 @@ func (h *AccountHandler) ImportAccounts(c *gin.Context) {
 // CreateAccount 创建账号。
 func (h *AccountHandler) CreateAccount(c *gin.Context) {
 	var req dto.CreateAccountReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -237,7 +239,7 @@ func (h *AccountHandler) CreateAccount(c *gin.Context) {
 	response.Success(c, resp)
 }
 
-func hasPlanEdit(payload map[string]json.RawMessage, credentials map[string]string, extra map[string]any) bool {
+func hasPlanEdit(payload map[string]jsontext.Value, credentials map[string]string, extra map[string]any) bool {
 	_, topLevel := payload["plan_type"]
 	_, nested := credentials["plan_type"]
 	_, extraPlan := extra["plan_type"]
@@ -254,7 +256,7 @@ func (h *AccountHandler) UpdateAccount(c *gin.Context) {
 	}
 
 	var req dto.UpdateAccountReq
-	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
+	if err := c.ShouldBindBodyWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -347,7 +349,7 @@ func (h *AccountHandler) DeleteAccount(c *gin.Context) {
 // BulkUpdateAccounts 批量更新账号字段（group_ids 为整体替换模式）。
 func (h *AccountHandler) BulkUpdateAccounts(c *gin.Context) {
 	var req dto.BulkUpdateAccountsReq
-	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
+	if err := c.ShouldBindBodyWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -393,7 +395,7 @@ func (h *AccountHandler) BulkUpdateAccounts(c *gin.Context) {
 // BulkDeleteAccounts 批量删除账号。
 func (h *AccountHandler) BulkDeleteAccounts(c *gin.Context) {
 	var req dto.BulkAccountIDsReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -408,7 +410,7 @@ func (h *AccountHandler) BulkDeleteAccounts(c *gin.Context) {
 // BulkClearFamilyCooldowns 批量清除账号上的临时限流标记。
 func (h *AccountHandler) BulkClearFamilyCooldowns(c *gin.Context) {
 	var req dto.BulkAccountIDsReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -439,7 +441,7 @@ func (h *AccountHandler) BulkClearFamilyCooldowns(c *gin.Context) {
 //   - {type:"complete", success, failed}
 func (h *AccountHandler) BulkRefreshToken(c *gin.Context) {
 	var req dto.BulkAccountIDsReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -559,7 +561,7 @@ func (h *AccountHandler) TestAccount(c *gin.Context) {
 	var req struct {
 		ModelID string `json:"model_id"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	_ = c.ShouldBindWith(&req, httpjson.Binding{})
 
 	testPlan, err := h.service.PrepareConnectivityTest(c.Request.Context(), id, req.ModelID, userID)
 	if err != nil {
@@ -771,8 +773,8 @@ func (h *AccountHandler) GetAccountStats(c *gin.Context) {
 	})
 }
 
-func decodeRawJSONBody(c *gin.Context) (map[string]json.RawMessage, error) {
-	var rawPayload map[string]json.RawMessage
+func decodeRawJSONBody(c *gin.Context) (map[string]jsontext.Value, error) {
+	var rawPayload map[string]jsontext.Value
 	rawBody, ok := c.Get(gin.BodyBytesKey)
 	if !ok {
 		return rawPayload, nil

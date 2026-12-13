@@ -1,9 +1,7 @@
 package handler
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
+	"encoding/json/v2"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -128,13 +126,8 @@ func (h *GroupHandler) GetGroup(c *gin.Context) {
 
 // Reject stale group routing fields rather than silently saving only part of a rule.
 func bindGroupJSON(c *gin.Context, req any) error {
-	d := json.NewDecoder(c.Request.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(req); err != nil {
+	if err := json.UnmarshalRead(c.Request.Body, req, json.RejectUnknownMembers(true)); err != nil {
 		return err
-	}
-	if d.Decode(new(any)) != io.EOF {
-		return errors.New("trailing group payload")
 	}
 	return binding.Validator.ValidateStruct(req)
 }

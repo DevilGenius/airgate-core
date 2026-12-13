@@ -3,10 +3,10 @@ package server
 import (
 	"cmp"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -14,15 +14,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/lib/pq"
+
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/billing"
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/DevilGenius/airgate-core/internal/server/response"
 	"github.com/DevilGenius/airgate-sdk/protocol"
-	"github.com/gin-gonic/gin"
-	"github.com/lib/pq"
 )
 
 type routingPreviewCandidate struct {
@@ -71,7 +73,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		var req struct {
 			Changes []routingbundle.BindingChange `json:"changes"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 			response.BindError(c, err)
 			return
 		}
@@ -123,9 +125,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		var req struct {
 			Changes []routingbundle.MemberChange `json:"changes"`
 		}
-		decoder := json.NewDecoder(c.Request.Body)
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+		if json.UnmarshalRead(c.Request.Body, &req, json.RejectUnknownMembers(true)) != nil {
 			response.BadRequest(c, "invalid group member changes; only account_id, pool and priority are supported")
 			return
 		}
@@ -142,9 +142,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			return
 		}
 		var req routingbundle.MemberPriorityBatch
-		decoder := json.NewDecoder(c.Request.Body)
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+		if json.UnmarshalRead(c.Request.Body, &req, json.RejectUnknownMembers(true)) != nil {
 			response.BadRequest(c, "invalid group priority batch")
 			return
 		}
@@ -226,7 +224,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			return
 		}
 		var req routingbundle.Replacement
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 			response.BindError(c, err)
 			return
 		}
@@ -255,9 +253,9 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			Path         string                `json:"path"`
 			Requirements protocol.Requirements `json:"requirements"`
 			Effort       string                `json:"effort"`
-			Catalog      json.RawMessage       `json:"catalog"`
+			Catalog      jsontext.Value        `json:"catalog"`
 		}
-		if err := c.ShouldBindJSON(&request); err != nil {
+		if err := c.ShouldBindWith(&request, httpjson.Binding{}); err != nil {
 			response.BindError(c, err)
 			return
 		}
@@ -322,11 +320,11 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 	})
 	routes.POST("/drafts", func(c *gin.Context) {
 		var req struct {
-			BaseBundleID *int64          `json:"base_bundle_id"`
-			Title        string          `json:"title"`
-			Payload      json.RawMessage `json:"payload"`
+			BaseBundleID *int64         `json:"base_bundle_id"`
+			Title        string         `json:"title"`
+			Payload      jsontext.Value `json:"payload"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 			response.BindError(c, err)
 			return
 		}
@@ -376,11 +374,11 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			return
 		}
 		var req struct {
-			Revision int64           `json:"revision"`
-			Title    string          `json:"title"`
-			Payload  json.RawMessage `json:"payload"`
+			Revision int64          `json:"revision"`
+			Title    string         `json:"title"`
+			Payload  jsontext.Value `json:"payload"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 			response.BindError(c, err)
 			return
 		}
@@ -413,7 +411,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 
 			OperationID string `json:"operation_id"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 			response.BindError(c, err)
 			return
 		}

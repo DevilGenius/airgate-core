@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"sort"
 	"strings"
@@ -336,7 +336,7 @@ func normalizeStatsGroupBy(groupBy string) string {
 }
 
 func usageCacheKey(kind string, payload any) string {
-	raw, err := json.Marshal(payload)
+	raw, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		raw = []byte(fmt.Sprintf("%#v", payload))
 	}

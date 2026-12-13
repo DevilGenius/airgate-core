@@ -60,7 +60,7 @@ type accountProfileCachePayload struct {
 	LastUsedAt     string  `json:"last_used_at,omitempty"`
 	LastProbeAt    string  `json:"last_probe_at,omitempty"`
 	GroupIDs       []int64 `json:"group_ids,omitempty"`
-	ProxyID        *int    `json:"proxy_id,omitempty"`
+	ProxyID        *int    `json:"proxy_id,omitzero"`
 	CreatedAt      string  `json:"created_at"`
 	UpdatedAt      string  `json:"updated_at"`
 }

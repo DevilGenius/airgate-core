@@ -3,7 +3,7 @@ package plugin
 import (
 	"container/list"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"strconv"
 	"sync"
 	"time"

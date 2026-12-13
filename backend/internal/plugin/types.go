@@ -1,7 +1,7 @@
 package plugin
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
 )
 
 // parsedRequest 从 JSON body 提取的请求元信息。
@@ -26,12 +26,12 @@ type requestFields struct {
 	Metadata struct {
 		UserID string `json:"user_id"`
 	} `json:"metadata"`
-	PromptCacheKey     string          `json:"prompt_cache_key"`
-	ConversationID     string          `json:"conversation_id"`
-	PreviousResponseID string          `json:"previous_response_id"`
-	Input              json.RawMessage `json:"input"`
-	Messages           json.RawMessage `json:"messages"`
-	ReasoningEffort    string          `json:"reasoning_effort"`
+	PromptCacheKey     string         `json:"prompt_cache_key"`
+	ConversationID     string         `json:"conversation_id"`
+	PreviousResponseID string         `json:"previous_response_id"`
+	Input              jsontext.Value `json:"input"`
+	Messages           jsontext.Value `json:"messages"`
+	ReasoningEffort    string         `json:"reasoning_effort"`
 	Reasoning          *struct {
 		Effort string `json:"effort"`
 	} `json:"reasoning"`

@@ -3,10 +3,9 @@
 package ledger
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"time"
 
@@ -141,9 +140,7 @@ ORDER BY a.created_at,a.attempt_id LIMIT $2`, before, limit)
 		if err := rows.Scan(&identity, &entry.State, &entry.CreatedAt); err != nil {
 			return nil, err
 		}
-		decoder := json.NewDecoder(bytes.NewReader(identity))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&entry.Record); err != nil {
+		if err := json.Unmarshal(identity, &entry.Record, json.RejectUnknownMembers(true)); err != nil {
 			return nil, fmt.Errorf("invalid journal identity: %w", err)
 		}
 		pending = append(pending, entry)

@@ -65,7 +65,7 @@ type Info struct {
 	Instructions string  `json:"instructions,omitempty"` // Docker 模式下的升级命令
 	CanUpgrade   bool    `json:"can_upgrade"`            // mode != noop && hasUpdate
 	BinaryPath   string  `json:"binary_path,omitempty"`  // systemd 模式下展示
-	CheckedAt    *string `json:"checked_at,omitempty"`
+	CheckedAt    *string `json:"checked_at,omitzero"`
 }
 
 // Status 状态查询响应。

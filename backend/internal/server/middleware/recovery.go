@@ -7,6 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -23,7 +25,7 @@ func Recovery() gin.HandlerFunc {
 					sdk.LogFieldMethod, c.Request.Method,
 					sdk.LogFieldPath, c.Request.URL.Path,
 				)
-				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				httpjson.Abort(c, http.StatusInternalServerError, gin.H{
 					"error":      "internal_server_error",
 					"request_id": rid,
 				})

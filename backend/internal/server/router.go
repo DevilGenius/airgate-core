@@ -13,6 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	"github.com/DevilGenius/airgate-core/internal/plugin"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/DevilGenius/airgate-core/internal/setup"
@@ -31,7 +33,7 @@ func (s *Server) registerRoutes() {
 
 	// 健康检查（无需认证，供 docker / k8s healthcheck 使用）
 	r.GET("/healthz", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok"})
+		httpjson.Write(c, 200, gin.H{"status": "ok"})
 	})
 
 	// 安装向导路由（无需认证）

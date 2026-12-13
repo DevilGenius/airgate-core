@@ -34,7 +34,7 @@ type ConfigFieldResp struct {
 	Key         string                  `json:"key"`
 	Label       string                  `json:"label,omitempty"`
 	Type        string                  `json:"type"`
-	Required    bool                    `json:"required,omitempty"`
+	Required    bool                    `json:"required,omitzero"`
 	Default     string                  `json:"default,omitempty"`
 	Description string                  `json:"description,omitempty"`
 	Placeholder string                  `json:"placeholder,omitempty"`
@@ -102,5 +102,5 @@ type MarketplacePluginResp struct {
 	GithubRepo       string `json:"github_repo,omitempty"`
 	Installed        bool   `json:"installed"`
 	InstalledVersion string `json:"installed_version,omitempty"`
-	HasUpdate        bool   `json:"has_update,omitempty"`
+	HasUpdate        bool   `json:"has_update,omitzero"`
 }

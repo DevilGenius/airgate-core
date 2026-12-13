@@ -1,7 +1,7 @@
 package dto
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"testing"
 )
 
@@ -104,6 +104,7 @@ func TestOptionalFloatMarshalNullWhenUnsetOrNull(t *testing.T) {
 func TestOptionalFloatRejectsInvalidJSON(t *testing.T) {
 	tests := []string{
 		`"not-a-number"`,
+		`"unterminated`,
 		`{}`,
 	}
 	for _, input := range tests {
@@ -111,10 +112,5 @@ func TestOptionalFloatRejectsInvalidJSON(t *testing.T) {
 		if err := json.Unmarshal([]byte(input), &value); err == nil {
 			t.Fatalf("json.Unmarshal(%s) returned nil error", input)
 		}
-	}
-
-	var value OptionalFloat
-	if err := value.UnmarshalJSON([]byte(`"unterminated`)); err == nil {
-		t.Fatal("direct UnmarshalJSON unterminated string returned nil error")
 	}
 }

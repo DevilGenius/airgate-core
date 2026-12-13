@@ -1,7 +1,8 @@
 package handler
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 
 	appdashboard "github.com/DevilGenius/airgate-core/internal/app/dashboard"
@@ -25,7 +26,7 @@ func TestDashboardTrendMapsDistributions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var payload map[string]json.RawMessage
+	var payload map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatal(err)
 	}

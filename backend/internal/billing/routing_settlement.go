@@ -1,7 +1,7 @@
 package billing
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"math/big"
 	"regexp"
@@ -39,7 +39,7 @@ func (r RequestRecord) Identity() ([]byte, error) {
 
 // Settlement records rounded postings separately from the exact charge.
 type Settlement struct {
-	Provisional       bool              `json:"provisional,omitempty"`
+	Provisional       bool              `json:"provisional,omitzero"`
 	Delivered         []string          `json:"delivered_attempts"`
 	Currency          string            `json:"currency"`
 	Debit             string            `json:"user_debit"`

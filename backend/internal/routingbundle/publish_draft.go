@@ -2,7 +2,8 @@ package routingbundle
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 	"strings"
@@ -57,10 +58,10 @@ func (p *Publisher) PublishDraft(ctx context.Context, r DraftStore, id, revision
 }
 
 type Replacement struct {
-	Revision int64           `json:"revision"`
-	Title    string          `json:"title"`
-	Payload  json.RawMessage `json:"payload"`
-	Actor    string          `json:"-"`
+	Revision int64          `json:"revision"`
+	Title    string         `json:"title"`
+	Payload  jsontext.Value `json:"payload"`
+	Actor    string         `json:"-"`
 }
 
 // NormalizePublication applies the same defaults and model-key order as the
@@ -76,14 +77,14 @@ func (c *Catalog) NormalizePublication() {
 			m.DisplayName = m.Key
 		}
 		if len(m.Capabilities) == 0 {
-			m.Capabilities = json.RawMessage(`{}`)
+			m.Capabilities = jsontext.Value(`{}`)
 		}
 	}
 	if c.Contracts == nil {
 		c.Contracts = []Contract{}
 	}
 	if len(c.PolicySnapshot) == 0 {
-		c.PolicySnapshot = json.RawMessage(`{}`)
+		c.PolicySnapshot = jsontext.Value(`{}`)
 	}
 }
 

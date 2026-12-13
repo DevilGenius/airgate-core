@@ -2,7 +2,7 @@ package i18n
 
 import (
 	"embed"
-	"encoding/json"
+	"encoding/json/v2"
 	"io/fs"
 	"log/slog"
 )

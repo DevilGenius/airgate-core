@@ -24,7 +24,7 @@ type CredentialAccountsOverviewResp struct {
 	UsageEstimate  CredentialUsageEstimateResp  `json:"usage_estimate"`
 	Scheduling     CredentialSchedulingResp     `json:"scheduling"`
 	AccountSummary CredentialAccountSummaryResp `json:"account_summary"`
-	FreeAccounts   *CredentialFreeAccountsResp  `json:"free_accounts,omitempty"`
+	FreeAccounts   *CredentialFreeAccountsResp  `json:"free_accounts,omitzero"`
 	Accounts       CredentialAccountsPageResp   `json:"accounts"`
 }
 

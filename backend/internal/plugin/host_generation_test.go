@@ -2,14 +2,15 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"testing"
 
-	pb "github.com/DevilGenius/airgate-sdk/protocol/proto"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	pb "github.com/DevilGenius/airgate-sdk/protocol/proto"
+	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 func TestHostGenerationUsesBrokerIdentityAndOneExecution(t *testing.T) {

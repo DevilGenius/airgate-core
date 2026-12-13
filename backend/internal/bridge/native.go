@@ -2,7 +2,8 @@ package bridge
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -11,7 +12,7 @@ import (
 
 // Inspect reads the native envelope after Normalize. Unknown extensions stay
 // on the wire; unknown token counts are never estimated from request bytes.
-func Inspect(fields map[string]json.RawMessage) (string, bool, protocol.Requirements, error) {
+func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requirements, error) {
 	var model string
 	var stream bool
 	var r protocol.Requirements
@@ -67,16 +68,20 @@ func Inspect(fields map[string]json.RawMessage) (string, bool, protocol.Requirem
 
 // RewriteModel projects a complete upstream document to the public model.
 func RewriteModel(data []byte, model string) ([]byte, error) {
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 		return nil, errors.New("invalid native response object")
 	}
 	return rewriteModelFields(fields, model)
 }
 
-func rewriteModelFields(fields map[string]json.RawMessage, model string) ([]byte, error) {
+func rewriteModelFields(fields map[string]jsontext.Value, model string) ([]byte, error) {
 	if _, exists := fields["model"]; exists {
-		fields["model"], _ = json.Marshal(model)
+		raw, err := json.Marshal(model)
+		if err != nil {
+			return nil, err
+		}
+		fields["model"] = raw
 	}
 	for _, key := range []string{"response", "message"} {
 		if nested := fields[key]; len(nested) > 0 && nested[0] == '{' {
@@ -93,39 +98,23 @@ func rewriteModelFields(fields map[string]json.RawMessage, model string) ([]byte
 // RewriteSSE preserves event metadata and identifies the start of terminal
 // output. The caller decides when to commit it to the client.
 func RewriteSSE(frame []byte, model string) ([]byte, bool, error) {
-	lines := bytes.Split(frame, []byte("\n"))
-	var payload [][]byte
-	first := -1
-	for i, line := range lines {
-		if bytes.HasPrefix(line, []byte("data:")) {
-			if first < 0 {
-				first = i
-			}
-			payload = append(payload, bytes.TrimSpace(line[5:]))
-			lines[i] = nil
-		}
-	}
-	if first < 0 {
+	data := generation.SSEData(frame)
+	if data == nil {
 		return frame, false, nil
 	}
-	data := bytes.Join(payload, []byte("\n"))
-	if bytes.Equal(data, []byte("[DONE]")) {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
 		return frame, true, nil
 	}
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 		return nil, false, errors.New("invalid native SSE event")
-	}
-	patched, err := rewriteModelFields(fields, model)
-	if err != nil {
-		return nil, false, err
 	}
 	var kind string
 	if raw := fields["type"]; len(raw) > 0 {
 		_ = json.Unmarshal(raw, &kind)
 	}
 	terminal := kind == "response.completed" || kind == "response.done" || kind == "response.incomplete" || kind == "message_stop"
-	if choices := fields["choices"]; len(choices) > 0 && bytes.Contains(choices, []byte("finish_reason")) {
+	if choices := fields["choices"]; len(choices) > 0 && (bytes.Contains(choices, []byte("finish_reason")) || bytes.Contains(choices, []byte(`\u`))) {
 		var items []struct {
 			Reason string `json:"finish_reason"`
 		}
@@ -135,15 +124,26 @@ func RewriteSSE(frame []byte, model string) ([]byte, bool, error) {
 			}
 		}
 	}
-	lines[first] = append([]byte("data: "), patched...)
+	// Most deltas carry no model. Keep their original framing and JSON bytes.
+	if fields["model"] == nil && fields["response"] == nil && fields["message"] == nil {
+		return frame, terminal, nil
+	}
+	patched, err := rewriteModelFields(fields, model)
+	if err != nil {
+		return nil, false, err
+	}
 	var result bytes.Buffer
-	for i, line := range lines {
-		if line == nil {
+	result.Grow(len(frame))
+	for line := range bytes.SplitAfterSeq(frame, []byte("\n")) {
+		if !bytes.HasPrefix(line, []byte("data:")) {
+			result.Write(line)
 			continue
 		}
-		result.Write(line)
-		if i < len(lines)-1 {
-			result.WriteByte('\n')
+		if patched != nil {
+			result.WriteString("data: ")
+			result.Write(patched)
+			result.Write(line[len(bytes.TrimRight(line, "\r\n")):])
+			patched = nil
 		}
 	}
 	return result.Bytes(), terminal, nil

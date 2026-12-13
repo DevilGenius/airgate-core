@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +16,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/app/monitor/traceredaction"
 	"github.com/DevilGenius/airgate-core/internal/requestmonitoring"
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 const (
@@ -57,7 +58,7 @@ type requestTraceRequest struct {
 
 type requestTraceFinal struct {
 	Stage      string `json:"stage,omitempty"`
-	HTTPStatus int    `json:"http_status,omitempty"`
+	HTTPStatus int    `json:"http_status,omitzero"`
 	ErrorType  string `json:"error_type,omitempty"`
 	ErrorCode  string `json:"error_code,omitempty"`
 	Message    string `json:"message,omitempty"`
@@ -66,8 +67,8 @@ type requestTraceFinal struct {
 type requestTraceBody struct {
 	ContentType      string                             `json:"content_type,omitempty"`
 	Size             int                                `json:"size"`
-	OriginalSize     int64                              `json:"original_size,omitempty"`
-	Redacted         bool                               `json:"redacted,omitempty"`
+	OriginalSize     int64                              `json:"original_size,omitzero"`
+	Redacted         bool                               `json:"redacted,omitzero"`
 	RedactionReason  string                             `json:"redaction_reason,omitempty"`
 	Hash             string                             `json:"hash,omitempty"`
 	HashAlgorithm    string                             `json:"hash_algorithm,omitempty"`
@@ -232,13 +233,8 @@ func encryptedContentFingerprints(body []byte) []encryptedContentTraceFingerprin
 	if !bytes.Contains(body, []byte(`"encrypted_content"`)) && !bytes.Contains(body, []byte(`\u`)) {
 		return nil
 	}
-	if !json.Valid(body) {
-		return nil
-	}
-	var value interface{}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
+	var value any
+	if err := json.Unmarshal(body, &value, protocol.PreserveNumbers()); err != nil {
 		return nil
 	}
 	var out []encryptedContentTraceFingerprint

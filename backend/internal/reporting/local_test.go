@@ -3,7 +3,8 @@ package reporting_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"math"
@@ -58,7 +59,7 @@ func TestLocalReportingR01(t *testing.T) {
 		if result != nil {
 			var envelope struct {
 				Code int
-				Data json.RawMessage
+				Data jsontext.Value
 			}
 			if err := json.Unmarshal(body, &envelope); err != nil || envelope.Code != 0 {
 				t.Fatal("invalid local response")
@@ -187,7 +188,7 @@ func TestLocalUnverifiedHistoryR07(t *testing.T) {
 		Code    int
 		Message string
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result); err != nil {
+	if err := json.UnmarshalRead(io.LimitReader(resp.Body, 4096), &result); err != nil {
 		t.Fatal("decode local coverage response failed")
 	}
 	if resp.StatusCode != 503 || result.Code != 503 || result.Message != "历史统计尚未完成同步，请稍后重试" {
@@ -221,9 +222,9 @@ func TestLocalReportingReadyR07(t *testing.T) {
 		}
 		var result struct {
 			Code int
-			Data json.RawMessage
+			Data jsontext.Value
 		}
-		err = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&result)
+		err = json.UnmarshalRead(io.LimitReader(resp.Body, 8<<20), &result)
 		_ = resp.Body.Close()
 		if err != nil || resp.StatusCode != 200 || result.Code != 0 || len(result.Data) == 0 {
 			t.Fatalf("%s: HTTP %d, code %d", path, resp.StatusCode, result.Code)

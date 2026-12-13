@@ -5,6 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	"github.com/DevilGenius/airgate-core/internal/server/response"
 	"github.com/DevilGenius/airgate-core/internal/upgrade"
 )
@@ -38,7 +40,7 @@ func (h *UpgradeHandler) GetStatus(c *gin.Context) {
 // Run 触发升级。仅 systemd 模式有效。body 必须带 confirm_db_backup=true。
 func (h *UpgradeHandler) Run(c *gin.Context) {
 	var req upgrade.RunRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

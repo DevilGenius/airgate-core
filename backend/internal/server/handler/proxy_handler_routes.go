@@ -3,6 +3,8 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
 	"github.com/DevilGenius/airgate-core/internal/server/response"
@@ -38,7 +40,7 @@ func (h *ProxyHandler) ListProxies(c *gin.Context) {
 // CreateProxy 创建代理。
 func (h *ProxyHandler) CreateProxy(c *gin.Context) {
 	var req dto.CreateProxyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -72,7 +74,7 @@ func (h *ProxyHandler) UpdateProxy(c *gin.Context) {
 	}
 
 	var req dto.UpdateProxyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

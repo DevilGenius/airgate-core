@@ -4,7 +4,8 @@ package catalog
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 
@@ -19,7 +20,7 @@ func New(db *sql.DB) *Repository { return &Repository{db: db} }
 
 // SaveDraft allows incomplete DSL, but never changes active or publishes an
 // event. Optimistic revision checking is performed by the database function.
-func (r *Repository) SaveDraft(ctx context.Context, id, revision int64, title string, payload json.RawMessage, actor string) (int64, error) {
+func (r *Repository) SaveDraft(ctx context.Context, id, revision int64, title string, payload jsontext.Value, actor string) (int64, error) {
 	if err := rb.ValidateDraft(title, payload, actor); err != nil {
 		return 0, err
 	}
@@ -28,7 +29,7 @@ func (r *Repository) SaveDraft(ctx context.Context, id, revision int64, title st
 	return next, err
 }
 
-func (r *Repository) CreateDraft(ctx context.Context, base *int64, title string, payload json.RawMessage, actor string) (int64, error) {
+func (r *Repository) CreateDraft(ctx context.Context, base *int64, title string, payload jsontext.Value, actor string) (int64, error) {
 	if err := rb.ValidateDraft(title, payload, actor); err != nil {
 		return 0, err
 	}

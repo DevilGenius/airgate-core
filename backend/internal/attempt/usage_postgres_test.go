@@ -1,12 +1,14 @@
 package attempt_test
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"math/big"
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/attempt"
@@ -20,7 +22,6 @@ import (
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
-	"github.com/google/uuid"
 )
 
 // Separate from the routing publication fixture: this exercises PostgreSQL row

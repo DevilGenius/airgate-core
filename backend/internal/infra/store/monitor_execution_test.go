@@ -2,12 +2,13 @@ package store
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"strings"
 	"testing"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
+
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 )

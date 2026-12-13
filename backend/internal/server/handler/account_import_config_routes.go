@@ -7,6 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	"github.com/DevilGenius/airgate-core/internal/accountimportdsl"
 	appsettings "github.com/DevilGenius/airgate-core/internal/app/settings"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
@@ -26,7 +28,7 @@ func (h *AccountHandler) GetImportConfig(c *gin.Context) {
 func (h *AccountHandler) UpdateImportConfig(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, accountimportdsl.MaxConfigBytes+(16<<10))
 	var req dto.UpdateAccountImportConfigReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

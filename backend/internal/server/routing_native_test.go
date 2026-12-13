@@ -2,7 +2,8 @@ package server
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ func TestNativeOutputLimitAliases(t *testing.T) {
 	for _, key := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
 		for _, value := range []string{"null", "32", "0", "-1", "1.5", `"32"`} {
 			body := []byte(`{"model":"gpt-6.2-sol","input":"hi","` + key + `":` + value + `}`)
-			var fields map[string]json.RawMessage
+			var fields map[string]jsontext.Value
 			if err := json.Unmarshal(body, &fields); err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +84,7 @@ func TestMessagesErrorsRespectResponseCommit(t *testing.T) {
 			if w.Code != 200 || !strings.Contains(w.Body.String(), "event: error\ndata: ") {
 				t.Fatal(w.Code, w.Body.String())
 			}
-		} else if w.Code != 429 || !json.Valid(w.Body.Bytes()) {
+		} else if w.Code != 429 || !jsontext.Value(w.Body.Bytes()).IsValid() {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
@@ -91,7 +92,7 @@ func TestMessagesErrorsRespectResponseCommit(t *testing.T) {
 
 func TestNativeInspectionPreservesProviderFields(t *testing.T) {
 	body := []byte(`{"model":"claude","max_tokens":1024,"thinking":{"type":"adaptive"},"system":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}],"vendor_option":true}`)
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(body, &fields); err != nil {
 		t.Fatal(err)
 	}

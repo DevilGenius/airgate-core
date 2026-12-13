@@ -1,7 +1,8 @@
 package dto
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 )
@@ -16,7 +17,7 @@ type FamilyCooldownDTO struct {
 	Reason string `json:"reason,omitempty"`
 	// DurationMs 本次冷却窗口的总时长（固定 N 秒或指数退避档位），供前端 tooltip
 	// 展示"总退避时间"；升级前写入的旧数据没有该值，为 0 时前端退化为显示剩余时间。
-	DurationMs int64 `json:"duration_ms,omitempty"`
+	DurationMs int64 `json:"duration_ms,omitzero"`
 }
 
 // ModelDemotionDTO 账号当前 30 分钟桶内因成功率低于阈值而被降级的调度模型（内存态）。
@@ -36,7 +37,7 @@ type ModelDemotionDTO struct {
 // 用户期望"账号管理页一眼看到今天/累计生了几张图"。
 type AccountResp struct {
 	GroupPool     string             `json:"group_pool,omitempty"`
-	GroupPriority *int               `json:"group_priority,omitempty"`
+	GroupPriority *int               `json:"group_priority,omitzero"`
 	ID            int64              `json:"id"`
 	Name          string             `json:"name"`
 	Email         *string            `json:"email"`
@@ -45,12 +46,12 @@ type AccountResp struct {
 	Credentials   map[string]string  `json:"credentials"`
 	ModelPolicy   modelpolicy.Policy `json:"model_policy"`
 	State         string             `json:"state"`
-	StateUntil    *string            `json:"state_until,omitempty"`
+	StateUntil    *string            `json:"state_until,omitzero"`
 
 	MaxConcurrency          int     `json:"max_concurrency"`
 	CurrentConcurrency      int     `json:"current_concurrency"`
-	ProxyID                 *int64  `json:"proxy_id,omitempty"`
-	ProxySlot               *int    `json:"proxy_slot,omitempty"`
+	ProxyID                 *int64  `json:"proxy_id,omitzero"`
+	ProxySlot               *int    `json:"proxy_slot,omitzero"`
 	ProxyUsername           string  `json:"proxy_username,omitempty"`
 	RateMultiplier          float64 `json:"rate_multiplier"`
 	ModelDowngradeThreshold float64 `json:"model_downgrade_threshold"`
@@ -58,22 +59,22 @@ type AccountResp struct {
 	ErrorMsg           string              `json:"error_msg,omitempty"`
 	UpstreamIsPool     bool                `json:"upstream_is_pool"`
 	Extra              map[string]any      `json:"extra,omitempty"`
-	LastUsedAt         *string             `json:"last_used_at,omitempty"`
-	LastProbeAt        *string             `json:"last_probe_at,omitempty"`
+	LastUsedAt         *string             `json:"last_used_at,omitzero"`
+	LastProbeAt        *string             `json:"last_probe_at,omitzero"`
 	Usage5hGrowthDate  string              `json:"usage_5h_growth_date,omitempty"`
 	Usage5hDailyGrowth float64             `json:"usage_5h_daily_growth"` // 正数用量增长幅度（已消耗百分比增量）
-	Usage5hObservedAt  *string             `json:"usage_5h_observed_at,omitempty"`
-	Usage5hFullCost    *float64            `json:"usage_5h_full_cost,omitempty"` // 5h 窗口 100% 用量的账号标准成本估值
+	Usage5hObservedAt  *string             `json:"usage_5h_observed_at,omitzero"`
+	Usage5hFullCost    *float64            `json:"usage_5h_full_cost,omitzero"` // 5h 窗口 100% 用量的账号标准成本估值
 	Usage7dGrowthDate  string              `json:"usage_7d_growth_date,omitempty"`
 	Usage7dDailyGrowth float64             `json:"usage_7d_daily_growth"` // 正数用量增长幅度（已消耗百分比增量）
-	Usage7dObservedAt  *string             `json:"usage_7d_observed_at,omitempty"`
-	Usage7dFullCost    *float64            `json:"usage_7d_full_cost,omitempty"` // 7d 窗口 100% 用量的账号标准成本估值
-	DeletedAt          *string             `json:"deleted_at,omitempty"`
+	Usage7dObservedAt  *string             `json:"usage_7d_observed_at,omitzero"`
+	Usage7dFullCost    *float64            `json:"usage_7d_full_cost,omitzero"` // 7d 窗口 100% 用量的账号标准成本估值
+	DeletedAt          *string             `json:"deleted_at,omitzero"`
 	GroupIDs           []int64             `json:"group_ids"`
 	FamilyCooldowns    []FamilyCooldownDTO `json:"family_cooldowns,omitempty"`
 	ModelDemotions     []ModelDemotionDTO  `json:"model_demotions,omitempty"`
-	TodayImageCount    *int64              `json:"today_image_count,omitempty"`
-	TotalImageCount    *int64              `json:"total_image_count,omitempty"`
+	TodayImageCount    *int64              `json:"today_image_count,omitzero"`
+	TotalImageCount    *int64              `json:"total_image_count,omitzero"`
 	TimeMixin
 }
 
@@ -148,24 +149,18 @@ type ImportAccountsReq struct {
 	Accounts []AccountExportItem `json:"accounts"`
 }
 
-// UnmarshalJSON 同时接受历史裸数组和版本化导入对象。
-func (r *ImportAccountsReq) UnmarshalJSON(data []byte) error {
-	var legacy []AccountExportItem
-	if err := json.Unmarshal(data, &legacy); err == nil {
-		r.Version = 0
-		r.Accounts = legacy
-		return nil
-	}
-
-	var envelope struct {
-		Version  int                 `json:"version"`
-		Accounts []AccountExportItem `json:"accounts"`
-	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
+// UnmarshalJSONFrom 按首个 token 区分裸数组和版本化导入对象，避免重复解析账号凭证。
+func (r *ImportAccountsReq) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	type envelope ImportAccountsReq
+	var value envelope
+	if dec.PeekKind() == jsontext.KindBeginArray {
+		if err := json.UnmarshalDecode(dec, &value.Accounts); err != nil {
+			return err
+		}
+	} else if err := json.UnmarshalDecode(dec, &value); err != nil {
 		return err
 	}
-	r.Version = envelope.Version
-	r.Accounts = envelope.Accounts
+	*r = ImportAccountsReq(value)
 	return nil
 }
 
@@ -251,5 +246,5 @@ type CredentialFieldResp struct {
 	Type         string `json:"type"` // text / password / textarea / select
 	Required     bool   `json:"required"`
 	Placeholder  string `json:"placeholder"`
-	EditDisabled bool   `json:"edit_disabled,omitempty"` // 编辑模式下隐藏该字段
+	EditDisabled bool   `json:"edit_disabled,omitzero"` // 编辑模式下隐藏该字段
 }

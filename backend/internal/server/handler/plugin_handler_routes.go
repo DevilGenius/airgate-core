@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
 
 	apppluginadmin "github.com/DevilGenius/airgate-core/internal/app/pluginadmin"
 	coreplugin "github.com/DevilGenius/airgate-core/internal/plugin"
@@ -46,7 +48,7 @@ func (h *PluginHandler) GetPluginConfig(c *gin.Context) {
 func (h *PluginHandler) UpdatePluginConfig(c *gin.Context) {
 	name := c.Param("name")
 	var req dto.PluginConfigUpdateReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BadRequest(c, "请求格式错误: "+err.Error())
 		return
 	}
@@ -142,7 +144,7 @@ func (h *PluginHandler) UploadPlugin(c *gin.Context) {
 // InstallFromGithub 从 GitHub Release 安装插件。
 func (h *PluginHandler) InstallFromGithub(c *gin.Context) {
 	var req dto.InstallGithubReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BadRequest(c, "请求参数无效")
 		return
 	}
@@ -181,7 +183,7 @@ func (h *PluginHandler) ReloadPlugin(c *gin.Context) {
 
 	if err := h.service.Reload(c.Request.Context(), name); err != nil {
 		if errors.Is(err, coreplugin.ErrPluginUpdateBusy) {
-			c.JSON(http.StatusConflict, gin.H{"code": http.StatusConflict, "message": err.Error()})
+			httpjson.Write(c, http.StatusConflict, gin.H{"code": http.StatusConflict, "message": err.Error()})
 			return
 		}
 		response.InternalError(c, "热加载插件失败: "+err.Error())

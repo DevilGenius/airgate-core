@@ -2,7 +2,8 @@ package routingbundle
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"math/big"
 	"regexp"
@@ -24,7 +25,7 @@ type Policy struct {
 	RequestFee       string                      `json:"request_fee"`
 }
 
-func compilePolicy(raw json.RawMessage) (Policy, error) {
+func compilePolicy(raw jsontext.Value) (Policy, error) {
 	p := Policy{MaxAttempts: 3, MaxRepairs: 1, TimeoutSeconds: 300, ChargeMultiplier: "1", RequestFee: "0"}
 	if len(raw) != 0 {
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
@@ -32,7 +33,7 @@ func compilePolicy(raw json.RawMessage) (Policy, error) {
 		}
 		// Null must not silently preserve a default, especially for monetary
 		// settings. Unknown keys are rejected by the typed strict decoder.
-		var fields map[string]json.RawMessage
+		var fields map[string]jsontext.Value
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			return Policy{}, err
 		}
@@ -42,7 +43,7 @@ func compilePolicy(raw json.RawMessage) (Policy, error) {
 			}
 		}
 		if rawOperations := fields["operations"]; rawOperations != nil {
-			var operations map[string]json.RawMessage
+			var operations map[string]jsontext.Value
 			if err := json.Unmarshal(rawOperations, &operations); err != nil {
 				return Policy{}, err
 			}

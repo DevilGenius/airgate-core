@@ -4,7 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"math/big"
 	"time"
@@ -54,15 +55,15 @@ type recordedCost struct {
 	Actual         exactCost         `json:"actual"`
 	Charge         exactCost         `json:"charge"`
 	DimensionCosts map[string]string `json:"charge_dimension_costs,omitempty"`
-	Provisional    bool              `json:"provisional,omitempty"`
+	Provisional    bool              `json:"provisional,omitzero"`
 }
 
 type recordedOutcome struct {
 	Status   execution.Status      `json:"status"`
 	Evidence execution.Evidence    `json:"evidence"`
-	Failure  *execution.Failure    `json:"failure,omitempty"`
+	Failure  *execution.Failure    `json:"failure,omitzero"`
 	Timing   execution.Timing      `json:"timing,omitzero"`
-	Usage    *metering.Measurement `json:"usage,omitempty"`
+	Usage    *metering.Measurement `json:"usage,omitzero"`
 }
 
 func identityJSON(record AttemptRecord) ([]byte, error) {
@@ -72,7 +73,7 @@ func identityJSON(record AttemptRecord) ([]byte, error) {
 	if err := record.Interface.Validate(); err != nil {
 		return nil, err
 	}
-	return json.Marshal(record)
+	return json.Marshal(record, json.Deterministic(true))
 }
 
 func (j *DurableJournal) Begin(ctx context.Context, record AttemptRecord) error {
@@ -116,7 +117,7 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 	}
 	// Opaque continuation data and credentials are intentionally never persisted.
 	var err error
-	c.Outcome, err = json.Marshal(recordedOutcome{Status: result.Status, Evidence: result.Evidence, Failure: result.Failure, Timing: result.Timing, Usage: result.Usage})
+	c.Outcome, err = json.Marshal(recordedOutcome{Status: result.Status, Evidence: result.Evidence, Failure: result.Failure, Timing: result.Timing, Usage: result.Usage}, json.Deterministic(true))
 	if err != nil {
 		return c, err
 	}
@@ -141,7 +142,7 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 		for name, amount := range cost.Charge.DimensionCosts {
 			dimensionCosts[name] = amount.RatString()
 		}
-		c.Cost, err = json.Marshal(recordedCost{Actual: actual, Charge: charge, DimensionCosts: dimensionCosts, Provisional: cost.Charge.Provisional})
+		c.Cost, err = json.Marshal(recordedCost{Actual: actual, Charge: charge, DimensionCosts: dimensionCosts, Provisional: cost.Charge.Provisional}, json.Deterministic(true))
 		if err != nil {
 			return c, err
 		}
@@ -153,9 +154,9 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 	}
 	data, err := json.Marshal(struct {
 		State         string
-		Outcome, Cost json.RawMessage
+		Outcome, Cost jsontext.Value
 		Failure       string
-	}{c.State, c.Outcome, c.Cost, c.Failure})
+	}{c.State, c.Outcome, c.Cost, c.Failure}, json.Deterministic(true))
 	if err != nil {
 		return c, err
 	}

@@ -8,6 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	appaccount "github.com/DevilGenius/airgate-core/internal/app/account"
 	appdashboard "github.com/DevilGenius/airgate-core/internal/app/dashboard"
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
@@ -51,7 +53,7 @@ func (h *CredentialAccountHandler) GetOverview(c *gin.Context) {
 	}
 
 	var request dto.CredentialAccountsOverviewReq
-	if err := c.ShouldBindJSON(&request); err != nil {
+	if err := c.ShouldBindWith(&request, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

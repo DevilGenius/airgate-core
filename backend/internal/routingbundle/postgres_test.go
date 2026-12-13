@@ -3,19 +3,21 @@ package routingbundle_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"os"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	store "github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	rb "github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/testdb/postgres"
 	"github.com/DevilGenius/airgate-sdk/metering"
-	"github.com/google/uuid"
 )
 
 func testPostgresMemberPriorityBatch(t *testing.T, repo *store.Repository) {
@@ -317,7 +319,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 func testPostgresDraftRevisions(t *testing.T, db *sql.DB, repo *store.Repository, base int64) {
 	t.Helper()
 	ctx := t.Context()
-	payload := json.RawMessage(`{"models":[],"requests":[],"contracts":[]}`)
+	payload := jsontext.Value(`{"models":[],"requests":[],"contracts":[]}`)
 	id, err := repo.CreateDraft(ctx, &base, "Copy", payload, "creator")
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +328,7 @@ func testPostgresDraftRevisions(t *testing.T, db *sql.DB, repo *store.Repository
 	if err != nil || draft.Revision != 1 || draft.Title != "Copy" || draft.BaseBundleID == nil || *draft.BaseBundleID != base {
 		t.Fatal("expected named copy at revision 1", draft, err)
 	}
-	reordered := json.RawMessage(`{ "contracts": [], "requests": [], "models": [] }`)
+	reordered := jsontext.Value(`{ "contracts": [], "requests": [], "models": [] }`)
 	if next, err := repo.SaveDraft(ctx, id, 1, "Copy", reordered, "other"); err != nil || next != 1 {
 		t.Fatal("equivalent JSON changed revision", next, err)
 	}
@@ -340,12 +342,12 @@ func testPostgresDraftRevisions(t *testing.T, db *sql.DB, repo *store.Repository
 	if _, err := repo.SaveDraft(ctx, id, 1, "Renamed", payload, "stale"); err == nil {
 		t.Fatal("stale writer bypassed CAS with identical content")
 	}
-	if next, err := repo.SaveDraft(ctx, id, 2, "Renamed", json.RawMessage(`{"models":[],"requests":[],"contracts":[{"key":"new"}]}`), "editor"); err != nil || next != 3 {
+	if next, err := repo.SaveDraft(ctx, id, 2, "Renamed", jsontext.Value(`{"models":[],"requests":[],"contracts":[{"key":"new"}]}`), "editor"); err != nil || next != 3 {
 		t.Fatal("content change did not advance once", next, err)
 	}
 }
 
-func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Repository, pub *rb.Publisher, id int64, raw json.RawMessage) {
+func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Repository, pub *rb.Publisher, id int64, raw jsontext.Value) {
 	t.Helper()
 	ctx := t.Context()
 	before, err := pub.Runtime.CaptureGroup(1, id)
@@ -434,7 +436,7 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, same := range []json.RawMessage{payload, currentPayload} {
+	for _, same := range []jsontext.Value{payload, currentPayload} {
 		repeat := rb.Replacement{Revision: 2, Actor: "test", Title: item.Title, Payload: same}
 		if result, err := pub.ReplacePublished(ctx, repo, id, repeat); err != nil || result.Revision != 2 || result.EventID != 0 {
 			t.Fatal("unchanged replacement created another version", result, err)
@@ -500,7 +502,7 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	}
 }
 
-func testPostgresBatchBindings(t *testing.T, repo *store.Repository, pub *rb.Publisher, first int64, raw json.RawMessage) {
+func testPostgresBatchBindings(t *testing.T, repo *store.Repository, pub *rb.Publisher, first int64, raw jsontext.Value) {
 	t.Helper()
 	ctx := t.Context()
 	second, err := repo.CreateDraft(ctx, nil, "Second", raw, "test")

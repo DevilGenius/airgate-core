@@ -2,7 +2,7 @@ package upgrade
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
@@ -67,7 +67,7 @@ func (c *githubClient) LatestRelease(ctx context.Context) (*ReleaseInfo, error) 
 	}
 
 	var info ReleaseInfo
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &info); err != nil {
 		return nil, fmt.Errorf("解析 release 失败: %w", err)
 	}
 	info.FetchedAt = time.Now()

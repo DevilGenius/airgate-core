@@ -2,7 +2,7 @@ package account
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"math"
 	"net/http"
@@ -17,6 +17,8 @@ import (
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
+
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 func TestImportIgnoresEnvironmentScopedIDs(t *testing.T) {
@@ -1902,7 +1904,7 @@ func TestUsageWindowNumberAndResetHelpers(t *testing.T) {
 	if !usageWindowIgnoresLimit(map[string]any{"enforce_limit": false}) {
 		t.Fatal("enforce_limit=false should ignore limit")
 	}
-	for _, value := range []any{float64(1.5), float32(2.5), 3, int64(4), int32(5), json.Number("6.5")} {
+	for _, value := range []any{float64(1.5), float32(2.5), 3, int64(4), int32(5), protocol.JSONNumber("6.5")} {
 		if _, ok := usageNumber(value); !ok {
 			t.Fatalf("usageNumber(%T) returned !ok", value)
 		}
@@ -1910,7 +1912,7 @@ func TestUsageWindowNumberAndResetHelpers(t *testing.T) {
 	if _, ok := usageNumber("7"); ok {
 		t.Fatal("usageNumber string should not be accepted")
 	}
-	if _, ok := usageNumber(json.Number("bad")); ok {
+	if _, ok := usageNumber(protocol.JSONNumber("bad")); ok {
 		t.Fatal("usageNumber bad json.Number should not be accepted")
 	}
 }

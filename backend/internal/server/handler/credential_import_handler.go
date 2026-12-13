@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -153,15 +153,8 @@ func (h *CredentialImportHandler) DeleteAccount(c *gin.Context) {
 	}
 
 	var req dto.CredentialAccountDeleteReq
-	decoder := json.NewDecoder(c.Request.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil {
+	if err := json.UnmarshalRead(c.Request.Body, &req, json.RejectUnknownMembers(true)); err != nil {
 		response.BadRequest(c, "请求只能包含有效的账号 id")
-		return
-	}
-	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		response.BadRequest(c, "请求只能包含一个账号 id")
 		return
 	}
 	if req.ID <= 0 {
@@ -187,15 +180,8 @@ func (h *CredentialImportHandler) BanAccount(c *gin.Context) {
 	}
 
 	var req dto.CredentialAccountBanReq
-	decoder := json.NewDecoder(c.Request.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil {
+	if err := json.UnmarshalRead(c.Request.Body, &req, json.RejectUnknownMembers(true)); err != nil {
 		response.BadRequest(c, "请求只能包含有效的账号 id")
-		return
-	}
-	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		response.BadRequest(c, "请求只能包含一个账号 id")
 		return
 	}
 	if req.ID <= 0 {

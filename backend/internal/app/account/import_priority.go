@@ -17,12 +17,12 @@ type ImportGroupPool struct {
 type ImportGroupPriority struct {
 	GroupID   int64  `json:"group_id"`
 	Mode      string `json:"mode"`
-	Value     *int   `json:"value,omitempty"`
-	Initial   *int   `json:"initial,omitempty"`
-	Step      *int   `json:"step,omitempty"`
-	GroupSize *int   `json:"group_size,omitempty"`
-	Min       *int   `json:"min,omitempty"`
-	Max       *int   `json:"max,omitempty"`
+	Value     *int   `json:"value,omitzero"`
+	Initial   *int   `json:"initial,omitzero"`
+	Step      *int   `json:"step,omitzero"`
+	GroupSize *int   `json:"group_size,omitzero"`
+	Min       *int   `json:"min,omitzero"`
+	Max       *int   `json:"max,omitzero"`
 }
 
 func ValidateImportMemberships(groups []int64, pools []ImportGroupPool, priorities []ImportGroupPriority) error {

@@ -1,7 +1,8 @@
 package server
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/DevilGenius/airgate-core/internal/bridge"
@@ -10,7 +11,7 @@ import (
 
 func TestResponsesEffortKeepsNativeOptions(t *testing.T) {
 	data := []byte(`{"model":"coding","reasoning":{"effort":"low","summary":"auto"},"tools":[]}`)
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(data, &fields); err != nil {
 		t.Fatal(err)
 	}
@@ -21,8 +22,11 @@ func TestResponsesEffortKeepsNativeOptions(t *testing.T) {
 	raw := protocol.RawRequest{Body: data}
 	updated, err := bridge.Convert("responses", "responses", raw, bridge.Conversion{Effort: "high"})
 	var result struct {
-		Reasoning struct{ Effort, Summary string }
-		Tools     []any
+		Reasoning struct {
+			Effort  string `json:"effort"`
+			Summary string `json:"summary"`
+		} `json:"reasoning"`
+		Tools []any `json:"tools"`
 	}
 	if err != nil || json.Unmarshal(updated.Body, &result) != nil || result.Reasoning.Effort != "high" || result.Reasoning.Summary != "auto" || result.Tools == nil {
 		t.Fatal(string(updated.Body), err)
@@ -30,7 +34,7 @@ func TestResponsesEffortKeepsNativeOptions(t *testing.T) {
 	if _, err = bridge.Convert("special", "special", raw, bridge.Conversion{Effort: "high"}); err == nil {
 		t.Fatal("unsupported effort override accepted")
 	}
-	if _, err = nativeEffort(map[string]json.RawMessage{"reasoning": json.RawMessage(`{"effort":"unknown"}`)}, "responses"); err == nil {
+	if _, err = nativeEffort(map[string]jsontext.Value{"reasoning": jsontext.Value(`{"effort":"unknown"}`)}, "responses"); err == nil {
 		t.Fatal("unknown effort accepted")
 	}
 }

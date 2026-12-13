@@ -16,8 +16,8 @@ type GroupMember struct {
 
 type MemberChange struct {
 	AccountID int64   `json:"account_id"`
-	Pool      *string `json:"pool,omitempty"`
-	Priority  *int    `json:"priority,omitempty"`
+	Pool      *string `json:"pool,omitzero"`
+	Priority  *int    `json:"priority,omitzero"`
 }
 
 func MemberAccounts(group int64, changes []MemberChange) ([]int64, error) {

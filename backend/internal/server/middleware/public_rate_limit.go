@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
 )
 
 type publicRateLimitBucket struct {
@@ -33,7 +35,7 @@ func PublicRateLimit(maxRequests int, window time.Duration) gin.HandlerFunc {
 		allowed, retryAfter := defaultPublicRateLimiter.allow(publicRateLimitKey(c), maxRequests, window, time.Now())
 		if !allowed {
 			c.Header("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+			httpjson.Abort(c, http.StatusTooManyRequests, gin.H{
 				"code":    http.StatusTooManyRequests,
 				"message": "请求过于频繁，请稍后再试",
 			})

@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	stdsql "database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"time"
 
 	"github.com/lib/pq"

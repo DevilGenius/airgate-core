@@ -2,7 +2,7 @@ package billing
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -62,7 +62,7 @@ var (
 		}
 		return &rows, nil
 	}
-	marshalUsageMetadata = json.Marshal
+	marshalUsageMetadata = func(value any) ([]byte, error) { return json.Marshal(value) }
 )
 
 type usageLogRows interface {

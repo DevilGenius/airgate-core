@@ -13,6 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	appsettings "github.com/DevilGenius/airgate-core/internal/app/settings"
 	"github.com/DevilGenius/airgate-core/internal/auth"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
@@ -69,7 +71,7 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 // UpdateSettings 批量更新设置。
 func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	var req dto.UpdateSettingsReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -106,7 +108,7 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 // TestSMTP 测试 SMTP 连接并发送测试邮件。
 func (h *SettingsHandler) TestSMTP(c *gin.Context) {
 	var req dto.TestSMTPReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}
@@ -187,7 +189,7 @@ func (h *SettingsHandler) TestSMTP(c *gin.Context) {
 // TestNotification 测试消息通知 webhook。
 func (h *SettingsHandler) TestNotification(c *gin.Context) {
 	var req dto.TestNotificationReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 		response.BindError(c, err)
 		return
 	}

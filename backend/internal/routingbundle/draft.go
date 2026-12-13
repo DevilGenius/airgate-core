@@ -1,11 +1,10 @@
 package routingbundle
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -16,7 +15,7 @@ type DraftError struct{ Err error }
 func (e *DraftError) Error() string { return e.Err.Error() }
 func (e *DraftError) Unwrap() error { return e.Err }
 
-func ValidateDraft(title string, payload json.RawMessage, actor string) error {
+func ValidateDraft(title string, payload jsontext.Value, actor string) error {
 	if strings.TrimSpace(title) == "" {
 		return &DraftError{errors.New("configuration title required")}
 	}
@@ -27,7 +26,7 @@ func ValidateDraft(title string, payload json.RawMessage, actor string) error {
 	return err
 }
 
-func DecodeCatalog(payload json.RawMessage) (Catalog, error) {
+func DecodeCatalog(payload jsontext.Value) (Catalog, error) {
 	var catalog Catalog
 	if err := decodeStrict(payload, &catalog); err != nil {
 		return Catalog{}, &DraftError{err}
@@ -116,24 +115,16 @@ func (r *Route) normalize() error {
 }
 
 func decodeStrict(data []byte, destination any) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(destination); err != nil {
-		return err
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return errors.New("trailing JSON data")
-	}
-	return nil
+	return json.Unmarshal(data, destination, json.RejectUnknownMembers(true))
 }
 
 type Draft struct {
-	ID           int64           `json:"id"`
-	BaseBundleID *int64          `json:"base_bundle_id"`
-	Revision     int64           `json:"revision"`
-	State        string          `json:"state"`
-	Title        string          `json:"title"`
-	Payload      json.RawMessage `json:"payload"`
+	ID           int64          `json:"id"`
+	BaseBundleID *int64         `json:"base_bundle_id"`
+	Revision     int64          `json:"revision"`
+	State        string         `json:"state"`
+	Title        string         `json:"title"`
+	Payload      jsontext.Value `json:"payload"`
 }
 
 type DraftSummary struct {

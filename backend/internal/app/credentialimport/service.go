@@ -2,7 +2,7 @@ package credentialimport
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -36,7 +36,7 @@ type ParseInput struct {
 
 type AccountDraft struct {
 	Name        string            `json:"name"`
-	Email       *string           `json:"email,omitempty"`
+	Email       *string           `json:"email,omitzero"`
 	Type        string            `json:"type"`
 	Credentials map[string]string `json:"credentials"`
 
@@ -46,7 +46,7 @@ type AccountDraft struct {
 
 type Issue struct {
 	File    string `json:"file,omitempty"`
-	Index   int    `json:"index,omitempty"`
+	Index   int    `json:"index,omitzero"`
 	Level   string `json:"level"`
 	Message string `json:"message"`
 }

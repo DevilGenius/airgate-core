@@ -9,8 +9,8 @@ type ProxyResp struct {
 	Address       string `json:"address"`
 	Port          int    `json:"port"`
 	Username      string `json:"username,omitempty"`
-	SlotStart     int    `json:"slot_start,omitempty"`
-	SlotEnd       int    `json:"slot_end,omitempty"`
+	SlotStart     int    `json:"slot_start,omitzero"`
+	SlotEnd       int    `json:"slot_end,omitzero"`
 	AssignedSlots int    `json:"assigned_slots"`
 	Status        string `json:"status"` // active / disabled
 	TimeMixin

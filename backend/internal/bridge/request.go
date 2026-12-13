@@ -5,7 +5,8 @@ package bridge
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 
@@ -22,9 +23,7 @@ func unsupported(field string) error {
 }
 func decode(data []byte) (object, error) {
 	var m object
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	if d.Decode(&m) != nil || m == nil || len(bytes.TrimSpace(data[d.InputOffset():])) != 0 {
+	if json.Unmarshal(data, &m, protocol.PreserveNumbers()) != nil || m == nil {
 		return nil, unsupported("expected JSON object")
 	}
 	return m, nil
@@ -50,7 +49,7 @@ func only(m object, keys ...string) error {
 
 // Normalize is also run on same-protocol requests. Reuse the ingress parse;
 // keep the original bytes unless an unambiguous alias needs repair.
-func Normalize(id protocol.ID, body []byte, fields map[string]json.RawMessage) ([]byte, error) {
+func Normalize(id protocol.ID, body []byte, fields map[string]jsontext.Value) ([]byte, error) {
 	var limit string
 	switch id {
 	case "chat":
@@ -202,7 +201,7 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 	if m["store"] == false {
 		delete(m, "store")
 	}
-	if m["n"] == json.Number("1") {
+	if m["n"] == protocol.JSONNumber("1") {
 		delete(m, "n")
 	}
 	if opts := obj(m["stream_options"]); opts != nil && only(opts, "include_usage") == nil {
@@ -265,7 +264,7 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 
 // Same-wire extensions (including reasoning.summary) survive the rewrite.
 func rewriteEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
 		return nil, unsupported("expected JSON object")
 	}
@@ -276,7 +275,7 @@ func rewriteEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
 		if id == "messages" {
 			key = "output_config"
 		}
-		options := map[string]json.RawMessage{}
+		options := map[string]jsontext.Value{}
 		if raw := fields[key]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 			if err := json.Unmarshal(raw, &options); err != nil || options == nil {
 				return nil, unsupported(key)
@@ -426,10 +425,10 @@ func (c call) wire(id protocol.ID) (object, error) {
 	}
 	switch id {
 	case "messages":
-		if !json.Valid([]byte(c.Arguments)) || !strings.HasPrefix(strings.TrimSpace(c.Arguments), "{") {
+		if !jsontext.Value(c.Arguments).IsValid() || !strings.HasPrefix(strings.TrimSpace(c.Arguments), "{") {
 			return nil, unsupported("tool arguments")
 		}
-		return object{"type": "tool_use", "id": c.ID, "name": c.Name, "input": json.RawMessage(c.Arguments)}, nil
+		return object{"type": "tool_use", "id": c.ID, "name": c.Name, "input": jsontext.Value(c.Arguments)}, nil
 	case "responses":
 		return object{"type": "function_call", "call_id": c.ID, "name": c.Name, "arguments": c.Arguments}, nil
 	default:

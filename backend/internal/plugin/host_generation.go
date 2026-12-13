@@ -2,12 +2,13 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 
-	pb "github.com/DevilGenius/airgate-sdk/protocol/proto"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	pb "github.com/DevilGenius/airgate-sdk/protocol/proto"
 )
 
 // HostGeneration carries the invoking plugin identity from its broker handle,

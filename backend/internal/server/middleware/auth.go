@@ -8,6 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/httpjson"
+
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
 	"github.com/DevilGenius/airgate-core/ent"
@@ -194,7 +196,7 @@ func APIKeyAuth(db *ent.Client) gin.HandlerFunc {
 
 // abortWithOpenAIError 返回 OpenAI 兼容的错误格式并终止请求
 func abortWithOpenAIError(c *gin.Context, status int, code, message string) {
-	c.AbortWithStatusJSON(status, gin.H{
+	httpjson.Abort(c, status, gin.H{
 		"error": gin.H{
 			"message": message,
 			"type":    "authentication_error",

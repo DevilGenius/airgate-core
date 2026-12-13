@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"log/slog"
@@ -352,7 +352,7 @@ func (m *Marketplace) SyncFromURL(ctx context.Context, registryURL string) error
 	}
 
 	var registry RegistryJSON
-	if err := json.NewDecoder(resp.Body).Decode(&registry); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &registry); err != nil {
 		return fmt.Errorf("解析插件源数据失败: %w", err)
 	}
 
@@ -422,7 +422,7 @@ func fetchLatestRelease(ctx context.Context, repo, token, etag string) (*githubR
 	}
 
 	var info githubReleaseInfo
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &info); err != nil {
 		return nil, "", resp.StatusCode, fmt.Errorf("解析 release 失败: %w", err)
 	}
 	return &info, resp.Header.Get("ETag"), resp.StatusCode, nil
@@ -487,7 +487,7 @@ func fetchGithubAPIJSON(ctx context.Context, apiURL, token string, target any) e
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GitHub API 状态码 %d", resp.StatusCode)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
+	if err := json.UnmarshalRead(resp.Body, target); err != nil {
 		return fmt.Errorf("解析 GitHub API 响应失败: %w", err)
 	}
 	return nil

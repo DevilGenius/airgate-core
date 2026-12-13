@@ -1,7 +1,8 @@
 package routingbundle
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"strings"
 	"testing"
@@ -34,7 +35,7 @@ func TestNativeUnknownTokensDoNotInventOrRejectContextBounds(t *testing.T) {
 
 func TestPiStrictResponsesToMessages(t *testing.T) {
 	const body = `{"model":"gpt-6.2-astra","stream":true,"store":false,"input":[{"role":"developer","content":"guide"},{"role":"user","content":"hi"}],"max_output_tokens":128000,"include":["reasoning.encrypted_content"],"reasoning":{"effort":"xhigh","summary":"auto"},"tools":[{"type":"function","name":"read","strict":true,"parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}},"required":["path"]}}]}`
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal([]byte(body), &fields); err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +62,8 @@ func TestPiStrictResponsesToMessages(t *testing.T) {
 	}
 	var upstream struct {
 		Tools []struct {
-			Strict bool            `json:"strict"`
-			Schema json.RawMessage `json:"input_schema"`
+			Strict bool           `json:"strict"`
+			Schema jsontext.Value `json:"input_schema"`
 		} `json:"tools"`
 	}
 	if err := json.Unmarshal(wire.Body, &upstream); err != nil || len(upstream.Tools) != 1 || !upstream.Tools[0].Strict || !strings.Contains(string(upstream.Tools[0].Schema), `"additionalProperties":false`) {
