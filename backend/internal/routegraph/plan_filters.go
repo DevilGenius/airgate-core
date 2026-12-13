@@ -37,7 +37,7 @@ func SetPlatformAccountPlans(platform string, plans []sdk.AccountPlan) {
 	for _, group := range base.groupsByID {
 		var accounts []*AccountNode
 		for i, account := range group.Accounts {
-			if account == nil || account.Account == nil || account.Account.Platform != platform {
+			if account == nil || account.Account == nil || account.Platform != platform {
 				continue
 			}
 			if accounts == nil {

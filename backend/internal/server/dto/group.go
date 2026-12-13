@@ -13,7 +13,7 @@ type GroupResp struct {
 	PluginSettings    map[string]map[string]string `json:"plugin_settings,omitempty"` // 插件命名空间开关
 	ServiceTier       string                       `json:"service_tier,omitempty"`
 	Note              string                       `json:"note,omitempty"`
-	SortWeight        int                          `json:"sort_weight"`
+	Priority          int                          `json:"priority"`
 	TimeMixin
 }
 
@@ -49,7 +49,7 @@ type CreateGroupReq struct {
 	PluginSettings    map[string]map[string]string `json:"plugin_settings"`
 	ServiceTier       string                       `json:"service_tier" binding:"omitempty,oneof=fast flex"`
 	Note              string                       `json:"note"`
-	SortWeight        int                          `json:"sort_weight"`
+	Priority          int                          `json:"priority"`
 	// CopyAccountsFromGroupIDs 创建时从指定分组复制账号绑定（自动去重）。
 	CopyAccountsFromGroupIDs []int `json:"copy_accounts_from_group_ids"`
 }
@@ -66,5 +66,5 @@ type UpdateGroupReq struct {
 	PluginSettings    map[string]map[string]string `json:"plugin_settings"`
 	ServiceTier       *string                      `json:"service_tier" binding:"omitempty,oneof=fast flex"`
 	Note              *string                      `json:"note"`
-	SortWeight        *int                         `json:"sort_weight"`
+	Priority          *int                         `json:"priority"`
 }

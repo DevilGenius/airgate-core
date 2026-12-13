@@ -13,7 +13,10 @@ func TestPostgresProviderPlanSurvivesManualEdit(t *testing.T) {
 	ctx := t.Context()
 	db, client := postgres.Open(t, "AIRGATE_ACCOUNT_EPHEMERAL_DSN", "airgate_account_test", func(db *sql.DB) {
 		// Simulate a pre-redesign installation as well as fresh Ent databases.
-		if _, err := db.ExecContext(ctx, `ALTER TABLE public.accounts ADD COLUMN priority integer DEFAULT 50`); err != nil {
+		if _, err := db.ExecContext(ctx, `
+			ALTER TABLE public.accounts ADD COLUMN priority integer DEFAULT 50;
+			ALTER TABLE public.groups ADD COLUMN sort_weight bigint NOT NULL DEFAULT 0;
+			INSERT INTO public.groups (name, sort_weight, created_at, updated_at) VALUES ('existing', -23, now(), now())`); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -21,10 +24,21 @@ func TestPostgresProviderPlanSurvivesManualEdit(t *testing.T) {
 		var obsolete int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND
 			((table_name='accounts' AND column_name IN ('priority','scheduling_weight')) OR
-			(table_name='account_groups' AND column_name='routing_weight'))`).Scan(&obsolete); err != nil || obsolete != 0 {
+			(table_name='groups' AND column_name='sort_weight'))`).Scan(&obsolete); err != nil || obsolete != 0 {
 			t.Fatalf("obsolete schedule columns=%d: %v", obsolete, err)
 		}
+		if existing := client.Group.Query().OnlyX(ctx); existing.Priority != -23 {
+			t.Fatalf("existing group priority = %d, want -23", existing.Priority)
+		}
+		var columns string
+		if err := db.QueryRowContext(ctx, `SELECT string_agg(column_name, ',' ORDER BY ordinal_position)
+			FROM information_schema.columns WHERE table_schema='public' AND table_name='account_groups'`).Scan(&columns); err != nil || columns != "account_id,group_id,pool_key,priority" {
+			t.Fatalf("unexpected membership schema %q: %v", columns, err)
+		}
 		group := client.Group.Create().SetName("selected").SaveX(ctx)
+		if group.Priority != 0 {
+			t.Fatalf("new group priority = %d, want 0", group.Priority)
+		}
 		client.Account.Create().SetName("member").SetPlatform("openai").SetType("apikey").AddGroupIDs(group.ID).SaveX(ctx)
 		rows, total, err := store.NewAccountStore(client).List(ctx, account.ListFilter{GroupID: group.ID, SortBy: "priority", Page: 1, PageSize: 10})
 		if err != nil || total != 1 || len(rows) != 1 || rows[0].GroupPriority == nil || *rows[0].GroupPriority != 1000 {

@@ -164,7 +164,7 @@ func (h *GroupHandler) CreateGroup(c *gin.Context) {
 		PluginSettings:           req.PluginSettings,
 		ServiceTier:              req.ServiceTier,
 		Note:                     req.Note,
-		SortWeight:               req.SortWeight,
+		Priority:                 req.Priority,
 		CopyAccountsFromGroupIDs: req.CopyAccountsFromGroupIDs,
 	})
 	if err != nil {
@@ -202,7 +202,7 @@ func (h *GroupHandler) UpdateGroup(c *gin.Context) {
 		PluginSettings:    req.PluginSettings,
 		ServiceTier:       req.ServiceTier,
 		Note:              req.Note,
-		SortWeight:        req.SortWeight,
+		Priority:          req.Priority,
 	})
 	if err != nil {
 		httpCode, message := h.handleError("更新分组失败", "更新失败", err)

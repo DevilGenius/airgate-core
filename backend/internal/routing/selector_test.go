@@ -30,13 +30,13 @@ func TestListEligibleGroups(t *testing.T) {
 	publicSlow := db.Group.Create().
 		SetName("public slow").
 		SetRateMultiplier(0.8).
-		SetSortWeight(10).
+		SetPriority(10).
 		SaveX(ctx)
 	allowedFast := db.Group.Create().
 		SetName("allowed fast").
 		SetRateMultiplier(0.4).
 		SetIsExclusive(true).
-		SetSortWeight(1).
+		SetPriority(1).
 		AddAllowedUsers(u).
 		SaveX(ctx)
 	deniedFast := db.Group.Create().
@@ -44,15 +44,15 @@ func TestListEligibleGroups(t *testing.T) {
 		SetRateMultiplier(0.1).
 		SetIsExclusive(true).
 		SaveX(ctx)
-	tieHighWeight := db.Group.Create().
-		SetName("tie high weight").
+	tieHighPriority := db.Group.Create().
+		SetName("tie high priority").
 		SetRateMultiplier(0.8).
-		SetSortWeight(20).
+		SetPriority(20).
 		SaveX(ctx)
-	tieSameWeight := db.Group.Create().
-		SetName("tie same weight").
+	tieSamePriority := db.Group.Create().
+		SetName("tie same priority").
 		SetRateMultiplier(0.8).
-		SetSortWeight(10).
+		SetPriority(10).
 		SaveX(ctx)
 	db.Group.Create().
 		SetName("no account").
@@ -64,7 +64,7 @@ func TestListEligibleGroups(t *testing.T) {
 		SaveX(ctx)
 	db.Account.Create().SetName("mixed").SetPlatform("claude").SetType("apikey").
 		SetCredentials(map[string]string{}).AddGroupIDs(other.ID, publicSlow.ID).SaveX(ctx)
-	addTestAccountToGroups(ctx, db, publicSlow.ID, allowedFast.ID, deniedFast.ID, tieHighWeight.ID, tieSameWeight.ID)
+	addTestAccountToGroups(ctx, db, publicSlow.ID, allowedFast.ID, deniedFast.ID, tieHighPriority.ID, tieSamePriority.ID)
 	if err := routegraph.RefreshSync(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestListEligibleGroups(t *testing.T) {
 		t.Fatalf("len(routes) = %d, want 4", len(routes))
 	}
 
-	wantIDs := []int{publicSlow.ID, allowedFast.ID, tieHighWeight.ID, tieSameWeight.ID}
+	wantIDs := []int{publicSlow.ID, allowedFast.ID, tieHighPriority.ID, tieSamePriority.ID}
 	for i, want := range wantIDs {
 		if routes[i].GroupID != want {
 			t.Fatalf("routes[%d].GroupID = %d, want %d", i, routes[i].GroupID, want)
@@ -107,7 +107,7 @@ func TestListEligibleGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNoOverride := []int{allowedFast.ID, tieHighWeight.ID, publicSlow.ID, tieSameWeight.ID}
+	wantNoOverride := []int{allowedFast.ID, tieHighPriority.ID, publicSlow.ID, tieSamePriority.ID}
 	for i, want := range wantNoOverride {
 		if routesNoOverride[i].GroupID != want {
 			t.Fatalf("routesNoOverride[%d].GroupID = %d, want %d", i, routesNoOverride[i].GroupID, want)

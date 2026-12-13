@@ -18,7 +18,7 @@ func toGroupRespFromDomain(item appgroup.Group) dto.GroupResp {
 		PluginSettings:    item.PluginSettings,
 		ServiceTier:       item.ServiceTier,
 		Note:              item.Note,
-		SortWeight:        item.SortWeight,
+		Priority:          item.Priority,
 		TimeMixin: dto.TimeMixin{
 			CreatedAt: item.CreatedAt,
 			UpdatedAt: item.UpdatedAt,

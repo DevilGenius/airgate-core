@@ -134,7 +134,7 @@ func TestRefreshSyncAndIncrementalUpdates(t *testing.T) {
 		SetName("OpenAI Primary").
 		SetRateMultiplier(2).
 		SetIsExclusive(true).
-		SetSortWeight(10).
+		SetPriority(10).
 		AddAllowedUserIDs(user.ID).
 		Save(ctx)
 	if err != nil {
@@ -482,7 +482,7 @@ func TestHasAccountForModelAndRouting(t *testing.T) {
 
 func TestSnapshotAndNodeHelpers(t *testing.T) {
 	base := &Snapshot{
-		groupsByID:  map[int]*GroupNode{2: {ID: 2, SortWeight: 1}},
+		groupsByID:  map[int]*GroupNode{2: {ID: 2, Priority: 1}},
 		usersByID:   map[int]*UserNode{3: {ID: 3, GroupRates: map[int64]float64{2: 1.2}}},
 		apiKeysByID: map[int]*APIKeyNode{4: {ID: 4, UserID: 3}},
 		refreshedAt: time.Date(2026, 6, 20, 1, 2, 3, 0, time.UTC),
@@ -499,9 +499,9 @@ func TestSnapshotAndNodeHelpers(t *testing.T) {
 	snapshot := newEmptySnapshot()
 	putGroupNode(nil, &GroupNode{ID: 1})
 	putGroupNode(snapshot, nil)
-	putGroupNode(snapshot, &GroupNode{ID: 2, SortWeight: 1})
-	putGroupNode(snapshot, &GroupNode{ID: 1, SortWeight: 10})
-	putGroupNode(snapshot, &GroupNode{ID: 3, SortWeight: 1})
+	putGroupNode(snapshot, &GroupNode{ID: 2, Priority: 1})
+	putGroupNode(snapshot, &GroupNode{ID: 1, Priority: 10})
+	putGroupNode(snapshot, &GroupNode{ID: 3, Priority: 1})
 	if len(snapshot.groupsByID) != 3 {
 		t.Fatalf("groups = %v", snapshot.groupsByID)
 	}
@@ -523,7 +523,7 @@ func TestSnapshotAndNodeHelpers(t *testing.T) {
 	}
 	replacement := &AccountNode{Account: &ent.Account{ID: 5, Platform: "openai", Name: "new"}}
 	accounts, changed = replaceAccountNode(accounts, replacement, true)
-	if !changed || accounts[0].Account.Name != "new" {
+	if !changed || accounts[0].Name != "new" {
 		t.Fatalf("replace existing = changed %v accounts %+v", changed, accounts)
 	}
 	accounts, changed = replaceAccountNode(accounts, replacement, false)

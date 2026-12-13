@@ -20,7 +20,7 @@ func TestGroupPoolMembershipAcrossFullAndIncrementalRefresh(t *testing.T) {
 	set := func(id, g int, pool string, priority int) {
 		t.Helper()
 		var result entsql.Result
-		if err := db.Driver().Exec(ctx, `UPDATE account_groups SET pool_key=?,routing_priority=? WHERE account_id=? AND group_id=?`, []any{pool, priority, id, g}, &result); err != nil {
+		if err := db.Driver().Exec(ctx, `UPDATE account_groups SET pool_key=?,priority=? WHERE account_id=? AND group_id=?`, []any{pool, priority, id, g}, &result); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -63,6 +63,8 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitChange()
+	client.Group.UpdateOneID(1).SetPriority(23).ExecX(ctx)
+	awaitChange()
 	repo := store.New(db)
 	pub := rb.Publisher{Store: repo, Runtime: &rb.Runtime{}, Validation: rb.FixtureValidation()}
 	source := rb.PublicationFixture()
@@ -181,6 +183,9 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	defer routegraph.SetSnapshotForTesting(nil)()
 	if err = routegraph.RefreshSync(ctx, client); err != nil {
 		t.Fatal(err)
+	}
+	if got := routegraph.Group(1).Priority; got != 23 {
+		t.Fatalf("group priority overwritten by member priority: %d", got)
 	}
 	if got := routegraph.Group(1).CredentialAccount(10, "openai", "apikey", pool, "m"); got == nil || got.Priority != 0 {
 		t.Fatal("membership schedule not installed")

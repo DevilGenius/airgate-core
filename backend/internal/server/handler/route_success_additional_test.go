@@ -82,7 +82,7 @@ func TestGroupAndProxyRoutesSuccessWithSQLite(t *testing.T) {
 	w = invokeHandlerForValidation(http.MethodGet, "/groups/1", "", gin.Params{{Key: "id", Value: "1"}}, nil, groupHandler.GetGroup)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 
-	updateGroup := `{"name":"Renamed","service_tier":"fast","note":"note","sort_weight":5}`
+	updateGroup := `{"name":"Renamed","service_tier":"fast","note":"note","priority":5}`
 	w = invokeHandlerForValidation(http.MethodPut, "/groups/1", updateGroup, gin.Params{{Key: "id", Value: "1"}}, nil, groupHandler.UpdateGroup)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 	if !strings.Contains(w.Body.String(), `"name":"Renamed"`) {

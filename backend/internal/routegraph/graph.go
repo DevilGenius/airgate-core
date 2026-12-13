@@ -35,7 +35,7 @@ type GroupNode struct {
 	OperationPolicies map[string]bool
 	PluginSettings    map[string]map[string]string
 	ServiceTier       string
-	SortWeight        int
+	Priority          int
 	UpdatedAt         time.Time
 	Accounts          []*AccountNode
 
@@ -73,11 +73,10 @@ func (g *GroupNode) CredentialAccount(id int, platform, accountType, pool, model
 		return nil
 	}
 	node := g.credentialByID[id]
-	if node == nil || node.Account.DeletedAt != nil || !node.modelPolicy.Allows(model) {
+	if node == nil || node.Account == nil || node.DeletedAt != nil || !node.modelPolicy.Allows(model) {
 		return nil
 	}
-	a := node.Account
-	if node.pool != pool || a.Platform != platform || a.Type != accountType {
+	if node.pool != pool || node.Platform != platform || node.Type != accountType {
 		return nil
 	}
 	return node
@@ -501,7 +500,7 @@ func (g *GroupNode) AccountsForModel(model string) []*ent.Account {
 	}
 	out := make([]*ent.Account, 0, len(g.Accounts))
 	for _, node := range g.Accounts {
-		if node == nil || node.Account == nil || node.Account.DeletedAt != nil || !node.modelPolicy.Allows(model) {
+		if node == nil || node.Account == nil || node.DeletedAt != nil || !node.modelPolicy.Allows(model) {
 			continue
 		}
 		out = append(out, node.Account)
@@ -515,7 +514,7 @@ func (g *GroupNode) HasAccountForModel(platform, model string) bool {
 		return false
 	}
 	for _, node := range g.Accounts {
-		if node == nil || node.Account == nil || node.Account.Platform != platform || node.Account.DeletedAt != nil || !node.modelPolicy.Allows(model) {
+		if node == nil || node.Account == nil || node.Platform != platform || node.DeletedAt != nil || !node.modelPolicy.Allows(model) {
 			continue
 		}
 		return true
@@ -592,7 +591,7 @@ func (members membershipIndex) groupNode(group *ent.Group) *GroupNode {
 		OperationPolicies: cloneOperationPolicies(group.OperationPolicies),
 		PluginSettings:    clonePluginSettings(group.PluginSettings),
 		ServiceTier:       group.ServiceTier,
-		SortWeight:        group.SortWeight,
+		Priority:          group.Priority,
 		UpdatedAt:         group.UpdatedAt,
 	}
 	for _, allowed := range group.Edges.AllowedUsers {
@@ -657,13 +656,13 @@ func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 			next.Accounts = append(next.Accounts, account)
 			continue
 		}
-		if account.Account.DeletedAt != nil {
+		if account.DeletedAt != nil {
 			continue
 		}
 		next.Accounts = append(next.Accounts, account)
 		next.accountRefs = append(next.accountRefs, account.Account)
-		scope := [3]string{account.Account.Platform, account.Account.Type, account.pool}
-		next.credentialByID[account.Account.ID] = account
+		scope := [3]string{account.Platform, account.Type, account.pool}
+		next.credentialByID[account.ID] = account
 		pool := next.credentials[scope]
 		if pool == nil {
 			pool = &credentialPool{}
@@ -738,7 +737,7 @@ func removeAccountNode(snapshot *Snapshot, accountID int) {
 
 func replaceAccountNode(accounts []*AccountNode, account *AccountNode, include bool) ([]*AccountNode, bool) {
 	for i, existing := range accounts {
-		if existing == nil || existing.Account == nil || existing.Account.ID != account.Account.ID {
+		if existing == nil || existing.Account == nil || existing.ID != account.ID {
 			continue
 		}
 		if !include {
@@ -760,7 +759,7 @@ func replaceAccountNode(accounts []*AccountNode, account *AccountNode, include b
 
 func removeAccountFromNodes(accounts []*AccountNode, accountID int) ([]*AccountNode, bool) {
 	for i, existing := range accounts {
-		if existing == nil || existing.Account == nil || existing.Account.ID != accountID {
+		if existing == nil || existing.Account == nil || existing.ID != accountID {
 			continue
 		}
 		next := append([]*AccountNode(nil), accounts[:i]...)

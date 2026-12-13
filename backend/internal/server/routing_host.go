@@ -59,7 +59,7 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 			return 0, false
 		}
 		_, ok := group.AllowedUsers[user.ID]
-		return group.SortWeight, !group.IsExclusive || ok
+		return group.Priority, !group.IsExclusive || ok
 	})
 	if err != nil {
 		return 403, "no authorized routing bundle for request"

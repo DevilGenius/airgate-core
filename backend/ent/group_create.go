@@ -133,16 +133,16 @@ func (gc *GroupCreate) SetNillableNote(s *string) *GroupCreate {
 	return gc
 }
 
-// SetSortWeight sets the "sort_weight" field.
-func (gc *GroupCreate) SetSortWeight(i int) *GroupCreate {
-	gc.mutation.SetSortWeight(i)
+// SetPriority sets the "priority" field.
+func (gc *GroupCreate) SetPriority(i int) *GroupCreate {
+	gc.mutation.SetPriority(i)
 	return gc
 }
 
-// SetNillableSortWeight sets the "sort_weight" field if the given value is not nil.
-func (gc *GroupCreate) SetNillableSortWeight(i *int) *GroupCreate {
+// SetNillablePriority sets the "priority" field if the given value is not nil.
+func (gc *GroupCreate) SetNillablePriority(i *int) *GroupCreate {
 	if i != nil {
-		gc.SetSortWeight(*i)
+		gc.SetPriority(*i)
 	}
 	return gc
 }
@@ -309,9 +309,9 @@ func (gc *GroupCreate) defaults() {
 		v := group.DefaultNote
 		gc.mutation.SetNote(v)
 	}
-	if _, ok := gc.mutation.SortWeight(); !ok {
-		v := group.DefaultSortWeight
-		gc.mutation.SetSortWeight(v)
+	if _, ok := gc.mutation.Priority(); !ok {
+		v := group.DefaultPriority
+		gc.mutation.SetPriority(v)
 	}
 	if _, ok := gc.mutation.CreatedAt(); !ok {
 		v := group.DefaultCreatedAt()
@@ -361,8 +361,8 @@ func (gc *GroupCreate) check() error {
 	if _, ok := gc.mutation.Note(); !ok {
 		return &ValidationError{Name: "note", err: errors.New(`ent: missing required field "Group.note"`)}
 	}
-	if _, ok := gc.mutation.SortWeight(); !ok {
-		return &ValidationError{Name: "sort_weight", err: errors.New(`ent: missing required field "Group.sort_weight"`)}
+	if _, ok := gc.mutation.Priority(); !ok {
+		return &ValidationError{Name: "priority", err: errors.New(`ent: missing required field "Group.priority"`)}
 	}
 	if _, ok := gc.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "Group.created_at"`)}
@@ -436,9 +436,9 @@ func (gc *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 		_spec.SetField(group.FieldNote, field.TypeString, value)
 		_node.Note = value
 	}
-	if value, ok := gc.mutation.SortWeight(); ok {
-		_spec.SetField(group.FieldSortWeight, field.TypeInt, value)
-		_node.SortWeight = value
+	if value, ok := gc.mutation.Priority(); ok {
+		_spec.SetField(group.FieldPriority, field.TypeInt, value)
+		_node.Priority = value
 	}
 	if value, ok := gc.mutation.CreatedAt(); ok {
 		_spec.SetField(group.FieldCreatedAt, field.TypeTime, value)

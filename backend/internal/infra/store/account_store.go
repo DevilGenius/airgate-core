@@ -112,13 +112,14 @@ func applyAccountListOrder(query *ent.AccountQuery, filter appaccount.ListFilter
 	return query.Unique(false).Order(func(selector *sql.Selector) {
 		membership := sql.Table(entaccount.GroupsTable).As("member")
 		selector.Join(membership).OnP(sql.And(sql.ColumnsEQ(membership.C("account_id"), selector.C(entaccount.FieldID)), sql.EQ(membership.C("group_id"), filter.GroupID)))
-		selector.AppendSelectAs(membership.C("routing_priority"), "group_priority")
+		priority := membership.C("priority")
+		selector.AppendSelectAs(priority, "group_priority")
 		if strings.EqualFold(filter.SortBy, "priority") {
 			direction := " DESC"
 			if strings.EqualFold(filter.SortDir, "asc") {
 				direction = " ASC"
 			}
-			selector.OrderExprFunc(func(expr *sql.Builder) { expr.Ident(membership.C("routing_priority")).WriteString(direction) })
+			selector.OrderExprFunc(func(expr *sql.Builder) { expr.Ident(priority).WriteString(direction) })
 		}
 	}, ent.Desc(entaccount.FieldCreatedAt, entaccount.FieldID))
 }

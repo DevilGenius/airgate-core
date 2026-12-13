@@ -41,7 +41,10 @@ func OpenEnt(t *testing.T, dsn string, migrateOpts ...entschema.MigrateOption) *
 		t.Fatalf("migrate sqlite test db: %v", err)
 	}
 	// Match the membership columns owned by the routing catalog migration.
-	for _, column := range []string{"pool_key TEXT NOT NULL DEFAULT 'default'", "routing_priority INTEGER NOT NULL DEFAULT 1000"} {
+	for _, column := range []string{
+		"pool_key TEXT NOT NULL DEFAULT 'default' CHECK (length(pool_key) BETWEEN 1 AND 64 AND pool_key GLOB '[a-z0-9]*' AND pool_key NOT GLOB '*[^a-z0-9._-]*')",
+		"priority INTEGER NOT NULL DEFAULT 1000 CHECK (priority BETWEEN -99999 AND 99999)",
+	} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('account_groups') WHERE name=?`, strings.Fields(column)[0]).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -53,6 +56,10 @@ func OpenEnt(t *testing.T, dsn string, migrateOpts ...entschema.MigrateOption) *
 			_ = client.Close()
 			t.Fatalf("create membership attributes: %v", err)
 		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS account_groups_routing_idx ON account_groups(group_id, pool_key, priority DESC, account_id)`); err != nil {
+		_ = client.Close()
+		t.Fatalf("create membership index: %v", err)
 	}
 	// SQL-managed table: intentionally separate from the accounts Ent schema.
 	if _, err := db.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS account_name_counters (

@@ -38,8 +38,8 @@ type Group struct {
 	ServiceTier string `json:"service_tier,omitempty"`
 	// Note holds the value of the "note" field.
 	Note string `json:"note,omitempty"`
-	// SortWeight holds the value of the "sort_weight" field.
-	SortWeight int `json:"sort_weight,omitempty"`
+	// Priority holds the value of the "priority" field.
+	Priority int `json:"priority,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// UpdatedAt holds the value of the "updated_at" field.
@@ -123,7 +123,7 @@ func (*Group) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case group.FieldRateMultiplier:
 			values[i] = new(sql.NullFloat64)
-		case group.FieldID, group.FieldSortWeight:
+		case group.FieldID, group.FieldPriority:
 			values[i] = new(sql.NullInt64)
 		case group.FieldName, group.FieldSubscriptionType, group.FieldServiceTier, group.FieldNote:
 			values[i] = new(sql.NullString)
@@ -216,11 +216,11 @@ func (gr *Group) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				gr.Note = value.String
 			}
-		case group.FieldSortWeight:
+		case group.FieldPriority:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for field sort_weight", values[i])
+				return fmt.Errorf("unexpected type %T for field priority", values[i])
 			} else if value.Valid {
-				gr.SortWeight = int(value.Int64)
+				gr.Priority = int(value.Int64)
 			}
 		case group.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -325,8 +325,8 @@ func (gr *Group) String() string {
 	builder.WriteString("note=")
 	builder.WriteString(gr.Note)
 	builder.WriteString(", ")
-	builder.WriteString("sort_weight=")
-	builder.WriteString(fmt.Sprintf("%v", gr.SortWeight))
+	builder.WriteString("priority=")
+	builder.WriteString(fmt.Sprintf("%v", gr.Priority))
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(gr.CreatedAt.Format(time.ANSIC))

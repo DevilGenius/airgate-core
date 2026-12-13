@@ -54,7 +54,12 @@ func (r *Repository) PoolScopes(ctx context.Context) ([]PoolScope, error) {
 }
 
 func (r *Repository) GroupMembers(ctx context.Context, group int64) ([]rb.GroupMember, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT a.id,a.name,a.platform,a.type,m.pool_key,m.routing_priority FROM public.account_groups m JOIN public.accounts a ON a.id=m.account_id WHERE m.group_id=$1 AND a.deleted_at IS NULL ORDER BY m.pool_key,m.routing_priority DESC,a.id`, group)
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT a.id, a.name, a.platform, a.type, m.pool_key, m.priority
+		FROM public.account_groups AS m
+		JOIN public.accounts AS a ON a.id = m.account_id
+		WHERE m.group_id = $1 AND a.deleted_at IS NULL
+		ORDER BY m.pool_key, m.priority DESC, m.account_id`, group)
 	if err != nil {
 		return nil, err
 	}
@@ -100,8 +105,8 @@ func (r *Repository) SaveGroupMembers(ctx context.Context, group int64, changes 
 	}
 	_, err = tx.ExecContext(ctx, `
 		UPDATE public.account_groups AS m SET
-		 pool_key=COALESCE(d.pool,m.pool_key),
-		 routing_priority=COALESCE(d.priority,m.routing_priority)
+		 pool_key = COALESCE(d.pool, m.pool_key),
+		 priority = COALESCE(d.priority, m.priority)
 		FROM jsonb_to_recordset($2::jsonb) AS d(account_id bigint, pool text, priority integer)
 		WHERE m.group_id=$1 AND m.account_id=d.account_id`, group, string(payload))
 	if err != nil {

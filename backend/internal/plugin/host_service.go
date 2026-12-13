@@ -1588,7 +1588,7 @@ func (h *HostService) hostForwardRoutes(ctx context.Context, req hostForwardRequ
 			GroupOperationPolicies: cloneOperationPolicies(g.OperationPolicies),
 			GroupPluginSettings:    clonePluginSettings(g.PluginSettings),
 			DispatchPlans:          cloneDispatchPlansHost(plans),
-			SortWeight:             g.SortWeight,
+			Priority:               g.Priority,
 		}}, u.Email, nil
 	}
 

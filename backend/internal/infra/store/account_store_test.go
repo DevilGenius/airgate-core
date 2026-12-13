@@ -42,11 +42,11 @@ func TestAccountStoreUpdateGroupsPreservesRetainedPriorityOverrides(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE account_groups SET routing_priority = CASE WHEN group_id=? THEN 0 ELSE -5 END WHERE account_id=?`, retained, item.ID)
+	exec(`UPDATE account_groups SET priority = CASE WHEN group_id=? THEN 0 ELSE -5 END WHERE account_id=?`, retained, item.ID)
 	assertOverrides := func(want map[int]int) {
 		t.Helper()
 		var rows entsql.Rows
-		if err := db.Driver().Query(ctx, `SELECT group_id, routing_priority FROM account_groups WHERE account_id = ?`, []any{item.ID}, &rows); err != nil {
+		if err := db.Driver().Query(ctx, `SELECT group_id, priority FROM account_groups WHERE account_id = ?`, []any{item.ID}, &rows); err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = rows.Close() }()
@@ -731,7 +731,7 @@ func TestAccountStoreListSortsGroupPriorityBeforePagination(t *testing.T) {
 	createAccount("Ungrouped")
 	var result entsql.Result
 	for _, row := range [][]any{{0, zero, selected}, {-5, negative, selected}, {-100, shared, other}} {
-		if err := db.Driver().Exec(ctx, `UPDATE account_groups SET routing_priority=? WHERE account_id=? AND group_id=?`, row, &result); err != nil {
+		if err := db.Driver().Exec(ctx, `UPDATE account_groups SET priority=? WHERE account_id=? AND group_id=?`, row, &result); err != nil {
 			t.Fatal(err)
 		}
 	}

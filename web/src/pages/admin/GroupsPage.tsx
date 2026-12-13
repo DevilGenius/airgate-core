@@ -186,8 +186,8 @@ export default function GroupsPage() {
               <CommonTable.Column id="capacity" style={{ width: 100 }}>
                 {t('groups.capacity')}
               </CommonTable.Column>
-              <CommonTable.Column id="sort_weight" style={{ width: 64 }}>
-                {t('groups.sort_weight')}
+              <CommonTable.Column id="priority" style={{ width: 64 }}>
+                {t('groups.priority')}
               </CommonTable.Column>
               <CommonTable.Column id="actions" style={{ width: 96 }}>
                 {t('common.actions')}
@@ -282,7 +282,7 @@ export default function GroupsPage() {
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       <span className="inline-flex items-center font-mono">
-                        {row.sort_weight}
+                        {row.priority}
                       </span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>

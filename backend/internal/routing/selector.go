@@ -28,7 +28,7 @@ type Candidate struct {
 	GroupPluginSettings    map[string]map[string]string
 	GroupOperationPolicies map[string]bool
 	DispatchPlans          []sdk.DispatchPlan
-	SortWeight             int
+	Priority               int
 }
 
 func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform string, userGroupRates map[int64]float64, input RequestInput) ([]Candidate, error) {
@@ -63,7 +63,7 @@ func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform
 			GroupPluginSettings:    clonePluginSettings(g.PluginSettings),
 			GroupOperationPolicies: cloneOperationPolicies(g.OperationPolicies),
 			DispatchPlans:          cloneDispatchPlans(plans),
-			SortWeight:             g.SortWeight,
+			Priority:               g.Priority,
 		})
 	}
 
@@ -71,8 +71,8 @@ func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform
 		if candidates[i].EffectiveRate != candidates[j].EffectiveRate {
 			return candidates[i].EffectiveRate < candidates[j].EffectiveRate
 		}
-		if candidates[i].SortWeight != candidates[j].SortWeight {
-			return candidates[i].SortWeight > candidates[j].SortWeight
+		if candidates[i].Priority != candidates[j].Priority {
+			return candidates[i].Priority > candidates[j].Priority
 		}
 		return candidates[i].GroupID < candidates[j].GroupID
 	})

@@ -42,7 +42,7 @@ func TestDomainMappersCopySimpleFields(t *testing.T) {
 	groupResp := toGroupRespFromDomain(appgroup.Group{
 		ID: 2, Name: "默认组", RateMultiplier: 1.2,
 		IsExclusive: true, StatusVisible: true, SubscriptionType: "monthly",
-		ServiceTier: "standard", SortWeight: 5,
+		ServiceTier: "standard", Priority: 5,
 		CreatedAt: now, UpdatedAt: now,
 	})
 	if groupResp.ID != 2 || !groupResp.IsExclusive || groupResp.CreatedAt != now {

@@ -348,7 +348,7 @@ export interface GroupResp {
   plugin_settings?: Record<string, Record<string, string>>;
   service_tier?: 'fast' | 'flex';
   note?: string;
-  sort_weight: number;
+  priority: number;
   created_at: string;
   updated_at: string;
 }
@@ -377,7 +377,7 @@ export interface CreateGroupReq {
   plugin_settings?: Record<string, Record<string, string>>;
   service_tier?: 'fast' | 'flex';
   note?: string;
-  sort_weight?: number;
+  priority?: number;
   copy_accounts_from_group_ids?: number[];
 }
 
@@ -399,7 +399,7 @@ export interface UpdateGroupReq {
   plugin_settings?: Record<string, Record<string, string>>;
   service_tier?: 'fast' | 'flex';
   note?: string;
-  sort_weight?: number;
+  priority?: number;
 }
 
 // ==================== API Key ====================

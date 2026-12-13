@@ -10,6 +10,17 @@ ALTER TABLE public.groups
     DROP COLUMN IF EXISTS model_policy,
     DROP COLUMN IF EXISTS account_type_model_policies;
 
+-- Ent creates groups.priority before the system upgrades run. Move existing
+-- group order once, then remove the source column in this transaction.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = 'public' AND table_name = 'groups' AND column_name = 'sort_weight') THEN
+        UPDATE public.groups SET priority = sort_weight WHERE priority IS DISTINCT FROM sort_weight;
+        ALTER TABLE public.groups DROP COLUMN sort_weight;
+    END IF;
+END;
+$$;
 UPDATE public.groups
 SET plugin_settings = plugin_settings #- '{openai,basispoints}'
 WHERE plugin_settings #> '{openai,basispoints}' IS NOT NULL;
@@ -98,8 +109,8 @@ ALTER TABLE public.accounts
 -- One group-local schedule per membership. Ent inserts only the two IDs.
 ALTER TABLE public.account_groups
     ADD COLUMN pool_key text NOT NULL DEFAULT 'default' CHECK (pool_key COLLATE "C" ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
-    ADD COLUMN routing_priority integer NOT NULL DEFAULT 1000 CHECK (routing_priority BETWEEN -99999 AND 99999);
-CREATE INDEX routing_group_members_idx ON public.account_groups(group_id, pool_key, routing_priority DESC, account_id);
+    ADD COLUMN priority integer NOT NULL DEFAULT 1000 CHECK (priority BETWEEN -99999 AND 99999);
+CREATE INDEX account_groups_routing_idx ON public.account_groups(group_id, pool_key, priority DESC, account_id);
 -- Normalized candidates and artifacts cannot be committed as editable drafts.
 -- Publication changes the parent to published before this deferred check runs.
 CREATE FUNCTION public.routing_check_committed_draft() RETURNS trigger
@@ -159,7 +170,7 @@ CREATE TRIGGER routing_credential_notice AFTER UPDATE OF credentials, model_poli
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
 CREATE TRIGGER routing_group_access_notice AFTER INSERT OR UPDATE OR DELETE ON public.user_allowed_groups
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
-CREATE TRIGGER routing_group_policy_notice AFTER UPDATE OF is_exclusive, sort_weight ON public.groups
+CREATE TRIGGER routing_group_policy_notice AFTER UPDATE OF is_exclusive, priority ON public.groups
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
 
 -- The same parent lock serializes child writes and sealing.

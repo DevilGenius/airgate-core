@@ -158,7 +158,7 @@ var (
 		{Name: "plugin_settings", Type: field.TypeJSON, Nullable: true},
 		{Name: "service_tier", Type: field.TypeString, Default: ""},
 		{Name: "note", Type: field.TypeString, Default: ""},
-		{Name: "sort_weight", Type: field.TypeInt, Default: 0},
+		{Name: "priority", Type: field.TypeInt, Default: 0},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},
 	}

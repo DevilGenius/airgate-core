@@ -4947,8 +4947,8 @@ type GroupMutation struct {
 	plugin_settings      *map[string]map[string]string
 	service_tier         *string
 	note                 *string
-	sort_weight          *int
-	addsort_weight       *int
+	priority             *int
+	addpriority          *int
 	created_at           *time.Time
 	updated_at           *time.Time
 	clearedFields        map[string]struct{}
@@ -5489,60 +5489,60 @@ func (m *GroupMutation) ResetNote() {
 	m.note = nil
 }
 
-// SetSortWeight sets the "sort_weight" field.
-func (m *GroupMutation) SetSortWeight(i int) {
-	m.sort_weight = &i
-	m.addsort_weight = nil
+// SetPriority sets the "priority" field.
+func (m *GroupMutation) SetPriority(i int) {
+	m.priority = &i
+	m.addpriority = nil
 }
 
-// SortWeight returns the value of the "sort_weight" field in the mutation.
-func (m *GroupMutation) SortWeight() (r int, exists bool) {
-	v := m.sort_weight
+// Priority returns the value of the "priority" field in the mutation.
+func (m *GroupMutation) Priority() (r int, exists bool) {
+	v := m.priority
 	if v == nil {
 		return
 	}
 	return *v, true
 }
 
-// OldSortWeight returns the old "sort_weight" field's value of the Group entity.
+// OldPriority returns the old "priority" field's value of the Group entity.
 // If the Group object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *GroupMutation) OldSortWeight(ctx context.Context) (v int, err error) {
+func (m *GroupMutation) OldPriority(ctx context.Context) (v int, err error) {
 	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldSortWeight is only allowed on UpdateOne operations")
+		return v, errors.New("OldPriority is only allowed on UpdateOne operations")
 	}
 	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldSortWeight requires an ID field in the mutation")
+		return v, errors.New("OldPriority requires an ID field in the mutation")
 	}
 	oldValue, err := m.oldValue(ctx)
 	if err != nil {
-		return v, fmt.Errorf("querying old value for OldSortWeight: %w", err)
+		return v, fmt.Errorf("querying old value for OldPriority: %w", err)
 	}
-	return oldValue.SortWeight, nil
+	return oldValue.Priority, nil
 }
 
-// AddSortWeight adds i to the "sort_weight" field.
-func (m *GroupMutation) AddSortWeight(i int) {
-	if m.addsort_weight != nil {
-		*m.addsort_weight += i
+// AddPriority adds i to the "priority" field.
+func (m *GroupMutation) AddPriority(i int) {
+	if m.addpriority != nil {
+		*m.addpriority += i
 	} else {
-		m.addsort_weight = &i
+		m.addpriority = &i
 	}
 }
 
-// AddedSortWeight returns the value that was added to the "sort_weight" field in this mutation.
-func (m *GroupMutation) AddedSortWeight() (r int, exists bool) {
-	v := m.addsort_weight
+// AddedPriority returns the value that was added to the "priority" field in this mutation.
+func (m *GroupMutation) AddedPriority() (r int, exists bool) {
+	v := m.addpriority
 	if v == nil {
 		return
 	}
 	return *v, true
 }
 
-// ResetSortWeight resets all changes to the "sort_weight" field.
-func (m *GroupMutation) ResetSortWeight() {
-	m.sort_weight = nil
-	m.addsort_weight = nil
+// ResetPriority resets all changes to the "priority" field.
+func (m *GroupMutation) ResetPriority() {
+	m.priority = nil
+	m.addpriority = nil
 }
 
 // SetCreatedAt sets the "created_at" field.
@@ -5952,8 +5952,8 @@ func (m *GroupMutation) Fields() []string {
 	if m.note != nil {
 		fields = append(fields, group.FieldNote)
 	}
-	if m.sort_weight != nil {
-		fields = append(fields, group.FieldSortWeight)
+	if m.priority != nil {
+		fields = append(fields, group.FieldPriority)
 	}
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
@@ -5989,8 +5989,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.ServiceTier()
 	case group.FieldNote:
 		return m.Note()
-	case group.FieldSortWeight:
-		return m.SortWeight()
+	case group.FieldPriority:
+		return m.Priority()
 	case group.FieldCreatedAt:
 		return m.CreatedAt()
 	case group.FieldUpdatedAt:
@@ -6024,8 +6024,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldServiceTier(ctx)
 	case group.FieldNote:
 		return m.OldNote(ctx)
-	case group.FieldSortWeight:
-		return m.OldSortWeight(ctx)
+	case group.FieldPriority:
+		return m.OldPriority(ctx)
 	case group.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	case group.FieldUpdatedAt:
@@ -6109,12 +6109,12 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetNote(v)
 		return nil
-	case group.FieldSortWeight:
+	case group.FieldPriority:
 		v, ok := value.(int)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
-		m.SetSortWeight(v)
+		m.SetPriority(v)
 		return nil
 	case group.FieldCreatedAt:
 		v, ok := value.(time.Time)
@@ -6141,8 +6141,8 @@ func (m *GroupMutation) AddedFields() []string {
 	if m.addrate_multiplier != nil {
 		fields = append(fields, group.FieldRateMultiplier)
 	}
-	if m.addsort_weight != nil {
-		fields = append(fields, group.FieldSortWeight)
+	if m.addpriority != nil {
+		fields = append(fields, group.FieldPriority)
 	}
 	return fields
 }
@@ -6154,8 +6154,8 @@ func (m *GroupMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case group.FieldRateMultiplier:
 		return m.AddedRateMultiplier()
-	case group.FieldSortWeight:
-		return m.AddedSortWeight()
+	case group.FieldPriority:
+		return m.AddedPriority()
 	}
 	return nil, false
 }
@@ -6172,12 +6172,12 @@ func (m *GroupMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddRateMultiplier(v)
 		return nil
-	case group.FieldSortWeight:
+	case group.FieldPriority:
 		v, ok := value.(int)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
-		m.AddSortWeight(v)
+		m.AddPriority(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Group numeric field %s", name)
@@ -6257,8 +6257,8 @@ func (m *GroupMutation) ResetField(name string) error {
 	case group.FieldNote:
 		m.ResetNote()
 		return nil
-	case group.FieldSortWeight:
-		m.ResetSortWeight()
+	case group.FieldPriority:
+		m.ResetPriority()
 		return nil
 	case group.FieldCreatedAt:
 		m.ResetCreatedAt()

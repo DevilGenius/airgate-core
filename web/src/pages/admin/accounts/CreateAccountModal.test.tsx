@@ -121,7 +121,7 @@ const groups: GroupResp[] = [
     is_exclusive: false,
     name: 'Default',
     rate_multiplier: 1,
-    sort_weight: 0,
+    priority: 0,
     status_visible: true,
     subscription_type: 'standard',
     updated_at: '2026-06-20T00:00:00Z',

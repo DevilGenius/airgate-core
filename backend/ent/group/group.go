@@ -35,8 +35,8 @@ const (
 	FieldServiceTier = "service_tier"
 	// FieldNote holds the string denoting the note field in the database.
 	FieldNote = "note"
-	// FieldSortWeight holds the string denoting the sort_weight field in the database.
-	FieldSortWeight = "sort_weight"
+	// FieldPriority holds the string denoting the priority field in the database.
+	FieldPriority = "priority"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// FieldUpdatedAt holds the string denoting the updated_at field in the database.
@@ -99,7 +99,7 @@ var Columns = []string{
 	FieldPluginSettings,
 	FieldServiceTier,
 	FieldNote,
-	FieldSortWeight,
+	FieldPriority,
 	FieldCreatedAt,
 	FieldUpdatedAt,
 }
@@ -138,8 +138,8 @@ var (
 	DefaultServiceTier string
 	// DefaultNote holds the default value on creation for the "note" field.
 	DefaultNote string
-	// DefaultSortWeight holds the default value on creation for the "sort_weight" field.
-	DefaultSortWeight int
+	// DefaultPriority holds the default value on creation for the "priority" field.
+	DefaultPriority int
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 	// DefaultUpdatedAt holds the default value on creation for the "updated_at" field.
@@ -217,9 +217,9 @@ func ByNote(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldNote, opts...).ToFunc()
 }
 
-// BySortWeight orders the results by the sort_weight field.
-func BySortWeight(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldSortWeight, opts...).ToFunc()
+// ByPriority orders the results by the priority field.
+func ByPriority(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPriority, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

@@ -42,7 +42,7 @@ func (s *GroupStore) List(ctx context.Context, filter appgroup.ListFilter) ([]ap
 	list, err := query.
 		Offset((filter.Page-1)*filter.PageSize).
 		Limit(filter.PageSize).
-		Order(ent.Desc(entgroup.FieldSortWeight), ent.Desc(entgroup.FieldCreatedAt)).
+		Order(ent.Desc(entgroup.FieldPriority), ent.Desc(entgroup.FieldCreatedAt)).
 		All(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -72,7 +72,7 @@ func (s *GroupStore) ListAvailable(ctx context.Context, filter appgroup.Availabl
 	list, err := query.
 		Offset((filter.Page-1)*filter.PageSize).
 		Limit(filter.PageSize).
-		Order(ent.Desc(entgroup.FieldSortWeight), ent.Desc(entgroup.FieldCreatedAt)).
+		Order(ent.Desc(entgroup.FieldPriority), ent.Desc(entgroup.FieldCreatedAt)).
 		All(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -107,7 +107,7 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 			SetSubscriptionType(entgroup.SubscriptionType(input.SubscriptionType)).
 			SetServiceTier(input.ServiceTier).
 			SetNote(input.Note).
-			SetSortWeight(input.SortWeight)
+			SetPriority(input.Priority)
 
 		if input.Quotas != nil {
 			builder = builder.SetQuotas(appgroupCloneQuotas(input.Quotas))
@@ -173,7 +173,7 @@ func (s *GroupStore) Create(ctx context.Context, input appgroup.CreateInput) (ap
 		SetSubscriptionType(entgroup.SubscriptionType(input.SubscriptionType)).
 		SetServiceTier(input.ServiceTier).
 		SetNote(input.Note).
-		SetSortWeight(input.SortWeight)
+		SetPriority(input.Priority)
 
 	if input.Quotas != nil {
 		builder = builder.SetQuotas(appgroupCloneQuotas(input.Quotas))
@@ -234,8 +234,8 @@ func (s *GroupStore) Update(ctx context.Context, id int, input appgroup.UpdateIn
 	if input.Note != nil {
 		builder = builder.SetNote(*input.Note)
 	}
-	if input.SortWeight != nil {
-		builder = builder.SetSortWeight(*input.SortWeight)
+	if input.Priority != nil {
+		builder = builder.SetPriority(*input.Priority)
 	}
 
 	item, err := builder.Save(ctx)
@@ -501,7 +501,7 @@ func mapGroup(item *ent.Group) appgroup.Group {
 		PluginSettings:    appgroup.NormalizePluginSettings(item.PluginSettings),
 		ServiceTier:       item.ServiceTier,
 		Note:              item.Note,
-		SortWeight:        item.SortWeight,
+		Priority:          item.Priority,
 		CreatedAt:         item.CreatedAt,
 		UpdatedAt:         item.UpdatedAt,
 	}

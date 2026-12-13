@@ -286,10 +286,10 @@ func init() {
 	groupDescNote := groupFields[9].Descriptor()
 	// group.DefaultNote holds the default value on creation for the note field.
 	group.DefaultNote = groupDescNote.Default.(string)
-	// groupDescSortWeight is the schema descriptor for sort_weight field.
-	groupDescSortWeight := groupFields[10].Descriptor()
-	// group.DefaultSortWeight holds the default value on creation for the sort_weight field.
-	group.DefaultSortWeight = groupDescSortWeight.Default.(int)
+	// groupDescPriority is the schema descriptor for priority field.
+	groupDescPriority := groupFields[10].Descriptor()
+	// group.DefaultPriority holds the default value on creation for the priority field.
+	group.DefaultPriority = groupDescPriority.Default.(int)
 	// groupDescCreatedAt is the schema descriptor for created_at field.
 	groupDescCreatedAt := groupFields[11].Descriptor()
 	// group.DefaultCreatedAt holds the default value on creation for the created_at field.

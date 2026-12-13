@@ -85,9 +85,9 @@ func Note(v string) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldNote, v))
 }
 
-// SortWeight applies equality check predicate on the "sort_weight" field. It's identical to SortWeightEQ.
-func SortWeight(v int) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldSortWeight, v))
+// Priority applies equality check predicate on the "priority" field. It's identical to PriorityEQ.
+func Priority(v int) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldPriority, v))
 }
 
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
@@ -405,44 +405,44 @@ func NoteContainsFold(v string) predicate.Group {
 	return predicate.Group(sql.FieldContainsFold(FieldNote, v))
 }
 
-// SortWeightEQ applies the EQ predicate on the "sort_weight" field.
-func SortWeightEQ(v int) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldSortWeight, v))
+// PriorityEQ applies the EQ predicate on the "priority" field.
+func PriorityEQ(v int) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldPriority, v))
 }
 
-// SortWeightNEQ applies the NEQ predicate on the "sort_weight" field.
-func SortWeightNEQ(v int) predicate.Group {
-	return predicate.Group(sql.FieldNEQ(FieldSortWeight, v))
+// PriorityNEQ applies the NEQ predicate on the "priority" field.
+func PriorityNEQ(v int) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldPriority, v))
 }
 
-// SortWeightIn applies the In predicate on the "sort_weight" field.
-func SortWeightIn(vs ...int) predicate.Group {
-	return predicate.Group(sql.FieldIn(FieldSortWeight, vs...))
+// PriorityIn applies the In predicate on the "priority" field.
+func PriorityIn(vs ...int) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldPriority, vs...))
 }
 
-// SortWeightNotIn applies the NotIn predicate on the "sort_weight" field.
-func SortWeightNotIn(vs ...int) predicate.Group {
-	return predicate.Group(sql.FieldNotIn(FieldSortWeight, vs...))
+// PriorityNotIn applies the NotIn predicate on the "priority" field.
+func PriorityNotIn(vs ...int) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldPriority, vs...))
 }
 
-// SortWeightGT applies the GT predicate on the "sort_weight" field.
-func SortWeightGT(v int) predicate.Group {
-	return predicate.Group(sql.FieldGT(FieldSortWeight, v))
+// PriorityGT applies the GT predicate on the "priority" field.
+func PriorityGT(v int) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldPriority, v))
 }
 
-// SortWeightGTE applies the GTE predicate on the "sort_weight" field.
-func SortWeightGTE(v int) predicate.Group {
-	return predicate.Group(sql.FieldGTE(FieldSortWeight, v))
+// PriorityGTE applies the GTE predicate on the "priority" field.
+func PriorityGTE(v int) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldPriority, v))
 }
 
-// SortWeightLT applies the LT predicate on the "sort_weight" field.
-func SortWeightLT(v int) predicate.Group {
-	return predicate.Group(sql.FieldLT(FieldSortWeight, v))
+// PriorityLT applies the LT predicate on the "priority" field.
+func PriorityLT(v int) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldPriority, v))
 }
 
-// SortWeightLTE applies the LTE predicate on the "sort_weight" field.
-func SortWeightLTE(v int) predicate.Group {
-	return predicate.Group(sql.FieldLTE(FieldSortWeight, v))
+// PriorityLTE applies the LTE predicate on the "priority" field.
+func PriorityLTE(v int) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldPriority, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

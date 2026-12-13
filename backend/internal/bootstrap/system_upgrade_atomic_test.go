@@ -40,7 +40,7 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 				t.Fatalf("unexpected schema or broad privilege operation: %s", forbidden)
 			}
 		}
-		for _, required := range []string{"CREATE TABLE public.routing_group_bindings", "CREATE FUNCTION public.routing_bind_group", "only published bundles can be bound", "binding revision conflict", "event_kind", "draft publication must commit atomically", "request_models jsonb", "capability_contracts jsonb", "ALTER TABLE public.account_groups", "ADD COLUMN pool_key", "ADD COLUMN routing_priority", "DROP COLUMN IF EXISTS scheduling_weight", "DROP COLUMN IF EXISTS priority"} {
+		for _, required := range []string{"CREATE TABLE public.routing_group_bindings", "CREATE FUNCTION public.routing_bind_group", "only published bundles can be bound", "binding revision conflict", "event_kind", "draft publication must commit atomically", "request_models jsonb", "capability_contracts jsonb", "ALTER TABLE public.account_groups", "ADD COLUMN pool_key", "ADD COLUMN priority integer NOT NULL DEFAULT 1000 CHECK (priority BETWEEN -99999 AND 99999)", "CREATE INDEX account_groups_routing_idx ON public.account_groups(group_id, pool_key, priority DESC, account_id)", "DROP COLUMN IF EXISTS scheduling_weight", "DROP COLUMN IF EXISTS priority"} {
 			if !strings.Contains(upgrade.SQL, required) {
 				t.Fatalf("missing routing catalog requirement: %s", required)
 			}

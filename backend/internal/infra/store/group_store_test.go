@@ -23,7 +23,7 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 	alpha, err := db.Group.Create().
 		SetName("Alpha Public").
 		SetServiceTier("premium").
-		SetSortWeight(10).
+		SetPriority(10).
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create alpha group: %v", err)
@@ -33,7 +33,7 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 		SetServiceTier("premium").
 		SetIsExclusive(true).
 		AddAllowedUserIDs(user.ID).
-		SetSortWeight(30).
+		SetPriority(30).
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create beta group: %v", err)
@@ -41,7 +41,7 @@ func TestGroupStoreListFindAndListAvailable(t *testing.T) {
 	if _, err := db.Group.Create().
 		SetName("Gamma Exclusive Hidden").
 		SetIsExclusive(true).
-		SetSortWeight(20).
+		SetPriority(20).
 		Save(ctx); err != nil {
 		t.Fatalf("create gamma group: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 		PluginSettings:           map[string]map[string]string{"openai": {"images": "true"}},
 		ServiceTier:              "premium",
 		Note:                     "created note",
-		SortWeight:               88,
+		Priority:                 88,
 		CopyAccountsFromGroupIDs: []int{sourceGroup.ID, sourceGroup.ID, otherPlatformGroup.ID},
 	})
 	if err != nil {
@@ -166,7 +166,7 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 	subscriptionType := "standard"
 	serviceTier := "standard"
 	note := "updated note"
-	sortWeight := 9
+	priority := 9
 	updated, err := NewGroupStore(db).Update(ctx, created.ID, appgroup.UpdateInput{
 		Name:              &name,
 		RateMultiplier:    &newRate,
@@ -178,13 +178,13 @@ func TestGroupStoreCreateUpdateCopiesAndClonesConfig(t *testing.T) {
 		PluginSettings:    map[string]map[string]string{"claude": {"code": "true"}},
 		ServiceTier:       &serviceTier,
 		Note:              &note,
-		SortWeight:        &sortWeight,
+		Priority:          &priority,
 	})
 	if err != nil {
 		t.Fatalf("Update returned error: %v", err)
 	}
 	if updated.Name != name || updated.RateMultiplier != newRate || updated.StatusVisible || updated.ServiceTier != serviceTier ||
-		updated.Note != note || updated.SortWeight != sortWeight {
+		updated.Note != note || updated.Priority != priority {
 		t.Fatalf("updated group missing scalar fields: %+v", updated)
 	}
 	if updated.Quotas["monthly"] != float64(500) {
@@ -215,7 +215,7 @@ func TestGroupStoreCreateWithoutCopyPersistsConfig(t *testing.T) {
 		PluginSettings:    map[string]map[string]string{"openai": {"mode": "fast", "basispoints": "true"}},
 		ServiceTier:       "standard",
 		Note:              "note",
-		SortWeight:        7,
+		Priority:          7,
 	})
 	if err != nil {
 		t.Fatalf("Create returned error: %v", err)

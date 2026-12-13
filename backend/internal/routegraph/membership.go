@@ -19,7 +19,7 @@ type membershipIndex map[int]map[int]membership
 // Always read the join attributes in the same repeatable-read transaction as
 // the Ent edge. A missing row must never expand access to a default pool.
 func readMemberships(ctx context.Context, db *ent.Client, groupID, accountID int) (membershipIndex, error) {
-	query := `SELECT group_id, account_id, pool_key, routing_priority FROM account_groups`
+	query := `SELECT group_id, account_id, pool_key, priority FROM account_groups`
 	var args []any
 	if groupID > 0 {
 		query += ` WHERE group_id = $1`
@@ -53,7 +53,7 @@ func (m membershipIndex) member(group int, original *AccountNode) *AccountNode {
 		original.Priority = 1000
 		return original
 	}
-	spec, ok := m[group][original.Account.ID]
+	spec, ok := m[group][original.ID]
 	if !ok {
 		return nil
 	}

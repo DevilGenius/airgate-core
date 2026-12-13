@@ -117,7 +117,7 @@ export function GroupFormModal({
     name: group?.name ?? '',
     note: group?.note ?? '',
     rate_multiplier: String(group?.rate_multiplier ?? 1),
-    sort_weight: group?.sort_weight ?? 0,
+    priority: group?.priority ?? 0,
     status_visible: group?.status_visible ?? true,
     subscription_type: group?.subscription_type ?? 'standard' as const,
   });
@@ -297,17 +297,18 @@ export function GroupFormModal({
         </div>
 
         <HeroTextField fullWidth>
-          <Label>{t('groups.sort_weight')}</Label>
+          <Label>{t('groups.priority')}</Label>
           <div className="relative">
             <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
             <Input
               className="pl-9"
               type="number"
-              value={String(form.sort_weight)}
-              onChange={(e) => setForm({ ...form, sort_weight: Number(e.target.value) })}
+              aria-label={t('groups.priority')}
+              value={String(form.priority)}
+              onChange={(e) => setForm({ ...form, priority: Number(e.target.value) })}
             />
           </div>
-          <Description>{t('groups.sort_weight_hint')}</Description>
+          <Description>{t('groups.priority_hint')}</Description>
         </HeroTextField>
 
         <HeroTextField fullWidth>

@@ -15,7 +15,7 @@ function mount() {
   const onSubmit = vi.fn();
   const group: GroupResp = {
     id: 18, name: 'Group', rate_multiplier: 1,
-    is_exclusive: false, status_visible: true, subscription_type: 'standard', sort_weight: 0,
+    is_exclusive: false, status_visible: true, subscription_type: 'standard', priority: 0,
     created_at: '2026-09-28T00:00:00Z', updated_at: '2026-09-28T00:00:00Z',
     plugin_settings: { openai: { basispoints: 'true', existing_setting: 'keep', image_price_1k: '0.04', basispoints_standard_key_billing: 'true' } },
   };
@@ -24,6 +24,15 @@ function mount() {
 }
 
 describe('Group configuration boundaries', () => {
+  it('submits the group priority independently of member priorities', () => {
+    const onSubmit = mount();
+    const input = screen.getByRole('spinbutton', { name: 'groups.priority' });
+    expect(input).toHaveValue(0);
+    fireEvent.change(input, { target: { value: '-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ priority: -15 }));
+  });
+
   it('shows independent plugin settings without a group platform', () => {
     const onSubmit = mount();
     expect(screen.queryByText('groups.platform')).not.toBeInTheDocument();

@@ -174,24 +174,24 @@ func (gu *GroupUpdate) SetNillableNote(s *string) *GroupUpdate {
 	return gu
 }
 
-// SetSortWeight sets the "sort_weight" field.
-func (gu *GroupUpdate) SetSortWeight(i int) *GroupUpdate {
-	gu.mutation.ResetSortWeight()
-	gu.mutation.SetSortWeight(i)
+// SetPriority sets the "priority" field.
+func (gu *GroupUpdate) SetPriority(i int) *GroupUpdate {
+	gu.mutation.ResetPriority()
+	gu.mutation.SetPriority(i)
 	return gu
 }
 
-// SetNillableSortWeight sets the "sort_weight" field if the given value is not nil.
-func (gu *GroupUpdate) SetNillableSortWeight(i *int) *GroupUpdate {
+// SetNillablePriority sets the "priority" field if the given value is not nil.
+func (gu *GroupUpdate) SetNillablePriority(i *int) *GroupUpdate {
 	if i != nil {
-		gu.SetSortWeight(*i)
+		gu.SetPriority(*i)
 	}
 	return gu
 }
 
-// AddSortWeight adds i to the "sort_weight" field.
-func (gu *GroupUpdate) AddSortWeight(i int) *GroupUpdate {
-	gu.mutation.AddSortWeight(i)
+// AddPriority adds i to the "priority" field.
+func (gu *GroupUpdate) AddPriority(i int) *GroupUpdate {
+	gu.mutation.AddPriority(i)
 	return gu
 }
 
@@ -496,11 +496,11 @@ func (gu *GroupUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	if value, ok := gu.mutation.Note(); ok {
 		_spec.SetField(group.FieldNote, field.TypeString, value)
 	}
-	if value, ok := gu.mutation.SortWeight(); ok {
-		_spec.SetField(group.FieldSortWeight, field.TypeInt, value)
+	if value, ok := gu.mutation.Priority(); ok {
+		_spec.SetField(group.FieldPriority, field.TypeInt, value)
 	}
-	if value, ok := gu.mutation.AddedSortWeight(); ok {
-		_spec.AddField(group.FieldSortWeight, field.TypeInt, value)
+	if value, ok := gu.mutation.AddedPriority(); ok {
+		_spec.AddField(group.FieldPriority, field.TypeInt, value)
 	}
 	if value, ok := gu.mutation.UpdatedAt(); ok {
 		_spec.SetField(group.FieldUpdatedAt, field.TypeTime, value)
@@ -891,24 +891,24 @@ func (guo *GroupUpdateOne) SetNillableNote(s *string) *GroupUpdateOne {
 	return guo
 }
 
-// SetSortWeight sets the "sort_weight" field.
-func (guo *GroupUpdateOne) SetSortWeight(i int) *GroupUpdateOne {
-	guo.mutation.ResetSortWeight()
-	guo.mutation.SetSortWeight(i)
+// SetPriority sets the "priority" field.
+func (guo *GroupUpdateOne) SetPriority(i int) *GroupUpdateOne {
+	guo.mutation.ResetPriority()
+	guo.mutation.SetPriority(i)
 	return guo
 }
 
-// SetNillableSortWeight sets the "sort_weight" field if the given value is not nil.
-func (guo *GroupUpdateOne) SetNillableSortWeight(i *int) *GroupUpdateOne {
+// SetNillablePriority sets the "priority" field if the given value is not nil.
+func (guo *GroupUpdateOne) SetNillablePriority(i *int) *GroupUpdateOne {
 	if i != nil {
-		guo.SetSortWeight(*i)
+		guo.SetPriority(*i)
 	}
 	return guo
 }
 
-// AddSortWeight adds i to the "sort_weight" field.
-func (guo *GroupUpdateOne) AddSortWeight(i int) *GroupUpdateOne {
-	guo.mutation.AddSortWeight(i)
+// AddPriority adds i to the "priority" field.
+func (guo *GroupUpdateOne) AddPriority(i int) *GroupUpdateOne {
+	guo.mutation.AddPriority(i)
 	return guo
 }
 
@@ -1243,11 +1243,11 @@ func (guo *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error
 	if value, ok := guo.mutation.Note(); ok {
 		_spec.SetField(group.FieldNote, field.TypeString, value)
 	}
-	if value, ok := guo.mutation.SortWeight(); ok {
-		_spec.SetField(group.FieldSortWeight, field.TypeInt, value)
+	if value, ok := guo.mutation.Priority(); ok {
+		_spec.SetField(group.FieldPriority, field.TypeInt, value)
 	}
-	if value, ok := guo.mutation.AddedSortWeight(); ok {
-		_spec.AddField(group.FieldSortWeight, field.TypeInt, value)
+	if value, ok := guo.mutation.AddedPriority(); ok {
+		_spec.AddField(group.FieldPriority, field.TypeInt, value)
 	}
 	if value, ok := guo.mutation.UpdatedAt(); ok {
 		_spec.SetField(group.FieldUpdatedAt, field.TypeTime, value)

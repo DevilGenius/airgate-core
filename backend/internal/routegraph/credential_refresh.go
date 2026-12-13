@@ -65,7 +65,7 @@ func SetExecutionProxy(id int, proxy *ent.Proxy) {
 				if node == nil || node.Account == nil {
 					continue
 				}
-				old := node.Account.Edges.Proxy
+				old := node.Edges.Proxy
 				if old == nil || old.ID != id || proxy != nil && old.UpdatedAt.After(proxy.UpdatedAt) {
 					continue
 				}

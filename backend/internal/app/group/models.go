@@ -58,7 +58,7 @@ type Group struct {
 	PluginSettings    map[string]map[string]string
 	ServiceTier       string
 	Note              string
-	SortWeight        int
+	Priority          int
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 }
@@ -99,7 +99,7 @@ type CreateInput struct {
 	PluginSettings    map[string]map[string]string
 	ServiceTier       string
 	Note              string
-	SortWeight        int
+	Priority          int
 	// CopyAccountsFromGroupIDs 指定在新分组创建后从这些分组复制账号绑定（自动去重）。
 	CopyAccountsFromGroupIDs []int
 }
@@ -116,7 +116,7 @@ type UpdateInput struct {
 	PluginSettings    map[string]map[string]string
 	ServiceTier       *string
 	Note              *string
-	SortWeight        *int
+	Priority          *int
 }
 
 func normalizePage(page, pageSize int) (int, int) {

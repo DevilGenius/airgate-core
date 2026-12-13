@@ -32,7 +32,7 @@ func (p *credentialPool) add(node *AccountNode) {
 }
 
 func (p *credentialPool) compile() {
-	slices.SortFunc(p.nodes, func(a, b *AccountNode) int { return cmp.Compare(a.Account.ID, b.Account.ID) })
+	slices.SortFunc(p.nodes, func(a, b *AccountNode) int { return cmp.Compare(a.ID, b.ID) })
 	if p.restricted {
 		p.models = new(modelSlots)
 	}

@@ -31,7 +31,7 @@ func (Group) Fields() []ent.Field {
 		field.JSON("plugin_settings", map[string]map[string]string{}).Optional(),
 		field.String("service_tier").Default(""),
 		field.String("note").Default(""),
-		field.Int("sort_weight").Default(0),
+		field.Int("priority").Default(0),
 		field.Time("created_at").Default(timeNow).Immutable(),
 		field.Time("updated_at").Default(timeNow).UpdateDefault(timeNow),
 	}
