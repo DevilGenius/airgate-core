@@ -163,7 +163,7 @@ describe('routing editor steps', () => {
     expect(save).toBeDisabled();
     fireEvent.change(json, { target: { value: JSON.stringify({ ...emptyCatalog(), bundle_id: 0 }) } });
     fireEvent.click(save);
-    await screen.findByText('配置内容未变化。');
+    await screen.findByText('内容未变化');
     expect(save).toBeDisabled();
     expect(routingApi.save).not.toHaveBeenCalled();
     fireEvent.change(name, { target: { value: 'Next' } });
@@ -634,7 +634,7 @@ describe('routing editor steps', () => {
     fireEvent.click(sidebar.getByRole('button', { name: '删除配置 #11' }));
     expect(await screen.findByRole('alertdialog')).toHaveTextContent('#11「Other draft」');
     fireEvent.click(screen.getByRole('button', { name: '删除配置' }));
-    await screen.findByText('配置 #11 已删除。');
+    await screen.findByText('配置 #11 已删除');
     expect(routingApi.removeBundle).toHaveBeenCalledExactlyOnceWith(11);
     expect(name).toHaveValue('Keep this');
   });
@@ -759,7 +759,9 @@ describe('routing editor steps', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('save failed');
     expect(name).toHaveValue('Next version');
     fireEvent.click(save);
-    expect(await screen.findByText(/配置 #22 已更新/)).toBeInTheDocument();
+    const updatedTag = await within(name.closest('header')!).findByRole('status');
+    expect(updatedTag).toHaveTextContent('配置 #22 已更新');
+    expect(screen.queryByText(/分组绑定保持不变/)).not.toBeInTheDocument();
     expect(routingApi.replace).toHaveBeenLastCalledWith(expect.objectContaining({ id: 22, revision: 3, title: 'Next version' }), expect.any(Object));
     await screen.findByRole('button', { name: /Next version.*#22/, pressed: true });
     expect(within(screen.getByRole('complementary', { name: '配置和草稿' })).getByText('修订 4')).toBeInTheDocument();

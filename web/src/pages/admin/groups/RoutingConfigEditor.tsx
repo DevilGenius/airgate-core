@@ -175,7 +175,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
       const ids = new Set(updated.items.map((binding) => binding.group_id));
       setIndex((current) => ({ ...current, bindings: [...current.bindings.filter((binding) => !ids.has(binding.group_id)), ...updated.items] }));
       if (!updated.generation_ingress_attached || !updated.snapshot_loaded) {
-        setNotice('分组绑定已保存，但当前节点的路由入口或快照未就绪。');
+        setNotice('绑定已保存，路由快照未就绪');
       }
     });
   }
@@ -282,7 +282,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
           operations.current.delete(saved.id);
           if (value) setDocument(makeDocument(value, saved.title, { ...saved, state: 'published' }, saved.id));
           setIndex((prev) => ({ ...prev, rows: prev.rows.map((item) => item.id === saved.id ? { ...item, state: 'published' } : item) }));
-          setNotice(`配置 #${saved.id} 已发布，可在「请求模型」中绑定分组。`);
+          setNotice(`配置 #${saved.id} 已发布`);
           await refresh();
         }),
       });
@@ -319,7 +319,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
         await routingApi.removeBundle(target.id);
         if (current) install(makeDocument());
         setIndex((prev) => ({ ...prev, rows: prev.rows.filter((item) => item.id !== target.id) }));
-        setNotice(`配置 #${target.id} 已删除。`);
+        setNotice(`配置 #${target.id} 已删除`);
         await refresh();
       }),
     });
@@ -343,12 +343,12 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
             {published ? (
               <Button variant="primary" isDisabled={busy || !dirty} onPress={() => void run(async () => {
                 const saved = await persist();
-                setNotice(saved.revision === row?.revision ? '配置内容未变化。' : `配置 #${saved.id} 已更新，分组绑定保持不变。`);
+                setNotice(saved.revision === row?.revision ? '内容未变化' : `配置 #${saved.id} 已更新`);
               })}>保存并生效</Button>
             ) : (
               <Button variant="primary" isDisabled={busy || (!!row && !dirty)} onPress={() => void run(async () => {
                 const saved = await persist();
-                setNotice(saved.revision === row?.revision ? '配置内容未变化。' : '草稿已保存到服务器，分组绑定不受影响。');
+                setNotice(saved.revision === row?.revision ? '内容未变化' : '草稿已保存');
               })}><Save aria-hidden="true" size={16} /> 保存到服务器</Button>
             )}
           </div>
@@ -372,6 +372,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
                   <InputGroup.Input className={styles.bundleNameInput} aria-label="配置名称" value={title}
                     placeholder="留空时自动命名" disabled={busy} onChange={(event) => edit({ title: event.target.value })} />
                   <InputGroup.Suffix className={styles.bundleNameStatus}>
+                    {notice && <span role="status" className={`${styles.bundleState} ${styles.bundleNoticeTag}`} title={notice}>{notice}</span>}
                     <span className={styles.bundleState} data-state={failed ? 'failed' : pending ? 'pending' : published ? 'published' : 'draft'}>
                       {published ? (dirty && !failed ? '未保存' : validationLabel) : dirty ? '临时草稿' : row ? '服务器草稿' : '草稿'}
                     </span>
@@ -388,7 +389,6 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
               </header>
               {failed && !error && <p role="alert" className={styles.workspaceError}>已发布配置校验未通过：{selected?.validation_error || '请检查模型、价格和插件配置。'}</p>}
               {error && <p role="alert" className={styles.workspaceError}>{error}</p>}
-              {notice && <p role="status" className={styles.workspaceNotice}>{notice}</p>}
               <RoutingWorkspace key={workspaceID} catalog={catalog} selection={selection} bindings={index.bindings} bundles={index.rows} bindingBundleID={bindingBundle?.id ?? null}
                 groupList={groupList} onRetryGroups={() => { groupsRequest.current = null; setGroupList(undefined); }}
                 onBind={bind} view={view} dsl={dsl} onNavigate={navigate}

@@ -181,17 +181,19 @@ export function LayersPanel({ request, requests, models, platforms, platformName
           ) : (
             <p className={styles.hint}>添加第一条线路作为首选，后续添加的线路依次回退。</p>
           )}
-          <span className={styles.budgetSummary} data-overflow={overflow || undefined}>
-            {layers.length ? `已分配 ${allocated} / ${maxAttempts} 次` : `上限 ${maxAttempts} 次`}
-          </span>
+          <div className={styles.budgetSummaryWrap}>
+            <span className={styles.budgetSummary} data-overflow={overflow || undefined} tabIndex={overflow ? 0 : undefined}>
+              {overflow && <AlertTriangle size={13} aria-hidden="true" />}
+              <span>{layers.length ? `已分配 ${allocated} / ${maxAttempts} 次` : `上限 ${maxAttempts} 次`}</span>
+            </span>
+            {overflow && (
+              <p className={styles.budgetWarning} role="status">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>总上限为 {maxAttempts} 次，当前各顺位之和为 {allocated} 次，前面的顺位可能用完预算。</span>
+              </p>
+            )}
+          </div>
         </div>
-
-        {overflow && (
-          <p className={styles.budgetWarning} role="status">
-            <AlertTriangle size={14} aria-hidden="true" />
-            <span>总上限为 {maxAttempts} 次，当前各顺位之和为 {allocated} 次，前面的顺位可能用完预算。</span>
-          </p>
-        )}
       </div>
     </section>
 
