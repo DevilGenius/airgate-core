@@ -45,6 +45,15 @@ it('updates only the specified group member attributes', () => {
   });
 });
 
+it('sends a single priority command for the selected group in selection order', () => {
+  vi.clearAllMocks();
+  const sequence = { initial: 1000, step: -1, group_size: 5 };
+  routingApi.applyMemberPriorities(7, [12, 5], { priority_sequence: sequence });
+  expect(post).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/groups/7/members/priority', {
+    account_ids: [12, 5], priority_sequence: sequence,
+  });
+});
+
 describe('authApi', () => {
   beforeEach(() => {
     vi.clearAllMocks();

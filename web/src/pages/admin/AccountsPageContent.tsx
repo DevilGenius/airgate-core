@@ -18,6 +18,7 @@ import { useToast } from '../../shared/ui';
 import { accountsApi, type AccountListFilter } from '../../shared/api/accounts';
 import { pluginsApi } from '../../shared/api/plugins';
 import { subscribeAdminEvents, type AdminServerEvent } from '../../shared/api/adminEvents';
+import { routingApi } from '../../shared/api/routing';
 import { groupsApi } from '../../shared/api/groups';
 import { proxiesApi } from '../../shared/api/proxies';
 import { AccountTestModal } from './AccountTestModal';
@@ -71,6 +72,7 @@ import {
 import { AccountsTableSection } from './accounts/AccountsTableSection';
 import {
   getBulkEditInitialValues,
+  type BulkEditPatch,
   type BulkEditSelection,
 } from './accounts/bulkEditSupport';
 import { getPlatformPluginMap, parseAccountImportItems } from './accounts/accountUtils';
@@ -78,7 +80,6 @@ import type {
   AccountResp,
   CreateAccountReq,
   UpdateAccountReq,
-  BulkUpdateAccountsReq,
   BulkOpResp,
   AccountExportFile,
   AccountExportItem,
@@ -1050,9 +1051,31 @@ export default function AccountsPageContent() {
 
   // 批量更新
   const bulkUpdateMutation = useMutation({
-    mutationFn: (data: BulkUpdateAccountsReq) => accountsApi.bulkUpdate(data),
-    onSuccess: (res) => {
-      handleBulkResult(res, 'accounts.bulk_update_success');
+    retry: false,
+    mutationFn: async ({ memberPriority, account_ids, ...patch }: BulkEditPatch & { account_ids: number[] }) => {
+      const priority = memberPriority && await routingApi.applyMemberPriorities(
+        memberPriority.groupID, account_ids, memberPriority.operation,
+      );
+      // A relative offset must not be resubmitted if the independent account edit fails.
+      if (priority && Object.keys(patch).length === 0) return { priority };
+      try {
+        const accounts = await accountsApi.bulkUpdate({ account_ids, ...patch });
+        return { priority, accounts };
+      } catch (error) {
+        if (!priority) throw error;
+        return { priority, accountError: error };
+      }
+    },
+    onSuccess: ({ accounts, priority, accountError }, { account_ids }) => {
+      if (accounts) {
+        handleBulkResult(accounts, 'accounts.bulk_update_success');
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
+        clearSelection();
+        if (!accountError) toast('success', t('accounts.bulk_update_success', { count: account_ids.length }));
+      }
+      if (priority && (accountError || accounts?.failed)) toast('warning', t('accounts.priority_partial'));
+      if (priority && !priority.snapshot_loaded) toast('warning', t('accounts.group_priority_saved_without_snapshot'));
       setBulkEditSelection(null);
     },
     onError: (err: Error) => toast('error', err.message),
@@ -1103,9 +1126,9 @@ export default function AccountsPageContent() {
     markModalOpenStart('bulk-edit', rows.length);
     setBulkEditSelection({
       ids: selectedAccountIds,
-      initialValues: getBulkEditInitialValues(selectedRows.length > 0 ? selectedRows : rows, selectedAccountIds),
+      initialValues: getBulkEditInitialValues(selectedRows.length > 0 ? selectedRows : rows, selectedAccountIds, groupID),
     });
-  }, [markModalOpenStart, refetchAccounts, rows, selectionStore]);
+  }, [groupID, markModalOpenStart, refetchAccounts, rows, selectionStore]);
   const handleBulkDelete = useCallback(() => {
     const selectedAccountIds = selectionStore.getSelectedIds();
     if (selectedAccountIds.length === 0) return;
@@ -1640,6 +1663,7 @@ export default function AccountsPageContent() {
           open
           count={bulkEditSelection.ids.length}
           initialGroupIds={bulkEditSelection.initialValues.groupIds}
+          priorityScope={bulkEditSelection.initialValues.priorityScope}
           initialMaxConcurrency={bulkEditSelection.initialValues.maxConcurrency}
           initialPoolMode={bulkEditSelection.initialValues.poolMode}
           initialMessageLockEnabled={bulkEditSelection.initialValues.messageLockEnabled}

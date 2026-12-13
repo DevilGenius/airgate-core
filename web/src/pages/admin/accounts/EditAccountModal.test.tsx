@@ -138,7 +138,7 @@ const credentialSchema: CredentialSchemaResp = {
 vi.mock('@tanstack/react-query', () => ({
   useQuery: vi.fn(({ queryKey }: { queryKey: readonly unknown[] }) => {
     if (queryKey[0] === 'credentials-schema') return { data: credentialSchema };
-    if (queryKey[0] === 'groups-all') return { data: { list: [], total: 0 } };
+    if (queryKey[0] === 'groups-all') return { data: { list: [{ id: 7, name: 'Team' }], total: 1 } };
     if (queryKey[0] === 'proxies-all') return { data: { list: [], total: 0 } };
     return { data: undefined };
   }),
@@ -284,6 +284,83 @@ describe('EditAccountModal model policy', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       model_policy: {},
     }));
+  });
+});
+
+describe('BulkEditAccountModal group priorities', () => {
+  const toggle = (name: string) => screen.getByRole('checkbox', { name: `accounts.${name}` });
+  const save = () => screen.getByRole('button', { name: 'common.save' });
+  const change = (name: string, value: string) => fireEvent.change(
+    screen.getByRole('spinbutton', { name: `accounts.${name}` }), { target: { value } },
+  );
+  function setup(groupID: number | null = 7) {
+    const onSubmit = vi.fn();
+    const initial = getBulkEditInitialValues([
+      account({ id: 1, group_ids: [7, 8], group_priority: -10 }),
+      account({ id: 2, group_ids: [7], group_priority: 99998 }),
+    ], [2, 1], groupID);
+    render(<BulkEditAccountModal open count={2} loading={false} initialGroupIds={initial.groupIds}
+      initialMaxConcurrency={initial.maxConcurrency} priorityScope={initial.priorityScope}
+      onClose={() => {}} onSubmit={onSubmit} />);
+    return onSubmit;
+  }
+
+  it('requires an explicit filter, not just a shared membership or a group replacement', () => {
+    const onSubmit = setup(null);
+    fireEvent.click(toggle('groups'));
+    for (const mode of ['priority', 'priority_offset', 'priority_sequence']) expect(toggle(mode)).toBeDisabled();
+    fireEvent.click(save());
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ group_ids: [7] });
+  });
+
+  it('cannot remove the priority target in the same edit', () => {
+    setup();
+    fireEvent.click(toggle('priority'));
+    fireEvent.click(toggle('groups'));
+    const team = screen.getByRole('checkbox', { name: /Team/ });
+    fireEvent.click(team);
+    expect(save()).toBeDisabled();
+    fireEvent.click(team);
+    expect(save()).toBeEnabled();
+  });
+
+  it('supports zero and does not replace memberships', () => {
+    const onSubmit = setup();
+    fireEvent.click(toggle('priority'));
+    change('priority', '0');
+    fireEvent.click(save());
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ memberPriority: { groupID: 7, operation: { priority: 0 } } });
+  });
+
+  it('only submits one mode and checks offsets against the selected group values', () => {
+    const onSubmit = setup();
+    fireEvent.click(toggle('priority'));
+    fireEvent.click(toggle('priority_offset'));
+    expect(toggle('priority')).not.toBeChecked();
+    for (const bad of ['0', '2', '-99990', '0.1', '']) {
+      change('priority_offset', bad);
+      expect(save()).toBeDisabled();
+    }
+    change('priority_offset', '-7');
+    fireEvent.click(save());
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ memberPriority: { groupID: 7, operation: { priority_offset: -7 } } });
+  });
+
+  it('validates the sequence and keeps other edits independent', () => {
+    const onSubmit = setup();
+    fireEvent.click(toggle('concurrency'));
+    fireEvent.click(toggle('priority_sequence'));
+    change('priority_sequence_group_size', '1');
+    change('priority_sequence_initial', '-99999');
+    expect(save()).toBeDisabled();
+    change('priority_sequence_step', '0');
+    expect(save()).toBeDisabled();
+    change('priority_sequence_step', '2');
+    fireEvent.click(save());
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+      memberPriority: { groupID: 7, operation: { priority_sequence: { initial: -99999, step: 2, group_size: 1 } } },
+      max_concurrency: 5,
+    });
   });
 });
 

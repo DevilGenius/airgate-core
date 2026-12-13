@@ -159,9 +159,10 @@ type CreateInput struct {
 	RateMultiplier          *float64
 	ModelDowngradeThreshold float64
 
-	GroupIDs       []int64
-	UpstreamIsPool bool
-	Extra          map[string]any
+	GroupIDs              []int64
+	ImportGroupPriorities []ImportGroupPriority
+	UpstreamIsPool        bool
+	Extra                 map[string]any
 }
 
 // UpdateInput 更新账号输入。

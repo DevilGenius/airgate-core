@@ -102,6 +102,34 @@ func TestRoutingBindingRejectsDuplicateGroupsAndRemovesGroupCentricRoute(t *test
 	}
 }
 
+func TestRoutingMemberPriorityRequiresOneValidOperation(t *testing.T) {
+	s := &Server{routingCatalog: catalog.New(nil)}
+	router := gin.New()
+	s.registerRoutingCatalogRoutes(router.Group("/admin"))
+	for _, body := range []string{
+		`{"account_ids":[],"priority":0}`,
+		`{"account_ids":[1,1],"priority":0}`,
+		`{"account_ids":[1],"priority":null}`,
+		`{"account_ids":[1],"priority":100000}`,
+		`{"account_ids":[1],"priority":0,"priority_offset":3}`,
+		`{"account_ids":[1],"priority_offset":0}`,
+		`{"account_ids":[1],"priority_offset":1.5}`,
+		`{"account_ids":[1],"priority_offset":-199999}`,
+		`{"account_ids":[1],"priority_sequence":{"step":1,"group_size":2}}`,
+		`{"account_ids":[1],"priority_sequence":{"initial":0,"step":0,"group_size":2}}`,
+		`{"account_ids":[1],"priority_sequence":{"initial":0,"step":1,"group_size":0}}`,
+		`{"account_ids":[1],"priority":1,"group_ids":[1]}`,
+		`{"account_ids":[1],"priority":1} {}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/admin/routing/groups/1/members/priority", strings.NewReader(body))
+		writer := httptest.NewRecorder()
+		router.ServeHTTP(writer, request)
+		if writer.Code != http.StatusBadRequest {
+			t.Fatalf("%s: got %d: %s", body, writer.Code, writer.Body.String())
+		}
+	}
+}
+
 func TestRoutingMemberChangesRejectInvalidBatches(t *testing.T) {
 	s := &Server{routingCatalog: catalog.New(nil)}
 	router := gin.New()

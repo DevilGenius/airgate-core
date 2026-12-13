@@ -17,6 +17,53 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/testdb"
 )
 
+func TestImportMemberPriorityIsolationAndRefresh(t *testing.T) {
+	db := testdb.OpenMemoryEnt(t, "import_member_priority", migrate.WithGlobalUniqueID(false))
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	repo := NewAccountStore(db)
+	first := db.Group.Create().SetName("one").SaveX(ctx).ID
+	second := db.Group.Create().SetName("two").SaveX(ctx).ID
+	third := db.Group.Create().SetName("three").SaveX(ctx).ID
+	db.Account.Create().SetName("existing").SetPlatform("openai").SetType("oauth").AddGroupIDs(first).SaveX(ctx)
+	db.Account.Create().SetName("disabled").SetPlatform("openai").SetType("oauth").SetState(entaccount.StateDisabled).AddGroupIDs(first).SaveX(ctx)
+	initial, step, size, zero := 1000, -2, 2, 0
+	input := account.CreateInput{Platform: "openai", Type: "oauth", GroupIDs: []int64{int64(first), int64(second), int64(third)},
+		ImportGroupPriorities: []account.ImportGroupPriority{
+			{GroupID: int64(second), Mode: "fixed", Value: &zero},
+			{GroupID: int64(first), Mode: "sequence", Initial: &initial, Step: &step, GroupSize: &size},
+		},
+	}
+	assertPriority := func(id, group, want int) {
+		t.Helper()
+		rows, err := repo.ListAll(ctx, account.ListFilter{GroupID: group, IDs: []int{id}})
+		if err != nil || len(rows) != 1 || rows[0].GroupPriority == nil || *rows[0].GroupPriority != want {
+			t.Fatalf("account %d group %d: want %d, got %+v, %v", id, group, want, rows, err)
+		}
+	}
+	for i, name := range []string{"a", "b", "c", "d"} {
+		email := name + "@example.test"
+		input.Email, input.Name = &email, name
+		item, err := repo.Create(ctx, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPriority(item.ID, first, 1000-((i+1)/2)*2)
+		assertPriority(item.ID, second, 0)
+		assertPriority(item.ID, third, 1000)
+		refresh := input
+		refresh.ImportGroupPriorities = []account.ImportGroupPriority{{GroupID: int64(first), Mode: "fixed", Value: &zero}}
+		if _, err := repo.Create(ctx, refresh); err != nil {
+			t.Fatal(err)
+		}
+		assertPriority(item.ID, first, 1000-((i+1)/2)*2)
+	}
+	input.Email, input.Name, input.GroupIDs = nil, "invalid", []int64{int64(first)}
+	if _, err := repo.Create(ctx, input); err == nil || db.Account.Query().Where(entaccount.NameEQ("invalid")).ExistX(ctx) {
+		t.Fatal("invalid membership priority did not roll back creation")
+	}
+}
+
 func TestAccountStoreUpdateGroupsPreservesRetainedPriorityOverrides(t *testing.T) {
 	db := testdb.OpenMemoryEnt(t, "account_group_priority", migrate.WithGlobalUniqueID(false))
 	t.Cleanup(func() { _ = db.Close() })

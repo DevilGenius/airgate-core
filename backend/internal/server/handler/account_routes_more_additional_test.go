@@ -85,7 +85,8 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
     "set": {
       "max_concurrency": 20,
       "model_downgrade_threshold": 0,
-      "group_ids": [%d]
+      "group_ids": [%[1]d],
+      "group_priorities": [{"group_id":%[1]d,"mode":"sequence","initial":-4,"step":-1,"group_size":1}]
     }
   }]
 }`, group.ID)
@@ -114,6 +115,10 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
 	}
 	if len(groups) != 1 || groups[0] != group.ID {
 		t.Fatalf("configured groups = %v, want [%d]", groups, group.ID)
+	}
+	rows, total, err := store.NewAccountStore(db).List(ctx, appaccount.ListFilter{GroupID: group.ID, Page: 1, PageSize: 10})
+	if err != nil || total != 1 || rows[0].GroupPriority == nil || *rows[0].GroupPriority != -4 {
+		t.Fatalf("configured membership priority: %+v, %v", rows, err)
 	}
 }
 

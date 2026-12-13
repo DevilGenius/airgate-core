@@ -21,16 +21,10 @@ type MemberChange struct {
 }
 
 func MemberAccounts(group int64, changes []MemberChange) ([]int64, error) {
-	if group <= 0 || len(changes) == 0 || len(changes) > 4096 {
-		return nil, &DraftError{errors.New("group and 1 to 4096 member changes required")}
-	}
-	seen := make(map[int64]bool, len(changes))
-	ids := make([]int64, 0, len(changes))
-	for _, change := range changes {
-		if change.AccountID <= 0 || seen[change.AccountID] {
-			return nil, &DraftError{errors.New("each member may be changed once")}
-		}
-		if change.Priority != nil && (*change.Priority < -99999 || *change.Priority > 99999) {
+	ids := make([]int64, len(changes))
+	for i, change := range changes {
+		ids[i] = change.AccountID
+		if change.Priority != nil && (*change.Priority < minPriority || *change.Priority > maxPriority) {
 			return nil, &DraftError{errors.New("priority outside supported range")}
 		}
 		if change.Pool == nil && change.Priority == nil {
@@ -39,10 +33,25 @@ func MemberAccounts(group int64, changes []MemberChange) ([]int64, error) {
 		if change.Pool != nil && !poolKey.MatchString(*change.Pool) {
 			return nil, &DraftError{errors.New("invalid pool key")}
 		}
-		seen[change.AccountID] = true
-		ids = append(ids, change.AccountID)
+	}
+	if err := validateMemberIDs(group, ids); err != nil {
+		return nil, err
 	}
 	return ids, nil
+}
+
+func validateMemberIDs(group int64, ids []int64) error {
+	if group <= 0 || len(ids) == 0 || len(ids) > 4096 {
+		return &DraftError{errors.New("group and 1 to 4096 member changes required")}
+	}
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			return &DraftError{errors.New("each member may be changed once")}
+		}
+		seen[id] = true
+	}
+	return nil
 }
 
 type BindingChange struct {

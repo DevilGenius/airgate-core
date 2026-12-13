@@ -81,6 +81,38 @@ func TestPlanTypeConditionsUseCanonicalAliases(t *testing.T) {
 	}
 }
 
+func TestImportGroupPrioritiesRequireSelectedGroups(t *testing.T) {
+	config := func(priorities string) (Config, error) {
+		return Parse(`{"version":1,"rules":[{"name":"test","when":[],"set":{"group_ids":[2,3],"model_downgrade_threshold":0,"group_priorities":[` + priorities + `]}}]}`)
+	}
+	for _, raw := range []string{
+		`{"group_id":1,"mode":"fixed","value":0}`,
+		`{"group_id":2,"mode":"fixed","value":0},{"group_id":2,"mode":"fixed","value":1}`,
+		`{"group_id":2,"mode":"fixed","value":-100000}`,
+		`{"group_id":2,"mode":"fixed","value":0,"step":1}`,
+		`{"group_id":2,"mode":"sequence","step":1,"group_size":1}`,
+		`{"group_id":2,"mode":"sequence","initial":0,"step":0,"group_size":1}`,
+		`{"group_id":2,"mode":"sequence","initial":0,"step":1,"group_size":0}`,
+		`{"group_id":2,"mode":"sequence","initial":0,"step":1,"group_size":2,"min":1}`,
+	} {
+		if _, err := config(raw); err == nil {
+			t.Fatalf("accepted invalid group priorities: %s", raw)
+		}
+	}
+	c, err := config(`{"group_id":2,"mode":"fixed","value":0},{"group_id":3,"mode":"sequence","initial":10,"step":-5,"group_size":2,"min":2}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := c.Apply([]appaccount.CreateInput{{Name: "one"}})
+	if err != nil || len(items[0].ImportGroupPriorities) != 2 {
+		t.Fatal(items, err)
+	}
+	p := items[0].ImportGroupPriorities
+	if p[0].NextPriority(nil) != 0 || p[1].NextPriority(map[int]bool{10: true, 5: true}) != 2 {
+		t.Fatal("expected fixed zero and clamped sequence")
+	}
+}
+
 func TestParseRejectsRemovedSchedulingAndUnknownFields(t *testing.T) {
 	for _, raw := range []string{
 		`{"version":1,"rules":[{"name":"bad","when":[],"set":{"priority":{"mode":"fixed","value":50},"model_downgrade_threshold":0}}]}`,

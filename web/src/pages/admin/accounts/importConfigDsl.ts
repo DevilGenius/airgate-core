@@ -1,3 +1,9 @@
+import { ACCOUNT_PRIORITY_MAX, ACCOUNT_PRIORITY_MIN } from './accountDefaults';
+
+export type ImportGroupPriority =
+  | { group_id: number; mode: 'fixed'; value: number }
+  | { group_id: number; mode: 'sequence'; initial: number; step: number; group_size: number; min?: number; max?: number };
+
 export type ImportConditionOp = 'eq' | 'in' | 'contains' | 'prefix' | 'suffix' | 'empty' | 'not_empty';
 
 export interface ImportCondition {
@@ -8,10 +14,11 @@ export interface ImportCondition {
 }
 
 export interface ImportAssignment {
-	max_concurrency?: number;
-	group_ids?: number[];
-	proxy_id?: number;
-	proxy_slot?: number | 'random';
+  max_concurrency?: number;
+  group_ids?: number[];
+  group_priorities?: ImportGroupPriority[];
+  proxy_id?: number;
+  proxy_slot?: number | 'random';
   /** 模型降级阈值（0～1）：0 表示关闭，其它值表示开启。 */
   model_downgrade_threshold: number;
 }
@@ -33,6 +40,7 @@ export const EMPTY_IMPORT_CONFIG: ImportConfigDSL = { version: 1, rules: [] };
 const IMPORT_ASSIGNMENT_FIELDS = new Set([
   'max_concurrency',
   'group_ids',
+  'group_priorities',
   'proxy_id',
   'proxy_slot',
   'model_downgrade_threshold',
@@ -83,6 +91,51 @@ function parseCondition(value: unknown, ruleIndex: number, conditionIndex: numbe
   return { field, op, value: conditionValue };
 }
 
+export function setImportGroupPriority(set: ImportAssignment, id: number, priority?: ImportGroupPriority) {
+  const next = (set.group_priorities ?? []).filter((entry) => entry.group_id !== id);
+  if (priority && set.group_ids?.includes(id)) next.push(priority);
+  if (next.length) set.group_priorities = next.sort((a, b) => a.group_id - b.group_id);
+  else delete set.group_priorities;
+}
+
+function parseGroupPriorities(value: unknown, ids: number[], path: string): ImportGroupPriority[] {
+  if (!Array.isArray(value)) throw new Error(`${path} must be an array`);
+  const remaining = new Set(ids);
+  return value.map((raw, index) => {
+    const entry = asRecord(raw);
+    const id = entry?.group_id;
+    const key = `${path}[${index}]`;
+    if (!entry || typeof id !== 'number' || !remaining.delete(id)) {
+      throw new Error(`${key}.group_id must be selected and unique`);
+    }
+    const integer = (name: string, fallback?: number) => {
+      const n = entry[name] === undefined ? fallback : entry[name];
+      if (typeof n !== 'number' || !Number.isSafeInteger(n)) throw new Error(`${key}.${name} must be an integer`);
+      return n;
+    };
+    if (entry.mode === 'fixed') {
+      const value = integer('value');
+      if (value < ACCOUNT_PRIORITY_MIN || value > ACCOUNT_PRIORITY_MAX || Object.keys(entry).some((k) => !['group_id', 'mode', 'value'].includes(k))) {
+        throw new Error(`${key} invalid fixed priority`);
+      }
+      return { group_id: id, mode: 'fixed', value };
+    }
+    if (entry.mode !== 'sequence' || Object.keys(entry).some((k) => !['group_id', 'mode', 'initial', 'step', 'group_size', 'min', 'max'].includes(k))) {
+      throw new Error(`${key} invalid priority mode or fields`);
+    }
+    const initial = integer('initial');
+    const step = integer('step');
+    const group_size = integer('group_size');
+    const min = integer('min', ACCOUNT_PRIORITY_MIN);
+    const max = integer('max', ACCOUNT_PRIORITY_MAX);
+    if (min < ACCOUNT_PRIORITY_MIN || max > ACCOUNT_PRIORITY_MAX || initial < min || initial > max || !step || group_size < 1) {
+      throw new Error(`${key} invalid sequence bounds, step or group_size`);
+    }
+    return { group_id: id, mode: 'sequence', initial, step, group_size,
+      ...(entry.min === undefined ? {} : { min }), ...(entry.max === undefined ? {} : { max }) };
+  });
+}
+
 function parseRule(value: unknown, ruleIndex: number): ImportRule {
   const source = asRecord(value);
   if (!source) throw new Error(`rules[${ruleIndex}] must be an object`);
@@ -113,6 +166,9 @@ function parseRule(value: unknown, ruleIndex: number): ImportRule {
       throw new Error(`rules[${ruleIndex}].set.group_ids contains duplicates`);
     }
     assignment.group_ids = groupIDs;
+  }
+  if (set.group_priorities !== undefined) {
+    assignment.group_priorities = parseGroupPriorities(set.group_priorities, assignment.group_ids ?? [], `rules[${ruleIndex}].set.group_priorities`);
   }
   const hasProxyID = Object.prototype.hasOwnProperty.call(set, 'proxy_id');
   const hasProxySlot = Object.prototype.hasOwnProperty.call(set, 'proxy_slot');

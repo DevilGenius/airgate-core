@@ -43,6 +43,20 @@ describe('importConfigDsl', () => {
     });
   });
 
+  it('only accepts one priority per bound group and validates sequence limits', () => {
+    const parse = (entries: unknown[]) => parseImportConfigDSL(JSON.stringify({
+      version: 1, rules: [{ name: 'groups', when: [], set: { group_ids: [3, 7], group_priorities: entries, model_downgrade_threshold: 0 } }],
+    }));
+    const fixed = { group_id: 3, mode: 'fixed', value: -1 };
+    const sequence = { group_id: 7, mode: 'sequence', initial: 10, step: -2, group_size: 3, min: 0, max: 100 };
+    const parsed = parse([fixed, sequence]);
+    expect(parseImportConfigDSL(serializeImportConfigDSL(parsed)).rules[0]?.set.group_priorities).toEqual([fixed, sequence]);
+    for (const invalid of [[fixed, fixed], [{ ...fixed, group_id: 8 }], [{ ...fixed, value: 100000 }], [{ ...fixed, step: 2 }],
+      [{ ...sequence, step: 0 }], [{ ...sequence, min: 11 }], [{ ...sequence, group_size: 0 }]]) {
+      expect(() => parse(invalid)).toThrow(/group_priorities/);
+    }
+  });
+
   it('rejects missing or invalid thresholds', () => {
     for (const threshold of [undefined, null, '0.5']) {
       expect(() => parseImportConfigDSL(JSON.stringify({

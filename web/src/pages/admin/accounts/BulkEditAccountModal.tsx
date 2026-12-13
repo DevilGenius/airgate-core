@@ -18,8 +18,10 @@ import { CommonModal } from '../../../shared/components/CommonModal';
 import { NativeCheckbox } from '../../../shared/components/NativeCheckbox';
 import { NativeSwitch } from '../../../shared/components/NativeSwitch';
 import { ProxyBindingFields, resolveProxyBinding } from './ProxyBindingFields';
-import type { BulkUpdateAccountsReq } from '../../../shared/types';
+import { priorityOperation, type BulkEditPatch, type PriorityDraft, type PriorityScope } from './bulkEditSupport';
 import {
+  ACCOUNT_PRIORITY_MIN,
+  ACCOUNT_PRIORITY_MAX,
   DEFAULT_ACCOUNT_MAX_CONCURRENCY,
   DEFAULT_MODEL_DOWNGRADE_THRESHOLD,
   isEmptyModelDowngradeThresholdInput,
@@ -36,6 +38,7 @@ export function BulkEditAccountModal({
   open,
   count,
   initialGroupIds,
+  priorityScope,
   initialMaxConcurrency,
   initialPoolMode,
   initialMessageLockEnabled,
@@ -48,13 +51,14 @@ export function BulkEditAccountModal({
   open: boolean;
   count: number;
   initialGroupIds?: number[];
+  priorityScope?: PriorityScope;
   initialMaxConcurrency?: number;
   initialPoolMode?: boolean;
   initialMessageLockEnabled?: boolean;
   initialDispatchEnabled?: boolean;
   initialModelDowngradeThreshold?: number;
   onClose: () => void;
-  onSubmit: (data: Omit<BulkUpdateAccountsReq, 'account_ids'>) => void;
+  onSubmit: (data: BulkEditPatch) => void;
   loading: boolean;
 }) {
   const { t } = useTranslation();
@@ -66,6 +70,11 @@ export function BulkEditAccountModal({
   const [enablePoolMode, setEnablePoolMode] = useState(false);
   const [poolMode, setPoolMode] = useState(initialPoolMode ?? false);
   const [enableModelDowngradeThreshold, setEnableModelDowngradeThreshold] = useState(false);
+  const [priority, setPriority] = useState<PriorityDraft>(() => ({
+    mode: null,
+    priority: String(priorityScope && priorityScope.min === priorityScope.max ? priorityScope.min : 1000),
+    offset: '', initial: '1000', step: '-1', groupSize: '5',
+  }));
   const [enableGroups, setEnableGroups] = useState(false);
   const [enableProxy, setEnableProxy] = useState(false);
   const [enableMessageLock, setEnableMessageLock] = useState(false);
@@ -95,7 +104,17 @@ export function BulkEditAccountModal({
   const hasSchedulingChanges = enableSchedulingOptions && (
     enableDispatchState || enablePoolMode || enableMessageLock
   );
+  const operation = priorityScope && priorityOperation(priorityScope, priority, count);
+  const priorityHint = priorityScope && priority.mode && {
+    priority: t('accounts.group_priority_hint'),
+    priority_offset: t('accounts.priority_offset_hint', {
+      min: ACCOUNT_PRIORITY_MIN - priorityScope.min, max: ACCOUNT_PRIORITY_MAX - priorityScope.max,
+    }),
+    priority_sequence: t('accounts.priority_sequence_hint'),
+  }[priority.mode];
+  const removingTarget = priorityScope && enableGroups && !groupIds.includes(priorityScope.groupID);
   const hasAnyField =
+    priority.mode !== null ||
     hasSchedulingChanges ||
     enableConcurrency ||
     enableModelDowngradeThreshold ||
@@ -107,13 +126,15 @@ export function BulkEditAccountModal({
   const proxies = proxiesData?.list ?? [];
   const proxyBinding = resolveProxyBinding(proxies, proxyId, proxySlotInput);
   const canSubmit = hasAnyField
+    && (priority.mode === null || (!!operation && !removingTarget))
     && modelDowngradeThresholdValid
     && (!enableProxy || proxyBinding.valid);
 
   const handleSubmit = () => {
     if (!canSubmit) return;
 
-    const patch: Omit<BulkUpdateAccountsReq, 'account_ids'> = {};
+    const patch: BulkEditPatch = {};
+    if (priorityScope && operation) patch.memberPriority = { groupID: priorityScope.groupID, operation };
     if (enableSchedulingOptions && enableDispatchState) patch.state = status;
     if (enableConcurrency) patch.max_concurrency = maxConcurrency;
     if (enableSchedulingOptions && enablePoolMode) patch.upstream_is_pool = poolMode;
@@ -217,6 +238,39 @@ export function BulkEditAccountModal({
 
         </div>
 
+        <div className={styles.field} data-enabled={priority.mode !== null || undefined}>
+          <p className={styles.hint}>
+            {priorityScope ? t('accounts.priority_target', {
+              name: groupsData?.list.find((g) => g.id === priorityScope.groupID)?.name ?? `#${priorityScope.groupID}`,
+            }) : t('accounts.priority_choose_group')}
+          </p>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            {(['priority', 'priority_offset', 'priority_sequence'] as const).map((mode) => (
+              <NativeCheckbox key={mode} isDisabled={!priorityScope} isSelected={priority.mode === mode}
+                onChange={(checked) => setPriority({ ...priority, mode: checked ? mode : null })}>
+                {t(`accounts.${mode}`)}
+              </NativeCheckbox>
+            ))}
+          </div>
+          {priorityScope && priority.mode && <>
+            <div className="flex flex-wrap gap-2">
+              {priorityFields[priority.mode].map((key) => {
+                const label = t(`accounts.${priorityLabels[key]}`);
+                return (
+                  <label className="min-w-24 flex-1 space-y-1 text-xs" key={key}>
+                    {priority.mode === 'priority_sequence' && label}
+                    <Input aria-label={label} type="number" step={1} value={priority[key]}
+                      onChange={(event) => setPriority({ ...priority, [key]: event.target.value })} />
+                  </label>
+                );
+              })}
+            </div>
+            <p className={operation && !removingTarget ? styles.hint : 'text-xs text-danger'}>
+              {removingTarget ? t('accounts.priority_keep_group') : priorityHint}
+            </p>
+          </>}
+        </div>
+
         <FieldRow
           enabled={enableProxy}
           onToggle={setEnableProxy}
@@ -309,6 +363,17 @@ export function BulkEditAccountModal({
     </CommonModal>
   );
 }
+
+const priorityFields = {
+  priority: ['priority'],
+  priority_offset: ['offset'],
+  priority_sequence: ['initial', 'step', 'groupSize'],
+} as const;
+
+const priorityLabels = {
+  priority: 'priority', offset: 'priority_offset', initial: 'priority_sequence_initial',
+  step: 'priority_sequence_step', groupSize: 'priority_sequence_group_size',
+} as const;
 
 function FieldRow({
   enabled,

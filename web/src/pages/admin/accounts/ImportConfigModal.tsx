@@ -13,6 +13,7 @@ import { SimpleSelect } from '../../../shared/components/SimpleSelect';
 import { DropdownIndicator } from '../../../shared/components/DropdownIndicator';
 import { ToolbarMenuItem } from '../../../shared/components/ToolbarMenu';
 import type { GroupResp, ProxyResp } from '../../../shared/types';
+import { ImportGroupPriorityFields } from './ImportGroupPriorityFields';
 import { ProxyBindingFields, resolveProxyBinding } from './ProxyBindingFields';
 import {
   EMPTY_IMPORT_CONFIG,
@@ -20,6 +21,7 @@ import {
   createImportRule,
   parseImportConfigDSL,
   serializeImportConfigDSL,
+  setImportGroupPriority,
   type ImportCondition,
   type ImportConditionOp,
   type ImportConfigDSL,
@@ -144,11 +146,16 @@ export function ImportConfigModal({
     }
   }, [dsl, open]);
 
-  const visibleGroups = useMemo(
-    () => [...groups].sort((left, right) => left.name.localeCompare(right.name) || left.id - right.id),
-    [groups],
-  );
   const selectedRule = config.rules[selectedRuleIndex];
+  const visibleGroups = useMemo(() => {
+    const sorted = [...groups].sort((left, right) => left.name.localeCompare(right.name) || left.id - right.id);
+    const names = new Map(sorted.map((group) => [group.id, group.name]));
+    // Keep stale bindings removable even if a group has since been deleted.
+    for (const id of selectedRule?.set.group_ids ?? []) {
+      if (!names.has(id)) names.set(id, t('accounts.group'));
+    }
+    return names;
+  }, [groups, selectedRule?.set.group_ids, t]);
   const modelDowngradeThresholdValue = parseModelDowngradeThresholdInput(modelDowngradeThresholdInput);
   const modelDowngradeThresholdValid = modelDowngradeThresholdValue != null;
   const proxyID = selectedRule?.set.proxy_id ?? null;
@@ -714,28 +721,36 @@ export function ImportConfigModal({
                         {t('accounts.import_config_groups_assignment')}
                       </p>
                       <div className={styles.groups}>
-                        {visibleGroups.map((group) => (
+                        {Array.from(visibleGroups, ([groupId, groupName]) => (
                           <NativeCheckbox
-                            key={group.id}
-                            isSelected={selectedRule.set.group_ids?.includes(group.id) ?? false}
+                            key={groupId}
+                            isSelected={selectedRule.set.group_ids?.includes(groupId) ?? false}
                             onChange={(selected) => updateSelectedRule((rule) => {
                               const ids = rule.set.group_ids ?? [];
-                              const next = selected
-                                ? Array.from(new Set([...ids, group.id]))
-                                : ids.filter((id) => id !== group.id);
-                              rule.set.group_ids = next;
+                              rule.set.group_ids = selected ? [...ids, groupId] : ids.filter((id) => id !== groupId);
+                              if (!selected) setImportGroupPriority(rule.set, groupId);
                             })}
                           >
                             <span className="text-sm text-text">
-                              {group.name}
-                              <span className="ml-1 text-xs text-text-tertiary">#{group.id}</span>
+                              {groupName}
+                              <span className="ml-1 text-xs text-text-tertiary">#{groupId}</span>
                             </span>
                           </NativeCheckbox>
                         ))}
-                        {visibleGroups.length === 0 ? (
+                        {visibleGroups.size === 0 ? (
                           <p className="text-xs text-text-tertiary">{t('accounts.import_config_no_groups')}</p>
                         ) : null}
                       </div>
+                      <div className="space-y-1">
+                        <h4 className="text-sm font-semibold text-text">{t('accounts.group_priority')}</h4>
+                        <p className="text-xs text-text-tertiary">{t('accounts.import_priority_hint')}</p>
+                      </div>
+                      {selectedRule.set.group_ids?.map((id) => (
+                        <ImportGroupPriorityFields key={id} id={id}
+                          name={visibleGroups.get(id) ?? t('accounts.group')}
+                          priority={selectedRule.set.group_priorities?.find((p) => p.group_id === id)}
+                          onChange={(next) => updateSelectedRule((rule) => setImportGroupPriority(rule.set, id, next))} />
+                      ))}
                     </div>
                   </section>
 

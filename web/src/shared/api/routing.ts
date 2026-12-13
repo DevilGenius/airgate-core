@@ -78,6 +78,11 @@ export interface GroupMember extends PoolScope {
 }
 export type MemberChange = { account_id: number } & Partial<Pick<GroupMember, 'pool' | 'priority'>>;
 
+export type MemberPriorityOperation =
+  | { priority: number }
+  | { priority_offset: number }
+  | { priority_sequence: { initial: number; step: number; group_size: number } };
+
 export interface PreviewCandidate {
   account_id: number;
   account_name: string;
@@ -135,6 +140,8 @@ const base = '/api/v1/admin/routing';
 export const routingApi = {
   pools: () => get<{ items: PoolScope[] }>(`${base}/pools`),
   groupMembers: (groupID: number) => get<{ items: GroupMember[] }>(`${base}/groups/${groupID}/members`),
+  applyMemberPriorities: (groupID: number, accountIDs: number[], operation: MemberPriorityOperation) =>
+    post<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/members/priority`, { account_ids: accountIDs, ...operation }),
   saveGroupMembers: (groupID: number, changes: MemberChange[]) =>
     put<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/members`, { changes }),
   preview: (id: number, catalog: RoutingCatalog | undefined, group_id: number, model: string, path: string, effort: string, signal?: AbortSignal) =>

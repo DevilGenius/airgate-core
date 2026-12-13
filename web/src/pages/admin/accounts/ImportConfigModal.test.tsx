@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ImportConfigModal } from './ImportConfigModal';
 
@@ -19,6 +19,40 @@ function renderRule(enabled: boolean) {
     dsl={JSON.stringify({ version: 1, rules: [{ name: 'Example', enabled, when: [], set: { model_downgrade_threshold: 0 } }] })} />);
   return onSubmit;
 }
+
+it('edits priorities per selected group and removes only the deselected assignment', () => {
+  const onSubmit = vi.fn();
+  const groups = ['Alpha', 'Beta'].map((name, i) => ({
+    id: i + 1, name, rate_multiplier: 1, priority: 55, is_exclusive: false, status_visible: true,
+    subscription_type: 'standard' as const, created_at: '', updated_at: '',
+  }));
+  render(<ImportConfigModal open loading={false} groups={groups} proxies={[]} onClose={() => {}} onSubmit={onSubmit}
+    dsl={JSON.stringify({ version: 1, rules: [{ name: 'Example', when: [], set: { model_downgrade_threshold: 0 } }] })} />);
+  expect(screen.queryByRole('radio')).toBeNull();
+  const toggle = (name: RegExp) => fireEvent.click(screen.getByRole('checkbox', { name }));
+  toggle(/Alpha/);
+  toggle(/Beta/);
+  const first = within(screen.getByRole('group', { name: 'Alpha #1' }));
+  const second = within(screen.getByRole('group', { name: 'Beta #2' }));
+  fireEvent.click(first.getByRole('radio', { name: 'accounts.import_priority_fixed' }));
+  fireEvent.change(first.getByRole('spinbutton'), { target: { value: '0' } });
+  fireEvent.click(second.getByRole('radio', { name: 'accounts.priority_sequence' }));
+  const step = second.getByRole('spinbutton', { name: 'accounts.priority_sequence_step' });
+  const save = screen.getByRole('button', { name: 'common.save' });
+  fireEvent.change(step, { target: { value: '0' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(step, { target: { value: '-2' } });
+  fireEvent.click(save);
+  const saved = (index: number) => JSON.parse(onSubmit.mock.calls[index]![0]).rules[0].set;
+  const sequence = { group_id: 2, mode: 'sequence', initial: 1000, step: -2, group_size: 5 };
+  expect(saved(0).group_priorities).toEqual([{ group_id: 1, mode: 'fixed', value: 0 }, sequence]);
+  toggle(/Alpha/);
+  fireEvent.click(save);
+  expect(saved(1)).toMatchObject({ group_ids: [2], group_priorities: [sequence] });
+  fireEvent.click(second.getByRole('radio', { name: 'accounts.import_priority_default' }));
+  fireEvent.click(save);
+  expect(saved(2)).not.toHaveProperty('group_priorities');
+});
 
 describe('disabled import rules', () => {
   it('can duplicate and delete a disabled rule without enabling it', () => {

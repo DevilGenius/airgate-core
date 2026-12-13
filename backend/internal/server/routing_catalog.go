@@ -136,6 +136,25 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		loaded := s.db != nil && routegraph.RefreshGroup(c.Request.Context(), s.db, int(group)) == nil
 		response.Success(c, gin.H{"snapshot_loaded": loaded})
 	})
+	routes.POST("/groups/:id/members/priority", func(c *gin.Context) {
+		group, ok := routingID(c)
+		if !ok {
+			return
+		}
+		var req routingbundle.MemberPriorityBatch
+		decoder := json.NewDecoder(c.Request.Body)
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+			response.BadRequest(c, "invalid group priority batch")
+			return
+		}
+		if err := s.routingCatalog.ApplyMemberPriorities(c.Request.Context(), group, req); err != nil {
+			routingCatalogError(c, err)
+			return
+		}
+		loaded := s.db != nil && routegraph.RefreshGroup(c.Request.Context(), s.db, int(group)) == nil
+		response.Success(c, gin.H{"snapshot_loaded": loaded})
+	})
 	routes.POST("/requests/:request_id/adjustment/preview", s.routingAdjustment(false))
 	routes.POST("/requests/:request_id/adjustment/confirm", s.routingAdjustment(true))
 	routes.GET("/attempts/pending", func(c *gin.Context) {

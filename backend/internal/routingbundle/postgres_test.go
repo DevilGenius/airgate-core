@@ -18,6 +18,53 @@ import (
 	"github.com/google/uuid"
 )
 
+func testPostgresMemberPriorityBatch(t *testing.T, repo *store.Repository) {
+	t.Helper()
+	ctx := t.Context()
+	assertPriorities := func(first, second int) {
+		t.Helper()
+		items, err := repo.GroupMembers(ctx, 1)
+		if err != nil || len(items) != 2 || items[0].ID != 10 || items[0].Pool != "api-1" || items[0].Priority != first || items[1].Priority != second {
+			t.Fatal(items, err)
+		}
+		peer, err := repo.GroupMembers(ctx, 2)
+		if err != nil || len(peer) != 1 || peer[0].Priority != 1000 {
+			t.Fatal("changed another group", peer, err)
+		}
+	}
+	initial, offset := 1000, -3
+	batch := rb.MemberPriorityBatch{AccountIDs: []int64{20}, Sequence: &rb.PrioritySequence{Initial: &initial, Step: -1, GroupSize: 1}}
+	if err := repo.ApplyMemberPriorities(ctx, 1, batch); err != nil {
+		t.Fatal(err)
+	}
+	assertPriorities(1000, 999)
+	batch.AccountIDs = []int64{20, 10}
+	if err := repo.ApplyMemberPriorities(ctx, 1, batch); err != nil {
+		t.Fatal(err)
+	}
+	assertPriorities(999, 1000)
+	batch.Sequence, batch.Offset = nil, &offset
+	if err := repo.ApplyMemberPriorities(ctx, 1, batch); err != nil {
+		t.Fatal(err)
+	}
+	assertPriorities(996, 997)
+	offset = 99003
+	if err := repo.ApplyMemberPriorities(ctx, 1, batch); err == nil {
+		t.Fatal("accepted overflowing offset")
+	}
+	assertPriorities(996, 997)
+	batch.Offset, batch.Priority = nil, &initial
+	if err := repo.ApplyMemberPriorities(ctx, 1, batch); err != nil {
+		t.Fatal(err)
+	}
+	assertPriorities(1000, 1000)
+	batch.AccountIDs, batch.Priority = []int64{10, 999}, &offset
+	if err := repo.ApplyMemberPriorities(ctx, 1, batch); err == nil {
+		t.Fatal("accepted a nonmember")
+	}
+	assertPriorities(1000, 1000)
+}
+
 func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	const env = "AIRGATE_ROUTING_EPHEMERAL_DSN"
 	db, client := postgres.Open(t, env, "airgate_routing_test", func(db *sql.DB) {
@@ -230,6 +277,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Priority != reset || listed[1].ID != 20 || listed[1].Priority != fallback || listed[0].Pool != pool {
 		t.Fatal("priority batch changed another member attribute", listed, err)
 	}
+	testPostgresMemberPriorityBatch(t, repo)
 	if err = repo.SaveGroupMembers(ctx, 1, []rb.MemberChange{{AccountID: 10, Priority: &value}}); err != nil {
 		t.Fatal(err)
 	}

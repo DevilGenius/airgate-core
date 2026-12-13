@@ -43,10 +43,11 @@ type Condition struct {
 }
 
 type Assignment struct {
-	MaxConcurrency *int                 `json:"max_concurrency,omitempty"`
-	GroupIDs       []int64              `json:"group_ids,omitempty"`
-	ProxyID        *int64               `json:"proxy_id,omitempty"`
-	ProxySlot      *ProxySlotAssignment `json:"proxy_slot,omitempty"`
+	MaxConcurrency  *int                             `json:"max_concurrency,omitempty"`
+	GroupIDs        []int64                          `json:"group_ids,omitempty"`
+	GroupPriorities []appaccount.ImportGroupPriority `json:"group_priorities,omitempty"`
+	ProxyID         *int64                           `json:"proxy_id,omitempty"`
+	ProxySlot       *ProxySlotAssignment             `json:"proxy_slot,omitempty"`
 	// 模型降级阈值始终应用：0 表示关闭，0～1 之间的其它值表示开启。
 	ModelDowngradeThreshold float64 `json:"model_downgrade_threshold"`
 }
@@ -55,11 +56,12 @@ type Assignment struct {
 // preserving value semantics in the runtime Assignment type.
 func (a *Assignment) UnmarshalJSON(data []byte) error {
 	type assignmentWire struct {
-		MaxConcurrency          *int                 `json:"max_concurrency,omitempty"`
-		GroupIDs                []int64              `json:"group_ids,omitempty"`
-		ProxyID                 *int64               `json:"proxy_id,omitempty"`
-		ProxySlot               *ProxySlotAssignment `json:"proxy_slot,omitempty"`
-		ModelDowngradeThreshold *float64             `json:"model_downgrade_threshold"`
+		MaxConcurrency          *int                             `json:"max_concurrency,omitempty"`
+		GroupIDs                []int64                          `json:"group_ids,omitempty"`
+		GroupPriorities         []appaccount.ImportGroupPriority `json:"group_priorities,omitempty"`
+		ProxyID                 *int64                           `json:"proxy_id,omitempty"`
+		ProxySlot               *ProxySlotAssignment             `json:"proxy_slot,omitempty"`
+		ModelDowngradeThreshold *float64                         `json:"model_downgrade_threshold"`
 	}
 	var wire assignmentWire
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -73,6 +75,7 @@ func (a *Assignment) UnmarshalJSON(data []byte) error {
 	*a = Assignment{
 		MaxConcurrency:          wire.MaxConcurrency,
 		GroupIDs:                wire.GroupIDs,
+		GroupPriorities:         wire.GroupPriorities,
 		ProxyID:                 wire.ProxyID,
 		ProxySlot:               wire.ProxySlot,
 		ModelDowngradeThreshold: *wire.ModelDowngradeThreshold,
@@ -184,6 +187,9 @@ func validateRule(index int, rule Rule) error {
 			return fmt.Errorf("%s 的 group_ids 包含重复值 %d", label, groupID)
 		}
 		seenGroups[groupID] = struct{}{}
+	}
+	if err := appaccount.ValidateImportGroupPriorities(rule.Set.GroupIDs, rule.Set.GroupPriorities); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	if rule.Set.ProxyID == nil && rule.Set.ProxySlot != nil {
 		return fmt.Errorf("%s 设置 proxy_slot 时必须同时设置 proxy_id", label)
@@ -350,6 +356,7 @@ func applyAssignment(
 	if assignment.GroupIDs != nil {
 		item.GroupIDs = append([]int64(nil), assignment.GroupIDs...)
 	}
+	item.ImportGroupPriorities = assignment.GroupPriorities
 	if assignment.ProxyID != nil {
 		proxyID := *assignment.ProxyID
 		item.ProxyID = &proxyID

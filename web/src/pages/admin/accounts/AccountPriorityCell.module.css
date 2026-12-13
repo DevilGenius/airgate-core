@@ -7,6 +7,9 @@
 }
 
 .cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
   inline-size: 100%;
   min-block-size: 2.5rem;
 }
@@ -33,7 +36,8 @@
 
 td:has(> .cell) { position: relative; }
 
-td > .cell > .trigger {
+/* Keep the number and editor centered in the same box, including expanded rows. */
+td > .cell > .content {
   position: absolute;
   inset: 0;
   block-size: 100%;

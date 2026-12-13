@@ -107,6 +107,23 @@ Core 按每次物理尝试的上游结果更新凭证状态，不按客户端最
 
 `public.account_groups` 以 `(account_id, group_id)` 为联合主键，成员的 `pool_key`、`priority` 默认值分别为 `default`、1000。`default` 是普通池名，不是通配符。优先级越大越优先，0 和负数有效。凭证本身没有优先级或调度权重。凭证管理页单选具体分组后才能编辑或排序该组优先级；查看全部或未分组时显示「—」，不以 0 代替缺失值。改绑配置保留成员设置，移除再加入使用新成员默认值。
 
+账号导入规则的 `set.group_ids` 选择绑定分组，`set.group_priorities` 可为其中每个分组单独指定固定值或序列。示例：
+
+```json
+{
+  "group_ids": [2, 3, 5],
+  "group_priorities": [
+    {"group_id": 2, "mode": "fixed", "value": 0},
+    {"group_id": 3, "mode": "sequence", "initial": 1000, "step": -1, "group_size": 5, "min": 100}
+  ],
+  "model_downgrade_threshold": 0
+}
+```
+
+分组 5 使用成员默认值 1000。序列按导入顺序补齐未满档位，只统计该组未删除且非停用的账号；`min`、`max` 默认为 -99999、99999，越界后停在边界。新建或恢复账号时，成员优先级与账号写入使用同一事务。重复导入仅刷新已有 OAuth 凭证时保留原成员设置。
+
+凭证列表选定一个具体分组后，批量编辑支持统一设置优先级、按当前值偏移、按勾选顺序分配序列。`POST /api/v1/admin/routing/groups/:id/members/priority` 传入 `account_ids`，并且只传 `priority`、`priority_offset`、`priority_sequence` 之一。序列示例：`{"account_ids":[42,17],"priority_sequence":{"initial":1000,"step":-1,"group_size":5}}`。只统计本分组内未选中且未删除的凭证，先填补空位再跳过已满档位。偏移和序列在服务端计算，成员缺失或优先级校验失败时整批不写入。此操作不替换分组，也不修改池；同时勾选的普通账号字段在优先级保存后另行提交。
+
 管理员使用 `GET/PUT /api/v1/admin/routing/groups/:id/members` 查询或批量修改，如 `{"changes":[{"account_id":42,"pool":"api-1","priority":0}]}`。一次提交 1–4096 个已授权成员，未提交的属性不变，不支持清空继承。`GET /api/v1/admin/routing/pools` 仅提供不含凭证的编辑建议。节点快照异步收敛，实际发送和续接前重新检查当前分组、池归属、授权、健康与限额。
 
 路由只解析一次，后续尝试共享该请求捕获的配置与价格。路由和选号读取内存快照，不回源查询账号或代理；相同上游模型的多条路径合并读取调度状态，同层内同一账号不因路径多而增加被选中的概率。分布式准入仍使用 Redis；请求审计与结算仍写数据库并在写操作内部验证身份，API Key 鉴权缓存未命中也可能查询数据库。

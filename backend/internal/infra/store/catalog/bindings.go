@@ -80,28 +80,53 @@ func (r *Repository) SaveGroupMembers(ctx context.Context, group int64, changes 
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(changes)
-	if err != nil {
+	return r.saveMembers(ctx, group, ids, changes, nil)
+}
+
+func (r *Repository) ApplyMemberPriorities(ctx context.Context, group int64, batch rb.MemberPriorityBatch) error {
+	if err := batch.Validate(group); err != nil {
 		return err
 	}
+	return r.saveMembers(ctx, group, batch.AccountIDs, nil, &batch)
+}
+
+func (r *Repository) saveMembers(ctx context.Context, group int64, ids []int64, changes []rb.MemberChange, batch *rb.MemberPriorityBatch) error {
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var authorized int
-	err = tx.QueryRowContext(ctx, `
-		SELECT count(*) FROM (
-			SELECT membership.account_id FROM public.account_groups AS membership
-			JOIN public.accounts AS account ON account.id = membership.account_id AND account.deleted_at IS NULL
-			WHERE membership.group_id = $1 AND membership.account_id = ANY($2)
-			ORDER BY membership.account_id FOR NO KEY UPDATE OF membership
-		) AS locked`, group, pq.Array(ids)).Scan(&authorized)
+	if batch != nil && batch.Sequence != nil {
+		// Serialize sequences even when their target sets are disjoint. Read
+		// occupancy in a subsequent statement to see the preceding commit.
+		var id int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM public.groups WHERE id=$1 FOR NO KEY UPDATE`, group).Scan(&id); err != nil {
+			return err
+		}
+	}
+	current, err := lockedPriorities(ctx, tx, group, ids)
 	if err != nil {
 		return err
 	}
-	if authorized != len(ids) {
+	if len(current) != len(ids) {
 		return &rb.DraftError{Err: errors.New("each credential must be authorized for the group")}
+	}
+	if batch != nil {
+		var occupied map[int]int
+		if batch.Sequence != nil {
+			occupied, err = occupiedPriorities(ctx, tx, group, ids)
+			if err != nil {
+				return err
+			}
+		}
+		changes, err = batch.Changes(current, occupied)
+		if err != nil {
+			return err
+		}
+	}
+	payload, err := json.Marshal(changes)
+	if err != nil {
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `
 		UPDATE public.account_groups AS m SET
@@ -113,6 +138,49 @@ func (r *Repository) SaveGroupMembers(ctx context.Context, group int64, changes 
 		return err
 	}
 	return tx.Commit()
+}
+
+func lockedPriorities(ctx context.Context, tx *sql.Tx, group int64, ids []int64) (map[int64]int, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT m.account_id, m.priority FROM public.account_groups m
+		JOIN public.accounts a ON a.id=m.account_id AND a.deleted_at IS NULL
+		WHERE m.group_id=$1 AND m.account_id=ANY($2)
+		ORDER BY m.account_id FOR NO KEY UPDATE OF m`, group, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]int, len(ids))
+	for rows.Next() {
+		var id int64
+		var priority int
+		if err := rows.Scan(&id, &priority); err != nil {
+			return nil, err
+		}
+		out[id] = priority
+	}
+	return out, rows.Err()
+}
+
+func occupiedPriorities(ctx context.Context, tx *sql.Tx, group int64, ids []int64) (map[int]int, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT m.priority, count(*) FROM public.account_groups m
+		JOIN public.accounts a ON a.id=m.account_id AND a.deleted_at IS NULL
+		WHERE m.group_id=$1 AND m.account_id<>ALL($2)
+		GROUP BY m.priority`, group, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int]int)
+	for rows.Next() {
+		var priority, count int
+		if err := rows.Scan(&priority, &count); err != nil {
+			return nil, err
+		}
+		out[priority] = count
+	}
+	return out, rows.Err()
 }
 
 func (r *Repository) ChangeBindings(ctx context.Context, bundleID int64, changes []rb.BindingChange, actor string, validated func(int64) bool) ([]rb.GroupBinding, error) {

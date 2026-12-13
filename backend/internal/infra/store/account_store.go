@@ -494,7 +494,7 @@ func (s *AccountStore) Create(ctx context.Context, input appaccount.CreateInput)
 	}
 
 	accountID := 0
-	proxyBindingRequested := false
+	writeAssignments := false
 	if input.Email != nil {
 		existing, queryErr := tx.Account.Query().
 			Where(entaccount.EmailEQ(*input.Email)).
@@ -569,7 +569,7 @@ func (s *AccountStore) Create(ctx context.Context, input appaccount.CreateInput)
 				return appaccount.Account{}, mapAccountEmailConstraint(saveErr)
 			}
 			accountID = item.ID
-			proxyBindingRequested = true
+			writeAssignments = true
 		case ent.IsNotFound(queryErr):
 			// 继续创建新账号。
 		default:
@@ -609,10 +609,15 @@ func (s *AccountStore) Create(ctx context.Context, input appaccount.CreateInput)
 			return appaccount.Account{}, mapAccountEmailConstraint(saveErr)
 		}
 		accountID = item.ID
-		proxyBindingRequested = true
+		writeAssignments = true
 	}
 
-	if proxyBindingRequested {
+	if writeAssignments {
+		if len(input.ImportGroupPriorities) != 0 {
+			if err := setImportPriorities(ctx, tx, accountID, input); err != nil {
+				return appaccount.Account{}, err
+			}
+		}
 		var slot *int
 		if input.ProxyID != nil {
 			allocation := proxySlotAllocation{}

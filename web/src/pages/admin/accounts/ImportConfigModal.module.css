@@ -356,14 +356,30 @@
   gap: 0.625rem;
 }
 
-.assignments {
+.priority {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.625rem;
+  min-width: 0;
+  padding: 0.625rem;
+  border: 1px solid var(--separator);
+  border-radius: var(--field-radius);
+  background: var(--surface-secondary);
+}
+
+.assignments,
+.sequence {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.625rem;
   align-items: start;
 }
 
-.assignments input {
+.sequence {
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+}
+
+.assignments input,
+.sequence input {
   width: 100%;
   min-width: 0;
 }
@@ -383,7 +399,7 @@
 }
 
 @media (max-width: 767px) {
-  .assignments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sequence { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .condition { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

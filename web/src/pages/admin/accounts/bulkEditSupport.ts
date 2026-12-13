@@ -1,8 +1,48 @@
-import type { AccountResp } from '../../../shared/types';
-import { getAccountMessageLockEnabled } from './accountDefaults';
+import type { MemberPriorityOperation } from '../../../shared/api/routing';
+import type { AccountResp, BulkUpdateAccountsReq } from '../../../shared/types';
+import { ACCOUNT_PRIORITY_MAX, ACCOUNT_PRIORITY_MIN, getAccountMessageLockEnabled } from './accountDefaults';
+
+export type BulkEditPatch = Omit<BulkUpdateAccountsReq, 'account_ids'> & {
+  memberPriority?: { groupID: number; operation: MemberPriorityOperation };
+};
+
+export type PriorityScope = { groupID: number; min: number; max: number };
+
+export type PriorityDraft = {
+  mode: 'priority' | 'priority_offset' | 'priority_sequence' | null;
+  priority: string;
+  offset: string;
+  initial: string;
+  step: string;
+  groupSize: string;
+};
+
+export function priorityOperation(scope: PriorityScope, draft: PriorityDraft, count: number): MemberPriorityOperation | null {
+  const integer = (raw: string) => raw.trim() && Number.isSafeInteger(Number(raw)) ? Number(raw) : NaN;
+  const valid = (value: number) => value >= ACCOUNT_PRIORITY_MIN && value <= ACCOUNT_PRIORITY_MAX;
+  if (draft.mode === 'priority') {
+    const priority = integer(draft.priority);
+    return valid(priority) ? { priority } : null;
+  }
+  if (draft.mode === 'priority_offset') {
+    const offset = integer(draft.offset);
+    return offset !== 0 && valid(scope.min + offset) && valid(scope.max + offset) ? { priority_offset: offset } : null;
+  }
+  if (draft.mode === 'priority_sequence') {
+    const initial = integer(draft.initial);
+    const step = integer(draft.step);
+    const groupSize = integer(draft.groupSize);
+    const last = initial + (Math.ceil(count / groupSize) - 1) * step;
+    if (valid(initial) && step !== 0 && groupSize > 0 && valid(last)) {
+      return { priority_sequence: { initial, step, group_size: groupSize } };
+    }
+  }
+  return null;
+}
 
 export type BulkEditInitialValues = {
   groupIds: number[];
+  priorityScope?: PriorityScope;
   maxConcurrency?: number;
   poolMode?: boolean;
   messageLockEnabled?: boolean;
@@ -22,7 +62,7 @@ export function normalizeAccountGroupIds(value: unknown): number[] {
     .filter((item) => Number.isInteger(item) && item > 0);
 }
 
-export function getBulkEditInitialValues(rows: AccountResp[], selectedIds: number[]): BulkEditInitialValues {
+export function getBulkEditInitialValues(rows: AccountResp[], selectedIds: number[], groupID: number | null = null): BulkEditInitialValues {
   if (selectedIds.length === 0) {
     return { groupIds: [] };
   }
@@ -59,8 +99,13 @@ export function getBulkEditInitialValues(rows: AccountResp[], selectedIds: numbe
     return selectedRows.length === selectedIds.length && selectedRows.every((row) => selectValue(row) === value)
       ? value : undefined;
   };
+  // Only a concrete list filter identifies the group behind group_priority.
+  const priorities = selectedRows.map((row) => row.group_priority).filter((n): n is number => n != null);
+  const priorityScope = groupID != null && groupID > 0 && commonGroupIds.has(groupID) && priorities.length === selectedIds.length
+    ? { groupID, min: Math.min(...priorities), max: Math.max(...priorities) } : undefined;
   return {
     groupIds,
+    priorityScope,
     maxConcurrency: getCommonNumber((account) => account.max_concurrency),
     poolMode: getCommonValue((account) => account.upstream_is_pool),
     messageLockEnabled: getCommonValue((account) => getAccountMessageLockEnabled(account.extra)),
