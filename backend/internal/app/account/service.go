@@ -226,7 +226,7 @@ func shouldAutoRefreshToken(item Account) bool {
 		return false
 	}
 	accountType := strings.ToLower(strings.TrimSpace(item.Type))
-	if accountType == "apikey" || accountType == "api_key" {
+	if accountType == "apikey" || accountType == "api_key" || invalidAccountType(accountType) {
 		return false
 	}
 	mode := strings.ToLower(strings.TrimSpace(item.Credentials["auth_mode"]))
@@ -435,8 +435,15 @@ func intersectAccountIDs(left []int, right []int) []int {
 	return result
 }
 
+func invalidAccountType(kind string) bool {
+	return strings.EqualFold(strings.TrimSpace(kind), "session_key")
+}
+
 // Create 创建账号。
 func (s *Service) Create(ctx context.Context, input CreateInput) (Account, error) {
+	if invalidAccountType(input.Type) {
+		return Account{}, ErrInvalidAccountType
+	}
 	logger := sdk.LoggerFromContext(ctx)
 	if err := validateProxySlotAssignment(input.ProxyID != nil, input.ProxyID, input.ProxyAssignment, input.ProxySlot); err != nil {
 		return Account{}, err
@@ -570,6 +577,9 @@ func (s *Service) importAccounts(ctx context.Context, items []CreateInput, prese
 
 func prepareImportAccount(input CreateInput, preserveAssignments bool) (CreateInput, error) {
 	input = NormalizeCreateNaming(input)
+	if invalidAccountType(input.Type) {
+		return CreateInput{}, ErrInvalidAccountType
+	}
 	if input.Platform == "" {
 		return CreateInput{}, errors.New("账号平台不能为空")
 	}
@@ -611,6 +621,9 @@ func prepareImportAccount(input CreateInput, preserveAssignments bool) (CreateIn
 
 // Update 更新账号。
 func (s *Service) Update(ctx context.Context, id int, input UpdateInput) (Account, error) {
+	if input.Type != nil && invalidAccountType(*input.Type) {
+		return Account{}, ErrInvalidAccountType
+	}
 	logger := sdk.LoggerFromContext(ctx)
 	if err := validateProxySlotAssignment(input.HasProxyID, input.ProxyID, input.ProxyAssignment, input.ProxySlot); err != nil {
 		return Account{}, err
@@ -1368,8 +1381,10 @@ func (s *Service) testModels(ctx context.Context, item Account) ([]Model, error)
 	switch {
 	case item.Platform == "openai" && item.Type == "oauth":
 		prefix = "gpt"
-	case item.Platform == "claude" && (item.Type == "oauth" || item.Type == "session_key"):
+	case item.Platform == "claude" && item.Type == "oauth":
 		prefix = "claude"
+	case item.Platform == "claude":
+		return nil, ErrInvalidAccountType
 	}
 	if prefix != "" {
 		if s.publishedModels == nil {
@@ -1531,6 +1546,9 @@ func (s *Service) RefreshToken(ctx context.Context, id int) (TokenRefreshResult,
 }
 
 func (s *Service) refreshToken(ctx context.Context, item Account, probeUsage bool) (TokenRefreshResult, error) {
+	if invalidAccountType(item.Type) {
+		return TokenRefreshResult{}, ErrInvalidAccountType
+	}
 	logger := sdk.LoggerFromContext(ctx)
 	inst := s.plugins.GetPluginByPlatform(item.Platform)
 	if inst == nil || inst.Gateway == nil {

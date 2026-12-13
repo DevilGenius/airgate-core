@@ -70,7 +70,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	source := rb.PublicationFixture()
 	source.ID = 0
 	raw, _ := json.Marshal(source)
-	id, err := repo.CreateDraft(ctx, nil, raw, "test")
+	id, err := repo.CreateDraft(ctx, nil, "Main", raw, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +86,9 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitChange()
+	if first.Revision != 1 {
+		t.Fatalf("publication changed the draft revision: %+v", first)
+	}
 	// Replaying the same operation after a lost reply must return the original event.
 	if again, err := pub.PublishDraft(ctx, repo, id, 1, operation); err != nil || again != first {
 		t.Fatal("publication was not idempotent", first, again, err)
@@ -115,7 +118,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 			t.Fatalf("global registered keys=%v, want %v, err=%v", keys, want, err)
 		}
 	}
-	unused, err := repo.CreateDraft(ctx, nil, probePayload, "test")
+	unused, err := repo.CreateDraft(ctx, nil, "Probe", probePayload, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,10 +240,11 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if err != nil || len(listed) != 2 || listed[0].ID != 10 || listed[0].Priority != 1000 || listed[0].Pool != "default" {
 		t.Fatal("membership removal did not reset schedule", err)
 	}
+	testPostgresDraftRevisions(t, db, repo, id)
 	testPostgresBatchBindings(t, repo, &pub, id, raw)
 	source.Requests[0].Contract = "missing"
 	raw, _ = json.Marshal(source)
-	bad, err := repo.CreateDraft(ctx, nil, raw, "test")
+	bad, err := repo.CreateDraft(ctx, nil, "Invalid", raw, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,12 +257,47 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	}
 }
 
+func testPostgresDraftRevisions(t *testing.T, db *sql.DB, repo *store.Repository, base int64) {
+	t.Helper()
+	ctx := t.Context()
+	payload := json.RawMessage(`{"models":[],"requests":[],"contracts":[]}`)
+	id, err := repo.CreateDraft(ctx, &base, "Copy", payload, "creator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := repo.Draft(ctx, id)
+	if err != nil || draft.Revision != 1 || draft.Title != "Copy" || draft.BaseBundleID == nil || *draft.BaseBundleID != base {
+		t.Fatal("expected named copy at revision 1", draft, err)
+	}
+	reordered := json.RawMessage(`{ "contracts": [], "requests": [], "models": [] }`)
+	if next, err := repo.SaveDraft(ctx, id, 1, "Copy", reordered, "other"); err != nil || next != 1 {
+		t.Fatal("equivalent JSON changed revision", next, err)
+	}
+	var untouched bool
+	if err := db.QueryRowContext(ctx, `SELECT updated_by='creator' AND updated_at=created_at AND draft_payload=$2::jsonb FROM routing_bundles WHERE id=$1`, id, string(payload)).Scan(&untouched); err != nil || !untouched {
+		t.Fatal("no-op changed draft metadata", err)
+	}
+	if next, err := repo.SaveDraft(ctx, id, 1, "Renamed", payload, "editor"); err != nil || next != 2 {
+		t.Fatal("rename did not advance once", next, err)
+	}
+	if _, err := repo.SaveDraft(ctx, id, 1, "Renamed", payload, "stale"); err == nil {
+		t.Fatal("stale writer bypassed CAS with identical content")
+	}
+	if next, err := repo.SaveDraft(ctx, id, 2, "Renamed", json.RawMessage(`{"models":[],"requests":[],"contracts":[{"key":"new"}]}`), "editor"); err != nil || next != 3 {
+		t.Fatal("content change did not advance once", next, err)
+	}
+}
+
 func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Repository, pub *rb.Publisher, id int64, raw json.RawMessage) {
 	t.Helper()
 	ctx := t.Context()
 	before, err := pub.Runtime.CaptureGroup(1, id)
 	if err != nil {
 		t.Fatal(err)
+	}
+	unchanged := rb.Replacement{Revision: 1, Actor: "test", Title: "Main", Payload: raw}
+	if result, err := pub.ReplacePublished(ctx, repo, id, unchanged); err != nil || result.Revision != 1 || result.EventID != 0 {
+		t.Fatal("same source created a published version", result, err)
 	}
 	catalog, err := rb.DecodeCatalog(raw)
 	if err != nil {
@@ -276,7 +315,7 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	}
 	change := rb.Replacement{Revision: 1, Actor: "test", Title: "updated", Payload: payload}
 	result, err := pub.ReplacePublished(ctx, repo, id, change)
-	if err != nil || result.BundleID != id {
+	if err != nil || result.BundleID != id || result.Revision != 2 || result.EventID == 0 {
 		t.Fatal(result, err)
 	}
 	first, err := pub.Runtime.CaptureGroup(1, id)
@@ -333,6 +372,19 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	item, current, err := repo.PublishedConfig(ctx, id)
 	if err != nil || item.Revision != 2 || item.Title != "updated" || current.ID != id || current.Requests[0].Layers[0].Routes[0].Key != "replacement" || current.Requests[0].Layers[0].Routes[0].Platform != "openai" || current.Requests[0].Layers[0].Routes[0].ExecutionTemplate != "api_key" {
 		t.Fatal(item, err)
+	}
+	currentPayload, err := json.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, same := range []json.RawMessage{payload, currentPayload} {
+		repeat := rb.Replacement{Revision: 2, Actor: "test", Title: item.Title, Payload: same}
+		if result, err := pub.ReplacePublished(ctx, repo, id, repeat); err != nil || result.Revision != 2 || result.EventID != 0 {
+			t.Fatal("unchanged replacement created another version", result, err)
+		}
+	}
+	if shot, err := pub.Runtime.CaptureGroup(1, id); err != nil || shot != first {
+		t.Fatal("unchanged replacement swapped the snapshot", err)
 	}
 	if current.Requests[0].Pricing == nil || current.Requests[0].Pricing.Rates[0].Amount != "7" || current.Requests[1].PriceModel != "a" {
 		t.Fatal("published request pricing not preserved", current.Requests)
@@ -394,7 +446,7 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 func testPostgresBatchBindings(t *testing.T, repo *store.Repository, pub *rb.Publisher, first int64, raw json.RawMessage) {
 	t.Helper()
 	ctx := t.Context()
-	second, err := repo.CreateDraft(ctx, nil, raw, "test")
+	second, err := repo.CreateDraft(ctx, nil, "Second", raw, "test")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
@@ -215,12 +216,13 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			return
 		}
 		req.Actor = routingActor(c)
+		req.Title = strings.TrimSpace(req.Title)
 		result, err := s.routingPublisher.ReplacePublished(c.Request.Context(), s.routingCatalog, id, req)
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"id": id, "revision": req.Revision + 1, "title": req.Title, "state": "published", "event_id": result.EventID})
+		response.Success(c, gin.H{"id": id, "revision": result.Revision, "title": req.Title, "state": "published", "event_id": result.EventID})
 	})
 	routes.POST("/bundles/:id/preview", func(c *gin.Context) {
 		id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -302,18 +304,20 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 	routes.POST("/drafts", func(c *gin.Context) {
 		var req struct {
 			BaseBundleID *int64          `json:"base_bundle_id"`
+			Title        string          `json:"title"`
 			Payload      json.RawMessage `json:"payload"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			response.BindError(c, err)
 			return
 		}
-		id, err := s.routingCatalog.CreateDraft(c.Request.Context(), req.BaseBundleID, req.Payload, routingActor(c))
+		req.Title = strings.TrimSpace(req.Title)
+		id, err := s.routingCatalog.CreateDraft(c.Request.Context(), req.BaseBundleID, req.Title, req.Payload, routingActor(c))
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"id": id, "revision": 1, "state": "draft"})
+		response.Success(c, gin.H{"id": id, "revision": 1, "title": req.Title, "state": "draft"})
 	})
 	routes.GET("/drafts", func(c *gin.Context) {
 		limit := 50
@@ -361,12 +365,13 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			response.BindError(c, err)
 			return
 		}
+		req.Title = strings.TrimSpace(req.Title)
 		revision, err := s.routingCatalog.SaveDraft(c.Request.Context(), id, req.Revision, req.Title, req.Payload, routingActor(c))
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"id": id, "revision": revision, "state": "draft"})
+		response.Success(c, gin.H{"id": id, "revision": revision, "title": req.Title, "state": "draft"})
 	})
 	routes.DELETE("/bundles/:id", func(c *gin.Context) {
 		id, ok := routingID(c)

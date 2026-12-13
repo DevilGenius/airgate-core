@@ -87,7 +87,7 @@ func TestPriceOnlyPlatformSuppliesMeterNotExecution(t *testing.T) {
 		return &PluginInstance{Platform: platform, Gateway: &sdkgrpc.GatewayGRPCClient{}, executionSpec: &execution.Description{
 			ContractVersion: execution.ContractVersion,
 			MeterSchemes:    []metering.Scheme{{ID: meter, Version: 1, Dimensions: metering.TokenDimensions()}},
-			Templates:       []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, MeterScheme: meter, MeterVersion: 1}}}},
+			Templates:       []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, MeterScheme: meter, MeterVersion: 1}}}},
 		}}
 	}
 	m := &Manager{instances: map[string]*PluginInstance{"a": instance("a", "source"), "b": instance("b", "sale")}}
@@ -102,7 +102,7 @@ func TestPriceOnlyPlatformSuppliesMeterNotExecution(t *testing.T) {
 		if err != nil || !d.CoversPrices(c) || len(executors) != 1 || executors["a"] != m.instances["a"] {
 			t.Fatal(executors, err)
 		}
-		if _, _, err := d.Interfaces(routingbundle.Route{Platform: "b", ExecutionTemplate: "key"}, "auto"); err == nil {
+		if _, _, err := d.Interfaces(routingbundle.Route{Platform: "b", ExecutionTemplate: "api_key"}, "auto"); err == nil {
 			t.Fatal("price-only platform supplied an execution template")
 		}
 	}

@@ -98,7 +98,7 @@ describe('100-row platform and authentication icons', () => {
     expect(subscribe).toHaveBeenCalledTimes(1);
   });
 
-  it.each([['apikey', 'API Key'], ['session_key', 'Session Key'], ['custom-auth', 'custom-auth']])('labels %s without a text badge', (type, label) => {
+  it.each([['apikey', 'API Key'], ['oauth', 'OAuth'], ['custom-auth', 'custom-auth']])('labels %s without a text badge', (type, label) => {
     render(<AccountTypeIcon type={type} />);
     expect(screen.getByRole('img', { name: label })).toHaveAttribute('title', label);
     expect(screen.queryByText(label)).not.toBeInTheDocument();

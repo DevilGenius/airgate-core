@@ -16,7 +16,10 @@ type DraftError struct{ Err error }
 func (e *DraftError) Error() string { return e.Err.Error() }
 func (e *DraftError) Unwrap() error { return e.Err }
 
-func ValidateDraft(payload json.RawMessage, actor string) error {
+func ValidateDraft(title string, payload json.RawMessage, actor string) error {
+	if strings.TrimSpace(title) == "" {
+		return &DraftError{errors.New("configuration title required")}
+	}
 	if len(payload) > 16<<20 || actor == "" {
 		return &DraftError{errors.New("draft exceeds 16 MiB or actor is missing")}
 	}
@@ -39,6 +42,9 @@ func DecodeCatalog(payload json.RawMessage) (Catalog, error) {
 		}
 	}
 	for route := range catalog.Routes() {
+		if route.ExecutionTemplate != "" && !validExecutionTemplate(route.ExecutionTemplate) {
+			return Catalog{}, &DraftError{fmt.Errorf("route %q: execution_template must be api_key or oauth", route.Key)}
+		}
 		if p := route.ActualPricing; p != nil {
 			if err := p.normalizeMeter(); err != nil {
 				return Catalog{}, &DraftError{fmt.Errorf("route %s.actual_pricing: %w", route.Key, err)}
@@ -81,7 +87,14 @@ func (r *Route) assignID() error {
 	return nil
 }
 
+func validExecutionTemplate(template string) bool {
+	return template == "api_key" || template == "oauth"
+}
+
 func (r *Route) normalize() error {
+	if !validExecutionTemplate(r.ExecutionTemplate) {
+		return errors.New("execution_template must be api_key or oauth")
+	}
 	if err := r.assignID(); err != nil {
 		return err
 	}
@@ -94,8 +107,8 @@ func (r *Route) normalize() error {
 	if r.Protocol == "" {
 		r.Protocol = "auto"
 	}
-	if len(r.Key) > 128 || strings.TrimSpace(r.Key) != r.Key || strings.Contains(r.Key, ":") || !validKey(r.Platform) || r.ExecutionTemplate == "" || strings.TrimSpace(r.ExecutionTemplate) != r.ExecutionTemplate || strings.TrimSpace(r.UpstreamModel) != r.UpstreamModel || EffortLevel(r.MaxEffort) < 0 {
-		return errors.New("invalid route id, platform, execution template, upstream model or max effort")
+	if len(r.Key) > 128 || strings.TrimSpace(r.Key) != r.Key || strings.Contains(r.Key, ":") || !validKey(r.Platform) || strings.TrimSpace(r.UpstreamModel) != r.UpstreamModel || EffortLevel(r.MaxEffort) < 0 {
+		return errors.New("invalid route id, platform, upstream model or max effort")
 	}
 	return nil
 }

@@ -81,7 +81,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := catalogstore.New(db)
-	catalog.ID, err = repo.CreateDraft(ctx, nil, raw, "test")
+	catalog.ID, err = repo.CreateDraft(ctx, nil, "usage", raw, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, err := repo.CreateDraft(ctx, nil, payload, "test")
+		id, err := repo.CreateDraft(ctx, nil, "usage variant", payload, "test")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -12,6 +14,7 @@ import (
 // revision is locked. The publisher installs the snapshot only after commit.
 type DraftStore interface {
 	Draft(context.Context, int64) (Draft, error)
+	PublishedDigest(context.Context, int64, int64, string) (int64, string, error)
 	PriorPublication(context.Context, string) (PublishResult, bool, error)
 	CommitPublication(context.Context, Publication, func(Catalog) (StoredArtifact, error)) (int64, error)
 }
@@ -60,11 +63,38 @@ type Replacement struct {
 	Actor    string          `json:"-"`
 }
 
+// NormalizePublication applies the same defaults and model-key order as the
+// immutable source read back from PostgreSQL. Request and route order is kept.
+func (c *Catalog) NormalizePublication() {
+	if c.Models == nil {
+		c.Models = []Model{}
+	}
+	slices.SortFunc(c.Models, func(a, b Model) int { return strings.Compare(a.Key, b.Key) })
+	for i := range c.Models {
+		m := &c.Models[i]
+		if m.DisplayName == "" {
+			m.DisplayName = m.Key
+		}
+		if len(m.Capabilities) == 0 {
+			m.Capabilities = json.RawMessage(`{}`)
+		}
+	}
+	if c.Contracts == nil {
+		c.Contracts = []Contract{}
+	}
+	if len(c.PolicySnapshot) == 0 {
+		c.PolicySnapshot = json.RawMessage(`{}`)
+	}
+}
+
 // ReplacePublished advances a stable configuration without rebinding groups or
 // changing any target referenced by the attempt journal.
 func (p *Publisher) ReplacePublished(ctx context.Context, r DraftStore, id int64, change Replacement) (PublishResult, error) {
 	if id <= 0 || change.Revision <= 0 || change.Actor == "" || len(change.Payload) > 16<<20 {
 		return PublishResult{}, &DraftError{errors.New("invalid replacement identity, revision, actor or size")}
+	}
+	if strings.TrimSpace(change.Title) == "" {
+		return PublishResult{}, &DraftError{errors.New("configuration title required")}
 	}
 	source, err := DecodeCatalog(change.Payload)
 	if err != nil {
@@ -78,6 +108,23 @@ func (p *Publisher) ReplacePublished(ctx context.Context, r DraftStore, id int64
 		change.Payload, err = json.Marshal(source)
 		if err != nil {
 			return PublishResult{}, err
+		}
+	}
+	// Compare with the version ID embedded in the receipt, not the stable
+	// configuration ID. An unchanged save needs no discovery, event or swap.
+	version, expected, err := r.PublishedDigest(ctx, id, change.Revision, change.Title)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	if version != 0 {
+		source.ID = version
+		source.NormalizePublication()
+		actual, _, err := digest(source)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		if actual == expected {
+			return PublishResult{BundleID: id, Revision: change.Revision}, nil
 		}
 	}
 	source.ID = id
@@ -119,5 +166,8 @@ func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, r
 	if p.Runtime != nil {
 		p.Runtime.swapPublished(source.ID, snapshot)
 	}
-	return PublishResult{BundleID: source.ID, EventID: eventID}, nil
+	if change != nil {
+		revision++
+	}
+	return PublishResult{BundleID: source.ID, Revision: revision, EventID: eventID}, nil
 }

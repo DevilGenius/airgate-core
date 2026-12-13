@@ -20,7 +20,7 @@ interface Entry {
   inactive?: boolean;
 }
 
-export function CatalogSection({ title, description, entries, order, singleLine = false, selectedIndex, onSelect, addLabel, onAdd, shortcut, empty, children }: {
+export function CatalogSection({ title, description, entries, order, singleLine = false, selectedIndex, onSelect, addLabel, onAdd, shortcut, actions, empty, children }: {
   title: string;
   description: string;
   entries: Entry[];
@@ -28,7 +28,8 @@ export function CatalogSection({ title, description, entries, order, singleLine 
   singleLine?: boolean;
   selectedIndex: number;
   onSelect: (index: number) => void;
-  addLabel: string;
+  actions?: ReactNode;
+  addLabel?: string;
   shortcut?: { label: string; onPress: () => void };
   onAdd?: () => void;
   empty: string;
@@ -49,6 +50,7 @@ export function CatalogSection({ title, description, entries, order, singleLine 
           <h3>{title} <span className={styles.badge}>{entries.length}</span></h3>
           <p className={styles.hint}>{description}</p>
         </div>
+        {actions}
         {onAdd && <div className={styles.row}>
           {shortcut && <Button size="sm" variant="ghost" onPress={() => { setFilter(''); shortcut.onPress(); }}>
             <Plus aria-hidden="true" size={16} /> {shortcut.label}
@@ -87,8 +89,8 @@ export function CatalogSection({ title, description, entries, order, singleLine 
                   </li>
                 );
               })}
+              {!visible.length && <li className={styles.hint}>没有匹配项。</li>}
             </ul>
-            {!visible.length && <p className={styles.hint}>没有匹配项。</p>}
           </div>
           <div className={styles.catalogDetail} key={selectedIndex}>{children}</div>
         </div>

@@ -50,6 +50,12 @@ func NewDiscovery(descriptions map[string]execution.Description) (*Discovery, er
 			return nil, err
 		}
 		for _, t := range frozen.Templates {
+			// API key account names are plugin-specific (e.g. Kiro uses api_key).
+			if !validExecutionTemplate(t.ID) ||
+				(t.ID == "api_key" && t.AccountType != "apikey" && t.AccountType != "api_key") ||
+				(t.ID == "oauth" && t.AccountType != "oauth") {
+				return nil, fmt.Errorf("platform %s: unsupported execution template %q for account type %q", platform, t.ID, t.AccountType)
+			}
 			p.templates[t.ID] = t
 		}
 		d.platforms[platform] = p

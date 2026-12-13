@@ -25,6 +25,16 @@ it('loads group choices past the first API page', async () => {
   expect(get).toHaveBeenNthCalledWith(2, '/api/v1/admin/groups', { page: 2, page_size: 100 });
 });
 
+it('creates a named draft with its entire catalog in one request', () => {
+  vi.clearAllMocks();
+  const payload = { bundle_id: 9, models: [], requests: [], contracts: [] };
+  routingApi.create(9, 'Copy', payload);
+  expect(post).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/drafts', {
+    base_bundle_id: 9, title: 'Copy', payload: { ...payload, bundle_id: 0 },
+  });
+  expect(put).not.toHaveBeenCalled();
+});
+
 it('updates only the specified group member attributes', () => {
   vi.clearAllMocks();
   routingApi.groupMembers(7);

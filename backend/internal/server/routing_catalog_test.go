@@ -45,6 +45,19 @@ func TestRoutingCompileAndPreviewRoutesAreRegistered(t *testing.T) {
 	}
 }
 
+func TestRoutingDraftRequiresTitleOnFirstSave(t *testing.T) {
+	s := &Server{routingCatalog: catalog.New(nil)}
+	r := gin.New()
+	s.registerRoutingCatalogRoutes(r.Group("/admin"))
+	for _, body := range []string{`{"payload":{"requests":[]}}`, `{"title":"   ","payload":{"requests":[]}}`} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/admin/routing/drafts", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "title required") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestRoutingPublicationRejectsInvalidOperationAndRemovesOldRoutes(t *testing.T) {
 	s := &Server{routingCatalog: catalog.New(nil)}
 	s.initRoutingRuntime()

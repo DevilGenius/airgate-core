@@ -12,10 +12,10 @@ func discoveryFixture(t *testing.T) (Catalog, map[string]execution.Description) 
 	t.Helper()
 	c := fixture()
 	for i := range c.Requests[0].Layers {
-		c.Requests[0].Layers[i].Routes[0].ExecutionTemplate = "key"
+		c.Requests[0].Layers[i].Routes[0].ExecutionTemplate = "api_key"
 		c.Requests[0].Layers[i].Routes[0].Platform = "openai"
 	}
-	d := execution.Description{ContractVersion: 1, MeterSchemes: []metering.Scheme{testMeterScheme()}, Templates: []execution.Template{{ID: "key", AccountType: "apikey", Interfaces: []execution.Endpoint{
+	d := execution.Description{ContractVersion: 1, MeterSchemes: []metering.Scheme{testMeterScheme()}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{
 		{Interface: protocol.Interface{Protocol: "protocol-a", Operation: "generate", Transport: "http"}, MeterScheme: "tokens", MeterVersion: 1},
 		{Interface: protocol.Interface{Protocol: "protocol-b", Operation: "generate", Transport: "http"}, MeterScheme: "tokens", MeterVersion: 1},
 	}}}}
@@ -49,6 +49,37 @@ func TestDiscoveryRecompilesWithCurrentCapabilities(t *testing.T) {
 	}
 	if _, err := Verify(c, store.artifact, d); err != nil {
 		t.Fatal("caller mutation changed immutable discovery", err)
+	}
+}
+
+func TestOnlyStandardExecutionTemplates(t *testing.T) {
+	for _, name := range []string{"session_key", "custom"} {
+		c, desc := discoveryFixture(t)
+		c.Requests[0].Layers[0].Routes[0].ExecutionTemplate = name
+		if _, err := Compile(c, FixtureValidation()); err == nil {
+			t.Fatalf("compiled %q", name)
+		}
+		if _, err := DecodeCatalog([]byte(`{"requests":[{"key":"a","layers":[{"routes":[{"disabled":true,"execution_template":"` + name + `"}]}]}]}`)); err == nil {
+			t.Fatalf("saved %q in a disabled route", name)
+		}
+		desc["openai"].Templates[0].ID = name
+		if _, err := NewDiscovery(desc); err == nil {
+			t.Fatalf("discovered %q", name)
+		}
+	}
+	_, desc := discoveryFixture(t)
+	for _, pair := range []struct{ template, accountType string }{
+		{"api_key", "apikey"}, {"api_key", "api_key"}, {"oauth", "oauth"},
+	} {
+		tpl := &desc["openai"].Templates[0]
+		tpl.ID, tpl.AccountType = pair.template, pair.accountType
+		if _, err := NewDiscovery(desc); err != nil {
+			t.Fatalf("rejected %s/%s: %v", pair.template, pair.accountType, err)
+		}
+	}
+	desc["openai"].Templates[0].AccountType = "session_key"
+	if _, err := NewDiscovery(desc); err == nil {
+		t.Fatal("accepted unsupported account type on an OAuth template")
 	}
 }
 

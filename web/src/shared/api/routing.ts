@@ -36,7 +36,7 @@ export interface RoutingRoute {
   model: string;
   pool: string;
   platform: string;
-  execution_template: string;
+  execution_template: 'api_key' | 'oauth' | '';
   capability_overrides?: { features?: string[]; context_window?: number; max_output_tokens?: number };
   upstream_model?: string;
   protocol?: string;
@@ -116,7 +116,7 @@ export interface RoutingDraft {
   id: number;
   revision: number;
   state: string;
-  title?: string;
+  title: string;
   base_bundle_id?: number | null;
   payload?: RoutingCatalog;
 }
@@ -157,7 +157,7 @@ export const routingApi = {
   replace: (bundle: RoutingDraft, payload: RoutingCatalog) =>
     put<RoutingDraft>(`${base}/bundles/${bundle.id}`, {
       revision: bundle.revision,
-      title: bundle.title ?? '',
+      title: bundle.title,
       payload: { ...payload, bundle_id: 0 },
     }),
   bundles: (before?: number) =>
@@ -167,12 +167,12 @@ export const routingApi = {
   drafts: () => get<{ items: RoutingDraftSummary[] }>(`${base}/drafts`),
   draft: (id: number) => get<RoutingDraft>(`${base}/drafts/${id}`),
   removeBundle: (id: number) => del<{ id: number; deleted: boolean }>(`${base}/bundles/${id}`),
-  create: (baseBundle: number | null, payload: RoutingCatalog) =>
-    post<RoutingDraft>(`${base}/drafts`, { base_bundle_id: baseBundle, payload: { ...payload, bundle_id: 0 } }),
+  create: (baseBundle: number | null, title: string, payload: RoutingCatalog) =>
+    post<RoutingDraft>(`${base}/drafts`, { base_bundle_id: baseBundle, title, payload: { ...payload, bundle_id: 0 } }),
   save: (draft: RoutingDraft, payload: RoutingCatalog) =>
     put<RoutingDraft>(`${base}/drafts/${draft.id}`, {
       revision: draft.revision,
-      title: draft.title ?? '',
+      title: draft.title,
       payload: { ...payload, bundle_id: 0 },
     }),
   publish: (draft: RoutingDraft, operationID: string) =>

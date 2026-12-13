@@ -49,7 +49,13 @@ export const defaultPricing = (amount = '0'): RoutingPricing => ({
   rates: priceDimensions.map(({ id }) => ({ dimension: id, amount, per: '1000000' })),
 });
 export const newModel = (): RoutingModel => ({ key: '', enabled: true, pricing: defaultPricing() });
-export const newRoute = (model: string, platform = 'openai', execution_template = 'api_key'): RoutingRoute => ({
+export const executionTemplates = [
+  { value: 'api_key', label: 'API Key' },
+  { value: 'oauth', label: 'OAuth' },
+] as const;
+export const isExecutionTemplate = (name: string): name is typeof executionTemplates[number]['value'] =>
+  executionTemplates.some(({ value }) => value === name);
+export const newRoute = (model: string, platform = 'openai', execution_template: RoutingRoute['execution_template'] = 'api_key'): RoutingRoute => ({
   id: crypto.randomUUID(), pool: 'default', model, platform, execution_template,
 });
 export const newLayer = (model: string): RouteLayer => ({ max_attempts: 1, routes: [newRoute(model)] });
@@ -122,6 +128,8 @@ export function parseCatalog(text: string): RoutingCatalog {
           typeof route.execution_template !== 'string' || !optionalStrings(route.id, route.upstream_model, route.protocol, route.max_effort) ||
           (route.disabled !== undefined && typeof route.disabled !== 'boolean') || (route.verified !== undefined && typeof route.verified !== 'boolean') ||
           (route.capability_overrides !== undefined && !object(route.capability_overrides))) throw Error(`请求模型 ${request.key} 的线路接入设置格式无效`);
+        if (route.execution_template !== '' && !isExecutionTemplate(route.execution_template))
+          throw Error(`请求模型 ${request.key} 的 execution_template 只能是 api_key 或 oauth`);
         const caps = route.capability_overrides;
         if (caps && ((caps.features !== undefined && !strings(caps.features)) ||
           [caps.context_window, caps.max_output_tokens].some((v) => v !== undefined && !Number.isSafeInteger(v))))

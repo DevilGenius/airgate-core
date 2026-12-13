@@ -377,19 +377,41 @@ func TestGetModelsUsesUpstreamForAPIKeyAccount(t *testing.T) {
 }
 
 func TestClaudeLoginModelsOnlyUseGlobalPublishedKeys(t *testing.T) {
-	for _, typ := range []string{"oauth", "session_key"} {
-		service := NewService(stubRepository{findByID: func(context.Context, int, LoadOptions) (Account, error) {
-			return Account{Platform: "claude", Type: typ}, nil
-		}}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "mapped-upstream"}}}, nil, nil)
-		service.SetPublishedModels(probeModelSource{"gpt-a", "claude-a", "other", "claude-b"})
-		models, err := service.GetModels(t.Context(), 1)
-		if err != nil || !slices.Equal(models, []Model{{ID: "claude-a", Name: "claude-a"}, {ID: "claude-b", Name: "claude-b"}}) {
-			t.Fatalf("%s: %+v %v", typ, models, err)
-		}
-		service.SetPublishedModels(probeModelSource{"other"})
-		if models, err := service.GetModels(t.Context(), 1); err != nil || len(models) != 0 {
-			t.Fatalf("unexpected fallback: %+v %v", models, err)
-		}
+	service := NewService(stubRepository{findByID: func(context.Context, int, LoadOptions) (Account, error) {
+		return Account{Platform: "claude", Type: "oauth"}, nil
+	}}, stubPluginCatalog{models: []sdk.ModelInfo{{ID: "mapped-upstream"}}}, nil, nil)
+	service.SetPublishedModels(probeModelSource{"gpt-a", "claude-a", "other", "claude-b"})
+	models, err := service.GetModels(t.Context(), 1)
+	if err != nil || !slices.Equal(models, []Model{{ID: "claude-a", Name: "claude-a"}, {ID: "claude-b", Name: "claude-b"}}) {
+		t.Fatalf("%+v %v", models, err)
+	}
+	service.SetPublishedModels(probeModelSource{"other"})
+	if models, err := service.GetModels(t.Context(), 1); err != nil || len(models) != 0 {
+		t.Fatalf("unexpected fallback: %+v %v", models, err)
+	}
+}
+
+func TestRejectSessionAccountType(t *testing.T) {
+	s := &Service{}
+	kind := "session_key"
+	if _, err := s.Create(t.Context(), CreateInput{Platform: "claude", Type: kind}); !errors.Is(err, ErrInvalidAccountType) {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(t.Context(), 1, UpdateInput{Type: &kind}); !errors.Is(err, ErrInvalidAccountType) {
+		t.Fatal(err)
+	}
+	if _, err := prepareImportAccount(CreateInput{Platform: "claude", Type: " SESSION_KEY "}, true); !errors.Is(err, ErrInvalidAccountType) {
+		t.Fatal(err)
+	}
+	item := Account{Platform: "claude", Type: kind, Credentials: map[string]string{"access_token": "test"}}
+	if _, err := s.testModels(t.Context(), item); !errors.Is(err, ErrInvalidAccountType) {
+		t.Fatal(err)
+	}
+	if shouldAutoRefreshToken(item) {
+		t.Fatal("scheduled unsupported account for refresh")
+	}
+	if _, err := s.refreshToken(t.Context(), item, false); !errors.Is(err, ErrInvalidAccountType) {
+		t.Fatal(err)
 	}
 }
 

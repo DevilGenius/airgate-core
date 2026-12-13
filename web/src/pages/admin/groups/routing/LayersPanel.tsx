@@ -2,15 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { routingApi, type PoolScope, type RouteLayer, type RoutingModel, type RoutingRequest, type RoutingRoute } from '../../../../shared/api/routing';
-import { newLayer, newRoute, routesOf, validPool } from '../routingEditor';
+import { executionTemplates, isExecutionTemplate, newLayer, newRoute, routesOf, validPool } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { EffortInput, Field, NumberInput, PriceFields, Select, SuggestedInput, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-const templates = [{ value: 'api_key', label: 'API Key' }, { value: 'oauth', label: 'OAuth' }, { value: 'session_key', label: 'Session Key' }];
 const budgets = Array.from({ length: 32 }, (_, index) => ({ value: String(index + 1), label: `${index + 1} 次` }));
 
-export function LayersPanel({ request, requests, models, platforms, platformName, disabled, maxAttempts, onChange }: {
+export function LayersPanel({ request, requests, models, platforms, platformName, disabled, maxAttempts, priceSource, onLimitChange, onChange }: {
+  priceSource: string;
+  onLimitChange: (limit: number) => void;
   request: RoutingRequest;
   requests: RoutingRequest[];
   models: RoutingModel[];
@@ -43,16 +44,14 @@ export function LayersPanel({ request, requests, models, platforms, platformName
     onChange(next);
   }
   return <>
-    <section className={styles.card}>
-      <div className={styles.sectionHead}>
-        <h4>顺位编排</h4>
-        <Button size="sm" variant="secondary" isDisabled={disabled || layers.length >= 32} onPress={() => onChange([...layers, newLayer(modelKey)])}>
-          <Plus size={15} aria-hidden="true" />添加顺位
-        </Button>
+    <section className={`${styles.card} ${styles.layerToolbar}`}>
+      <div className={styles.requestIdentity}>
+        <h4>{request.key}</h4>
+        <p className={styles.hint}>售价：{priceSource} · 接口：{request.contract || '无额外条件'}</p>
       </div>
-      <p className={styles.hint}>同顺位按分组优先级、健康状态和负载选号。无候选直接跳过；只有可安全重试时才切换线路。</p>
-      {layers.reduce((sum, layer) => sum + layer.max_attempts, 0) > maxAttempts &&
-        <p className={styles.hint} role="status">总上限为 {maxAttempts} 次，前面的顺位可能用完预算。</p>}
+      <Field label="总尝试上限" hint="整份配置共享">
+        <Select value={String(maxAttempts)} options={budgets} disabled={disabled} onChange={(value) => onLimitChange(Number(value))} />
+      </Field>
       {sources.length > 0 && <Field label="复制其他请求的编排">
         <Select value="" placeholder="选择请求模型" disabled={disabled} options={sources} onChange={(key) => {
           const source = requests.find((r) => r.key === key);
@@ -61,12 +60,18 @@ export function LayersPanel({ request, requests, models, platforms, platformName
             onConfirm: () => onChange(structuredClone(source.layers)) });
         }} />
       </Field>}
+      <Button size="sm" variant="primary" isDisabled={disabled || layers.length >= 32} onPress={() => onChange([...layers, newLayer(modelKey)])}>
+        <Plus size={15} aria-hidden="true" />添加顺位
+      </Button>
+      {!layers.length && <p className={styles.hint}>添加第一个顺位作为首选，再添加回退顺位。</p>}
+      {layers.reduce((sum, layer) => sum + layer.max_attempts, 0) > maxAttempts &&
+        <p className={styles.hint} role="status">总上限为 {maxAttempts} 次，前面的顺位可能用完预算。</p>}
     </section>
     {layers.map((layer, index) => {
       const setLayer = (patch: Partial<RouteLayer>) => onChange(replaceAt(layers, index, { ...layer, ...patch }));
       const setRoutes = (routes: RoutingRoute[]) => setLayer({ routes });
       const removeLayer = () => onChange(layers.filter((_, i) => i !== index));
-      return <section key={layer.routes[0]?.id ?? index} className={styles.card} aria-label={`顺位 ${index + 1}`}
+      return <section key={layer.routes[0]?.id ?? index} className={`${styles.card} ${styles.layerCard}`} data-first={index === 0} aria-label={`顺位 ${index + 1}`}
         onDragOver={(event) => { if (!disabled && dragging.current !== null) event.preventDefault(); }}
         onDrop={(event) => {
           if (disabled || dragging.current === null) return;
@@ -78,7 +83,7 @@ export function LayersPanel({ request, requests, models, platforms, platformName
           <h4 className={styles.row} draggable={!disabled} title="拖动调整顺位"
             onDragStart={(event) => { dragging.current = index; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(index)); }}
             onDragEnd={() => { dragging.current = null; }}>
-            <GripVertical size={15} aria-hidden="true" />顺位 {index + 1} <span className={styles.badge}>{layer.routes.length} 条线路</span>
+            <GripVertical size={15} aria-hidden="true" />顺位 {index + 1} · {index === 0 ? '首选' : '回退'} <span className={styles.badge}>{layer.routes.length} 条线路</span>
           </h4>
           <div className={styles.row}>
             <Button size="sm" variant="ghost" aria-label={`上移顺位 ${index + 1}`} isDisabled={disabled || !index} onPress={() => move(index, index - 1)}><ArrowUp size={15} /></Button>
@@ -104,15 +109,17 @@ export function LayersPanel({ request, requests, models, platforms, platformName
                   const matches = scopes.filter((s) => s.pool === pool);
                   const unique = matches.length === 1 ? matches[0] : undefined;
                   const template = unique?.type === 'apikey' ? 'api_key' : unique?.type;
-                  update({ pool, verified: false, ...(unique && templates.some((t) => t.value === template)
+                  update({ pool, verified: false, ...(unique && template && isExecutionTemplate(template)
                     ? { platform: unique.platform, execution_template: template, protocol: undefined } : {}) });
                 }} /></Field>
                 <Field label="实际模型"><Select disabled={disabled} value={route.model} placeholder={route.model || '选择模型'} options={modelOptions}
                   onChange={(value) => update({ model: value, upstream_model: undefined, verified: false })} /></Field>
                 <Field label="平台"><Select disabled={disabled} options={platformOptions} value={route.platform}
                   onChange={(platform) => update({ platform, protocol: undefined, verified: false })} /></Field>
-                <Field label="执行模板"><SuggestedInput value={route.execution_template} options={templates} disabled={disabled}
-                  onChange={(execution_template) => update({ execution_template, protocol: undefined, verified: false })} /></Field>
+                <Field label="执行模板"><Select value={route.execution_template} placeholder="选择执行模板" options={executionTemplates} disabled={disabled}
+                  onChange={(execution_template) => {
+                    if (isExecutionTemplate(execution_template)) update({ execution_template, protocol: undefined, verified: false });
+                  }} /></Field>
               </div>
               {!validPool(route.pool) && <small className={styles.error}>池名为 1–64 位小写字母、数字或 . _ -，首位为字母或数字。</small>}
               <div className={styles.row}>

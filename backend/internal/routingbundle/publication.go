@@ -60,6 +60,7 @@ func (p *Publisher) discover(ctx context.Context, catalog Catalog) (Validation, 
 
 type PublishResult struct {
 	BundleID int64 `json:"bundle_id"`
+	Revision int64 `json:"revision"`
 	EventID  int64 `json:"event_id"`
 }
 

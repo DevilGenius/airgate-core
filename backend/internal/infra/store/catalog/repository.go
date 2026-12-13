@@ -20,7 +20,7 @@ func New(db *sql.DB) *Repository { return &Repository{db: db} }
 // SaveDraft allows incomplete DSL, but never changes active or publishes an
 // event. Optimistic revision checking is performed by the database function.
 func (r *Repository) SaveDraft(ctx context.Context, id, revision int64, title string, payload json.RawMessage, actor string) (int64, error) {
-	if err := rb.ValidateDraft(payload, actor); err != nil {
+	if err := rb.ValidateDraft(title, payload, actor); err != nil {
 		return 0, err
 	}
 	var next int64
@@ -28,12 +28,12 @@ func (r *Repository) SaveDraft(ctx context.Context, id, revision int64, title st
 	return next, err
 }
 
-func (r *Repository) CreateDraft(ctx context.Context, base *int64, payload json.RawMessage, actor string) (int64, error) {
-	if err := rb.ValidateDraft(payload, actor); err != nil {
+func (r *Repository) CreateDraft(ctx context.Context, base *int64, title string, payload json.RawMessage, actor string) (int64, error) {
+	if err := rb.ValidateDraft(title, payload, actor); err != nil {
 		return 0, err
 	}
 	var id int64
-	err := r.db.QueryRowContext(ctx, `SELECT public.routing_create_draft($1,$2::jsonb,$3)`, base, string(payload), actor).Scan(&id)
+	err := r.db.QueryRowContext(ctx, `SELECT public.routing_create_draft($1,$2::jsonb,$3,$4)`, base, string(payload), title, actor).Scan(&id)
 	return id, err
 }
 
@@ -147,20 +147,6 @@ func (r *Repository) DeleteBundle(ctx context.Context, id int64, actor string) e
 	return nil
 }
 
-func jsonObject(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return "{}"
-	}
-	return string(raw)
-}
-
-func name(display, key string) string {
-	if display != "" {
-		return display
-	}
-	return key
-}
-
 // materialize writes normalized rows inside the publication transaction only.
 func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 	if _, err := tx.ExecContext(ctx, `SELECT public.routing_lock_draft($1,$2)`, id, revision); err != nil {
@@ -177,6 +163,7 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 	if c.ID != 0 && c.ID != id {
 		return &rb.DraftError{Err: errors.New("draft bundle identity mismatch")}
 	}
+	c.NormalizePublication()
 	for _, m := range c.Models {
 		rates, err := json.Marshal(m.Pricing.Rates)
 		if err != nil {
@@ -194,7 +181,7 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO public.routing_models(bundle_id,model_key,display_name,description,enabled,profile,context_window,max_output_tokens,capabilities,currency,meter_scheme,meter_scheme_version,rates,tiering) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14::jsonb)`, id, m.Key, name(m.DisplayName, m.Key), m.Description, m.Enabled, string(profile), m.ContextWindow, m.MaxOutputTokens, jsonObject(m.Capabilities), m.Pricing.Currency, m.Pricing.Scheme, m.Pricing.Version, string(rates), tiering)
+		_, err = tx.ExecContext(ctx, `INSERT INTO public.routing_models(bundle_id,model_key,display_name,description,enabled,profile,context_window,max_output_tokens,capabilities,currency,meter_scheme,meter_scheme_version,rates,tiering) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14::jsonb)`, id, m.Key, m.DisplayName, m.Description, m.Enabled, string(profile), m.ContextWindow, m.MaxOutputTokens, string(m.Capabilities), m.Pricing.Currency, m.Pricing.Scheme, m.Pricing.Version, string(rates), tiering)
 		if err != nil {
 			return fmt.Errorf("models.%s: %w", m.Key, err)
 		}
@@ -203,14 +190,11 @@ func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
 	if err != nil {
 		return err
 	}
-	if c.Contracts == nil {
-		c.Contracts = []rb.Contract{}
-	}
 	contracts, err := json.Marshal(c.Contracts)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_source($1,$2::jsonb,$3::jsonb,$4::jsonb)`, id, string(requests), string(contracts), jsonObject(c.PolicySnapshot)); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_source($1,$2::jsonb,$3::jsonb,$4::jsonb)`, id, string(requests), string(contracts), string(c.PolicySnapshot)); err != nil {
 		return err
 	}
 	return nil

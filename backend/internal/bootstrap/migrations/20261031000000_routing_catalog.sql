@@ -37,7 +37,7 @@ CREATE TABLE public.routing_bundles (
     state text NOT NULL DEFAULT 'draft'
         CHECK (state IN ('draft', 'published')),
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
-    title text NOT NULL DEFAULT '',
+    title text NOT NULL CHECK (btrim(title) <> ''),
     draft_payload jsonb,
     schema_version integer NOT NULL DEFAULT 1 CHECK (schema_version = 1),
     compiler_version text,
@@ -201,9 +201,9 @@ END;
 $$;
 
 -- No application role may directly write bundles or bindings.
-CREATE FUNCTION public.routing_create_draft(p_base_bundle_id bigint, p_payload jsonb, p_actor text)
+CREATE FUNCTION public.routing_create_draft(p_base_bundle_id bigint, p_payload jsonb, p_title text, p_actor text)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE current_id bigint; result bigint;
+DECLARE result bigint;
 BEGIN
     IF p_base_bundle_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.routing_bundles WHERE id=p_base_bundle_id AND active_version_id IS NOT NULL AND deleted_at IS NULL) THEN
         RAISE EXCEPTION 'source bundle must be published' USING ERRCODE='23514';
@@ -211,8 +211,8 @@ BEGIN
     IF p_actor IS NULL OR btrim(p_actor) = '' THEN
         RAISE EXCEPTION 'actor required' USING ERRCODE = '22023';
     END IF;
-    INSERT INTO public.routing_bundles(base_bundle_id, draft_payload, created_by, updated_by)
-        VALUES (p_base_bundle_id, p_payload, p_actor, p_actor) RETURNING id INTO result;
+    INSERT INTO public.routing_bundles(base_bundle_id, draft_payload, title, created_by, updated_by)
+        VALUES (p_base_bundle_id, p_payload, p_title, p_actor, p_actor) RETURNING id INTO result;
     RETURN result;
 END;
 $$;
@@ -228,6 +228,10 @@ BEGIN
     END IF;
     IF p_actor IS NULL OR btrim(p_actor) = '' THEN
         RAISE EXCEPTION 'actor required' USING ERRCODE = '22023';
+    END IF;
+    -- Compare only after checking the locked revision, including on a no-op.
+    IF b.title = p_title AND b.draft_payload = p_payload THEN
+        RETURN b.revision;
     END IF;
     next_revision := b.revision + 1;
     UPDATE public.routing_bundles SET draft_payload = p_payload, title = p_title,
@@ -423,7 +427,7 @@ REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routin
 REVOKE ALL ON SEQUENCE public.routing_bundles_id_seq, public.routing_outbox_event_id_seq FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.routing_check_committed_draft(),
     public.routing_guard_bundle_content(),
-    public.routing_create_draft(bigint, jsonb, text),
+    public.routing_create_draft(bigint, jsonb, text, text),
     public.routing_save_draft(bigint, bigint, jsonb, text, text),
     public.routing_delete_bundle(bigint, text),
     public.routing_lock_draft(bigint, bigint),

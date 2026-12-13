@@ -67,6 +67,13 @@ describe('request-model catalog', () => {
     price.rates.push({ dimension: 'input', per: '1', amount: '9', when: { tier: 'priority' } });
     expect(setBaseRate(price, 'input', '3').rates[price.rates.length - 1]?.amount).toBe('9');
   });
+  it('rejects unsupported execution templates, including disabled routes', () => {
+    for (const execution_template of ['session_key', 'custom']) {
+      const route = { ...newRoute('a'), execution_template, disabled: true };
+      const catalog = { ...emptyCatalog(), requests: [{ key: 'a', layers: [{ max_attempts: 1, routes: [route] }] }] };
+      expect(() => parseCatalog(JSON.stringify(catalog))).toThrow(/execution_template/);
+    }
+  });
   it('reopens an unfinished template without treating it as published configuration', () => {
     const catalog = { ...emptyCatalog(), requests: [{ key: 'a', layers: [{ max_attempts: 1, routes: [newRoute('a', 'openai', '')] }] }] };
     expect(parseCatalog(formatRouting(catalog))).toEqual(catalog);

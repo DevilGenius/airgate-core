@@ -173,7 +173,7 @@ export interface SelectOption {
 export function Select({ value, onChange, options, placeholder, disabled, ariaLabel }: {
   value: string;
   onChange: (value: string) => void;
-  options: SelectOption[];
+  options: readonly SelectOption[];
   placeholder?: string;
   disabled?: boolean;
   ariaLabel?: string;
@@ -202,7 +202,7 @@ export function Select({ value, onChange, options, placeholder, disabled, ariaLa
         </HeroSelect.Value>
         <HeroSelect.Indicator><DropdownIndicator /></HeroSelect.Indicator>
       </HeroSelect.Trigger>
-      <HeroSelect.Popover className={styles.dropdownPopover} placement="bottom start" offset={4}>
+      <HeroSelect.Popover className={styles.dropdownPopover} placement="bottom start" offset={4} containerPadding={6}>
         <ListBox className={styles.dropdownList}>
           {options.map((option) => (
             <ListBox.Item key={option.value} id={`value:${option.value}`} textValue={option.label} className={styles.dropdownOption}>
@@ -306,7 +306,7 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
             </Field>
           </>}
         </div>
-        <p className={styles.hint}>{automatic ? '售价按入站协议自动计量，成本按上游平台和执行协议自动计量。' : '手动绑定优先于自动计量。'} 条件价、阶梯价在高级 JSON 中维护。</p>
+        <p className={styles.hint}>{automatic ? '售价按入站协议自动计量，成本按上游平台和执行协议自动计量。' : '手动绑定优先于自动计量。'} 条件价、阶梯价在 DSL 中维护。</p>
       </Collapsible>
     </div>
   );

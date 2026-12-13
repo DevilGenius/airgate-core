@@ -21,11 +21,26 @@ FROM public.routing_bundles WHERE id=$1 AND state='published' AND deleted_at IS 
 
 func (r *Repository) PriorPublication(ctx context.Context, operationID string) (rb.PublishResult, bool, error) {
 	var p rb.PublishResult
-	err := r.db.QueryRowContext(ctx, `SELECT bundle_id,event_id FROM public.routing_outbox WHERE operation_id=$1::uuid AND event_kind='published'`, operationID).Scan(&p.BundleID, &p.EventID)
+	err := r.db.QueryRowContext(ctx, `SELECT e.bundle_id,b.revision,e.event_id FROM public.routing_outbox e
+JOIN public.routing_bundles b ON b.id=e.bundle_id WHERE e.operation_id=$1::uuid AND e.event_kind='published'`, operationID).Scan(&p.BundleID, &p.Revision, &p.EventID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, false, nil
 	}
 	return p, err == nil, err
+}
+
+// PublishedDigest reads just the immutable receipt for the expected head. A
+// different revision or title falls through to the locked replacement CAS.
+func (r *Repository) PublishedDigest(ctx context.Context, id, revision int64, title string) (int64, string, error) {
+	var version int64
+	var digest string
+	err := r.db.QueryRowContext(ctx, `SELECT b.id,b.source_digest FROM public.routing_bundles c
+JOIN public.routing_bundles b ON b.id=c.active_version_id
+WHERE c.id=$1 AND c.deleted_at IS NULL AND b.revision=$2 AND b.title=$3`, id, revision, title).Scan(&version, &digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", nil
+	}
+	return version, digest, err
 }
 
 // The normalized source, validation receipt, head swap and outbox event share

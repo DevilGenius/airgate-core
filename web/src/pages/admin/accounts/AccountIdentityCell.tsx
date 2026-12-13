@@ -23,9 +23,9 @@ export function accountIdentityDisplay(
   const agentIdentity = row.platform === 'openai' && type === 'oauth'
     && (mode === 'agentidentity' || Boolean(credentials.agent_private_key || credentials.agent_runtime_id));
   const typeLabel = agentIdentity ? 'Identity'
-    : ({ oauth: 'OAuth', apikey: 'API Key', session_key: 'Session Key' }[type] ?? type);
+    : ({ oauth: 'OAuth', apikey: 'API Key' }[type] ?? type);
   const claudeDetail = row.platform === 'claude' || row.platform === 'anthropic'
-    ? [credentials.session_key ? '会话' : credentials.access_token ? '令牌' : '',
+    ? [credentials.access_token ? '令牌' : '',
       credentials.expires_at ? `过期时间：${credentials.expires_at}` : ''].filter(Boolean).join(' · ')
     : '';
   const rawPlan = credentials.plan_type;

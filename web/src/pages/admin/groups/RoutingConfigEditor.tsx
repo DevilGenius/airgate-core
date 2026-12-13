@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertDialog, Button, InputGroup, useOverlayState } from '@heroui/react';
-import { CopyPlus, Trash2, Upload } from 'lucide-react';
+import { Braces, PanelsTopLeft, Save } from 'lucide-react';
 import { CommonModal } from '../../../shared/components/CommonModal';
 import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim';
 import { groupsApi } from '../../../shared/api/groups';
@@ -21,19 +21,20 @@ interface EditorDocument {
   text: string;
   row: RoutingDraft | null;
   baseBundleID: number | null;
-  dirty: boolean;
+  savedText: string;
 }
 
 function makeDocument(catalog = emptyCatalog(), title = '', row: RoutingDraft | null = null, baseBundleID: number | null = null): EditorDocument {
   const normalized = { ...catalog, bundle_id: 0 };
-  return { catalog: normalized, title, text: formatRouting(normalized), row, baseBundleID, dirty: false };
+  const text = formatRouting(normalized);
+  return { catalog: normalized, title, text, row, baseBundleID, savedText: text };
 }
 
 async function loadDocument(summary: RoutingDraftSummary): Promise<EditorDocument> {
   if (summary.state === 'draft') {
     const row = await routingApi.draft(summary.id);
     if (!row.payload) throw new Error('草稿内容为空');
-    return makeDocument(parseCatalog(formatRouting(row.payload)), row.title ?? '', row, row.base_bundle_id ?? null);
+    return makeDocument(parseCatalog(formatRouting(row.payload)), row.title, row, row.base_bundle_id ?? null);
   }
   const { catalog, state, title, revision } = await routingApi.bundle(summary.id);
   return makeDocument(parseCatalog(formatRouting(catalog)), title, { id: summary.id, title, revision, state }, summary.id);
@@ -58,7 +59,8 @@ async function loadIndex() {
 export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const [document, setDocument] = useState(makeDocument);
   const [index, setIndex] = useState<{ rows: RoutingDraftSummary[]; bindings: RoutingBinding[] }>({ rows: [], bindings: [] });
-  const [view, setView] = useState<RoutingView>('requests');
+  const [view, setView] = useState<RoutingView>('models');
+  const [dsl, setDSL] = useState(false);
   const [groupList, setGroupList] = useState<RoutingGroupList>();
   const [workspaceID, setWorkspaceID] = useState(0);
   const [busy, setBusy] = useState(true);
@@ -67,9 +69,10 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const lock = useRef(false);
   const groupsRequest = useRef<Promise<GroupOption[]> | null>(null);
-  const operation = useRef<{ id: number; revision: number; key: string } | null>(null);
+  const operations = useRef(new Map<number, { revision: number; key: string }>());
   const { platforms, platformName } = usePlatforms();
-  const { catalog, title, text, row, dirty, baseBundleID } = document;
+  const { catalog, title, text, row, savedText, baseBundleID } = document;
+  const dirty = title.trim() !== (row?.title ?? '') || text !== savedText;
   const bindingBundle = row?.state === 'published' ? row : null;
   const published = !!bindingBundle;
   const selected = bindingBundle && index.rows.find((item) => item.id === bindingBundle.id && item.revision === bindingBundle.revision);
@@ -77,8 +80,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const pending = selected?.validation_status === 'pending';
   const validationLabel = failed ? '未通过' : pending ? '待校验' : '已发布';
   const hasPending = index.rows.some((item) => item.validation_status === 'pending');
-  const needsGroups = view === 'overview' || view === 'members';
-  const boundGroups = published && row ? index.bindings.filter((item) => item.bundle_id === row.id).length : 0;
+  const needsGroups = !dsl && (view === 'overview' || view === 'members');
 
   useEffect(() => {
     let active = true;
@@ -176,11 +178,11 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   function install(next: EditorDocument) {
     setDocument(next);
-    setView('requests');
+    setView('models');
+    setDSL(false);
     setWorkspaceID((current) => current + 1);
     setError('');
     setNotice('');
-    operation.current = null;
   }
 
   function edit(patch: Partial<Pick<EditorDocument, 'catalog' | 'title' | 'text'>>) {
@@ -188,7 +190,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     const next = { ...document, ...patch };
     if (next.title === title && next.text === text) return;
     setNotice('');
-    setDocument({ ...next, dirty: true });
+    setDocument(next);
   }
 
   function leave(action: () => void, closing = false) {
@@ -203,20 +205,21 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const state = useOverlayState({ isOpen: true, onOpenChange: (open) => { if (!open) close(); } });
 
   function load(summary: RoutingDraftSummary) {
-    if (!dirty && row?.id === summary.id) return;
+    if (row?.id === summary.id) return;
     leave(() => void run(async () => install(await loadDocument(summary))));
   }
 
   function currentCatalog() {
-    return view === 'json' ? parseCatalog(text) : catalog;
+    return dsl ? parseCatalog(text) : catalog;
   }
 
   function navigate(next: RoutingView) {
-    if (next === view || busy) return;
+    if ((!dsl && next === view) || busy) return;
     try {
-      if (view === 'json') {
+      if (dsl) {
         const parsed = parseCatalog(text);
         setDocument({ ...document, catalog: parsed, text: formatRouting(parsed) });
+        setDSL(false);
       }
       setView(next);
       setError('');
@@ -227,38 +230,53 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   async function persist(value = currentCatalog()) {
     const name = title.trim() || timestampConfigName();
-    let current = row;
-    if (current?.state === 'published') {
-      const saved = await routingApi.replace({ ...current, title: name }, value);
-      setDocument(makeDocument(value, name, saved, current.id));
-      return saved;
+    // Compare parsed DSL only on commit, not on every keystroke.
+    if (row && name === row.title && formatRouting({ ...value, bundle_id: 0 }) === savedText) {
+      setDocument(makeDocument(value, name, row, baseBundleID));
+      return row;
     }
-    if (!current) {
-      current = await routingApi.create(baseBundleID, value);
-      setDocument({ ...document, row: current, dirty: true });
-    }
-    const updated = await routingApi.save({ ...current, title: name }, value);
-    const saved = { ...current, ...updated, title: name };
-    setDocument(makeDocument(value, name, saved, baseBundleID));
+    const saved = !row ? await routingApi.create(baseBundleID, name, value)
+      : published ? await routingApi.replace({ ...row, title: name }, value)
+      : await routingApi.save({ ...row, title: name }, value);
+    setDocument(makeDocument(value, saved.title, saved, baseBundleID));
+    if (row?.revision === saved.revision) return saved;
+    // Keep the saved revision publishable even if the following publish or list refresh fails.
+    setIndex((prev) => {
+      const previous = prev.rows.find((item) => item.id === saved.id);
+      const summary: RoutingDraftSummary = {
+        id: saved.id, title: saved.title, revision: saved.revision, state: saved.state,
+        base_bundle_id: published ? previous?.base_bundle_id ?? null : baseBundleID, updated_at: previous?.updated_at ?? '',
+      };
+      return { ...prev, rows: previous ? prev.rows.map((item) => item.id === saved.id ? summary : item) : [summary, ...prev.rows] };
+    });
     return saved;
   }
 
-  function publish() {
-    if (published || busy) return;
+  function publish(target?: RoutingDraftSummary) {
+    if (busy || (target && target.state !== 'draft')) return;
+    // Publishing another row must never save, parse or replace the open editor.
+    const other = target && target.id !== row?.id ? target : null;
+    if (!other && published) return;
     try {
-      const value = currentCatalog();
+      const value = other ? undefined : currentCatalog();
+      const name = (other ? other.title : title).trim() || '未命名配置';
+      const details = other ? `将发布服务器草稿 #${other.id} 的修订 ${other.revision}，不影响正在编辑的配置。`
+        : `${dirty || !row ? '先保存到服务器，再发布。' : ''}${value?.requests.length ? `将发布 ${value.requests.length} 个请求名。` : '此配置没有请求名，发布后不会公开任何模型。'}`;
       setConfirmation({
-        title: '发布此路由配置？',
-        message: `${dirty || !row ? '先保存到服务器，再发布。' : ''}${value.requests.length ? `将发布 ${value.requests.length} 个请求名。` : '此配置没有请求名，发布后不会公开任何模型。'} 发布后不会自动变更分组绑定。`,
+        title: `发布「${name}」？`, message: `${details} 发布后不会自动变更分组绑定。`,
         confirmLabel: '确认发布', variant: 'primary',
         onConfirm: () => void run(async () => {
-          const saved = dirty || !row ? await persist(value) : row;
-          if (!operation.current || operation.current.id !== saved.id || operation.current.revision !== saved.revision) {
-            operation.current = { id: saved.id, revision: saved.revision, key: crypto.randomUUID() };
+          const saved = other ?? (dirty || !row ? await persist(value) : row);
+          let op = operations.current.get(saved.id);
+          if (!op || op.revision !== saved.revision) {
+            op = { revision: saved.revision, key: crypto.randomUUID() };
+            operations.current.set(saved.id, op);
           }
-          await routingApi.publish(saved, operation.current.key);
-          setDocument(makeDocument(value, saved.title ?? title, { ...saved, state: 'published' }, saved.id));
-          setNotice(`配置 #${saved.id} 已发布，可在「概览」中绑定分组。`);
+          await routingApi.publish(saved, op.key);
+          operations.current.delete(saved.id);
+          if (value) setDocument(makeDocument(value, saved.title, { ...saved, state: 'published' }, saved.id));
+          setIndex((prev) => ({ ...prev, rows: prev.rows.map((item) => item.id === saved.id ? { ...item, state: 'published' } : item) }));
+          setNotice(`配置 #${saved.id} 已发布，可在「预览与绑定」中绑定分组。`);
           await refresh();
         }),
       });
@@ -267,17 +285,20 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     }
   }
 
-  function copy() {
-    try {
-      const next = makeDocument(currentCatalog(), `${title.trim() || '未命名配置'} 副本`, null, baseBundleID);
-      install({ ...next, dirty: true });
-    } catch (reason) {
-      setError(errorText(reason));
-    }
+  function copy(target?: RoutingDraftSummary) {
+    const other = target && target.id !== row?.id ? target : null;
+    const duplicate = () => void run(async () => {
+      const source = other ? await loadDocument(other) : { catalog: currentCatalog(), title, baseBundleID };
+      const next = makeDocument(source.catalog, `${source.title.trim() || '未命名配置'} 副本`, null, source.baseBundleID);
+      install(next);
+    });
+    if (other) leave(duplicate);
+    else duplicate();
   }
 
-  function remove() {
-    if (dirty) {
+  function remove(target?: RoutingDraftSummary) {
+    const current = !target || target.id === row?.id;
+    if (current && dirty) {
       setConfirmation({ title: '放弃未保存的修改？', message: '仅清除本次修改，不会删除服务器配置或改变分组绑定。',
         confirmLabel: '放弃修改', onConfirm: () => void run(async () => {
           const original = index.rows.find((item) => item.id === (row?.id ?? baseBundleID)) ?? index.rows[0];
@@ -285,19 +306,19 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
         }) });
       return;
     }
-    if (!row || boundGroups) return;
+    if (!target || index.bindings.some((item) => item.bundle_id === target.id)) return;
     setConfirmation({
-      title: '删除配置？', message: `删除配置 #${row.id} 后，它将不再显示或可供绑定，历史审计数据保留。`, confirmLabel: '删除配置',
+      title: '删除配置？', message: `删除配置 #${target.id}「${target.title || '未命名配置'}」后，它将不再显示或可供绑定，历史审计数据保留。`, confirmLabel: '删除配置',
       onConfirm: () => void run(async () => {
-        await routingApi.removeBundle(row.id);
-        install(makeDocument());
-        setNotice(`配置 #${row.id} 已删除。`);
+        await routingApi.removeBundle(target.id);
+        if (current) install(makeDocument());
+        setIndex((prev) => ({ ...prev, rows: prev.rows.filter((item) => item.id !== target.id) }));
+        setNotice(`配置 #${target.id} 已删除。`);
         await refresh();
       }),
     });
   }
 
-  const bundleDetails = row ? `#${row.id} · 修订 ${row.revision}` : baseBundleID ? `复制自配置 #${baseBundleID}` : '新配置';
   const status = busy ? '处理中…' : published ? (dirty ? '保存后将同步更新所有已绑定分组' : validationLabel)
     : dirty ? '临时草稿 · 关闭后不保留' : row ? '草稿已保存到服务器' : '新配置尚未保存';
 
@@ -305,27 +326,24 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     <RoutingConfirmationContext.Provider value={setConfirmation}>
       <CommonModal state={state} title="全局路由配置" size="lg" surface={false} onCloseTrigger={close}
         bodyClassName={styles.editorBody} dialogStyle={{
-          height: 'min(920px, calc(100dvh - 2rem))', maxHeight: 'calc(100dvh - 2rem)',
-          width: 'min(1280px, calc(100vw - 2rem))', maxWidth: 'calc(100vw - 2rem)', display: 'flex', flexDirection: 'column',
+          height: 'min(1180px, calc(100dvh - 1.5rem))', maxHeight: 'calc(100dvh - 1.5rem)',
+          width: 'min(1680px, calc(100vw - 1.5rem))', maxWidth: 'calc(100vw - 1.5rem)', display: 'flex', flexDirection: 'column',
         }}
         footer={<div className={styles.editorFooter}>
           <p role="status" className={styles.footerStatus}>{status}</p>
           <div className={styles.footerActions}>
             <Button variant="ghost" isDisabled={busy} onPress={close}>关闭</Button>
             {published ? (
-              <Button variant="primary" isDisabled={busy || (!dirty && !failed)} onPress={() => void run(async () => {
+              <Button variant="primary" isDisabled={busy || !dirty} onPress={() => void run(async () => {
                 const saved = await persist();
-                setNotice(`配置 #${saved.id} 已更新，分组绑定保持不变。`);
-                await refresh();
+                setNotice(saved.revision === row?.revision ? '配置内容未变化。' : `配置 #${saved.id} 已更新，分组绑定保持不变。`);
               })}>保存并生效</Button>
-            ) : <>
-              <Button variant="secondary" isDisabled={busy || (!!row && !dirty)} onPress={() => void run(async () => {
-                await persist();
-                setNotice('草稿已保存到服务器，分组绑定不受影响。');
-                await refresh();
-              })}>保存到服务器</Button>
-              <Button variant="primary" isDisabled={busy} onPress={publish}><Upload aria-hidden="true" size={16} /> 发布</Button>
-            </>}
+            ) : (
+              <Button variant="primary" isDisabled={busy || (!!row && !dirty)} onPress={() => void run(async () => {
+                const saved = await persist();
+                setNotice(saved.revision === row?.revision ? '配置内容未变化。' : '草稿已保存到服务器，分组绑定不受影响。');
+              })}><Save aria-hidden="true" size={16} /> 保存到服务器</Button>
+            )}
           </div>
         </div>}
       >
@@ -333,7 +351,9 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
           <div className={styles.editorLayout}>
             <aside className={styles.editorSidebar} aria-label="配置和草稿">
               <DraftsPanel rows={index.rows} bindings={index.bindings} currentId={row?.id} busy={busy} onLoad={load}
-                onRefresh={() => void run(refresh)} onNew={() => leave(() => install(makeDocument()))} />
+                localTitle={!published && (!row || !index.rows.some((item) => item.id === row.id)) ? title.trim() : undefined}
+                dirty={dirty} baseBundleID={baseBundleID} draftTitle={!published && dirty ? title.trim() : undefined}
+                onRemove={remove} onCopy={copy} onPublish={publish} onRefresh={() => void run(refresh)} onNew={() => leave(() => install(makeDocument()))} />
             </aside>
             <section className={styles.editorMain} aria-label="配置内容">
               <header className={styles.bundleHeader}>
@@ -346,18 +366,13 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
                     </span>
                   </InputGroup.Suffix>
                 </InputGroup>
-                <div className={styles.bundleControls}>
-                  <span className={styles.bundleDetails}>
-                    {bundleDetails}{boundGroups > 0 && <> · <span title={`${boundGroups} 个分组使用中`}>{boundGroups} 组</span></>}
-                  </span>
-                  <Button variant="ghost" size="sm" isDisabled={busy || (!row && !dirty)} onPress={copy}>
-                    <CopyPlus aria-hidden="true" size={16} /> <span className={styles.bundleLabel}>复制为草稿</span>
-                  </Button>
-                  <span className={styles.bundleRemove} title={boundGroups && !dirty ? '解除分组绑定后才可删除此配置。' : undefined}>
-                    <Button variant="danger" size="sm" isDisabled={busy || (!dirty && (!row || !!boundGroups))} onPress={remove}>
-                      <Trash2 aria-hidden="true" size={16} /> <span className={styles.bundleLabel}>{dirty ? '放弃修改' : '删除'}</span>
-                    </Button>
-                  </span>
+                <div className={styles.modeSwitch} role="group" aria-label="编辑模式">
+                  <button type="button" disabled={busy} aria-pressed={!dsl} onClick={() => navigate(view)}>
+                    <PanelsTopLeft aria-hidden="true" size={15} />图形化
+                  </button>
+                  <button type="button" disabled={busy} aria-pressed={dsl} onClick={() => setDSL(true)}>
+                    <Braces aria-hidden="true" size={15} />DSL
+                  </button>
                 </div>
               </header>
               {failed && !error && <p role="alert" className={styles.workspaceError}>已发布配置校验未通过：{selected?.validation_error || '请检查模型、价格和插件配置。'}</p>}
@@ -365,8 +380,8 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
               {notice && <p role="status" className={styles.workspaceNotice}>{notice}</p>}
               <RoutingWorkspace key={workspaceID} catalog={catalog} bindings={index.bindings} bundles={index.rows} bindingBundleID={bindingBundle?.id ?? null}
                 groupList={groupList} onRetryGroups={() => { groupsRequest.current = null; setGroupList(undefined); }}
-                onBind={bind} view={view} onNavigate={navigate}
-                onChange={(next) => edit({ catalog: next, text: formatRouting(next) })} busy={busy} published={published}
+                onBind={bind} view={view} dsl={dsl} onNavigate={navigate}
+                onChange={(next) => edit({ catalog: next, text: formatRouting(next) })} busy={busy}
                 text={text} onTextChange={(next) => edit({ text: next })} platforms={platforms} platformName={platformName} />
             </section>
           </div>
