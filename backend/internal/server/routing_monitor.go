@@ -37,7 +37,7 @@ func (s *Server) observeNative(source, method, path string) nativeObservation {
 
 func (o *nativeObservation) principal(info *auth.APIKeyInfo) {
 	o.event.APIKeyID, o.event.UserID, o.event.GroupID = info.KeyID, info.UserID, info.GroupID
-	o.event.APIKeyNameSnapshot, o.event.UserEmailSnapshot = info.KeyName, info.UserEmail
+	o.event.APIKeyNameSnapshot, o.event.UserEmailSnapshot, o.event.GroupNameSnapshot = info.KeyName, info.UserEmail, info.GroupName
 }
 
 // A denied model can be as large as the ingress body. Never retain that
@@ -78,6 +78,9 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 		e.Type, e.Severity = rm.TypeSucceeded, rm.SeverityInfo
 	case status == 499 || errors.Is(ctx.Err(), context.Canceled):
 		status, e.Type, e.Severity, e.ErrorCode = 499, rm.TypeCanceled, rm.SeverityInfo, "client_canceled"
+		if e.Message == "" {
+			e.Message = "Client disconnected before the request completed"
+		}
 	case e.Report.Count() == 0 && status < 500:
 		e.Type, e.Severity = rm.TypeRejected, rm.SeverityWarning
 	default:
@@ -126,6 +129,12 @@ func (s *Server) serveNative(c *gin.Context, authenticate gin.HandlerFunc) {
 	authenticate(c)
 	if c.IsAborted() {
 		status = c.Writer.Status()
+		if code := c.GetString(middleware.CtxKeyAuthErrorCode); code != "" {
+			o.event.ErrorCode = code
+		}
+		if msg := c.GetString(middleware.CtxKeyAuthErrorMessage); msg != "" {
+			o.event.Message = boundedLabel(msg, 500)
+		}
 		return
 	}
 	status = s.handleNativeGeneration(c, &o)

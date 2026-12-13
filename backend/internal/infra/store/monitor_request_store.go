@@ -132,13 +132,13 @@ func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.Reque
 		))
 	}
 	if filter.Compact {
-		// Only the table's display columns cross the wire on each refresh. The
-		// modal loads the authoritative projection by event ID, not task ID.
-		query.Select("type", "severity", "source", "request_id", "api_key_id", "api_key_name_snapshot", "user_id", "user_email_snapshot", "group_id", "account_id", "account_name_snapshot", "platform", "plugin_id", "method", "endpoint", "model", "http_status", "upstream_status", "error_code", "duration_ms", "created_at", "expires_at")
+		// Select the columns rendered by the monitor request table without loading the execution journal.
+		query.Select("type", "severity", "source", "trace_hash", "fingerprint", "title", "message", "request_id", "api_key_id", "api_key_name_snapshot", "user_id", "user_email_snapshot", "group_id", "account_id", "account_name_snapshot", "platform", "plugin_id", "method", "endpoint", "model", "http_status", "upstream_status", "error_code", "duration_ms", "created_at", "expires_at")
 		query.Order(func(sel *sql.Selector) {
-			detail := `json_object('attempt_count',detail->'attempt_count','retry_count',detail->'retry_count','stage',detail->'stage','protocol',detail->'protocol','execution_model',detail->'execution_model')`
+			const fields = `('attempt_count',detail->'attempt_count','retry_count',detail->'retry_count','total_attempts',coalesce(detail->'total_attempts',detail->'attempt_count'),'total_retries',coalesce(detail->'total_retries',detail->'retry_count'),'stage',detail->'stage','protocol',detail->'protocol','execution_model',detail->'execution_model','outcome_kind',detail->'outcome_kind','reason',detail->'reason','group_name',detail->'group_name','errors',detail->'errors')`
+			detail := `json_object` + fields
 			if sel.Dialect() == dialect.Postgres {
-				detail = `json_build_object('attempt_count',detail->'attempt_count','retry_count',detail->'retry_count','stage',detail->'stage','protocol',detail->'protocol','execution_model',detail->'execution_model')`
+				detail = `json_build_object` + fields
 			}
 			sel.AppendSelectExprAs(sql.Raw(detail), "detail")
 		})

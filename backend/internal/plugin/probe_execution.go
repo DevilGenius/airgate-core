@@ -73,6 +73,7 @@ func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, 
 		out.Kind = sdk.OutcomeClientError
 	}
 	if f := result.Failure; f != nil {
+		out.Upstream.Body = result.UpstreamErrorBody()
 		out.Reason, out.RetryAfter, out.Upstream.StatusCode = f.Message, f.RetryAfter, f.HTTPStatus
 	} else if out.Kind == sdk.OutcomeSuccess {
 		out.Upstream.StatusCode = http.StatusOK

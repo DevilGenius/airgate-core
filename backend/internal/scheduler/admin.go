@@ -7,6 +7,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/accountscope"
+	"github.com/DevilGenius/airgate-core/internal/pkg/httperrors"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -17,6 +18,7 @@ import (
 // 账号测试没有先递增调度 RPM，因此直接进入 StateMachine，不能调用 Scheduler.Apply 的 RPM 回退。
 func (s *Scheduler) ApplyAccountTestOutcome(ctx context.Context, accountID int, platform, model string, outcome sdk.ForwardOutcome, isPool bool) {
 	s.observeJudgment(ctx, accountID, model, Judgment{
+		monitorMessage: httperrors.ParseProblem(outcome.Upstream.StatusCode, outcome.Upstream.Body).Message,
 		Kind:           outcome.Kind,
 		RetryAfter:     outcome.RetryAfter,
 		Reason:         outcome.Reason,
@@ -98,7 +100,7 @@ func (s *Scheduler) ManualDisable(ctx context.Context, accountID int, reason str
 
 // MarkRateLimited 配额巡检发现额度窗口已满时打入 rate_limited 直到 until。
 func (s *Scheduler) MarkRateLimited(ctx context.Context, accountID int, until time.Time, reason string) {
-	s.state.transition(ctx, accountID, account.StateRateLimited, &until, reason)
+	s.state.transition(ctx, accountID, account.StateRateLimited, &until, Judgment{Kind: sdk.OutcomeAccountRateLimited, Reason: reason})
 }
 
 // ClearRateLimited 配额巡检发现已恢复时清限流态回到 active。
@@ -124,7 +126,7 @@ func (s *Scheduler) ClearRateLimitMarkers(ctx context.Context, accountID int) in
 
 // MarkDisabled 把账号标记为 disabled（凭证失效等确定性错误）。
 func (s *Scheduler) MarkDisabled(ctx context.Context, accountID int, reason string) {
-	s.state.transition(ctx, accountID, account.StateDisabled, nil, reason)
+	s.state.transition(ctx, accountID, account.StateDisabled, nil, Judgment{Kind: sdk.OutcomeAccountDead, Reason: reason})
 }
 
 // MarkDegraded 把账号立即临时降级，不永久禁用；显式管理信号不走首次免退避。

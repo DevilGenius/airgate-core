@@ -517,6 +517,9 @@ func (s *Service) normalizeRequestInput(input requestmonitoring.EventInput) Queu
 	source := truncateString(defaultString(input.Source, requestmonitoring.SourceHTTP), maxSourceLength)
 	if input.Report.Count() > 0 {
 		input.AccountID, _ = strconv.Atoi(input.Report.Last.AccountID)
+		if input.AccountNameSnapshot == "" {
+			input.AccountNameSnapshot = input.Report.Last.AccountName
+		}
 		input.UpstreamStatus = input.Report.Last.HTTPStatus
 	}
 	detail := projectRequestDetail(&input)

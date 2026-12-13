@@ -1,35 +1,57 @@
 package plugin
 
 import (
-	"encoding/json/v2"
-
 	"net/http"
-
 	"strings"
 
+	"github.com/DevilGenius/airgate-core/internal/pkg/httperrors"
+	"github.com/DevilGenius/airgate-sdk/execution"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 const (
 	defaultClientErrorMessage = "请求无法完成，请检查输入后重试"
+	requestTooLargeMessage    = "请求内容过大，请缩小后重试"
 	imageTooLargeMessage      = "图片过大，请压缩后重试"
 	contextTooLargeMessage    = "Your input exceeds the context window of this model. Please adjust your input and try again."
 )
 
-func sanitizedClientErrorMessage(outcome sdk.ForwardOutcome) string {
-	message := extractErrorMessage(outcome.Upstream.Body)
-	code := extractErrorCode(outcome.Upstream.Body)
-	if message == "" {
-		message = outcome.Reason
+// UpstreamDiagnostic is for the administrator's account test only. Do not use
+// this text as a client response, scheduler judgment or journal message.
+func UpstreamDiagnostic(upstream sdk.UpstreamResponse) string {
+	return httperrors.ParseProblem(upstream.StatusCode, upstream.Body).Diagnostic()
+}
+
+// ClientInvalidRequest is applied only after Core has finished routing. The
+// provider body can identify a known public explanation but can never become
+// the client message: it may contain account details or echoed input.
+func ClientInvalidRequest(result execution.Result) string {
+	if result.Failure == nil {
+		return defaultClientErrorMessage
 	}
-	if containsContextTooLargeSignal(code, message) {
+	if len(result.UpstreamErrorBody()) == 0 && result.Failure.Message != "" {
+		return result.Failure.Message
+	}
+	return clientMessage(httperrors.ParseProblem(result.Failure.HTTPStatus, result.UpstreamErrorBody()))
+}
+
+func sanitizedClientErrorMessage(outcome sdk.ForwardOutcome) string {
+	p := httperrors.ParseProblem(outcome.Upstream.StatusCode, outcome.Upstream.Body)
+	if p.Message == "" {
+		p.Message = outcome.Reason
+	}
+	return clientMessage(p)
+}
+
+func clientMessage(p httperrors.Problem) string {
+	if containsContextTooLargeSignal(p.Code, p.Message) {
 		return contextTooLargeMessage
 	}
-	if containsImageTooLargeSignal(message) || outcome.Upstream.StatusCode == http.StatusRequestEntityTooLarge {
+	if containsImageTooLargeSignal(p.Message) {
 		return imageTooLargeMessage
 	}
-	if message != "" {
-		return message
+	if p.Status == http.StatusRequestEntityTooLarge {
+		return requestTooLargeMessage
 	}
 	return defaultClientErrorMessage
 }
@@ -46,44 +68,5 @@ func containsContextTooLargeSignal(parts ...string) bool {
 
 func containsImageTooLargeSignal(message string) bool {
 	msg := strings.ToLower(message)
-	return strings.Contains(msg, "too large") || strings.Contains(msg, "request entity too large") || strings.Contains(msg, "413") || strings.Contains(msg, "图片过大")
-}
-
-func extractErrorMessage(body []byte) string {
-	if len(body) == 0 {
-		return ""
-	}
-	var payload struct {
-		Error any `json:"error"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return ""
-	}
-	switch e := payload.Error.(type) {
-	case string:
-		return e
-	case map[string]any:
-		if msg, ok := e["message"].(string); ok {
-			return msg
-		}
-	}
-	return ""
-}
-
-func extractErrorCode(body []byte) string {
-	if len(body) == 0 {
-		return ""
-	}
-	var payload struct {
-		Error any `json:"error"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return ""
-	}
-	if e, ok := payload.Error.(map[string]any); ok {
-		if code, ok := e["code"].(string); ok {
-			return code
-		}
-	}
-	return ""
+	return strings.Contains(msg, "图片过大") || strings.Contains(msg, "image") && strings.Contains(msg, "too large")
 }

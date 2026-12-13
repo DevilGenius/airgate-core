@@ -163,7 +163,7 @@ func (r *NativeResolver) Observe(ctx context.Context, req execution.Request, res
 	}
 	id, err := strconv.Atoi(req.Account.ID)
 	if err == nil {
-		r.Scheduler.ObserveExecution(ctx, id, req.Account.Platform, req.Model, r.selectedPool, result)
+		r.Scheduler.ObserveExecution(ctx, id, req.Account.Platform, req.Account.Type, req.Model, r.selectedPool, result)
 	}
 }
 
@@ -242,7 +242,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 	if err != nil {
 		return Selection{}, err
 	}
-	return Selection{BindingIndex: choice.Binding, Executor: executor, AllowCommittedContinuation: endpoint.CommittedContinuation, Request: execution.Request{
+	return Selection{BindingIndex: choice.Binding, AccountName: selected.Name, Executor: executor, AllowCommittedContinuation: endpoint.CommittedContinuation, Request: execution.Request{
 		Interface: endpoint.Interface, AdapterVersion: r.AdapterVersion,
 		Account: execution.Account{ID: strconv.Itoa(selected.ID), Platform: selected.Platform, Type: selected.Type, Credentials: maps.Clone(selected.Credentials), ProxyURL: proxyURL},
 		Model:   b.UpstreamModel, Input: protocol.Input{Native: &protocol.RawRequest{Body: input.Body, Headers: maps.Clone(input.Headers)}},

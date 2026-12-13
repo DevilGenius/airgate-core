@@ -1,4 +1,3 @@
-import { RequestTimeline } from './RequestTimeline';
 import { useMemo } from 'react';
 import { Button } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
@@ -191,9 +190,17 @@ export function useMonitorRequestColumns(): MonitorRequestColumnConfig[] {
     },
     {
       key: 'event',
-      title: t('monitor.timeline'),
+      title: t('monitor.event'),
       width: MONITOR_COLUMN_WIDTHS.event,
-      render: (row) => <RequestTimeline row={row} />,
+      render: (row) => (
+        <StackCell
+          primary={row.title || typeLabel(t, row.type)}
+          primaryClass="font-medium text-text"
+          primaryTitle={row.title || undefined}
+          secondary={row.message || typeLabel(t, row.type)}
+          secondaryTitle={row.message || undefined}
+        />
+      ),
     },
     {
       key: 'detail',

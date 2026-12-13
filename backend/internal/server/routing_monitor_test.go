@@ -53,7 +53,7 @@ func TestNativeObservationAcrossIngressRetryAndCancellation(t *testing.T) {
 	c.Request.Header.Set("X-Request-ID", "spoof")
 	s.serveNative(c, middleware.APIKeyAuth(nil))
 	denied := next()
-	if denied.Type != rm.TypeRejected || denied.Detail["stage"] != "authentication" || *denied.HTTPStatus != 401 || denied.Endpoint != "/v1/responses" || denied.RequestID == "spoof" || denied.RequestID == "" || denied.RequestID != w.Header().Get("X-Request-ID") || denied.RequestID != middleware.RequestIDFromGinContext(c) {
+	if denied.Type != rm.TypeRejected || denied.Detail["stage"] != "authentication" || *denied.HTTPStatus != 401 || denied.ErrorCode != "missing_api_key" || denied.Message != "缺少 API Key" || denied.Detail["reason"] != "缺少 API Key" || denied.Endpoint != "/v1/responses" || denied.RequestID == "spoof" || denied.RequestID == "" || denied.RequestID != w.Header().Get("X-Request-ID") || denied.RequestID != middleware.RequestIDFromGinContext(c) {
 		t.Fatalf("auth: %+v", denied)
 	}
 	_, finish := s.beginHostGeneration(ctx, "broker-client")
@@ -78,7 +78,7 @@ func TestNativeObservationAcrossIngressRetryAndCancellation(t *testing.T) {
 	o.event.Stage = "execution"
 	o.event.OutputWritten = true
 	o.finish(closed, 502)
-	if e := next(); e.Type != rm.TypeCanceled || *e.HTTPStatus != 499 || e.Detail["output_written"] != true {
+	if e := next(); e.Type != rm.TypeCanceled || *e.HTTPStatus != 499 || e.Message != "Client disconnected before the request completed" || e.Detail["output_written"] != true {
 		t.Fatalf("client cancellation: %+v", e)
 	}
 	if s.monitor.RuntimeStats().QueuedTotal != 4 {

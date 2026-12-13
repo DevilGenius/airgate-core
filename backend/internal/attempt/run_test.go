@@ -216,13 +216,17 @@ func TestRunnerRotatesCredentialsWithinLayerWithoutChangingPlan(t *testing.T) {
 func TestRunnerFallbackKeepsChargeIdentity(t *testing.T) {
 	p := &runnerProvider{run: func(r execution.Request) execution.Result {
 		if r.Model == "first" {
-			return execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.ContextExceeded}}
+			return execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.ContextExceeded}}.WithUpstreamError([]byte(`{"status":400,"error":{"type":"invalid_request_error","message":"input too long"}}`))
 		}
 		return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	}}
 	r, j, _, plan, req := runnerFixture(t, p)
-	if _, err := r.Run(context.Background(), plan, req, fakeSink{}, nil); err != nil {
+	var report rm.Report
+	if _, err := r.Run(context.Background(), plan, req, fakeSink{}, &report); err != nil {
 		t.Fatal(err)
+	}
+	if report.FailureClass != "" || len(report.Errors) != 1 || report.Errors[0].Attempt != 1 || report.Errors[0].Model != "first" || report.Errors[0].Message != "input too long" || report.Prior[0].HTTPStatus != 400 || report.Last.HTTPStatus != 0 {
+		t.Fatalf("retry lost or misattributed failure: %+v", report)
 	}
 	if len(j.records) != 2 || j.records[1].ExecutionModel != "second" || j.records[1].EffectiveModel != "backup" || j.costs[1].Charge.Amount.RatString() != "2" || j.costs[1].Charge.PriceKey != "model:client" || j.costs[1].Actual.PriceKey != "model:backup" || j.costs[1].Actual.Amount.RatString() != "1/2" {
 		t.Fatalf("fallback changed charge identity: %+v", j.records)

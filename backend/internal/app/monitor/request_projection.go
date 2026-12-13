@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"slices"
 	"strconv"
 
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
@@ -10,9 +11,9 @@ import (
 // by the consumer. Only whitelisted, bounded native fields bypass generic map
 // traversal. The optional extension map still runs through the same sanitizer.
 func projectRequestDetail(in *rm.EventInput) map[string]any {
-	capacity := 8
+	capacity := 12
 	if in.Stage != "" {
-		capacity = 22
+		capacity = 26
 	}
 	var detail map[string]any
 	if len(in.Detail) == 0 && in.RequestPath == "" {
@@ -21,6 +22,47 @@ func projectRequestDetail(in *rm.EventInput) map[string]any {
 		detail = sanitizeDetailSized(detailWithRequestPath(in.Detail, in.RequestPath), capacity)
 	}
 	r := &in.Report
+	var outcomeKind string
+	var reason string
+	if len(r.Errors) != 0 {
+		// Keep retries visible even on a successful root, without a per-row
+		// ledger lookup. Never mutate the producer's snapshot or copy raw JSON.
+		problems := slices.Clone(r.Errors)
+		for i := range problems {
+			p := &problems[i]
+			p.Type = truncateString(scrubText(p.Type), maxCodeLength)
+			p.Code = truncateString(scrubText(p.Code), maxCodeLength)
+			p.Model = truncateString(scrubText(p.Model), maxPlatformLength)
+			p.Param = truncateString(scrubText(p.Param), 256)
+			p.RequestID = truncateString(scrubText(p.RequestID), maxRequestIDLength)
+			p.Message = truncateString(scrubText(p.Message), 2048)
+		}
+		detail["errors"] = problems
+		last := problems[len(problems)-1]
+		outcomeKind = last.Class
+		reason = last.Diagnostic()
+		if in.Message == "" {
+			in.Message = last.Message
+			if in.Message == "" {
+				in.Message = reason
+			}
+		}
+	}
+	if outcomeKind == "" && r.FailureClass != "" {
+		outcomeKind = r.FailureClass
+	}
+	if reason == "" && in.Message != "" {
+		reason = in.Message
+	}
+	if outcomeKind != "" {
+		detail["outcome_kind"] = truncateString(scrubText(outcomeKind), maxCodeLength)
+	}
+	if reason != "" {
+		detail["reason"] = truncateString(scrubText(reason), maxMessageLength)
+	}
+	if in.GroupNameSnapshot != "" {
+		detail["group_name"] = truncateString(scrubText(in.GroupNameSnapshot), maxSnapshotLength)
+	}
 	if in.Stage != "" {
 		detail["stage"] = truncateString(scrubText(in.Stage), maxCodeLength)
 		detail["protocol"] = truncateString(scrubText(in.Protocol), maxCodeLength)
@@ -88,5 +130,6 @@ func projectRequestDetail(in *rm.EventInput) map[string]any {
 	detail["attempt_refs"] = refs
 	detail["attempt_count"], detail["completed_count"] = len(refs), completed
 	detail["retry_count"], detail["repair_count"] = retries, repairs
+	detail["total_attempts"], detail["total_retries"] = len(refs), retries
 	return detail
 }

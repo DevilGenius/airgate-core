@@ -42,7 +42,12 @@ func (s *Server) beginHostGeneration(ctx context.Context, pluginID string) (plug
 	}, func(status int) { o.finish(ctx, status) }
 }
 
-func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration, emit func(http.Header, []byte) error, o *nativeObservation) (int, string) {
+func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration, emit func(http.Header, []byte) error, o *nativeObservation) (status int, message string) {
+	defer func() {
+		if status >= 400 && o.event.Message == "" && len(o.event.Report.Errors) == 0 {
+			o.event.Message = boundedLabel(message, 500)
+		}
+	}()
 	o.event.Stage = "authentication"
 	if _, ok := standardGenerationPaths[req.Path]; ok {
 		o.event.Endpoint = req.Path
@@ -69,7 +74,7 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 		if err != nil || key.Edges.User == nil || key.Edges.User.ID != user.ID || key.Edges.Group == nil || key.Edges.Group.ID != int(req.GroupID) || key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now()) || key.QuotaUsd > 0 && key.UsedQuota >= key.QuotaUsd {
 			return 403, "invalid task key"
 		}
-		info.KeyID, info.SellRate = key.ID, key.SellRate
+		info.KeyID, info.KeyName, info.SellRate = key.ID, key.Name, key.SellRate
 		info.KeyMaxConcurrency, info.KeyMaxRPM, info.KeyMaxNonResponsesRPM = key.MaxConcurrency, key.MaxRpm, key.MaxNonResponsesRpm
 		principal = ""
 	}
@@ -92,6 +97,9 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 	}
 	o.event.Endpoint = req.Path
 	info.GroupID = int(groupID)
+	if group := routegraph.Group(int(groupID)); group != nil {
+		info.GroupName = group.Name
+	}
 	writer := &hostWriter{header: make(http.Header), emit: emit}
 	return s.executeNative(ctx, o, nativeCall{info: info, snapshot: snapshot, iface: iface, path: req.Path, writer: writer, plugin: principal, expectedModel: req.Model, expectedStream: &req.Stream}, req.Body)
 }

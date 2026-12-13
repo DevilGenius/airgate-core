@@ -1409,7 +1409,7 @@ func TestUpdateAccountUsageCacheUpdatesMemoryEntry(t *testing.T) {
 	}
 }
 
-func TestExtractBodyError(t *testing.T) {
+func TestUpstreamDiagnostic(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
@@ -1469,9 +1469,9 @@ func TestExtractBodyError(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := extractBodyError([]byte(c.body))
+			got := plugin.UpstreamDiagnostic(sdk.UpstreamResponse{Body: []byte(c.body)})
 			if got != c.want {
-				t.Errorf("extractBodyError(%q) = %q, want %q", c.body, got, c.want)
+				t.Errorf("UpstreamDiagnostic(%q) = %q, want %q", c.body, got, c.want)
 			}
 		})
 	}
@@ -1483,6 +1483,41 @@ func TestConnectivityTestErrorMessage(t *testing.T) {
 		outcome sdk.ForwardOutcome
 		want    string
 	}{
+		{
+			name: "Codex WebSocket 模型错误",
+			outcome: sdk.ForwardOutcome{Kind: sdk.OutcomeClientError, Upstream: sdk.UpstreamResponse{
+				Body: []byte(`{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account."}}`),
+			}},
+			want: "HTTP 400: invalid_request_error: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.",
+		},
+		{
+			name: "上游 500 原文优先于内部分类",
+			outcome: sdk.ForwardOutcome{Kind: sdk.OutcomeUpstreamTransient, Reason: "upstream HTTP 500", Upstream: sdk.UpstreamResponse{
+				StatusCode: 500, Body: []byte(`{"error":{"type":"server_error","message":"Something broke. Request ID: abc-123"}}`),
+			}},
+			want: "HTTP 500: server_error: Something broke. Request ID: abc-123",
+		},
+		{
+			name: "上游限流原文优先于重试提示",
+			outcome: sdk.ForwardOutcome{Kind: sdk.OutcomeAccountRateLimited, RetryAfter: time.Minute, Upstream: sdk.UpstreamResponse{
+				Body: []byte(`{"type":"error","status_code":429,"error":{"type":"usage_limit_reached","message":"Try again tomorrow."}}`),
+			}},
+			want: "HTTP 429: usage_limit_reached: Try again tomorrow.",
+		},
+		{
+			name: "流式失败不虚构 HTTP 状态码",
+			outcome: sdk.ForwardOutcome{Kind: sdk.OutcomeUpstreamTransient, Upstream: sdk.UpstreamResponse{
+				Body: []byte(`{"type":"response.failed","response":{"error":{"code":"custom_error","message":"Original text"}}}`),
+			}},
+			want: "custom_error: Original text",
+		},
+		{
+			name: "纯文本错误",
+			outcome: sdk.ForwardOutcome{Kind: sdk.OutcomeUpstreamTransient, Upstream: sdk.UpstreamResponse{
+				StatusCode: 502, Body: []byte("gateway disconnected"),
+			}},
+			want: "HTTP 502: gateway disconnected",
+		},
 		{
 			name: "优先透传上游错误体",
 			outcome: sdk.ForwardOutcome{
@@ -1520,40 +1555,49 @@ func TestConnectivityTestErrorMessage(t *testing.T) {
 				Upstream: sdk.UpstreamResponse{StatusCode: http.StatusBadGateway},
 				Reason:   "HTTP 502: upstream secret request ID 349f8894",
 			},
-			want: "上游服务暂不可用: HTTP 502: upstream secret request ID 349f8894",
+			want: "HTTP 502: upstream secret request ID 349f8894",
 		},
 		{
-			name: "账号限流使用统一提示",
+			name: "500 无错误体仅显示状态码",
+			outcome: sdk.ForwardOutcome{
+				Kind:     sdk.OutcomeUpstreamTransient,
+				Upstream: sdk.UpstreamResponse{StatusCode: 500},
+				Reason:   "upstream HTTP 500",
+			},
+			want: "HTTP 500",
+		},
+		{
+			name: "账号限流保留原始提示",
 			outcome: sdk.ForwardOutcome{
 				Kind:       sdk.OutcomeAccountRateLimited,
 				RetryAfter: 3 * time.Minute,
 				Reason:     "HTTP 429: The usage limit has been reached",
 			},
-			want: "上游账号当前被限流，请在 3m0s 后重试",
+			want: "HTTP 429: The usage limit has been reached",
 		},
 		{
-			name: "账号失效使用统一提示",
+			name: "账号失效保留原始提示",
 			outcome: sdk.ForwardOutcome{
 				Kind:   sdk.OutcomeAccountDead,
 				Reason: "HTTP 401: Your authentication token has been invalidated",
 			},
-			want: "上游账号不可用: HTTP 401: Your authentication token has been invalidated",
+			want: "HTTP 401: Your authentication token has been invalidated",
 		},
 		{
-			name: "账号暂时不可用使用统一提示",
+			name: "账号暂时不可用保留原始提示",
 			outcome: sdk.ForwardOutcome{
 				Kind:   sdk.OutcomeAccountUnavailable,
 				Reason: "HTTP 403: 访问被拒绝，账号暂不可用或无权限",
 			},
-			want: "上游账号403暂不可用: HTTP 403: 访问被拒绝，账号暂不可用或无权限",
+			want: "HTTP 403: 访问被拒绝，账号暂不可用或无权限",
 		},
 		{
-			name: "账号额度耗尽使用统一提示",
+			name: "账号额度耗尽保留原始提示",
 			outcome: sdk.ForwardOutcome{
 				Kind:   sdk.OutcomeAccountQuotaExhausted,
 				Reason: "HTTP 403: 预扣费额度失败",
 			},
-			want: "上游账号额度不足: HTTP 403: 预扣费额度失败",
+			want: "HTTP 403: 预扣费额度失败",
 		},
 	}
 

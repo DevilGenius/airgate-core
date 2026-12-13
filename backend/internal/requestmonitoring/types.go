@@ -32,8 +32,9 @@ type AttemptRef struct {
 // Never retain AttemptRecord, request body, credential or plugin result here.
 type Dispatch struct {
 	AttemptRef
-	AccountID  string
-	HTTPStatus int
+	AccountID   string
+	AccountName string
+	HTTPStatus  int
 }
 
 // Report keeps the common single dispatch inline. Heap storage for history is
@@ -43,6 +44,7 @@ type Report struct {
 	Started                                                bool
 	Blocked                                                int
 	Prior                                                  []Dispatch
+	Errors                                                 []AttemptError `json:"-"`
 	Last                                                   Dispatch
 	Platform, EffectiveModel, ExecutionModel, FailureClass string
 	FirstEventMS                                           int64
@@ -78,6 +80,7 @@ type EventInput struct {
 	UserID                                                   int
 	UserEmailSnapshot                                        string
 	GroupID, AccountID                                       int
+	GroupNameSnapshot                                        string
 	AccountNameSnapshot                                      string
 	Platform, PluginID, Method, Endpoint, RequestPath, Model string
 	HTTPStatus, UpstreamStatus                               int

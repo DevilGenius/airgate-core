@@ -20,6 +20,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/auth"
 	"github.com/DevilGenius/airgate-core/internal/bridge"
+	"github.com/DevilGenius/airgate-core/internal/plugin"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
@@ -52,6 +53,11 @@ func nativeHTTPError(c *gin.Context, status int, message string) {
 }
 
 func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) int {
+	fail := func(status int, message string) int {
+		o.event.Message = boundedLabel(message, 500)
+		nativeHTTPError(c, status, message)
+		return status
+	}
 	o.event.Stage = "routing"
 	value, _ := c.Get(middleware.CtxKeyKeyInfo)
 	info, ok := value.(*auth.APIKeyInfo)
@@ -59,8 +65,7 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		o.principal(info)
 	}
 	if !ok || info == nil || s.routingRuntime == nil || s.routingCatalog == nil {
-		nativeHTTPError(c, 503, "routing runtime unavailable")
-		return 503
+		return fail(503, "routing runtime unavailable")
 	}
 	snapshot, err := s.routingRuntime.CaptureGroup(int64(info.GroupID), 0)
 	if err != nil {
@@ -68,8 +73,7 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		if errors.Is(err, routingbundle.ErrDenied) {
 			status = 403
 		}
-		nativeHTTPError(c, status, "group has no available published routing bundle")
-		return status
+		return fail(status, "group has no available published routing bundle")
 	}
 	if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/v1/models" {
 		data := []gin.H{}
@@ -82,20 +86,17 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 	o.event.Stage = "interface"
 	iface, exists := snapshot.NativeHTTP(c.Request.URL.Path)
 	if !exists {
-		nativeHTTPError(c, 404, "native protocol endpoint not registered")
-		return 404
+		return fail(404, "native protocol endpoint not registered")
 	}
 	o.event.Endpoint = c.Request.URL.Path
 	if c.Request.Method != http.MethodPost {
 		c.Header("Allow", "POST")
-		nativeHTTPError(c, 405, "method not allowed")
-		return 405
+		return fail(405, "method not allowed")
 	}
 	o.event.Stage = "body"
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<20))
 	if err != nil {
-		nativeHTTPError(c, 413, "request body exceeds limit")
-		return 413
+		return fail(413, "request body exceeds limit")
 	}
 	code, message := s.executeNative(c.Request.Context(), o, nativeCall{info: info, snapshot: snapshot, iface: iface, path: c.Request.URL.Path, headers: c.Request.Header, ip: c.ClientIP(), writer: c.Writer}, body)
 	if code != 0 {
@@ -122,11 +123,18 @@ type nativeCall struct {
 	writer                          nativeWriter
 }
 
-func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call nativeCall, body []byte) (int, string) {
+func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call nativeCall, body []byte) (status int, message string) {
 	info, snapshot, iface := call.info, call.snapshot, call.iface
 	o.principal(info)
 	o.event.Stage, o.event.Protocol = "parse", string(iface.Protocol)
-	defer func() { o.event.OutputWritten = call.writer.Written() }()
+	defer func() {
+		o.event.OutputWritten = call.writer.Written()
+		// Validation and admission can reject a request before any provider
+		// executes. Preserve the actual reason, not just the stage/status.
+		if status >= 400 && o.event.Message == "" && len(o.event.Report.Errors) == 0 {
+			o.event.Message = boundedLabel(message, 500)
+		}
+	}()
 	o.event.BundleID = snapshot.ID()
 	o.event.Operation = string(iface.Operation)
 	var fields map[string]jsontext.Value
@@ -209,6 +217,9 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		if errors.Is(err, attempt.ErrNoCandidate) && o.event.Report.Count() == 0 {
 			o.event.Stage = "selection"
 		}
+		if len(o.event.Report.Errors) == 0 && !errors.Is(err, attempt.ErrNoCandidate) {
+			o.event.Message = boundedLabel(err.Error(), 500)
+		}
 		return classifyNativeFailure(result, err, resolver.BridgeError)
 	} else {
 		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model)
@@ -228,7 +239,7 @@ func classifyNativeFailure(result execution.Result, err, bridgeErr error) (int, 
 		}
 	}
 	if result.Failure != nil && result.Failure.Class == execution.InvalidRequest && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
-		return http.StatusBadRequest, result.Failure.Message
+		return http.StatusBadRequest, plugin.ClientInvalidRequest(result)
 	}
 	return http.StatusBadGateway, "native execution failed; inspect request diagnostics"
 }

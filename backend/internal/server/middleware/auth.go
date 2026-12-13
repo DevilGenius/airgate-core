@@ -24,8 +24,10 @@ const (
 	CtxKeyRole     = "role"
 	CtxKeyEmail    = "email"
 	CtxKeyKeyInfo  = "api_key_info"
-	CtxKeyAPIKeyID = "jwt_api_key_id" // JWT 中的 API Key ID（API Key 登录场景）
-	CtxKeyAuthKind = "auth_kind"
+	CtxKeyAPIKeyID         = "jwt_api_key_id" // JWT 中的 API Key ID（API Key 登录场景）
+	CtxKeyAuthKind         = "auth_kind"
+	CtxKeyAuthErrorCode    = "auth_error_code"
+	CtxKeyAuthErrorMessage = "auth_error_message"
 )
 
 // JWTAuth JWT 认证中间件
@@ -196,6 +198,8 @@ func APIKeyAuth(db *ent.Client) gin.HandlerFunc {
 
 // abortWithOpenAIError 返回 OpenAI 兼容的错误格式并终止请求
 func abortWithOpenAIError(c *gin.Context, status int, code, message string) {
+	c.Set(CtxKeyAuthErrorCode, code)
+	c.Set(CtxKeyAuthErrorMessage, message)
 	httpjson.Abort(c, status, gin.H{
 		"error": gin.H{
 			"message": message,

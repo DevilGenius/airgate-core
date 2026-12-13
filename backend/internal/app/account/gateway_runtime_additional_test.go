@@ -504,7 +504,7 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 		platform: "openai",
 		models:   []sdk.ModelInfo{{ID: "gpt-test"}},
 		execute: func(context.Context, execution.Request, execution.Sink) (execution.Result, error) {
-			return execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.InvalidRequest, HTTPStatus: 400, Message: "bad model"}}, nil
+			return execution.HTTPFailure(400, nil).WithUpstreamError([]byte(`{"error":{"type":"invalid_request_error","message":"bad model"}}`)), nil
 		},
 	})
 	defer runtime.cleanup()
@@ -526,14 +526,14 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 		t.Fatalf("PrepareConnectivityTest failure case error = %v", err)
 	}
 	err = ct.Run(t.Context(), httptest.NewRecorder())
-	if err == nil || !strings.Contains(err.Error(), "HTTP 400: bad model") {
+	if err == nil || err.Error() != "HTTP 400: invalid_request_error: bad model" {
 		t.Fatalf("ConnectivityTest.Run failure error = %v", err)
 	}
 	if len(stateWriter.accountTestOutcomes) != 1 || stateWriter.accountTestOutcomes[0].accountID != 12 ||
 		stateWriter.accountTestOutcomes[0].outcome.Kind != sdk.OutcomeClientError {
 		t.Fatalf("failure state outcome = %+v", stateWriter.accountTestOutcomes)
 	}
-	if len(recorder.records) == 0 || recorder.records[len(recorder.records)-1].SubjectID != "12" {
+	if len(recorder.records) == 0 || recorder.records[len(recorder.records)-1].SubjectID != "12" || recorder.records[len(recorder.records)-1].Message != "bad model" {
 		t.Fatalf("monitor failure records = %+v", recorder.records)
 	}
 }

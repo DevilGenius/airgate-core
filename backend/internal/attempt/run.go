@@ -22,6 +22,7 @@ var ErrNoCandidate = errors.New("no execution candidate available")
 // resolves a concrete interface; no binding or pricing identity reaches plugins.
 type Selection struct {
 	BindingIndex               int
+	AccountName                string
 	Executor                   execution.Executor
 	Request                    execution.Request
 	AllowCommittedContinuation bool
@@ -216,16 +217,17 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 				} else if report.Count() != 0 {
 					kind = "retry"
 				}
-				d := rm.Dispatch{AccountID: record.AccountID, AttemptRef: rm.AttemptRef{
+				d := rm.Dispatch{AccountID: record.AccountID, AccountName: selected.AccountName, AttemptRef: rm.AttemptRef{
 					ID: record.AttemptID, Kind: kind, DurationMS: time.Since(started).Milliseconds(), Committed: sink.Committed(),
 					Completed: err == nil && result.Status == execution.Completed && result.Evidence == execution.Executed,
 				}}
 				report.Platform, report.EffectiveModel, report.ExecutionModel = record.Platform, record.EffectiveModel, record.ExecutionModel
 				report.FirstEventMS, report.FailureClass = result.Timing.FirstEventMs, ""
 				if result.Failure != nil {
-					report.FailureClass, d.HTTPStatus = string(result.Failure.Class), result.Failure.HTTPStatus
+					report.AppendFailure(d, attempt, result)
+				} else {
+					report.Append(d)
 				}
-				report.Append(d)
 			}
 		}
 		// Only validated terminal facts describe credential health. Admission,

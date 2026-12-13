@@ -5,19 +5,54 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
+	"github.com/DevilGenius/airgate-core/internal/pkg/httperrors"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 // ObserveExecution runs once per validated physical result, independent of
 // replay eligibility, priceability and the final outcome of the root request.
-func (s *Scheduler) ObserveExecution(ctx context.Context, accountID int, platform, model string, isPool bool, result execution.Result) {
+func (s *Scheduler) ObserveExecution(ctx context.Context, accountID int, platform, accountType, model string, isPool bool, result execution.Result) {
 	j, ok := ExecutionJudgment(result, ModelFamily(platform, model))
 	if !ok {
+		// A pre-send OAuth error is actionable even when another credential
+		// succeeds. It isn't a generation 401 and must not disable the account.
+		if accountType == "oauth" && result.Status == execution.Failed && result.Evidence == execution.NotSent {
+			s.recordOAuthFailure(ctx, accountID, platform, model, result)
+		}
 		return
 	}
 	j.IsPool = isPool
+	if result.Failure != nil && j.Kind != sdk.OutcomeClientError && s != nil && s.state != nil && s.state.monitor != nil {
+		j.monitorMessage = httperrors.ParseProblem(j.UpstreamStatus, result.UpstreamErrorBody()).Message
+	}
 	s.observeJudgment(ctx, accountID, model, j)
+}
+
+func (s *Scheduler) recordOAuthFailure(ctx context.Context, accountID int, platform, model string, result execution.Result) {
+	if s == nil || s.state == nil || s.state.monitor == nil || accountID <= 0 {
+		return
+	}
+	f := result.Failure
+	if f == nil || f.Class != execution.Authentication || f.HTTPStatus != 0 {
+		return
+	}
+	problem := httperrors.ParseProblem(0, result.UpstreamErrorBody())
+	message := problem.Message
+	if message == "" {
+		message = f.Message
+	}
+	input := monitoring.EventInput{
+		Type: monitoring.TypeUpstreamAccountError, Severity: monitoring.SeverityError, Source: monitoring.SourceTokenRefresh,
+		SubjectType: monitoring.SubjectAccount, SubjectID: strconv.Itoa(accountID), AccountID: &accountID, Platform: platform,
+		ErrorCode: "oauth_credentials_failed", Title: "OAuth credentials unavailable", Message: message,
+		Detail: map[string]any{"account_type": "oauth", "model": model, "operation": "oauth_credentials", "upstream_status": problem.Status},
+	}
+	if snapshot := s.state.loadAccountMonitorSnapshot(accountID); snapshot != nil {
+		input.AccountNameSnapshot = snapshot.Name
+	}
+	s.state.monitor.Record(ctx, input)
 }
 
 // ExecutionJudgment classifies a validated execution for health reporting, not replay.

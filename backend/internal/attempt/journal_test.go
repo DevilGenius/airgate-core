@@ -56,6 +56,22 @@ func TestStoredAttemptFailureRoundTrip(t *testing.T) {
 	}
 }
 
+func TestUpstreamDiagnosticDoesNotAffectJournalOrReplay(t *testing.T) {
+	record, _, _ := journalFixture()
+	for _, status := range []int{400, 429, 500} {
+		base := execution.HTTPFailure(status, nil)
+		withBody := base.WithUpstreamError([]byte(`{"error":{"message":"private diagnostic"}}`))
+		before, err := prepareCompletion(record, base, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := prepareCompletion(record, withBody, nil, nil)
+		if err != nil || before.Digest != after.Digest || CanReplay(base, false) != CanReplay(withBody, false) || CanReplay(withBody, true) {
+			t.Fatalf("status=%d: diagnostic changed the durable outcome or replay eligibility: %v", status, err)
+		}
+	}
+}
+
 func TestAttemptJournalUnknownConsumptionIsNotFree(t *testing.T) {
 	r, _, _ := journalFixture()
 	for _, evidence := range []execution.Evidence{execution.NotSent, execution.Rejected, execution.Executed, execution.PossiblyExecuted} {

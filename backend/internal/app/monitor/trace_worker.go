@@ -67,6 +67,9 @@ func (s *Service) persistRequestTrace(ctx context.Context, item queuedRequestTra
 	if event.ErrorCode != "" {
 		item.Trace.Final.ErrorCode = event.ErrorCode
 	}
+	if item.Trace.Final.Message == "" {
+		item.Trace.Final.Message = event.Message
+	}
 	if item.Trace.RequestHeaders == nil {
 		item.Trace.RequestHeaders = http.Header{"Content-Type": {"application/json"}}
 	}

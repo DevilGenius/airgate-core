@@ -12,8 +12,10 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/bridge"
+	"github.com/DevilGenius/airgate-core/internal/plugin"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 func TestNativeOutputLimitAliases(t *testing.T) {
@@ -63,6 +65,34 @@ func TestNativeFailureDistinguishesLimitsFromCapacity(t *testing.T) {
 		nativeHTTPError(c, code, message)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
 			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestNativeFailureSharesDiagnosticsButNotClientMessages(t *testing.T) {
+	for _, tc := range []struct {
+		upstream, client int
+		kind             string
+		exhausted        bool
+	}{
+		{400, 400, "invalid_request_error", false},
+		{401, 503, "authentication_error", true},
+		{429, 503, "rate_limit_error", true},
+		{500, 502, "server_error", false},
+	} {
+		body := []byte(`{"error":{"type":"` + tc.kind + `","message":"private provider detail"}}`)
+		result := execution.HTTPFailure(tc.upstream, nil).WithUpstreamError(body)
+		diagnostic := plugin.UpstreamDiagnostic(sdk.UpstreamResponse{StatusCode: result.Failure.HTTPStatus, Body: result.UpstreamErrorBody()})
+		if !strings.Contains(diagnostic, tc.kind+": private provider detail") {
+			t.Fatal(diagnostic)
+		}
+		var err error
+		if tc.exhausted {
+			err = attempt.ErrNoCandidate
+		}
+		status, public := classifyNativeFailure(result, err, nil)
+		if status != tc.client || public == "" || strings.Contains(public, "private provider detail") {
+			t.Fatalf("upstream=%d client=%d message=%q", tc.upstream, status, public)
 		}
 	}
 }

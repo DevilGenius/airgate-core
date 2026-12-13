@@ -45,6 +45,8 @@ const (
 
 // Judgment forwarder 对一次调用的判决，交给状态机做状态转移。
 type Judgment struct {
+	// Display only. Never use provider text for scheduling, account state or logs.
+	monitorMessage string
 	Kind           sdk.OutcomeKind
 	RetryAfter     time.Duration
 	Reason         string
@@ -166,7 +168,7 @@ func (sm *StateMachine) Apply(ctx context.Context, accountID int, j Judgment) {
 			sm.recordAccountStateEvent(ctx, accountID, nil, account.StateRateLimited, &until, j.Reason, j)
 			return
 		}
-		sm.transition(ctx, accountID, account.StateRateLimited, &until, j.Reason)
+		sm.transition(ctx, accountID, account.StateRateLimited, &until, j)
 
 	case sdk.OutcomeAccountDead:
 		if httperrors.IsForbiddenError(j.Reason, j.UpstreamStatus) && !httperrors.IsInactiveWorkspaceMemberError(j.Reason) {
@@ -178,10 +180,10 @@ func (sm *StateMachine) Apply(ctx context.Context, accountID int, j Judgment) {
 			// 401 表示池子自身的凭证无效，仍需禁用并说明原因。
 			return
 		}
-		sm.transition(ctx, accountID, account.StateDisabled, nil, j.Reason)
+		sm.transition(ctx, accountID, account.StateDisabled, nil, j)
 
 	case sdk.OutcomeAccountQuotaExhausted:
-		sm.transition(ctx, accountID, account.StateDisabled, nil, j.Reason)
+		sm.transition(ctx, accountID, account.StateDisabled, nil, j)
 
 	case sdk.OutcomeAccountUnavailable:
 		sm.applyTransientAvoidance(ctx, accountID, j, transientKindUnavailable)
@@ -535,7 +537,8 @@ func (sm *StateMachine) transitionActive(ctx context.Context, accountID int, for
 }
 
 // transition 把账号转到指定状态。stateUntil=nil 表示无到期（disabled）或清空。
-func (sm *StateMachine) transition(ctx context.Context, accountID int, newState account.State, stateUntil *time.Time, reason string) {
+func (sm *StateMachine) transition(ctx context.Context, accountID int, newState account.State, stateUntil *time.Time, j Judgment) {
+	reason := j.Reason
 	dbCtx, cancel := context.WithTimeout(context.Background(), dbTimeout)
 	defer cancel()
 
@@ -600,7 +603,7 @@ func (sm *StateMachine) transition(ctx context.Context, accountID int, newState 
 		"until", stateUntil,
 		sdk.LogFieldReason, reason,
 	)
-	sm.recordAccountStateEvent(ctx, accountID, existing, newState, stateUntil, reason, Judgment{})
+	sm.recordAccountStateEvent(ctx, accountID, existing, newState, stateUntil, reason, j)
 
 	// Disabled 是关键转移：RouteGraph 里还挂着 active 快照会让调度器反复选它、白白浪费 failover。
 	// RateLimited / Degraded 有 state_until，缓存 3s 陈旧期可接受。
@@ -615,6 +618,9 @@ func (sm *StateMachine) recordAccountStateEvent(ctx context.Context, accountID i
 	}
 	if snapshot == nil {
 		snapshot = sm.loadAccountMonitorSnapshot(accountID)
+	}
+	if j.monitorMessage != "" {
+		reason = j.monitorMessage
 	}
 	errorCode := "account_" + string(state)
 	detail := map[string]interface{}{
@@ -668,6 +674,9 @@ func (sm *StateMachine) recordFamilyCooldownEvent(ctx context.Context, accountID
 	}
 	if snapshot == nil {
 		snapshot = sm.loadAccountMonitorSnapshot(accountID)
+	}
+	if j.monitorMessage != "" {
+		event.reason = j.monitorMessage
 	}
 	detail := map[string]interface{}{
 		"state":              "family_transient",

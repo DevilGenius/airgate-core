@@ -561,7 +561,6 @@ export default function MonitorPage() {
     startTransition(() => {
       setRequestFilters((prev) => ({
         ...prev,
-        request_id: undefined,
         from: undefined,
         source: undefined,
         to: undefined,
@@ -956,20 +955,6 @@ export default function MonitorPage() {
                     onClear={clearRequestFilters}
                     onToggle={toggleRequestFilter}
                   />
-                  <div className={MONITOR_TOOLBAR_CONTROL_CLASS}>
-                    <input
-                      aria-label="Request ID"
-                      autoComplete="off"
-                      className="input input--sm w-full"
-                      placeholder="Request ID"
-                      value={requestFilters.request_id ?? ''}
-                      onChange={(event) => {
-                        const id = event.target.value.trim();
-                        setRequestFilters((prev) => ({ ...prev, request_id: id || undefined }));
-                        resetRequestPagination();
-                      }}
-                    />
-                  </div>
                   <div className={MONITOR_TOOLBAR_CONTROL_CLASS}>
                     <input
                       aria-label={t('monitor.http_status_filter_placeholder')}

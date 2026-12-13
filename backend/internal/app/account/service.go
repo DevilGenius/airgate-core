@@ -21,6 +21,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/infra/accountcache"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 	"github.com/DevilGenius/airgate-core/internal/monitoring"
+	"github.com/DevilGenius/airgate-core/internal/pkg/httperrors"
 	"github.com/DevilGenius/airgate-core/internal/pkg/ratevalue"
 	"github.com/DevilGenius/airgate-core/internal/pkg/timezone"
 	"github.com/DevilGenius/airgate-core/internal/pkg/usagemodel"
@@ -1199,7 +1200,11 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 			}
 			err := errors.New(msg)
 			s.applyConnectivityTestOutcome(runCtx, item, modelID, outcome, err)
-			s.recordConnectivityTestFailure(runCtx, item, modelID, outcome.Kind.String(), err)
+			monitorErr := err
+			if reason := httperrors.ParseProblem(outcome.Upstream.StatusCode, outcome.Upstream.Body).Message; reason != "" {
+				monitorErr = errors.New(reason)
+			}
+			s.recordConnectivityTestFailure(runCtx, item, modelID, outcome.Kind.String(), monitorErr)
 			return timing, err
 		},
 	}, nil
@@ -1224,50 +1229,40 @@ func (s *Service) applyConnectivityTestOutcome(ctx context.Context, item Account
 }
 
 func connectivityTestErrorMessage(outcome sdk.ForwardOutcome) string {
-	if msg := extractBodyError(outcome.Upstream.Body); msg != "" {
-		return formatConnectivityHTTPMessage(outcome.Upstream.StatusCode, msg)
+	if msg := plugin.UpstreamDiagnostic(outcome.Upstream); msg != "" {
+		return msg
 	}
 
 	reason := strings.TrimSpace(outcome.Reason)
-	if isConnectivityInternalDiagnostic(reason) {
-		reason = ""
+	if reason != "" && !isConnectivityInternalDiagnostic(reason) {
+		status := outcome.Upstream.StatusCode
+		if status >= 400 && reason == fmt.Sprintf("upstream HTTP %d", status) {
+			return fmt.Sprintf("HTTP %d", status)
+		}
+		return formatConnectivityHTTPMessage(status, reason)
 	}
 
+	// Only use category-specific hints when no upstream diagnostic is available.
 	switch outcome.Kind {
 	case sdk.OutcomeClientError:
-		if reason == "" {
-			reason = "请求参数或测试模型不被上游接受"
-		}
-		return formatConnectivityHTTPMessage(outcome.Upstream.StatusCode, reason)
+		return formatConnectivityHTTPMessage(outcome.Upstream.StatusCode, "请求参数或测试模型不被上游接受")
 	case sdk.OutcomeAccountRateLimited:
 		if outcome.RetryAfter > 0 {
 			return fmt.Sprintf("上游账号当前被限流，请在 %s 后重试", outcome.RetryAfter)
 		}
 		return "上游账号当前被限流，请稍后重试"
 	case sdk.OutcomeAccountDead:
-		if reason != "" {
-			return "上游账号不可用: " + reason
-		}
 		return "上游账号不可用，请检查凭证或账号状态"
 	case sdk.OutcomeAccountQuotaExhausted:
-		if reason != "" {
-			return "上游账号额度不足: " + reason
-		}
 		return "上游账号额度不足，请充值或更换账号"
 	case sdk.OutcomeAccountUnavailable:
-		if reason != "" {
-			return "上游账号403暂不可用: " + reason
-		}
 		return "上游账号403暂不可用，请稍后重试"
 	case sdk.OutcomeStreamAborted:
 		return "上游响应流中断，请稍后重试或查看上游日志"
 	case sdk.OutcomeUpstreamTransient:
-		if reason != "" {
-			return "上游服务暂不可用: " + reason
-		}
 		return "上游未返回有效响应，请检查测试模型是否被该上游账号支持或查看上游日志"
 	default:
-		return reason
+		return ""
 	}
 }
 
@@ -1281,67 +1276,6 @@ func formatConnectivityHTTPMessage(statusCode int, msg string) string {
 func isConnectivityInternalDiagnostic(reason string) bool {
 	return strings.Contains(reason, "上游流式响应为空") ||
 		strings.Contains(reason, "未收到上游流式完成事件")
-}
-
-// extractBodyError 从上游错误响应 body 中提取人类可读的错误消息。
-//
-// Claude 等插件的 extractErrorMessage 只认 Anthropic 标准嵌套格式
-// {"error":{"type":"...","message":"..."}}，对于以下变体会失败：
-//   - 顶层 code+message：{"code":"INVALID_API_KEY","message":"Invalid API key"}
-//     （某些池子转发器 / 反代会用这种格式）
-//   - 顶层只有 message：{"message":"..."}
-//   - error 是字符串：{"error":"some plain text"}
-//   - error.message 但没有 error.type
-//
-// 这里把这些格式都覆盖一遍。返回空字符串表示无法提取。
-func extractBodyError(body []byte) string {
-	if len(body) == 0 {
-		return ""
-	}
-	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return ""
-	}
-
-	asString := func(v any) string {
-		if s, ok := v.(string); ok {
-			return s
-		}
-		return ""
-	}
-
-	// 1. {"error": {"type": "...", "message": "..."}} (Anthropic 标准)
-	if errObj, ok := raw["error"].(map[string]any); ok {
-		t := asString(errObj["type"])
-		m := asString(errObj["message"])
-		switch {
-		case t != "" && m != "":
-			return t + ": " + m
-		case m != "":
-			return m
-		case t != "":
-			return t
-		}
-	}
-
-	// 2. {"error": "plain text"}
-	if s := asString(raw["error"]); s != "" {
-		return s
-	}
-
-	// 3. 顶层 {"code": "...", "message": "..."}（池子转发器常见格式）
-	code := asString(raw["code"])
-	msg := asString(raw["message"])
-	switch {
-	case code != "" && msg != "":
-		return code + ": " + msg
-	case msg != "":
-		return msg
-	case code != "":
-		return code
-	}
-
-	return ""
 }
 
 // GetModels lists options for testing the selected credential directly.

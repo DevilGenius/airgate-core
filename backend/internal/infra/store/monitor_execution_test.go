@@ -10,6 +10,7 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
+	"github.com/DevilGenius/airgate-core/internal/pkg/httperrors"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 )
 
@@ -43,8 +44,9 @@ func TestRequestProjectionUsesJournalWithoutOwningIt(t *testing.T) {
 	report.Started, report.Blocked = true, 1
 	report.Append(rm.Dispatch{AccountID: "1", HTTPStatus: 429, AttemptRef: rm.AttemptRef{ID: "a", Kind: "initial"}})
 	report.Append(rm.Dispatch{AccountID: "2", HTTPStatus: 400, AttemptRef: rm.AttemptRef{ID: "b", Kind: "retry"}})
-	report.Append(rm.Dispatch{AccountID: "3", AttemptRef: rm.AttemptRef{ID: "c", Kind: "retry", Completed: true}})
-	service.RecordRequest(ctx, rm.EventInput{RequestID: "r", Type: rm.TypeSucceeded, Stage: "execution", Report: report})
+	report.Append(rm.Dispatch{AccountID: "3", AccountName: "acct-3", AttemptRef: rm.AttemptRef{ID: "c", Kind: "retry", Completed: true}})
+	report.Errors = []rm.AttemptError{{Attempt: 1, AccountID: "1", Class: "rate_limited", Problem: httperrors.Problem{Status: 429, Message: "Retry later"}}, {Attempt: 2, AccountID: "2", Class: "context_exceeded", Problem: httperrors.Problem{Status: 400, Message: "Too many tokens"}}}
+	service.RecordRequest(ctx, rm.EventInput{RequestID: "r", Fingerprint: "fp-1", GroupNameSnapshot: "group-main", Type: rm.TypeSucceeded, Stage: "execution", Report: report})
 	service.RecordRequest(ctx, rm.EventInput{RequestID: "denied", Type: rm.TypeRejected, Stage: "rpm"})
 	var summary appmonitor.RequestSummary
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
@@ -85,8 +87,12 @@ func TestRequestProjectionUsesJournalWithoutOwningIt(t *testing.T) {
 		if item.RequestID != "r" {
 			continue
 		}
-		if item.ID <= 0 || item.Detail["attempt_count"] != float64(3) || item.Detail["attempt_refs"] != nil || len(item.Attempts) != 0 || item.Settlement != "" {
+		if item.ID <= 0 || item.Detail["attempt_count"] != float64(3) || item.Detail["total_attempts"] != float64(3) || item.Detail["total_retries"] != float64(2) || item.Detail["attempt_refs"] != nil || len(item.Attempts) != 0 || item.Settlement != "" {
 			t.Fatalf("compact projection: %+v", item)
+		}
+		problems, _ := item.Detail["errors"].([]any)
+		if len(problems) != 2 || item.Title != "Request succeeded" || item.Fingerprint != "fp-1" || item.AccountNameSnapshot != "acct-3" || item.Detail["group_name"] != "group-main" || item.Detail["outcome_kind"] != "context_exceeded" || item.Detail["reason"] != "HTTP 400: Too many tokens" || item.Message != "Too many tokens" || item.UpstreamStatus != nil || item.ErrorCode != "" {
+			t.Fatalf("compact retry diagnostics: %+v", item)
 		}
 		full, err := service.ListRequests(ctx, appmonitor.RequestListFilter{ID: item.ID, Limit: 1})
 		if err != nil || len(full.List) != 1 || full.HasMore || len(full.List[0].Attempts) != 3 {
@@ -108,6 +114,23 @@ func TestRequestProjectionUsesJournalWithoutOwningIt(t *testing.T) {
 	}
 	if n, err := service.ClearRequestEvents(ctx, nil); err != nil || n != 2 {
 		t.Fatalf("clear=%d %v", n, err)
+	}
+	// Verify compact fallback for rows written before total_attempts/total_retries were projected.
+	now := time.Now().UTC()
+	if _, err := db.MonitorRequestEvent.Create().
+		SetType(rm.TypeFailed).SetSeverity("warning").SetSource(rm.SourceHTTP).
+		SetHash("legacy-hash").SetTitle("Request failed").SetMessage("legacy failure").
+		SetRequestID("legacy-req").SetCreatedAt(now).SetExpiresAt(now.Add(time.Hour)).
+		SetDetail(map[string]any{"attempt_count": 2, "retry_count": 1, "stage": "execution"}).
+		Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	legacyCompact, err := service.ListRequests(ctx, appmonitor.RequestListFilter{Compact: true, RequestID: "legacy-req", Limit: 10})
+	if err != nil || len(legacyCompact.List) != 1 {
+		t.Fatalf("legacy compact list: %+v %v", legacyCompact, err)
+	}
+	if got := legacyCompact.List[0]; got.Detail["total_attempts"] != float64(2) || got.Detail["total_retries"] != float64(1) || got.Title != "Request failed" || got.Message != "legacy failure" {
+		t.Fatalf("legacy compact fallback: %+v", got)
 	}
 	var rows entsql.Rows
 	if err := db.Driver().Query(ctx, `SELECT COUNT(*) FROM routing_execution_requests r JOIN routing_execution_attempts a ON a.request_id=r.request_id WHERE r.state='settled'`, []any{}, &rows); err != nil {

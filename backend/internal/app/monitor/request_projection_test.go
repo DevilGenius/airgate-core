@@ -8,6 +8,7 @@ import (
 	"time"
 
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 func terminalFixture() rm.EventInput {
@@ -47,6 +48,54 @@ func TestTerminalProducerAllocationBudget(t *testing.T) {
 		s.traceQueuedBytes.Add(-item.Bytes)
 	}); got != 0 {
 		t.Fatalf("trace enqueue: %.1f allocs", got)
+	}
+}
+
+func TestRequestFailureDiagnosticsAreRedactedAndIndependentOfTrace(t *testing.T) {
+	e := terminalFixture()
+	e.GroupNameSnapshot = "prod-group"
+	e.Report = rm.Report{Started: true}
+	e.Type, e.HTTPStatus = rm.TypeFailed, 502
+	body := []byte(`{"status":500,"request_id":"req_test","error":{"type":"server_error","code":"broken","param":"model","message":"Retry later: Bearer fixture_secret"},"access_token":"private_token"}`)
+	d := rm.Dispatch{AccountID: "3", AccountName: "acct-3", AttemptRef: rm.AttemptRef{ID: "attempt_1", Kind: "initial"}}
+	e.Report.AppendFailure(d, execution.Request{Account: execution.Account{Platform: "openai", Type: "oauth"}, Model: "wire"}, execution.Result{}.WithUpstreamError(body))
+	s := NewService(nil, WithQueueSize(1))
+	s.RecordRequest(t.Context(), e)
+	row := s.normalizeRequestInput((<-s.queue).Request)
+	problems, _ := row.Detail["errors"].([]rm.AttemptError)
+	if len(problems) != 1 || problems[0].Code != "broken" || problems[0].Param != "model" || problems[0].RequestID != "req_test" || problems[0].AttemptID != "attempt_1" || row.UpstreamStatus == nil || *row.UpstreamStatus != 500 {
+		t.Fatalf("missing error fields: %+v", row)
+	}
+	if row.Title != "Request failed" || row.AccountNameSnapshot != "acct-3" || row.Detail["group_name"] != "prod-group" || row.Detail["total_attempts"] != 1 || row.Detail["total_retries"] != 0 || row.Detail["outcome_kind"] != "" && row.Detail["outcome_kind"] != problems[0].Class {
+		t.Fatalf("missing table adapter fields: %+v", row)
+	}
+	reason, _ := row.Detail["reason"].(string)
+	if !strings.Contains(reason, "Retry later: Bearer [REDACTED]") {
+		t.Fatalf("unexpected detail reason: %q", reason)
+	}
+	data, err := json.Marshal(row.Detail)
+	if err != nil || strings.Contains(string(data), "fixture_secret") || strings.Contains(string(data), "private_token") || row.Message != "Retry later: Bearer [REDACTED]" {
+		t.Fatalf("unexpected projection: %s %q %v", data, row.Message, err)
+	}
+	if !strings.Contains(e.Report.Errors[0].Message, "fixture_secret") {
+		t.Fatal("worker mutated original error")
+	}
+}
+
+func TestMonitorPreservesProviderReasons(t *testing.T) {
+	const effort = `gpt-6.2-astra does not support reasoning effort "none"; use low, medium, high, xhigh or max`
+	s := NewService(nil, WithQueueSize(1))
+	for _, tc := range []struct{ body, want string }{
+		{`{"type":"error","error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`, "The usage limit has been reached"},
+		{`{"type":"response.failed","response":{"error":{"type":"invalid_request_error","message":"gpt-6.2-astra does not support reasoning effort \"none\"; use low, medium, high, xhigh or max"}}}`, effort},
+		{`{"error":"invalid_request_error","message":"The usage limit has been reached"}`, "The usage limit has been reached"},
+		{`{"error":{"code":"invalid_effort"},"message":"Not supported"}`, "Not supported"},
+	} {
+		e := rm.EventInput{Type: rm.TypeFailed}
+		e.Report.AppendFailure(rm.Dispatch{AttemptRef: rm.AttemptRef{ID: "a"}}, execution.Request{}, execution.HTTPFailure(400, nil).WithUpstreamError([]byte(tc.body)))
+		if got := s.normalizeRequestInput(e).Message; got != tc.want {
+			t.Fatalf("monitor reason = %q, want %q", got, tc.want)
+		}
 	}
 }
 

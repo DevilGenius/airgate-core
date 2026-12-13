@@ -12,6 +12,40 @@ import (
 	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
+func TestOAuthFailureReportsWithoutCredentialVerdict(t *testing.T) {
+	s := NewScheduler(nil, nil)
+	recorder := &captureMonitorRecorder{}
+	s.SetMonitorRecorder(recorder)
+	cause := execution.OAuthRefreshError(401, []byte(`{"error":"invalid_grant","error_description":"Authorization expired","access_token":"private"}`), errors.New("refresh failed"))
+	result := execution.OAuthFailure("credentials unavailable", cause)
+	s.ObserveExecution(t.Context(), 12, "openai", "oauth", "wire", false, result)
+	s.ObserveExecution(t.Context(), 13, "openai", "apikey", "wire", false, result)
+	if len(recorder.events) != 1 || recorder.events[0].Message != "Authorization expired" || recorder.events[0].Detail["upstream_status"] != 401 || recorder.events[0].SubjectID != "12" {
+		t.Fatalf("events: %+v", recorder.events)
+	}
+	if _, ok := ExecutionJudgment(result, "wire"); ok {
+		t.Fatal("token refresh was classified as an upstream generation rejection")
+	}
+}
+
+func TestUsageLimitMonitorUsesMessageWithoutChangingAccountReason(t *testing.T) {
+	ctx := t.Context()
+	db := openStateMachineTestDB(t, "usage_limit_monitor")
+	s := NewScheduler(db, nil)
+	recorder := &captureMonitorRecorder{}
+	s.SetMonitorRecorder(recorder)
+	a := createStateMachineAccount(ctx, db, "usage limit", false)
+	failure := execution.HTTPFailure(429, nil).WithUpstreamError([]byte(`{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`))
+	failure.Failure.Scope = execution.ScopeAccount
+	s.ObserveExecution(ctx, a.ID, a.Platform, a.Type, "wire", false, failure)
+	if len(recorder.events) != 1 || recorder.events[0].Message != "The usage limit has been reached" || recorder.events[0].Detail["upstream_status"] != 429 {
+		t.Fatalf("events: %+v", recorder.events)
+	}
+	if got := db.Account.GetX(ctx, a.ID).ErrorMsg; got != "rate_limited (HTTP 429)" {
+		t.Fatalf("account reason changed: %q", got)
+	}
+}
+
 func TestExecutionBackoffBlocksExistingRoutingPool(t *testing.T) {
 	ctx := t.Context()
 	db := openStateMachineTestDB(t, "execution_feedback")
@@ -24,7 +58,9 @@ func TestExecutionBackoffBlocksExistingRoutingPool(t *testing.T) {
 		_, err := s.SelectRoutingPool(ctx, pools)
 		return err
 	}
-	observe := func(result execution.Result) { s.ObserveExecution(ctx, a.ID, a.Platform, "wire", false, result) }
+	observe := func(result execution.Result) {
+		s.ObserveExecution(ctx, a.ID, a.Platform, a.Type, "wire", false, result)
+	}
 	failure := execution.HTTPFailure(503, nil)
 	failure.Failure.Message = "do not expose this upstream text"
 	observe(failure)
@@ -68,7 +104,7 @@ func TestExecutionCredentialSignals(t *testing.T) {
 		a := createStateMachineAccount(ctx, db, http.StatusText(code), true)
 		result := execution.HTTPFailure(code, http.Header{"Retry-After": {"13"}})
 		result.Evidence = execution.NotSent // failed WebSocket upgrade
-		observe := func() { s.ObserveExecution(ctx, a.ID, a.Platform, "wire", true, result) }
+		observe := func() { s.ObserveExecution(ctx, a.ID, a.Platform, a.Type, "wire", true, result) }
 		observe()
 		switch code {
 		case 401:
@@ -95,13 +131,13 @@ func TestExecutionCredentialSignals(t *testing.T) {
 	s.SetFamilyTransientBackoffPolicy(FamilyTransientBackoffPolicy{Seconds: 9})
 	overloaded := execution.HTTPFailure(502, nil)
 	overloaded.Failure.Scope = execution.ScopeModelFamily
-	s.ObserveExecution(ctx, a.ID, a.Platform, "wire", false, overloaded)
+	s.ObserveExecution(ctx, a.ID, a.Platform, a.Type, "wire", false, overloaded)
 	if len(publisher.cooldownAccountIDs) != 2 || publisher.cooldownAccountIDs[1] != a.ID || db.Account.GetX(ctx, a.ID).State != account.StateActive {
 		t.Fatal("family overload did not follow configured cooldown")
 	}
 	quota := execution.HTTPFailure(403, nil)
 	quota.Failure.Class = execution.QuotaExhausted
-	s.ObserveExecution(ctx, a.ID, a.Platform, "wire", false, quota)
+	s.ObserveExecution(ctx, a.ID, a.Platform, a.Type, "wire", false, quota)
 	if db.Account.GetX(ctx, a.ID).State != account.StateDisabled {
 		t.Fatal("explicit quota exhaustion was treated as ordinary 403")
 	}
