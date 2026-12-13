@@ -14,14 +14,13 @@ type CompiledResolver struct {
 }
 
 type compiledRule struct {
-	id                    string
-	when                  compiledWhen
-	stripSuffix           string
-	operation             string
-	timeoutProfile        string
-	contextWindowFallback string
-	gate                  sdk.DispatchGate
-	candidates            []sdk.DispatchCandidate
+	id             string
+	when           compiledWhen
+	stripSuffix    string
+	operation      string
+	timeoutProfile string
+	gate           sdk.DispatchGate
+	candidates     []sdk.DispatchCandidate
 }
 
 type compiledWhen struct {
@@ -86,14 +85,13 @@ func Compile(dsl sdk.DispatchDSL) *CompiledResolver {
 			continue
 		}
 		rules = append(rules, compiledRule{
-			id:                    strings.TrimSpace(rule.ID),
-			when:                  compileWhen(rule.When),
-			stripSuffix:           strings.TrimSpace(rule.Model.StripSuffix),
-			operation:             strings.TrimSpace(rule.Operation),
-			timeoutProfile:        strings.TrimSpace(rule.TimeoutProfile),
-			gate:                  rule.Gate,
-			contextWindowFallback: strings.TrimSpace(rule.ContextWindowFallback),
-			candidates:            append([]sdk.DispatchCandidate(nil), rule.Candidates...),
+			id:             strings.TrimSpace(rule.ID),
+			when:           compileWhen(rule.When),
+			stripSuffix:    strings.TrimSpace(rule.Model.StripSuffix),
+			operation:      strings.TrimSpace(rule.Operation),
+			timeoutProfile: strings.TrimSpace(rule.TimeoutProfile),
+			gate:           rule.Gate,
+			candidates:     append([]sdk.DispatchCandidate(nil), rule.Candidates...),
 		})
 	}
 	if len(rules) == 0 {
@@ -136,10 +134,29 @@ func ResolveDispatchPlans(platform string, groupResolver *CompiledResolver, meth
 
 // ResolveDispatchPlans 用编译后的 resolver 解析一次请求。
 func (r *CompiledResolver) ResolveDispatchPlans(method, path, clientModel string) []sdk.DispatchPlan {
-	if rule := r.matchRule(method, path, clientModel); rule != nil {
-		return rule.renderPlans(clientModel)
+	if r == nil {
+		return nil
+	}
+	method = strings.ToUpper(strings.TrimSpace(method))
+	path = forwardpath.Normalize(path)
+	clientModel = strings.TrimSpace(clientModel)
+	for _, rule := range r.rules {
+		if rule.when.matches(method, path, clientModel) {
+			if plans := rule.renderPlans(clientModel); len(plans) != 0 {
+				return plans
+			}
+		}
 	}
 	return nil
+}
+
+func (r compiledRule) baseModel(clientModel string) string {
+	clientModel = strings.TrimSpace(clientModel)
+	suffix := strings.TrimSpace(r.stripSuffix)
+	if suffix != "" && strings.HasSuffix(strings.ToLower(clientModel), strings.ToLower(suffix)) && len(clientModel) > len(suffix) {
+		return strings.TrimSpace(clientModel[:len(clientModel)-len(suffix)])
+	}
+	return clientModel
 }
 
 func compileWhen(when sdk.DispatchWhen) compiledWhen {

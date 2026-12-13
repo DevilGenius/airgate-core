@@ -3,7 +3,6 @@ package plugin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 
@@ -57,7 +56,7 @@ func (m *Manager) DiscoverExecution(ctx context.Context, catalog routingbundle.C
 	if err != nil {
 		return nil, nil, err
 	}
-	descriptions, executors, err := discoverExecutionDescriptions(ctx, candidates, false)
+	descriptions, executors, err := discoverExecutionDescriptions(ctx, candidates)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -75,7 +74,7 @@ func (m *Manager) DiscoverExecution(ctx context.Context, catalog routingbundle.C
 	if err != nil {
 		return nil, nil, err
 	}
-	meters, _, err := discoverExecutionDescriptions(ctx, sources, true)
+	meters, _, err := discoverExecutionDescriptions(ctx, sources)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,14 +104,11 @@ func (m *Manager) executionCandidates(platforms []string) (map[string]execution.
 	return instances, nil
 }
 
-func discoverExecutionDescriptions(ctx context.Context, candidates map[string]execution.Executor, optional bool) (map[string]execution.Description, map[string]execution.Executor, error) {
+func discoverExecutionDescriptions(ctx context.Context, candidates map[string]execution.Executor) (map[string]execution.Description, map[string]execution.Executor, error) {
 	descriptions := make(map[string]execution.Description, len(candidates))
 	executors := make(map[string]execution.Executor, len(candidates))
 	for platform, executor := range candidates {
 		d, err := executor.Describe(ctx)
-		if optional && errors.Is(err, execution.ErrNotImplemented) {
-			continue
-		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("platform %s handshake: %w", platform, err)
 		}
@@ -160,7 +156,7 @@ func (inst *PluginInstance) Describe(ctx context.Context) (execution.Description
 
 func (inst *PluginInstance) Execute(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
 	notSent := execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient}}
-	// Unlike the old Forward wrapper, do not Acquire() a replacement process.
+	// Never acquire a replacement process for an already authorized attempt.
 	// The resolver selected this generation and its verified capabilities.
 	if !inst.acquireRequest() {
 		notSent.Failure.Message = errPluginInstanceDraining.Error()

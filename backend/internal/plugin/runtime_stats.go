@@ -13,7 +13,6 @@ type runtimeCacheStatsResponse struct {
 	PromptRejection  runtimeCacheStatsItem `json:"prompt_rejection"`
 	ImageRejection   runtimeCacheStatsItem `json:"image_rejection"`
 	EncryptedContent runtimeCacheStatsItem `json:"encrypted_content"`
-	ContextWindow    runtimeCacheStatsItem `json:"context_window"`
 }
 
 type runtimeCacheStatsItem struct {
@@ -30,27 +29,31 @@ func (m *Manager) RuntimeCacheStats(ctx context.Context) (
 	cyberRejectionSize, cyberRejectionCapacity,
 	promptRejectionSize, promptRejectionCapacity,
 	imageRejectionSize, imageRejectionCapacity,
-	encryptedContentSize, encryptedContentCapacity,
-	contextWindowSize, contextWindowCapacity int,
+	encryptedContentSize, encryptedContentCapacity int,
 	err error,
 ) {
 	if m == nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, fmt.Errorf("plugin manager is unavailable")
+		err = fmt.Errorf("plugin manager is unavailable")
+		return
 	}
 	inst := m.GetPluginByPlatform("openai")
 	if inst == nil || inst.Gateway == nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, fmt.Errorf("openai gateway is unavailable")
+		err = fmt.Errorf("openai gateway is unavailable")
+		return
 	}
 	status, _, body, err := inst.HandleHTTPRequest(ctx, http.MethodGet, runtimeHashPath, "", nil, nil)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, fmt.Errorf("query openai runtime cache stats: %w", err)
+		err = fmt.Errorf("query openai runtime cache stats: %w", err)
+		return
 	}
 	if status != http.StatusOK {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, fmt.Errorf("query openai runtime cache stats: status %d", status)
+		err = fmt.Errorf("query openai runtime cache stats: status %d", status)
+		return
 	}
 	var stats runtimeCacheStatsResponse
-	if err := json.Unmarshal(body, &stats); err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, fmt.Errorf("decode openai runtime cache stats: %w", err)
+	if err = json.Unmarshal(body, &stats); err != nil {
+		err = fmt.Errorf("decode openai runtime cache stats: %w", err)
+		return
 	}
 	return stats.TextRejection.Size, stats.TextRejection.Capacity,
 		stats.TextRejection.CybersecurityRisk, stats.TextRejection.InvalidPrompt,
@@ -58,6 +61,5 @@ func (m *Manager) RuntimeCacheStats(ctx context.Context) (
 		stats.PromptRejection.Size, stats.PromptRejection.Capacity,
 		stats.ImageRejection.Size, stats.ImageRejection.Capacity,
 		stats.EncryptedContent.Size, stats.EncryptedContent.Capacity,
-		stats.ContextWindow.Size, stats.ContextWindow.Capacity,
 		nil
 }

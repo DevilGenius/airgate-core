@@ -12,7 +12,7 @@ import (
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
-// ForwardUsageBilling is Core's shared settlement path for internal and Host calls.
+// ForwardUsageBilling handles account diagnostics. User generation uses the routing journal.
 type ForwardUsageBilling struct {
 	calculator *billing.Calculator
 	recorder   *billing.Recorder

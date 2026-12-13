@@ -15,7 +15,7 @@ type usageSettlement struct {
 	Metadata map[string]string
 }
 
-// Diagnostics using Forward cannot supply overrides or impersonate the root
+// Diagnostic usage cannot supply overrides or impersonate the root
 // journal. Billable generation goes through attempt.Runner and DurableJournal.
 func settleUsage(calculator *billing.Calculator, usage *sdk.Usage, rates usageSettlementRates) usageSettlement {
 	snapshot := usageSnapshotFromSDK(usage)

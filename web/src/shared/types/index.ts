@@ -1276,8 +1276,6 @@ export interface MonitorRuntimeProcessResp {
   image_rejection_cache_cap: number;
   encrypted_content_cache_len: number;
   encrypted_content_cache_cap: number;
-  context_window_cache_len: number;
-  context_window_cache_cap: number;
 }
 
 // ==================== Setup ====================

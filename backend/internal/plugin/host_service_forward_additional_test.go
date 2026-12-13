@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,10 +18,18 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/testdb"
+	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/metering"
+	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
-func TestHostServiceSchedulerProbeAndForwardRuntime(t *testing.T) {
+func testExecutionDescription() execution.Description {
+	return execution.Description{ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{generation.TokenMeter("chat")}, Templates: []execution.Template{{ID: "api", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "chat", Operation: "generate", Transport: "http"}, HTTPPaths: generation.HTTPPaths("chat"), MeterScheme: generation.ChatTokens, MeterVersion: 1}}}}}
+}
+
+func TestHostServiceSchedulerProbeRuntime(t *testing.T) {
 	ctx := context.Background()
 	restoreRouteGraph := routegraph.SetSnapshotForTesting(nil)
 	t.Cleanup(restoreRouteGraph)
@@ -56,40 +65,12 @@ func TestHostServiceSchedulerProbeAndForwardRuntime(t *testing.T) {
 	client, cleanup := newGatewayRuntimeClient(t, &pluginRuntimeGateway{
 		id:       "gateway-openai",
 		platform: "openai",
-		forward: func(_ context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
+		execute: func(_ context.Context, req execution.Request, _ execution.Sink) (execution.Result, error) {
 			forwardCalls++
-			if req.Account == nil || req.Account.ID != int64(account.ID) {
-				t.Fatalf("gateway account = %+v", req.Account)
+			if req.Account.ID != strconv.Itoa(account.ID) || req.Model != "gpt-4.1" || req.Protocol != "chat" {
+				t.Error("unexpected probe target")
 			}
-			if req.Model != "gpt-4.1" {
-				t.Fatalf("gateway model = %q", req.Model)
-			}
-			if forwardCalls == 3 {
-				return sdk.ForwardOutcome{
-					Kind:   sdk.OutcomeClientError,
-					Reason: "bad request",
-					Upstream: sdk.UpstreamResponse{
-						StatusCode: http.StatusBadRequest,
-						Headers:    http.Header{"Content-Type": {"application/json"}},
-						Body:       []byte(`{"error":"bad"}`),
-					},
-				}, nil
-			}
-			return sdk.ForwardOutcome{
-				Kind: sdk.OutcomeSuccess,
-				Upstream: sdk.UpstreamResponse{
-					StatusCode: http.StatusAccepted,
-					Headers:    http.Header{"X-Gateway": {"runtime"}},
-					Body:       []byte(`{"ok":true}`),
-				},
-				Usage: &sdk.Usage{
-					Model:        "gpt-4.1",
-					InputTokens:  3,
-					OutputTokens: 5,
-					InputCost:    0.01,
-					OutputCost:   0.02,
-				},
-			}, nil
+			return execution.Result{Status: execution.Completed, Evidence: execution.Executed}, nil
 		},
 	})
 	defer cleanup()
@@ -174,32 +155,8 @@ func TestHostServiceSchedulerProbeAndForwardRuntime(t *testing.T) {
 		t.Fatalf("hostForwardRoutes platform header routes=%+v email=%q err=%v", routes, email, err)
 	}
 
-	forward, err := host.forward(ctx, hostForwardRequest{
-		UserID:  int64(user.ID),
-		GroupID: int64(group.ID),
-		Model:   "gpt-4.1",
-		Method:  http.MethodPost,
-		Path:    "/v1/chat/completions",
-		Headers: map[string]interface{}{"Content-Type": "application/json"},
-		Body:    map[string]interface{}{"messages": []map[string]string{{"role": "user", "content": "hi"}}},
-	})
-	if err != nil || forward["status_code"] != http.StatusAccepted || !strings.Contains(forward["body"].(string), `"ok":true`) {
-		t.Fatalf("host forward success = %+v, %v", forward, err)
-	}
-	if forward["usage"] == nil {
-		t.Fatalf("host forward should include usage: %+v", forward)
-	}
-
-	clientErr, err := host.forward(ctx, hostForwardRequest{
-		UserID:  int64(user.ID),
-		GroupID: int64(group.ID),
-		Model:   "gpt-4.1",
-		Method:  http.MethodPost,
-		Path:    "/v1/chat/completions",
-		Body:    map[string]interface{}{"messages": []map[string]string{{"role": "user", "content": "bad"}}},
-	})
-	if err != nil || clientErr["status_code"] != http.StatusBadRequest || !strings.Contains(clientErr["body"].(string), `"bad"`) {
-		t.Fatalf("host forward client error payload = %+v, %v", clientErr, err)
+	if forwardCalls != 1 {
+		t.Fatalf("probe sends=%d", forwardCalls)
 	}
 }
 

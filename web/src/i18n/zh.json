@@ -942,7 +942,6 @@
     "runtime_prompt_rejection_cache": "Prompt 拒绝",
     "runtime_image_rejection_cache": "图片拒绝",
     "runtime_encrypted_content_cache": "无效密文",
-    "runtime_context_window_cache": "上下文路由",
     "runtime_stale": "旧数据",
     "runtime_ok": "正常",
     "runtime_down": "异常",

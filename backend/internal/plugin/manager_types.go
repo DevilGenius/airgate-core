@@ -62,18 +62,6 @@ type PluginInstance struct {
 
 var errPluginInstanceDraining = errors.New("plugin instance is reloading or stopping")
 
-func (inst *PluginInstance) Forward(ctx context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-	current, release, err := inst.Acquire()
-	if err != nil {
-		return sdk.ForwardOutcome{}, err
-	}
-	defer release()
-	if current.Gateway == nil {
-		return sdk.ForwardOutcome{}, errors.New("plugin gateway is not available")
-	}
-	return current.Gateway.Forward(ctx, req)
-}
-
 func (inst *PluginInstance) acquireRequest() bool {
 	if inst == nil {
 		return false

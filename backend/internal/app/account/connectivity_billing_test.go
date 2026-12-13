@@ -9,6 +9,8 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
+	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/metering"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -59,15 +61,16 @@ func TestConnectivityUsageSettlement(t *testing.T) {
 					}
 					return 200, nil, []byte(`{"enabled":false}`), nil
 				},
-				forward: func(context.Context, *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
+				execute: func(context.Context, execution.Request, execution.Sink) (execution.Result, error) {
 					calls++
-					outcome := sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess, Usage: &sdk.Usage{InputCost: 1}}
+					outcome := execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: &metering.Measurement{Scheme: "openai.api.tokens", Version: 1, Items: []metering.Item{{Dimensions: map[string]string{"input": "7"}}}}}
 					if name == "cancelled-before-usage" {
 						cancel()
-						return sdk.ForwardOutcome{Kind: sdk.OutcomeStreamAborted}, context.Canceled
+						return execution.Result{}, context.Canceled
 					}
 					if name == "cancelled-during-settlement" {
-						outcome.Kind = sdk.OutcomeStreamAborted
+						outcome.Status = execution.Failed
+						outcome.Failure = &execution.Failure{Class: execution.Transient}
 					}
 					if name == "no-usage" {
 						outcome.Usage = nil
@@ -78,7 +81,7 @@ func TestConnectivityUsageSettlement(t *testing.T) {
 			defer runtime.cleanup()
 			service := NewService(stubRepository{
 				findByID: func(context.Context, int, LoadOptions) (Account, error) {
-					return Account{ID: 11, Platform: "openai", RateMultiplier: 0.5}, nil
+					return Account{ID: 11, Platform: "openai", Type: "apikey", RateMultiplier: 0.5}, nil
 				},
 				update: func(context.Context, int, UpdateInput) (Account, error) { return Account{ID: 11}, nil },
 			}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, nil)

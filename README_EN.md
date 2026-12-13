@@ -347,10 +347,10 @@ See `make help` for more commands.
 **Request lifecycle:**
 
 ```text
-User request ──► Core auth ──► Core picks account ──► Plugin.Forward() ──► Upstream AI API
+User request ──► Core auth ──► Route and account ──► Plugin.Execute() ──► Upstream AI API
                                                           │
                                                           ▼
-                                                    ForwardResult
+                                                    execution.Result
                                                   ┌──────┴──────┐
                                               Token usage   Account status
                                               Core bills    Core updates account

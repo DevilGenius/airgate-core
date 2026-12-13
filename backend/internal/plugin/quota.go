@@ -14,7 +14,6 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/forwardpath"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 // checkBalance 执行请求进入业务逻辑前的最后一道准入：余额预检。
@@ -324,39 +323,4 @@ func capacityPoolKeyForState(state *forwardState) scheduler.CapacityPoolKey {
 	}
 	family := scheduler.ModelFamily(platform, state.modelForScheduling())
 	return scheduler.NewCapacityPoolKey(groupID, platform, family)
-}
-
-// forwardMetadataOnly 处理只读元信息请求（/v1/models 等）。
-// 插件本地合成响应，不需要账号、不计费、不走 middleware / failover。
-func (f *Forwarder) forwardMetadataOnly(c *gin.Context, state *forwardState) {
-	req := &sdk.ForwardRequest{
-		// Account 留空：插件对 metadata 路径的判断发生在访问 account 之前
-		Account:         &sdk.Account{Platform: state.requestedPlatform},
-		Body:            state.body,
-		Headers:         buildHeaders(c.Request.Header, state.keyInfo),
-		Model:           state.model,
-		DispatchPlan:    state.dispatchPlan,
-		Stream:          false,
-		TraceFinalError: state.trace != nil,
-	}
-	req.Headers.Set("X-Forwarded-Path", state.requestPath)
-	req.Headers.Set("X-Forwarded-Method", requestTransportMethod(c.Request))
-	if qs := c.Request.URL.RawQuery; qs != "" {
-		req.Headers.Set("X-Forwarded-Query", qs)
-	}
-
-	outcome, err := state.plugin.Forward(c.Request.Context(), req)
-	if state.trace != nil {
-		state.trace.addFailedAttempt(1, state, forwardExecution{outcome: outcome, err: err, duration: time.Since(state.startedAt)})
-	}
-	if err != nil {
-		slog.Error("metadata 请求插件失败", "plugin", state.plugin.Name, "path", state.requestPath, "error", err)
-		openAIError(c, http.StatusBadGateway, "server_error", "upstream_error", "metadata 请求插件失败")
-		return
-	}
-	if len(outcome.Upstream.Body) == 0 {
-		openAIError(c, http.StatusBadGateway, "server_error", "upstream_error", "metadata 请求插件返回空响应")
-		return
-	}
-	writeUpstream(c, outcome.Upstream)
 }

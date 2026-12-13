@@ -69,8 +69,7 @@ type RuntimeCacheStatsReader interface {
 		cyberRejectionSize, cyberRejectionCapacity,
 		promptRejectionSize, promptRejectionCapacity,
 		imageRejectionSize, imageRejectionCapacity,
-		encryptedContentSize, encryptedContentCapacity,
-		contextWindowSize, contextWindowCapacity int,
+		encryptedContentSize, encryptedContentCapacity int,
 		err error,
 	)
 }
@@ -191,8 +190,6 @@ type RuntimeProcessStats struct {
 	ImageRejectionCap                 int      `json:"image_rejection_cache_cap"`
 	EncryptedContentLen               int      `json:"encrypted_content_cache_len"`
 	EncryptedContentCap               int      `json:"encrypted_content_cache_cap"`
-	ContextWindowLen                  int      `json:"context_window_cache_len"`
-	ContextWindowCap                  int      `json:"context_window_cache_cap"`
 }
 
 // NewRuntimeSampler creates a runtime sampler. A nil dependency simply yields
@@ -631,7 +628,6 @@ func (s *RuntimeSampler) sampleProcess(parent context.Context) RuntimeProcessSta
 	promptRejectionLen, promptRejectionCap := 0, 0
 	imageRejectionLen, imageRejectionCap := 0, 0
 	encryptedContentLen, encryptedContentCap := 0, 0
-	contextWindowLen, contextWindowCap := 0, 0
 	if s.runtimeCache != nil {
 		ctx, cancel := context.WithTimeout(parent, defaultRuntimeCacheTimeout)
 		textSize, textCapacity,
@@ -640,7 +636,6 @@ func (s *RuntimeSampler) sampleProcess(parent context.Context) RuntimeProcessSta
 			promptSize, promptCapacity,
 			imageSize, imageCapacity,
 			encryptedSize, encryptedCapacity,
-			contextSize, contextCapacity,
 			err := s.runtimeCache.RuntimeCacheStats(ctx)
 		cancel()
 		if err == nil {
@@ -656,8 +651,6 @@ func (s *RuntimeSampler) sampleProcess(parent context.Context) RuntimeProcessSta
 			imageRejectionCap = imageCapacity
 			encryptedContentLen = encryptedSize
 			encryptedContentCap = encryptedCapacity
-			contextWindowLen = contextSize
-			contextWindowCap = contextCapacity
 		}
 	}
 	return RuntimeProcessStats{
@@ -687,8 +680,6 @@ func (s *RuntimeSampler) sampleProcess(parent context.Context) RuntimeProcessSta
 		ImageRejectionCap:                 imageRejectionCap,
 		EncryptedContentLen:               encryptedContentLen,
 		EncryptedContentCap:               encryptedContentCap,
-		ContextWindowLen:                  contextWindowLen,
-		ContextWindowCap:                  contextWindowCap,
 	}
 }
 

@@ -697,36 +697,6 @@ func (f *Forwarder) matchPlugin(c *gin.Context, keyInfo *auth.APIKeyInfo, platfo
 	return inst
 }
 
-// buildPluginRequest 组装给插件的 sdk.ForwardRequest。流式场景会带上 Writer。
-func buildPluginRequest(c *gin.Context, state *forwardState) *sdk.ForwardRequest {
-	headers := buildHeaders(c.Request.Header, state.keyInfo)
-	if state.continuationRecoveryApplied {
-		removePreviousResponseIDHeaders(headers)
-		headers.Set("X-Airgate-Continuation-Recovery", "drop_previous_response_id")
-	}
-	// 路径和方法显式塞进 header：sdk.ForwardRequest 里没有这两字段，
-	// 插件侧 extractForwardedPath 会优先读取这对 header。
-	headers.Set("X-Forwarded-Path", state.requestPath)
-	headers.Set("X-Forwarded-Method", requestTransportMethod(c.Request))
-	if qs := c.Request.URL.RawQuery; qs != "" {
-		headers.Set("X-Forwarded-Query", qs)
-	}
-
-	req := &sdk.ForwardRequest{
-		Account:         buildSDKAccount(state.account),
-		Body:            state.body,
-		Headers:         headers,
-		Model:           state.model,
-		DispatchPlan:    state.dispatchPlan,
-		Stream:          state.stream,
-		TraceFinalError: state.trace != nil,
-	}
-	if state.realtime {
-		req.Writer = c.Writer
-	}
-	return req
-}
-
 func removePreviousResponseIDHeaders(headers http.Header) {
 	headers.Del("x-openai-previous-response-id")
 	headers.Del("OpenAI-Previous-Response-ID")

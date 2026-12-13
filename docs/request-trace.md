@@ -12,15 +12,13 @@ Trace 开关沿用最终失败请求诊断语义，不是保存所有成功请�
 
 ## SDK 采集器
 
-每次 `Forward` 入口调用 `requesttrace.Start(ctx, req.TraceFinalError)`，出口在所有结果策略之后调用 `capture.Finish(&outcome, err)`。应使用闭包 defer，以读取最终的 outcome 和 err。
+`requesttrace.Start` 和 `capture.Finish` 是内部 HTTP 采集工具。生成请求通过 `execution.Executor` 传递，`execution.Request` 不含原始诊断开关，`execution.Result` 不传输请求或响应快照。以下采集规则只适用于显式接入采集器的内部链路。
 
 只有主模型转发使用 `buildForwardHTTPClient` 包装 `requesttrace.Transport`。采集器从当前请求的 context 获取，不绑定在共享连接池或账号对象上。普通 `buildHTTPClient` 不采集 trace；图片上传/下载、BAS 附件上传、认证请求和辅助轮询均不进入出站 trace。`imageDownloadHTTPClient` 与 imgen 客户端也不安装 trace 传输，因此 `images_web_reverse` 使用的图片辅助链路不会覆盖主请求诊断。
 
 可重放请求体在发送前读取独立 reader，保证后续修改原始缓冲区不会污染 trace。没有 `GetBody` 的 reader 使用随读采集，不预读或阻塞真实发送。响应也只随读取观察，不提前消耗 SSE、不新增读协程、不改变流关闭和取消行为。
 
 WebSocket 在统一拨号入口用 `requesttrace.WrapWebSocket` 包装。它在消息读写边界采集实际字节，普通 OAuth、图片生成与其他使用同一连接封装的模式不再手动埋点。失败握手通过 `Record` / `WrapResponse` 保存。
-
-OpenAI 插件仅在公共 `Forward` 入口读取 trace 开关，业务模式不调用专用 trace API。BAS 转换器也不再包含诊断 observer。旧的 `final_error_trace` 模块和重复脱敏实现已经移除，没有旧函数别名或双轨兼容逻辑。
 
 ## 资源与落盘边界
 

@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
 	sdkgrpc "github.com/DevilGenius/airgate-sdk/runtimego/grpc"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
@@ -29,7 +30,16 @@ import (
 type pluginRuntimeGateway struct {
 	id       string
 	platform string
-	forward  func(context.Context, *sdk.ForwardRequest) (sdk.ForwardOutcome, error)
+	execute  executionFunc
+}
+
+type executionFunc func(context.Context, execution.Request, execution.Sink) (execution.Result, error)
+
+func (p *pluginRuntimeGateway) Describe(context.Context) (execution.Description, error) {
+	return testExecutionDescription(), nil
+}
+func (p *pluginRuntimeGateway) Execute(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
+	return p.execute(ctx, req, sink)
 }
 
 func (p *pluginRuntimeGateway) Info() sdk.PluginInfo {
@@ -43,12 +53,7 @@ func (p *pluginRuntimeGateway) Models() []sdk.ModelInfo      { return nil }
 func (p *pluginRuntimeGateway) Routes() []sdk.RouteDefinition {
 	return nil
 }
-func (p *pluginRuntimeGateway) Forward(ctx context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-	if p.forward == nil {
-		return sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess}, nil
-	}
-	return p.forward(ctx, req)
-}
+
 func (p *pluginRuntimeGateway) ValidateAccount(context.Context, map[string]string) error {
 	return nil
 }
@@ -345,86 +350,6 @@ func TestExtensionProxyRuntimeTransportErrors(t *testing.T) {
 	router.ServeHTTP(recorder, req)
 	if recorder.Code != http.StatusBadGateway || !strings.Contains(recorder.Body.String(), "extension") {
 		t.Fatalf("closed stream response status=%d body=%q", recorder.Code, recorder.Body.String())
-	}
-}
-
-func TestForwardMetadataOnlyThroughGatewayRuntime(t *testing.T) {
-	var seenPath, seenMethod, seenQuery string
-	client, cleanup := newGatewayRuntimeClient(t, &pluginRuntimeGateway{
-		id:       "openai",
-		platform: "openai",
-		forward: func(_ context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-			seenPath = req.Headers.Get("X-Forwarded-Path")
-			seenMethod = req.Headers.Get("X-Forwarded-Method")
-			seenQuery = req.Headers.Get("X-Forwarded-Query")
-			if req.Account == nil || req.Account.Platform != "openai" || req.Body == nil {
-				t.Fatalf("metadata request = %+v", req)
-			}
-			return sdk.ForwardOutcome{
-				Kind: sdk.OutcomeSuccess,
-				Upstream: sdk.UpstreamResponse{
-					StatusCode: http.StatusAccepted,
-					Headers:    http.Header{"X-Plugin": {"metadata"}},
-					Body:       []byte(`{"object":"list"}`),
-				},
-			}, nil
-		},
-	})
-	defer cleanup()
-
-	forwarder := &Forwarder{}
-	c, recorder := pluginTestContext(http.MethodGet, "/v1/models?limit=1")
-	forwarder.forwardMetadataOnly(c, &forwardState{
-		requestPath:       "/v1/models",
-		requestedPlatform: "openai",
-		model:             "gpt-4.1",
-		body:              []byte(`{}`),
-		keyInfo:           &auth.APIKeyInfo{UserID: 1, KeyID: 2},
-		plugin:            &PluginInstance{Name: "openai", Platform: "openai", Gateway: client},
-	})
-	if recorder.Code != http.StatusAccepted || recorder.Body.String() != `{"object":"list"}` {
-		t.Fatalf("metadata response status=%d body=%q", recorder.Code, recorder.Body.String())
-	}
-	if recorder.Header().Get("X-Plugin") != "metadata" || seenPath != "/v1/models" || seenMethod != http.MethodGet || seenQuery != "limit=1" {
-		t.Fatalf("metadata headers response=%v seen=%q/%q/%q", recorder.Header(), seenPath, seenMethod, seenQuery)
-	}
-
-	errorClient, errorCleanup := newGatewayRuntimeClient(t, &pluginRuntimeGateway{
-		id:       "openai-error",
-		platform: "openai",
-		forward: func(context.Context, *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-			return sdk.ForwardOutcome{}, errors.New("gateway down")
-		},
-	})
-	defer errorCleanup()
-	c, recorder = pluginTestContext(http.MethodGet, "/v1/models")
-	forwarder.forwardMetadataOnly(c, &forwardState{
-		requestPath:       "/v1/models",
-		requestedPlatform: "openai",
-		keyInfo:           &auth.APIKeyInfo{},
-		plugin:            &PluginInstance{Name: "openai-error", Platform: "openai", Gateway: errorClient},
-	})
-	if recorder.Code != http.StatusBadGateway || !strings.Contains(recorder.Body.String(), "metadata") {
-		t.Fatalf("metadata error response status=%d body=%q", recorder.Code, recorder.Body.String())
-	}
-
-	emptyClient, emptyCleanup := newGatewayRuntimeClient(t, &pluginRuntimeGateway{
-		id:       "openai-empty",
-		platform: "openai",
-		forward: func(context.Context, *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-			return sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess, Upstream: sdk.UpstreamResponse{StatusCode: http.StatusOK}}, nil
-		},
-	})
-	defer emptyCleanup()
-	c, recorder = pluginTestContext(http.MethodGet, "/v1/models")
-	forwarder.forwardMetadataOnly(c, &forwardState{
-		requestPath:       "/v1/models",
-		requestedPlatform: "openai",
-		keyInfo:           &auth.APIKeyInfo{},
-		plugin:            &PluginInstance{Name: "openai-empty", Platform: "openai", Gateway: emptyClient},
-	})
-	if recorder.Code != http.StatusBadGateway || !strings.Contains(recorder.Body.String(), "空响应") {
-		t.Fatalf("metadata empty response status=%d body=%q", recorder.Code, recorder.Body.String())
 	}
 }
 

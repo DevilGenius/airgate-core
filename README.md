@@ -348,10 +348,10 @@ make dev       # 启动前后端开发服务器
 **请求生命周期**：
 
 ```text
-用户请求 ──► Core 鉴权 ──► Core 选账号 ──► Plugin.Forward() ──► 上游 AI API
+用户请求 ──► Core 鉴权 ──► 选择线路和账号 ──► Plugin.Execute() ──► 上游 AI API
                                               │
                                               ▼
-                                         ForwardResult
+                                         execution.Result
                                        ┌──────┴──────┐
                                   token 用量      账号状态反馈
                                   Core 计费       Core 更新账号

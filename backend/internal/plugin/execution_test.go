@@ -33,50 +33,41 @@ func TestDiscoverExecutionDescriptions(t *testing.T) {
 		}}}},
 	}
 	for _, tc := range []struct {
-		name      string
-		optional  bool
-		err       error
-		wantError bool
+		name string
+		err  error
 	}{
-		{"not implemented optional", true, execution.ErrNotImplemented, false},
-		{"not implemented required", false, execution.ErrNotImplemented, true},
-		{"wrapped optional", true, fmt.Errorf("describe: %w", execution.ErrNotImplemented), false},
-		{"unavailable optional", true, errors.New("connection unavailable"), true},
-		{"invalid optional", true, errors.New("invalid description"), true},
-		{"deadline optional", true, context.DeadlineExceeded, true},
+		{"missing service", execution.ErrNotImplemented},
+		{"wrapped missing service", fmt.Errorf("describe: %w", execution.ErrNotImplemented)},
+		{"unavailable", errors.New("connection unavailable")},
+		{"deadline", context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			descriptions, executors, err := discoverExecutionDescriptions(context.Background(), map[string]execution.Executor{
-				"openai": discoveryExecutor{description: d},
-				"legacy": discoveryExecutor{err: tc.err},
-			}, tc.optional)
-			if tc.wantError {
-				if err == nil || !strings.Contains(err.Error(), "platform legacy handshake") {
-					t.Fatalf("expected platform diagnostic, got %v", err)
-				}
-				return
-			}
-			if err != nil || len(descriptions) != 1 || executors["openai"] == nil || executors["legacy"] != nil {
-				t.Fatalf("unexpected discovery: %v, %v", descriptions, err)
-			}
-			discovery, err := routingbundle.NewDiscovery(descriptions)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := discovery.MeterScheme("openai.api.tokens", 1); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := discovery.MeterScheme("missing", 1); err == nil {
-				t.Fatal("missing scheme accepted")
+			_, _, err := discoverExecutionDescriptions(t.Context(), map[string]execution.Executor{"broken": discoveryExecutor{err: tc.err}})
+			if !errors.Is(err, tc.err) || !strings.Contains(err.Error(), "platform broken handshake") {
+				t.Fatalf("missing handshake error: %v", err)
 			}
 		})
 	}
+	descriptions, executors, err := discoverExecutionDescriptions(t.Context(), map[string]execution.Executor{"openai": discoveryExecutor{description: d}})
+	if err != nil || len(descriptions) != 1 || executors["openai"] == nil {
+		t.Fatal("invalid discovery", err)
+	}
+	discovery, err := routingbundle.NewDiscovery(descriptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := discovery.MeterScheme("openai.api.tokens", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := discovery.MeterScheme("missing", 1); err == nil {
+		t.Fatal("missing scheme accepted")
+	}
 }
 
-func TestDiscoverExecutionDescriptionsRejectsInvalidOptionalDescription(t *testing.T) {
+func TestDiscoverExecutionDescriptionsRejectsInvalidDescription(t *testing.T) {
 	_, _, err := discoverExecutionDescriptions(context.Background(), map[string]execution.Executor{
 		"broken": discoveryExecutor{},
-	}, true)
+	})
 	if err == nil || !strings.Contains(err.Error(), "platform broken handshake") {
 		t.Fatalf("invalid description must not be skipped: %v", err)
 	}

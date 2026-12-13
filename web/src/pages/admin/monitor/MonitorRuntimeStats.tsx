@@ -161,7 +161,6 @@ function RuntimeMetric({ label, value }: { label: string; value: string }) {
 }
 
 function RuntimeCacheDetails({
-  contextLabel,
   cyberLabel,
   encryptedLabel,
   imageLabel,
@@ -169,7 +168,6 @@ function RuntimeCacheDetails({
   runtime,
   textLabel,
 }: {
-  contextLabel: string;
   cyberLabel: string;
   encryptedLabel: string;
   imageLabel: string;
@@ -205,11 +203,6 @@ function RuntimeCacheDetails({
       <RuntimeMetric
         label={encryptedLabel}
         value={`${Math.max(0, Math.trunc(runtime?.encrypted_content_cache_len ?? 0))}/${formatCompactThousands(runtime?.encrypted_content_cache_cap)}`}
-      />
-      <DetailSeparator />
-      <RuntimeMetric
-        label={contextLabel}
-        value={`${Math.max(0, Math.trunc(runtime?.context_window_cache_len ?? 0))}/${formatCompactThousands(runtime?.context_window_cache_cap)}`}
       />
     </span>
   );
@@ -533,7 +526,6 @@ export function MonitorRuntimeStats({
             `monitor ${runtime?.monitor_queue_len ?? 0}/${runtime?.monitor_queue_cap ?? 0}`,
           ]),
           <RuntimeCacheDetails
-            contextLabel={t('monitor.runtime_context_window_cache')}
             cyberLabel={t('monitor.runtime_cyber_rejection_cache')}
             encryptedLabel={t('monitor.runtime_encrypted_content_cache')}
             imageLabel={t('monitor.runtime_image_rejection_cache')}

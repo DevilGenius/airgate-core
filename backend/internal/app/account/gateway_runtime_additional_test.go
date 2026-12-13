@@ -17,6 +17,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/metering"
+	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 	sdkgrpc "github.com/DevilGenius/airgate-sdk/runtimego/grpc"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
@@ -27,7 +31,7 @@ type accountFakeGatewayPlugin struct {
 	platform string
 	models   []sdk.ModelInfo
 
-	forward func(context.Context, *sdk.ForwardRequest) (sdk.ForwardOutcome, error)
+	execute func(context.Context, execution.Request, execution.Sink) (execution.Result, error)
 	handle  func(context.Context, string, string, string, http.Header, []byte) (int, http.Header, []byte, error)
 }
 
@@ -45,11 +49,15 @@ func (p *accountFakeGatewayPlugin) ValidateAccount(context.Context, map[string]s
 	return nil
 }
 
-func (p *accountFakeGatewayPlugin) Forward(ctx context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-	if p.forward == nil {
-		return sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess}, nil
+func (p *accountFakeGatewayPlugin) Describe(context.Context) (execution.Description, error) {
+	d := execution.Description{ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{generation.TokenMeter("chat")}}
+	for kind, id := range map[string]protocol.ID{"apikey": "chat", "oauth": "responses"} {
+		d.Templates = append(d.Templates, execution.Template{ID: kind, AccountType: kind, Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, HTTPPaths: generation.HTTPPaths(id), MeterScheme: generation.ChatTokens, MeterVersion: 1}}})
 	}
-	return p.forward(ctx, req)
+	return d, nil
+}
+func (p *accountFakeGatewayPlugin) Execute(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
+	return p.execute(ctx, req, sink)
 }
 
 func (p *accountFakeGatewayPlugin) HandleWebSocket(context.Context, sdk.WebSocketConn) (sdk.ForwardOutcome, error) {
@@ -438,29 +446,16 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 	runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{
 		platform: "openai",
 		models:   []sdk.ModelInfo{{ID: "gpt-test"}},
-		forward: func(_ context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
+		execute: func(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
 			var body struct {
-				Model string `json:"model"`
+				Model, Input string
+				Stream       bool
 			}
-			if json.Unmarshal(req.Body, &body) != nil || body.Model != "gpt-test" {
-				t.Errorf("unexpected test body model: %s", req.Body)
+			if json.Unmarshal(req.Input.Native.Body, &body) != nil || body.Model != "gpt-test" || !body.Stream || body.Input != "hi" || req.Protocol != "responses" || req.Account.ID != "11" || req.Model != "gpt-test" {
+				t.Error("unexpected probe request")
 			}
-			if wire := req.DispatchPlan.UpstreamModel(); wire != "" {
-				t.Errorf("direct test unexpectedly remapped to %q", wire)
-			}
-			if req.Account.ID != 11 || req.Model != "gpt-test" || !req.Stream || req.Headers.Get("X-Airgate-Internal") != "test" {
-				t.Fatalf("forward request = %+v headers=%v", req, req.Headers)
-			}
-			if req.Writer == nil {
-				t.Fatal("forward writer should be set")
-			}
-			req.Writer.WriteHeader(http.StatusAccepted)
-			_, _ = req.Writer.Write([]byte("streamed"))
-			return sdk.ForwardOutcome{
-				Kind:     sdk.OutcomeSuccess,
-				Usage:    &sdk.Usage{FirstEventMs: 125},
-				Duration: 480 * time.Millisecond,
-			}, nil
+			err := sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: []byte("streamed")}})
+			return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Timing: execution.Timing{FirstEventMs: 125}, Usage: &metering.Measurement{Scheme: generation.ChatTokens, Version: 1}}, err
 		},
 	})
 	defer runtime.cleanup()
@@ -489,10 +484,10 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConnectivityTest.Run() error = %v", err)
 	}
-	if timing.FirstEventMs != 125 || timing.DurationMs != 480 {
+	if timing.FirstEventMs != 125 || timing.DurationMs < 0 {
 		t.Fatalf("ConnectivityTest timing = %+v", timing)
 	}
-	if rr.Code != http.StatusAccepted || rr.Body.String() != "streamed" {
+	if rr.Code != http.StatusOK || rr.Body.String() != "streamed" {
 		t.Fatalf("recorder code=%d body=%q", rr.Code, rr.Body.String())
 	}
 	if len(stateWriter.accountTestOutcomes) != 1 || stateWriter.accountTestOutcomes[0].accountID != 11 ||
@@ -507,11 +502,8 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 	runtime = newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{
 		platform: "openai",
 		models:   []sdk.ModelInfo{{ID: "gpt-test"}},
-		forward: func(context.Context, *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-			return sdk.ForwardOutcome{
-				Kind:     sdk.OutcomeClientError,
-				Upstream: sdk.UpstreamResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"message":"bad model"}}`)},
-			}, nil
+		execute: func(context.Context, execution.Request, execution.Sink) (execution.Result, error) {
+			return execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.InvalidRequest, HTTPStatus: 400, Message: "bad model"}}, nil
 		},
 	})
 	defer runtime.cleanup()

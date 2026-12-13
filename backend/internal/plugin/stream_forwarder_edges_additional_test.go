@@ -22,62 +22,6 @@ import (
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
-func TestHostStreamWritersBufferAndCommit(t *testing.T) {
-	stream := &captureHostInvokeStream{ctx: context.Background()}
-	writer := &hostStreamWriter{stream: stream}
-	writer.Header().Set("X-Test", "yes")
-
-	n, err := writer.Write([]byte("hello"))
-	if err != nil || n != 5 {
-		t.Fatalf("hostStreamWriter.Write() = %d, %v", n, err)
-	}
-	if n, err := writer.Write(nil); err != nil || n != 0 {
-		t.Fatalf("hostStreamWriter.Write(nil) = %d, %v", n, err)
-	}
-	writer.WriteHeader(http.StatusCreated)
-	writer.Flush()
-	if len(stream.sent) != 2 || stream.sent[0].Event != "headers" || stream.sent[1].Event != "chunk" {
-		t.Fatalf("host stream frames = %+v", stream.sent)
-	}
-
-	stream = &captureHostInvokeStream{ctx: context.Background()}
-	target := &hostStreamWriter{stream: stream}
-	failover := &failoverStreamWriter{target: target}
-	failover.Header().Set("X-Buffered", "yes")
-	if n, err := failover.Write([]byte("buffered")); err != nil || n != len("buffered") {
-		t.Fatalf("failover Write() = %d, %v", n, err)
-	}
-	if len(stream.sent) != 0 {
-		t.Fatalf("buffered writer sent frames before commit: %+v", stream.sent)
-	}
-	failover.WriteHeader(http.StatusOK)
-	if !failover.committed || len(stream.sent) != 2 {
-		t.Fatalf("failover committed=%v frames=%+v", failover.committed, stream.sent)
-	}
-	if _, err := failover.Write([]byte("after")); err != nil {
-		t.Fatalf("committed failover Write() error = %v", err)
-	}
-	failover.Flush()
-	if len(stream.sent) != 3 {
-		t.Fatalf("committed frames = %+v", stream.sent)
-	}
-
-	stream = &captureHostInvokeStream{ctx: context.Background()}
-	errorTarget := &hostStreamWriter{stream: stream}
-	errorFailover := &failoverStreamWriter{target: errorTarget}
-	errorFailover.Header().Set("X-Error", "yes")
-	_, _ = errorFailover.Write([]byte("error body"))
-	errorFailover.WriteHeader(http.StatusBadGateway)
-	if errorFailover.committed || len(stream.sent) != 0 {
-		t.Fatalf("error failover should stay buffered, committed=%v frames=%+v", errorFailover.committed, stream.sent)
-	}
-	errorFailover.flush()
-	if !errorFailover.committed || len(stream.sent) != 2 {
-		t.Fatalf("manual flush committed=%v frames=%+v", errorFailover.committed, stream.sent)
-	}
-	errorFailover.flush()
-}
-
 func TestHostInvokeStreamValidation(t *testing.T) {
 	handle := (&HostService{}).NewPluginHandle("plugin")
 	handle.SetCapabilities(map[sdk.Capability]bool{sdk.CapabilityHostInvoke: true})

@@ -35,7 +35,6 @@ type forwardState struct {
 	previousResponseID          string
 	requireContinuationAffinity bool
 	continuationRecoveryApplied bool
-	modelReroutes               int
 
 	// 归一化后的原始请求推理强度快照；上游限制、重试和插件结果不得覆盖。
 	reasoningEffort string
@@ -49,7 +48,7 @@ type forwardState struct {
 	trace   *requestTraceSession
 }
 
-// forwardExecution 一次 plugin.Forward 调用的结果。
+// forwardExecution 汇总单次请求的状态、错误和耗时。
 // err 仅表示"插件自身崩了"；业务判决全在 outcome.Kind。
 type forwardExecution struct {
 	outcome  sdk.ForwardOutcome

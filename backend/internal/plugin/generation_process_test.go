@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/protocol"
 	sdkgrpc "github.com/DevilGenius/airgate-sdk/runtimego/grpc"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
@@ -63,29 +65,41 @@ func (g *generationFixture) Start(ctx context.Context) error {
 func (g *generationFixture) GetWebAssets() map[string][]byte {
 	return map[string][]byte{"index.js": []byte(g.version)}
 }
-func (g *generationFixture) Forward(ctx context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-	if _, err := fmt.Fprint(req.Writer, g.version+":start\n"); err != nil {
-		return sdk.ForwardOutcome{}, err
+func (g *generationFixture) Execute(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
+	emit := func(part string) error {
+		return sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: []byte(g.version + part)}})
 	}
-	if f, ok := req.Writer.(http.Flusher); ok {
-		f.Flush()
+	if err := emit(":start\n"); err != nil {
+		return execution.Result{}, err
 	}
-	if len(req.Body) > 0 {
+	if len(req.Input.Native.Body) > 0 {
 		tick := time.NewTicker(5 * time.Millisecond)
 		defer tick.Stop()
 		for {
-			if _, err := os.Stat(string(req.Body)); err == nil {
+			if _, err := os.Stat(string(req.Input.Native.Body)); err == nil {
 				break
 			}
 			select {
 			case <-ctx.Done():
-				return sdk.ForwardOutcome{}, ctx.Err()
+				return execution.Result{}, ctx.Err()
 			case <-tick.C:
 			}
 		}
 	}
-	_, err := fmt.Fprint(req.Writer, g.version+":end\n")
-	return sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess, Upstream: sdk.UpstreamResponse{StatusCode: 200}}, err
+	return execution.Result{Status: execution.Completed, Evidence: execution.Executed}, emit(":end\n")
+}
+
+func generationCall(ctx context.Context, inst *PluginInstance, w http.ResponseWriter, gate string) error {
+	deadline, _ := ctx.Deadline()
+	result, err := inst.Execute(ctx, execution.Request{
+		Interface: protocol.Interface{Protocol: "chat", Operation: "generate", Transport: "http"},
+		Account:   execution.Account{Platform: "fixture", ID: "1"}, Deadline: deadline,
+		Input: protocol.Input{Native: &protocol.RawRequest{Body: []byte(gate)}},
+	}, &probeSink{writer: w})
+	if err == nil && result.Status != execution.Completed {
+		return fmt.Errorf("execution failed: %+v", result.Failure)
+	}
+	return err
 }
 
 type generationWriter struct {
@@ -131,7 +145,7 @@ func assertGenerationReply(t *testing.T, inst *PluginInstance, version string) {
 	w := httptest.NewRecorder()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err := inst.Forward(ctx, &sdk.ForwardRequest{Account: &sdk.Account{ID: 1}, Stream: true, Writer: w})
+	err := generationCall(ctx, inst, w, "")
 	if err != nil || w.Body.String() != version+":start\n"+version+":end\n" {
 		t.Fatalf("reply %q error %v", w.Body.String(), err)
 	}
@@ -146,8 +160,7 @@ func TestGenerationProcessCutoverAndFailureRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	go func() {
-		_, err := old.Forward(ctx, &sdk.ForwardRequest{Account: &sdk.Account{ID: 1}, Stream: true, Writer: w, Body: []byte(gate)})
-		done <- err
+		done <- generationCall(ctx, old, w, gate)
 	}()
 	select {
 	case <-w.started:
@@ -162,7 +175,10 @@ func TestGenerationProcessCutoverAndFailureRecovery(t *testing.T) {
 	if current == old || current.Version != "v2" || old.activeRequestCount() != 1 {
 		t.Fatal("generation did not switch with live old stream")
 	}
-	assertGenerationReply(t, old, "v2") // Reference fetched before cutover is safe.
+	if err := generationCall(ctx, old, httptest.NewRecorder(), ""); err == nil {
+		t.Fatal("draining generation accepted a new attempt")
+	}
+	assertGenerationReply(t, current, "v2")
 	if _, _, _, err := old.Gateway.HandleHTTPRequest(ctx, http.MethodPut, "state", "", nil, []byte("late old response")); err != nil {
 		t.Fatal(err)
 	}

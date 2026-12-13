@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"github.com/DevilGenius/airgate-core/internal/plugin"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
+	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 func TestCognitionTestPolicy(t *testing.T) {
@@ -34,30 +35,32 @@ func TestCognitionTestPolicy(t *testing.T) {
 					body, _ := json.Marshal(cognitionTestPolicy{Enabled: tc.enabled, Prompt: "compute", Pattern: tc.pattern})
 					return 200, nil, body, nil
 				},
-				forward: func(_ context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
+				execute: func(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
 					var body struct{ Messages []struct{ Content string } }
-					_ = json.Unmarshal(req.Body, &body)
+					_ = json.Unmarshal(req.Input.Native.Body, &body)
 					want := "hi"
 					if tc.enabled {
 						want = "compute"
 					}
 					if len(body.Messages) != 1 || body.Messages[0].Content != want {
-						t.Fatalf("wrong prompt: %s", req.Body)
+						t.Fatalf("wrong prompt: %s", req.Input.Native.Body)
 					}
 					for _, ch := range tc.text {
 						event, _ := json.Marshal(map[string]any{"type": "response.output_text.delta", "delta": string(ch)})
-						_, _ = req.Writer.Write(append(append([]byte("data: "), event...), []byte("\n\n")...))
+						if err := sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: append(append([]byte("data: "), event...), []byte("\n\n")...)}}); err != nil {
+							return execution.Result{}, err
+						}
 					}
 					if tc.name == "upstream-error" {
-						return sdk.ForwardOutcome{Kind: sdk.OutcomeUpstreamTransient}, nil
+						return execution.Result{Status: execution.Failed, Evidence: execution.Executed, Failure: &execution.Failure{Class: execution.Transient}}, nil
 					}
-					return sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess}, nil
+					return execution.Result{Status: execution.Completed, Evidence: execution.Executed}, nil
 				},
 			})
 			defer runtime.cleanup()
 			service := NewService(stubRepository{
 				findByID: func(context.Context, int, LoadOptions) (Account, error) {
-					return Account{ID: 1, Platform: "openai"}, nil
+					return Account{ID: 1, Platform: "openai", Type: "apikey"}, nil
 				},
 				update: func(_ context.Context, _ int, input UpdateInput) (Account, error) {
 					updates++

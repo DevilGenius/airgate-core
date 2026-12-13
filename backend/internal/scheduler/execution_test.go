@@ -111,7 +111,7 @@ func TestExecutionCredentialSignals(t *testing.T) {
 		{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.Unsupported, Scope: execution.ScopeEndpointParameter}},
 		{Status: execution.RepairRequired, Evidence: execution.Executed, Continuation: &execution.Continuation{}},
 	} {
-		if _, ok := executionJudgment(result, "wire"); ok {
+		if _, ok := ExecutionJudgment(result, "wire"); ok {
 			t.Fatal("unexpected credential verdict", result)
 		}
 	}

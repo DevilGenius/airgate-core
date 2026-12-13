@@ -12,7 +12,7 @@ import (
 // ObserveExecution runs once per validated physical result, independent of
 // replay eligibility, priceability and the final outcome of the root request.
 func (s *Scheduler) ObserveExecution(ctx context.Context, accountID int, platform, model string, isPool bool, result execution.Result) {
-	j, ok := executionJudgment(result, ModelFamily(platform, model))
+	j, ok := ExecutionJudgment(result, ModelFamily(platform, model))
 	if !ok {
 		return
 	}
@@ -20,7 +20,8 @@ func (s *Scheduler) ObserveExecution(ctx context.Context, accountID int, platfor
 	s.observeJudgment(ctx, accountID, model, j)
 }
 
-func executionJudgment(result execution.Result, family string) (Judgment, bool) {
+// ExecutionJudgment classifies a validated execution for health reporting, not replay.
+func ExecutionJudgment(result execution.Result, family string) (Judgment, bool) {
 	j := Judgment{Family: family, Kind: sdk.OutcomeClientError}
 	if result.Status == execution.Completed && result.Evidence == execution.Executed {
 		j.Kind = sdk.OutcomeSuccess

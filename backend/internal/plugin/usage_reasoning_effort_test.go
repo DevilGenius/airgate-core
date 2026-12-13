@@ -11,7 +11,6 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/usagelog"
 	"github.com/DevilGenius/airgate-core/internal/auth"
 	"github.com/DevilGenius/airgate-core/internal/billing"
-	"github.com/DevilGenius/airgate-core/internal/routing"
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/testdb"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
@@ -43,7 +42,6 @@ func TestUsageRecordsPreserveOriginalReasoningEffort(t *testing.T) {
 		t.Fatal(err)
 	}
 	forwarder := &Forwarder{scheduler: scheduler.NewScheduler(db, nil), calculator: billing.NewCalculator(), recorder: recorder}
-	host := &HostService{scheduler: forwarder.scheduler, calculator: forwarder.calculator, recorder: recorder}
 	cases := []struct {
 		name, path, body, want string
 	}{
@@ -66,55 +64,45 @@ func TestUsageRecordsPreserveOriginalReasoningEffort(t *testing.T) {
 		{"unknown nested does not select lower priority", "/v1/responses", `{"model":"gpt-6-astra","reasoning":{"effort":"future-effort"},"reasoning_effort":"high"}`, ""},
 	}
 	for _, transport := range []string{"oauth", "basispoints"} {
-		for _, entry := range []string{"forwarder", "host"} {
-			for _, tc := range cases {
-				t.Run(transport+"/"+entry+"/"+tc.name, func(t *testing.T) {
-					before, err := db.UsageLog.Query().Count(ctx)
-					if err != nil {
-						t.Fatal(err)
-					}
-					metadata := map[string]string{"service_tier": "priority"}
-					if transport == "basispoints" {
-						metadata["openai.oauth_transport"] = transport
-					}
-					usage := &sdk.Usage{Model: "gpt-6-astra", InputTokens: 10, OutputTokens: 3, InputCost: 0.25, OutputCost: 0.75, ReasoningEffort: "xhigh", Metadata: metadata}
-					outcome := sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess, Usage: usage}
-					if entry == "forwarder" {
-						parsed := parseBody([]byte(tc.body), "application/json")
-						state := &forwardState{
-							requestPath: tc.path, model: parsed.Model, reasoningEffort: parsed.ReasoningEffort,
-							// A later conversion must not change the captured request value.
-							body:   []byte(`{"reasoning":{"effort":"xhigh"}}`),
-							plugin: &PluginInstance{Name: "openai", Platform: "openai"}, account: account,
-							keyInfo: &auth.APIKeyInfo{UserID: user.ID, UserEmail: user.Email, GroupID: group.ID, GroupRateMultiplier: 1, SellRate: 1},
-						}
-						c, _ := pluginTestContext(http.MethodPost, tc.path)
-						forwarder.recordUsage(c, state, forwardExecution{outcome: outcome, duration: time.Millisecond})
-					} else {
-						req := hostForwardRequest{UserID: int64(user.ID), Path: tc.path, Body: []byte(tc.body), Headers: map[string]interface{}{"Content-Type": "application/json"}}
-						if _, err := host.recordHostForwardUsage(ctx, req, routing.Candidate{GroupID: group.ID, EffectiveRate: 1}, account.ID, "openai", "gpt-6-astra", account, user.Email, outcome, time.Millisecond); err != nil {
-							t.Fatal(err)
-						}
-					}
-					after, err := db.UsageLog.Query().Count(ctx)
-					if err != nil || after != before+1 {
-						t.Fatalf("usage row not persisted: before=%d after=%d err=%v", before, after, err)
-					}
-					row, err := db.UsageLog.Query().Order(ent.Desc(usagelog.FieldID)).First(ctx)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if row.ReasoningEffort != tc.want {
-						t.Fatalf("stored effort=%q, want original %q (plugin reported %q)", row.ReasoningEffort, tc.want, usage.ReasoningEffort)
-					}
-					if row.InputTokens != 10 || row.OutputTokens != 3 || row.ServiceTier != "priority" || row.TotalCost != 1 || usage.ReasoningEffort != "xhigh" {
-						t.Fatalf("effort recording changed usage: input=%d output=%d tier=%q cost=%v reported_effort=%q", row.InputTokens, row.OutputTokens, row.ServiceTier, row.TotalCost, usage.ReasoningEffort)
-					}
-				})
-			}
+		for _, tc := range cases {
+			t.Run(transport+"/"+tc.name, func(t *testing.T) {
+				before, err := db.UsageLog.Query().Count(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				metadata := map[string]string{"service_tier": "priority"}
+				if transport == "basispoints" {
+					metadata["openai.oauth_transport"] = transport
+				}
+				usage := &sdk.Usage{Model: "gpt-6-astra", InputTokens: 10, OutputTokens: 3, InputCost: 0.25, OutputCost: 0.75, ReasoningEffort: "xhigh", Metadata: metadata}
+				outcome := sdk.ForwardOutcome{Kind: sdk.OutcomeSuccess, Usage: usage}
+				parsed := parseBody([]byte(tc.body), "application/json")
+				state := &forwardState{
+					requestPath: tc.path, model: parsed.Model, reasoningEffort: parsed.ReasoningEffort,
+					// A later conversion must not change the captured request value.
+					body:   []byte(`{"reasoning":{"effort":"xhigh"}}`),
+					plugin: &PluginInstance{Name: "openai", Platform: "openai"}, account: account,
+					keyInfo: &auth.APIKeyInfo{UserID: user.ID, UserEmail: user.Email, GroupID: group.ID, GroupRateMultiplier: 1, SellRate: 1},
+				}
+				c, _ := pluginTestContext(http.MethodPost, tc.path)
+				forwarder.recordUsage(c, state, forwardExecution{outcome: outcome, duration: time.Millisecond})
+				after, err := db.UsageLog.Query().Count(ctx)
+				if err != nil || after != before+1 {
+					t.Fatalf("usage row not persisted: before=%d after=%d err=%v", before, after, err)
+				}
+				row, err := db.UsageLog.Query().Order(ent.Desc(usagelog.FieldID)).First(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if row.ReasoningEffort != tc.want {
+					t.Fatalf("stored effort=%q, want original %q (plugin reported %q)", row.ReasoningEffort, tc.want, usage.ReasoningEffort)
+				}
+				if row.InputTokens != 10 || row.OutputTokens != 3 || row.ServiceTier != "priority" || row.TotalCost != 1 || usage.ReasoningEffort != "xhigh" {
+					t.Fatalf("effort recording changed usage: input=%d output=%d tier=%q cost=%v reported_effort=%q", row.InputTokens, row.OutputTokens, row.ServiceTier, row.TotalCost, usage.ReasoningEffort)
+				}
+			})
 		}
 	}
-
 }
 
 func TestNormalizeRequestedReasoningEffort(t *testing.T) {

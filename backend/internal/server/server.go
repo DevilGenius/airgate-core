@@ -50,7 +50,6 @@ type Server struct {
 	pluginMgr      *plugin.Manager
 	forwarder      *plugin.Forwarder
 	marketplace    *plugin.Marketplace
-	dynamicRouter  *DynamicRouter
 	extensionProxy *plugin.ExtensionProxy
 
 	// 核心服务组件
@@ -159,7 +158,6 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 		marketOpts = append(marketOpts, plugin.WithEntries(entries))
 	}
 	marketplace := plugin.NewMarketplace(pluginDir, marketOpts...)
-	dynamicRouter := NewDynamicRouter(forwarder)
 	extensionProxy := plugin.NewExtensionProxy(pluginMgr)
 
 	engine := gin.New()
@@ -177,7 +175,6 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 		pluginMgr:       pluginMgr,
 		forwarder:       forwarder,
 		marketplace:     marketplace,
-		dynamicRouter:   dynamicRouter,
 		extensionProxy:  extensionProxy,
 		scheduler:       sched,
 		concurrency:     concurrency,

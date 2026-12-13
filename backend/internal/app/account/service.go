@@ -1118,30 +1118,13 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 	if policy.Enabled {
 		prompt = policy.Prompt
 	}
-	testBody, _ := json.Marshal(map[string]any{
-		"model":    modelID,
-		"messages": []map[string]string{{"role": "user", "content": prompt}},
-		"stream":   true,
-	})
-
-	// X-Airgate-Internal 让下游网关（如 gateway-claude 的 claude_code_only 开关）
-	// 能识别这是管理后台自家的探测流量，跳过面向外部客户端的身份闸。
-	forwardReq := &sdk.ForwardRequest{
-		Account: &sdk.Account{
-			ID:          int64(item.ID),
-			Name:        item.Name,
-			Platform:    item.Platform,
-			Type:        item.Type,
-			Credentials: cloneStringMap(item.Credentials),
-			ProxyURL:    buildProxyURL(item.Proxy),
-		},
-		Body: testBody,
-		Headers: http.Header{
-			"Content-Type":       {"application/json"},
-			"X-Airgate-Internal": {"test"},
-		},
-		Model:  modelID,
-		Stream: true,
+	account := &sdk.Account{
+		ID:          int64(item.ID),
+		Name:        item.Name,
+		Platform:    item.Platform,
+		Type:        item.Type,
+		Credentials: cloneStringMap(item.Credentials),
+		ProxyURL:    buildProxyURL(item.Proxy),
 	}
 
 	return &ConnectivityTest{
@@ -1160,21 +1143,19 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 				}
 				defer release()
 			}
-			req := *forwardReq
-			req.Writer = writer
 			capture := &cognitionResponseWriter{ResponseWriter: writer}
 			if policy.Enabled {
-				req.Writer = capture
+				writer = capture
 			}
 			started := time.Now()
-			outcome, forwardErr := inst.Forward(runCtx, &req)
+			outcome, forwardErr := inst.RunProbe(runCtx, account, modelID, prompt, writer)
 			timing := connectivityTestTiming(outcome)
 			// Settle confirmed consumption before cognition checks or downstream cancellation.
-			if s.testBilling != nil && outcome.Usage != nil && (outcome.Kind == sdk.OutcomeSuccess || outcome.Kind == sdk.OutcomeClientError || outcome.Kind == sdk.OutcomeStreamAborted) {
+			if s.testBilling != nil && outcome.Usage != nil {
 				recordCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 10*time.Second)
 				_, recordErr := s.testBilling.Record(recordCtx, billing.UsageRecord{
 					UserID: userID, UserEmail: userEmail, AccountID: item.ID,
-					Platform: item.Platform, Model: modelID, Endpoint: "/v1/chat/completions",
+					Platform: item.Platform, Model: modelID, Endpoint: outcome.Usage.Metadata["endpoint"],
 					Stream: true, DurationMs: time.Since(started).Milliseconds(),
 				}, outcome.Usage, plugin.ForwardUsageRates{Billing: 1, Sell: 1, Account: item.RateMultiplier})
 				cancel()
