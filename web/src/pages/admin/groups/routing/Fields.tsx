@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { Accordion, Checkbox, ComboBox, Input, Label, ListBox, Select as HeroSelect } from '@heroui/react';
 import type { RoutingPricing } from '../../../../shared/api/routing';
 import { DropdownIndicator } from '../../../../shared/components/DropdownIndicator';
@@ -57,9 +57,14 @@ export function KeyField({ value, onCommit, placeholder, disabled, ariaLabel, ta
   ariaLabel: string;
   taken?: string[];
 }) {
+  const [prevValue, setPrevValue] = useState(value);
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState('');
-  useEffect(() => { setDraft(value); setError(''); }, [value]);
+  if (prevValue !== value) {
+    setPrevValue(value);
+    setDraft(value);
+    setError('');
+  }
   return (
     <>
       <Input
@@ -100,8 +105,12 @@ export function TagsInput({ value, onChange, disabled }: {
 }) {
   const labelId = useContext(FieldLabelContext);
   const committed = value?.join(', ') ?? '';
+  const [prevCommitted, setPrevCommitted] = useState(committed);
   const [text, setText] = useState(committed);
-  useEffect(() => setText(committed), [committed]);
+  if (prevCommitted !== committed) {
+    setPrevCommitted(committed);
+    setText(committed);
+  }
   return (
     <Input fullWidth className={styles.controlInput} aria-labelledby={labelId} value={text} disabled={disabled} placeholder="例如 tools, vision"
       onChange={(event) => setText(event.target.value)}

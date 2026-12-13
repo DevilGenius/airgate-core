@@ -1,18 +1,22 @@
 import { Button } from '@heroui/react';
-import { ArrowUpRight, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Plus } from 'lucide-react';
 import type { RoutingContract } from '../../../../shared/api/routing';
 import { uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
 import { EffortInput, Field, KeyField, NumberInput, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
-import { useRoutingConfirmation } from './Confirmation';
 
 export function ContractsPanel({ catalog, picker, onChange, disabled, selectedIndex, onSelect, onOpenRequest }: CatalogPanelProps & {
   onOpenRequest: (index: number) => void;
 }) {
-  const confirm = useRoutingConfirmation();
   const contract = catalog.contracts[selectedIndex];
   const linked = contract ? catalog.requests.flatMap((request, index) => request.contract === contract.key ? [{ key: request.key, index }] : []) : [];
+
+  function addContract() {
+    const key = uniqueKey('interface', catalog.contracts.map((item) => item.key));
+    onChange({ ...catalog, contracts: [...catalog.contracts, { key }] });
+    onSelect(catalog.contracts.length);
+  }
 
   function update(patch: Partial<RoutingContract>) {
     if (contract) onChange({ ...catalog, contracts: replaceAt(catalog.contracts, selectedIndex, { ...contract, ...patch }) });
@@ -20,11 +24,11 @@ export function ContractsPanel({ catalog, picker, onChange, disabled, selectedIn
 
   return (
     <CatalogSection picker={picker} title="模型路由接口" description="把复用的资格条件集中定义，供请求模型引用。它不会创建新的 HTTP 入口。"
-      count={catalog.contracts.length} selectedIndex={selectedIndex} addLabel="添加模型路由接口" onAdd={disabled ? undefined : () => {
-        const key = uniqueKey('interface', catalog.contracts.map((item) => item.key));
-        onChange({ ...catalog, contracts: [...catalog.contracts, { key }] });
-        onSelect(catalog.contracts.length);
-      }} empty="还没有模型路由接口。直接使用实际模型的请求，不必额外添加接口。">
+      count={catalog.contracts.length}
+      actions={!disabled && <Button size="sm" variant="secondary" onPress={addContract}>
+        <Plus aria-hidden="true" size={16} /> 添加模型路由接口
+      </Button>}
+      empty="还没有模型路由接口。直接使用实际模型的请求，不必额外添加接口。">
       {contract && <>
         <section className={styles.card}>
           <div><h4>模型条件</h4><p className={styles.hint}>已填写的条件必须全部满足。只登记限额不会主动改写客户端指定的更高推理要求。</p></div>
@@ -57,19 +61,15 @@ export function ContractsPanel({ catalog, picker, onChange, disabled, selectedIn
         </section>
         <section className={styles.card}>
           <h4>引用此接口的请求</h4>
-          {linked.length ? <div className={styles.row}>
-            {linked.map((item) => <Button key={item.index} size="sm" variant="ghost" onPress={() => onOpenRequest(item.index)}>
-              {item.key} <ArrowUpRight aria-hidden="true" size={14} />
-            </Button>)}
-          </div> : <p className={styles.hint}>暂无请求引用。可在请求模型中选择此接口。</p>}
+          {linked.length ? <>
+            <div className={styles.row}>
+              {linked.map((item) => <Button key={item.index} size="sm" variant="ghost" onPress={() => onOpenRequest(item.index)}>
+                {item.key} <ArrowUpRight aria-hidden="true" size={14} />
+              </Button>)}
+            </div>
+            <p className={styles.hint}>先解除请求引用，才能删除接口。</p>
+          </> : <p className={styles.hint}>暂无请求引用。可在请求模型中选择此接口。</p>}
         </section>
-        {!disabled && <div className={styles.detailActions}>
-          {!!linked.length && <p className={styles.hint}>先解除请求引用，才能删除接口。</p>}
-          <Button size="sm" variant="ghost" isDisabled={!!linked.length} onPress={() => confirm({
-            title: '删除模型路由接口？', message: `将删除未被引用的接口「${contract.key}」。`, confirmLabel: '删除接口',
-            onConfirm: () => onChange({ ...catalog, contracts: catalog.contracts.filter((_, index) => index !== selectedIndex) }),
-          })}><Trash2 aria-hidden="true" size={16} /> 删除接口</Button>
-        </div>}
       </>}
     </CatalogSection>
   );

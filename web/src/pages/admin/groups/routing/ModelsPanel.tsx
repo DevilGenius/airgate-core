@@ -1,17 +1,15 @@
 import { Button } from '@heroui/react';
-import { ArrowUpRight, Plus, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Copy, Plus } from 'lucide-react';
 import type { RoutingModel } from '../../../../shared/api/routing';
-import { mapRoutes, routesOf, newModel, priceModel, removeModel, renameModel, uniqueKey } from '../routingEditor';
+import { routesOf, newModel, priceModel, renameModel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
-import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, TagsInput, TextInput, Toggle, replaceAt } from './Fields';
-import { useRoutingConfirmation } from './Confirmation';
+import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, TagsInput, TextInput, replaceAt } from './Fields';
 
 export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex, onSelect, onOpenRequest, onAddAlias }: CatalogPanelProps & {
   onOpenRequest: (index: number) => void;
   onAddAlias: (modelKey: string) => void;
 }) {
-  const confirm = useRoutingConfirmation();
   const model = catalog.models[selectedIndex];
   const linkedRequests = model ? catalog.requests.flatMap((request, index) =>
     routesOf(request).some((route) => route.model === model.key) || priceModel(request) === model.key ? [{ key: request.key, index }] : [],
@@ -23,47 +21,37 @@ export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex
     onSelect(catalog.models.length);
   }
 
+  function copyModel() {
+    if (!model) return;
+    const key = uniqueKey(model.key || 'model', catalog.models.map((item) => item.key));
+    const cloned = structuredClone(model);
+    const copied: RoutingModel = {
+      ...cloned,
+      key,
+      display_name: cloned.display_name ? `${cloned.display_name} 副本` : undefined,
+    };
+    onChange({ ...catalog, models: [...catalog.models, copied] });
+    onSelect(catalog.models.length);
+  }
+
   function update(patch: Partial<RoutingModel>) {
     if (model) onChange({ ...catalog, models: replaceAt(catalog.models, selectedIndex, { ...model, ...patch }) });
   }
 
-  function setEnabled(enabled: boolean) {
-    if (!model) return;
-    const links = catalog.requests.flatMap(routesOf).filter((r) => !r.disabled && r.model === model.key);
-    if (enabled || !links.length) return update({ enabled });
-    confirm({
-      title: '停用此模型及其线路？',
-      message: `将同时停用「${model.key}」的 ${links.length} 条线路，保留价格和请求关联。重新启用模型后可逐条恢复线路。`,
-      confirmLabel: '停用模型',
-      onConfirm: () => onChange({
-        ...catalog,
-        models: replaceAt(catalog.models, selectedIndex, { ...model, enabled: false }),
-        requests: catalog.requests.map((request) => mapRoutes(request, (r) => r.model === model.key ? { ...r, disabled: true } : r)),
-      }),
-    });
-  }
-
   return (
     <CatalogSection picker={picker} count={catalog.models.length} title="实际模型" description="模型价用作默认上游成本，也可被请求模型引用为售价。"
-      selectedIndex={selectedIndex}
-      actions={!disabled && <div className={styles.row} role="group" aria-label="实际模型操作">
+      actions={!disabled && <div className={model ? styles.actionPair : styles.row} role="group" aria-label="实际模型操作">
+        {model && <Button size="sm" variant="ghost" onPress={copyModel}>
+          <Copy aria-hidden="true" size={15} /> 复制模型
+        </Button>}
         <Button size="sm" variant="secondary" onPress={addModel}>
           <Plus aria-hidden="true" size={16} /> 添加模型
         </Button>
-        {model && <Button size="sm" variant="ghost" onPress={() => confirm({
-          title: '删除实际模型？',
-          message: `将删除「${model.key}」及其线路和仅路由到该模型的请求名。其他请求会移除此路由目标，引用的售价将保留为自定义售价。`,
-          confirmLabel: '删除模型',
-          onConfirm: () => onChange(removeModel(catalog, selectedIndex)),
-        })}><Trash2 aria-hidden="true" size={16} /> 删除模型</Button>}
       </div>}
       empty="尚无实际模型。先添加一个模型，登记模型标识和模型价。">
       {model && <>
         <section className={styles.card}>
-          <div className={styles.sectionHead}>
-            <h4>模型资料</h4>
-            <Toggle checked={model.enabled} label="启用模型" disabled={disabled} onChange={setEnabled} />
-          </div>
+          <h4>模型资料</h4>
           <div className={styles.grid2}>
             <Field label="模型 ID" hint="供线路和请求引用">
               <KeyField value={model.key} ariaLabel="模型 ID" placeholder="例如 gpt-6.1-sol" disabled={disabled}

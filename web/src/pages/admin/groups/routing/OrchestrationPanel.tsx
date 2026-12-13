@@ -12,7 +12,7 @@ export function OrchestrationPanel({ catalog, picker, modelOrder, onChange, disa
   platforms: string[];
   platformName: (platform: string) => string;
   onOpenRequests: () => void;
-  onPreview: (model: string) => void;
+  onPreview: () => void;
 }) {
   const request = catalog.requests[selectedIndex];
   const policy = catalog.policy_snapshot as { max_attempts?: number; max_repairs?: number } | undefined;
@@ -23,22 +23,22 @@ export function OrchestrationPanel({ catalog, picker, modelOrder, onChange, disa
   }
 
   return <CatalogSection picker={picker} title="线路编排" description="用上下箭头调整顺位。数字越小越优先，同顺位共享尝试次数。合并后自动连续编号。"
-    count={catalog.requests.length} selectedIndex={selectedIndex}
+    count={catalog.requests.length}
     actions={<div className={styles.row}>
       <Button size="sm" variant="ghost" isDisabled={disabled} onPress={onOpenRequests}>
         <ArrowLeft aria-hidden="true" size={14} />{request ? '编辑请求模型' : '前往添加请求模型'}
       </Button>
-      {request && <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => onPreview(request.key)}>
+      {request && <Button size="sm" variant="secondary" isDisabled={disabled} onPress={onPreview}>
         预览此请求 <ArrowUpRight aria-hidden="true" size={14} />
       </Button>}
     </div>}
-    empty="还没有请求模型。请先在上一步添加请求名，或从实际模型添加别名。">
+    empty="还没有请求模型。请先在「请求模型」中添加请求名，或从实际模型添加别名。">
     {request && <>
       <LayersPanel request={request} requests={catalog.requests} models={modelOrder.map((index) => catalog.models[index]!)}
         platforms={platforms} platformName={platformName} disabled={disabled} maxAttempts={policy?.max_attempts ?? 3}
         priceSource={request.pricing ? '自定义' : priceModel(request) ?? '未设置'} onLimitChange={changeLimit}
         onChange={(layers) => onChange({ ...catalog, requests: replaceAt(catalog.requests, selectedIndex, { ...request, layers }) })} />
-      {!disabled && <BatchLayers catalog={catalog} source={request} onChange={onChange} />}
+      {!disabled && <BatchLayers key={request.key} catalog={catalog} source={request} onChange={onChange} />}
     </>}
   </CatalogSection>;
 }

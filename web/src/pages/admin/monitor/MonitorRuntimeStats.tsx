@@ -324,18 +324,47 @@ function summaryWindowValue(shortTotal?: number, longTotal?: number) {
   return `${short} / ${long}`;
 }
 
+const summaryTones = {
+  critical: 'bg-black text-white ring-black dark:bg-black dark:text-white dark:ring-zinc-600',
+  error: 'bg-rose-100 text-rose-600 ring-rose-200 dark:bg-rose-400/15 dark:text-rose-300 dark:ring-rose-400/25',
+  warning: 'bg-amber-100 text-amber-600 ring-amber-200 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/25',
+  info: 'bg-sky-100 text-sky-600 ring-sky-200 dark:bg-sky-400/15 dark:text-sky-300 dark:ring-sky-400/25',
+  success: 'bg-emerald-100 text-emerald-600 ring-emerald-200 dark:bg-emerald-400/15 dark:text-emerald-300 dark:ring-emerald-400/25',
+};
+
+function SummaryCard({ children, icon, title, tone }: {
+  children: ReactNode;
+  icon: ReactNode;
+  title: string;
+  tone: keyof typeof summaryTones;
+}) {
+  return (
+    <Card density="compact" className="ag-dashboard-metric ag-monitor-runtime-card h-[190px]">
+      <Card.Content className="flex h-full flex-col p-3">
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <div className="min-w-0 h-5 truncate text-sm font-semibold leading-5 tracking-normal text-text">
+            {title}
+          </div>
+          <MetricIcon icon={icon} tone={summaryTones[tone]} />
+        </div>
+        <div className="mt-auto grid min-h-0 grid-cols-2 gap-1.5">{children}</div>
+      </Card.Content>
+    </Card>
+  );
+}
+
 function SummaryMiniStat({
   label,
   tone,
   value,
 }: {
   label: string;
-  tone: string;
+  tone: keyof typeof summaryTones;
   value: string;
 }) {
   return (
     <div className="grid min-h-8 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5 rounded-[var(--field-radius)] bg-surface-secondary px-2 py-0.5">
-      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ring-1 ${tone}`} />
+      <span className={`size-2 shrink-0 rounded-full ring-1 brightness-90 saturate-90 ${summaryTones[tone]}`} />
       <span className="min-w-0 truncate text-xs font-medium leading-4 text-text">{label}</span>
       <span className="truncate font-mono text-sm font-semibold leading-5 text-text">{value}</span>
     </div>
@@ -345,76 +374,61 @@ function SummaryMiniStat({
 function RequestSummaryCard({ data }: { data?: MonitorRequestSummary }) {
   const { t } = useTranslation();
   const rate = (n: number, total: number) => total ? `${(100 * n / total).toFixed(1)}%` : '—';
-  const values = data && [
-    fmtNum(data.requests), fmtNum(data.attempts),
-    rate(data.succeeded, data.requests - data.canceled), rate(data.completed, data.attempts),
-    `${data.failed}/${data.rejected}/${data.canceled}`, `${data.retries}/${data.repairs}`,
-  ];
   return (
-    <Card density="compact" className="ag-dashboard-metric ag-monitor-runtime-card h-[190px]">
-      <Card.Content className="flex h-full flex-col p-3">
-        <div className="flex justify-between text-sm font-semibold">{t('monitor.request_summary')}<Activity className="size-5 text-primary" /></div>
-        <div className="mt-auto grid grid-cols-2 gap-1.5">
-          {['requests', 'attempts', 'request_rate', 'attempt_rate', 'failures', 'retries'].map((key, i) => (
-            <SummaryMiniStat key={key} label={t(`monitor.metric_${key}`)} value={values?.[i] ?? '—'}
-              tone={i % 2 ? 'bg-sky-400 ring-sky-400/30' : 'bg-emerald-400 ring-emerald-400/30'} />
-          ))}
-        </div>
-      </Card.Content>
-    </Card>
+    <SummaryCard title={t('monitor.request_summary')} icon={<AlertTriangle className="h-5 w-5" />} tone="warning">
+      <SummaryMiniStat label={t('monitor.metric_requests')} tone="info" value={data ? fmtNum(data.requests) : '—'} />
+      <SummaryMiniStat label={t('monitor.metric_attempts')} tone="info" value={data ? fmtNum(data.attempts) : '—'} />
+      <SummaryMiniStat
+        label={t('monitor.metric_request_rate')}
+        tone="success"
+        value={data ? rate(data.succeeded, data.requests - data.canceled) : '—'}
+      />
+      <SummaryMiniStat
+        label={t('monitor.metric_attempt_rate')}
+        tone="success"
+        value={data ? rate(data.completed, data.attempts) : '—'}
+      />
+      <SummaryMiniStat
+        label={t('monitor.metric_failures')}
+        tone="error"
+        value={data ? `${data.failed}/${data.rejected}/${data.canceled}` : '—'}
+      />
+      <SummaryMiniStat
+        label={t('monitor.metric_retries')}
+        tone="warning"
+        value={data ? `${data.retries}/${data.repairs}` : '—'}
+      />
+    </SummaryCard>
   );
 }
 
 function MonitorSummaryCard({ summary }: { summary?: MonitorSummaryResp }) {
   const { t } = useTranslation();
   return (
-    <Card density="compact" className="ag-dashboard-metric ag-monitor-runtime-card h-[190px]">
-      <Card.Content className="flex h-full flex-col p-3">
-        <div className="flex min-w-0 items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="h-5 truncate text-sm font-semibold leading-5 tracking-normal text-text">
-              {t('monitor.runtime_event_counts')}
-            </div>
-          </div>
-          <MetricIcon
-            icon={<AlertTriangle className="h-5 w-5" />}
-            tone="bg-rose-100 text-rose-600 ring-rose-200 dark:bg-rose-400/15 dark:text-rose-300 dark:ring-rose-400/25"
-          />
-        </div>
-        <div className="mt-auto grid min-h-0 grid-cols-2 gap-1.5">
-          <SummaryMiniStat
-            label={t('monitor.critical')}
-            tone="bg-black text-white ring-black dark:bg-black dark:text-white dark:ring-zinc-600"
-            value={summaryValue(summary?.critical_active_total ?? 0, summary?.critical_total ?? 0)}
-          />
-          <SummaryMiniStat
-            label={t('monitor.error')}
-            tone="bg-rose-100 text-rose-600 ring-rose-200 dark:bg-rose-400/15 dark:text-rose-300 dark:ring-rose-400/25"
-            value={summaryValue(summary?.error_active_total ?? 0, summary?.error_total ?? 0)}
-          />
-          <SummaryMiniStat
-            label={t('monitor.warning')}
-            tone="bg-amber-100 text-amber-600 ring-amber-200 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/25"
-            value={fmtNum(summary?.warning_total ?? 0)}
-          />
-          <SummaryMiniStat
-            label={t('monitor.severity_info')}
-            tone="bg-sky-100 text-sky-600 ring-sky-200 dark:bg-sky-400/15 dark:text-sky-300 dark:ring-sky-400/25"
-            value={fmtNum(summary?.info_total ?? 0)}
-          />
-          <SummaryMiniStat
-            label={`${t('monitor.warning')}(5m/1h)`}
-            tone="bg-amber-100 text-amber-600 ring-amber-200 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/25"
-            value={summaryWindowValue(summary?.warning_5m_total, summary?.warning_1h_total)}
-          />
-          <SummaryMiniStat
-            label={`${t('monitor.severity_info')}(5m/1h)`}
-            tone="bg-sky-100 text-sky-600 ring-sky-200 dark:bg-sky-400/15 dark:text-sky-300 dark:ring-sky-400/25"
-            value={summaryWindowValue(summary?.info_5m_total, summary?.info_1h_total)}
-          />
-        </div>
-      </Card.Content>
-    </Card>
+    <SummaryCard title={t('monitor.runtime_event_counts')} icon={<AlertTriangle className="h-5 w-5" />} tone="error">
+      <SummaryMiniStat
+        label={t('monitor.critical')}
+        tone="critical"
+        value={summaryValue(summary?.critical_active_total ?? 0, summary?.critical_total ?? 0)}
+      />
+      <SummaryMiniStat
+        label={t('monitor.error')}
+        tone="error"
+        value={summaryValue(summary?.error_active_total ?? 0, summary?.error_total ?? 0)}
+      />
+      <SummaryMiniStat label={t('monitor.warning')} tone="warning" value={fmtNum(summary?.warning_total ?? 0)} />
+      <SummaryMiniStat label={t('monitor.severity_info')} tone="info" value={fmtNum(summary?.info_total ?? 0)} />
+      <SummaryMiniStat
+        label={`${t('monitor.warning')}(5m/1h)`}
+        tone="warning"
+        value={summaryWindowValue(summary?.warning_5m_total, summary?.warning_1h_total)}
+      />
+      <SummaryMiniStat
+        label={`${t('monitor.severity_info')}(5m/1h)`}
+        tone="info"
+        value={summaryWindowValue(summary?.info_5m_total, summary?.info_1h_total)}
+      />
+    </SummaryCard>
   );
 }
 

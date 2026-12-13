@@ -15,11 +15,16 @@ const entrypoints = [
 
 type Preview = Awaited<ReturnType<typeof routingApi.preview>>;
 
-function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
+function PreviewResults({ result, busy, refreshing, emptyText }: {
+  result?: Preview;
+  busy: boolean;
+  refreshing: boolean;
+  emptyText: string;
+}) {
   const candidates = result?.candidates ?? [];
   return (
-    <Table variant="secondary" className={styles.candidateFrame}>
-      <Table.ScrollContainer className={styles.candidateScroller} role="region" aria-label="预览结果" aria-live="polite" tabIndex={0}>
+    <Table variant="secondary" className={styles.candidateFrame} data-refreshing={refreshing || undefined}>
+      <Table.ScrollContainer className={styles.candidateScroller} role="region" aria-label="预览结果" aria-busy={(busy || refreshing) || undefined} aria-live="polite" tabIndex={0}>
         <Table.Content className={styles.candidateTable} aria-label="预览候选">
           <Table.Header>
             <Table.Column isRowHeader>实际模型</Table.Column>
@@ -29,7 +34,7 @@ function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
           </Table.Header>
           <Table.Body renderEmptyState={() => (
             <div className={styles.candidateEmpty}>
-              {result ? result.reason ?? '无合格凭证' : busy ? '正在预览…' : '暂无预览结果'}
+              {result ? result.reason ?? '无合格凭证' : busy ? '正在预览…' : emptyText}
             </div>
           )}>
           {candidates.map((item) => {
@@ -59,15 +64,13 @@ function PreviewResults({ result, busy }: { result?: Preview; busy: boolean }) {
   );
 }
 
-export function PreviewPanel({ catalog, requestOrder, groupList, onRetryGroups, initialModel }: {
+export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
   catalog: RoutingCatalog;
-  requestOrder: number[];
+  model: string;
   groupList?: RoutingGroupList;
   onRetryGroups: () => void;
-  initialModel: string;
 }) {
   const [selectedGroup, setSelectedGroup] = useState(0);
-  const [selectedModel, setSelectedModel] = useState(initialModel);
   const [entrypoint, setEntrypoint] = useState('/v1/responses');
   const [customPath, setCustomPath] = useState('');
   const [effort, setEffort] = useState('');
@@ -75,28 +78,34 @@ export function PreviewPanel({ catalog, requestOrder, groupList, onRetryGroups, 
   const group = groups.some((item) => item.id === selectedGroup) ? selectedGroup : groups[0]?.id ?? 0;
   const loadingGroups = !groupList;
   const groupError = groupList?.error;
-  const requests = useMemo(() => requestOrder.map((index) => catalog.requests[index]!), [catalog.requests, requestOrder]);
-  const model = requests.some((item) => item.key === selectedModel) ? selectedModel : requests[0]?.key ?? '';
   const path = entrypoint === 'custom' ? customPath.trim() : entrypoint;
 
   const query = useMemo(() => group && model && path.startsWith('/')
     ? { catalog, group, model, path, effort } : null, [catalog, group, model, path, effort]);
   const [response, setResponse] = useState<{ query: NonNullable<typeof query>; result?: Preview; error?: string }>();
-  const current = response?.query === query ? response : undefined;
-  const chargePrice = current?.result?.charge_price;
+  const exact = query && response?.query === query ? response : undefined;
+  // Keep the previous preview visible while the next query loads to avoid blanking and layout jumps.
+  const displayed = query ? (exact ?? (response?.result ? response : undefined)) : undefined;
+  const pending = !!query && !exact;
+  const refreshing = pending && !!displayed?.result;
 
   useEffect(() => {
     if (!query) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const timer = window.setTimeout(async () => {
+    const load = async () => {
       try {
         const result = await routingApi.preview(0, query.catalog, query.group, query.model, query.path, query.effort, signal);
         if (!signal.aborted) setResponse({ query, result });
       } catch (reason) {
         if (!signal.aborted) setResponse({ query, error: String(reason) });
       }
-    }, entrypoint === 'custom' ? 250 : 0);
+    };
+    if (entrypoint !== 'custom') {
+      void load();
+      return () => controller.abort();
+    }
+    const timer = window.setTimeout(() => { void load(); }, 250);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
@@ -110,8 +119,6 @@ export function PreviewPanel({ catalog, requestOrder, groupList, onRetryGroups, 
           <Select ariaLabel="凭证分组" value={group ? String(group) : ''} onChange={(value) => setSelectedGroup(Number(value))}
             disabled={!groups.length} options={groups.map((item) => ({ value: String(item.id), label: `分组：${item.name}` }))}
             placeholder={loadingGroups ? '加载分组…' : '暂无分组'} />
-          <Select ariaLabel="请求模型" value={model} onChange={setSelectedModel} disabled={!requests.length}
-            options={requests.map((item) => ({ value: item.key, label: `模型：${item.key}` }))} placeholder="暂无请求模型" />
           <Select ariaLabel="入站协议" value={entrypoint} onChange={setEntrypoint} options={entrypoints} />
           <Select ariaLabel="推理档位" value={effort} onChange={setEffort}
             options={efforts.map((value) => ({ value, label: `推理：${value || '默认'}` }))} />
@@ -123,15 +130,10 @@ export function PreviewPanel({ catalog, requestOrder, groupList, onRetryGroups, 
           <p role="alert" className={styles.error}>无法加载分组：{groupError}</p>
           <Button size="sm" variant="secondary" onPress={onRetryGroups}>重试</Button>
         </div>}
-        {(chargePrice || current?.result?.charge_meter) && (
-          <div className={styles.previewMeta}>
-            {chargePrice && <span className={styles.metaPill}>售价来源：{chargePrice.startsWith('request:') ? '自定义售价' : chargePrice.slice('model:'.length)}</span>}
-            {current?.result?.charge_meter && <span className={styles.metaPill}>售价计量：{current.result.charge_meter}</span>}
-          </div>
-        )}
-        {current?.error && <p role="alert" className={styles.error}>{current.error}</p>}
+        {exact?.error && <p role="alert" className={styles.error}>{exact.error}</p>}
       </div>
-      <PreviewResults result={current?.result} busy={!!query && !current} />
+      <PreviewResults result={displayed?.result} busy={pending && !displayed?.result} refreshing={refreshing}
+        emptyText={model ? '暂无预览结果' : '暂无请求模型'} />
     </div>
   );
 }

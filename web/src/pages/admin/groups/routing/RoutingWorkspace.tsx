@@ -14,11 +14,10 @@ import { RequestsPanel } from './RequestsPanel';
 import type { RoutingGroupList } from './types';
 
 const steps = [
-  { key: 'models', label: '实际模型', hint: '登记模型与成本' },
+  { key: 'requests', label: '请求模型', hint: '请求名、绑定与预览' },
   { key: 'contracts', label: '模型路由接口', hint: '筛选条件 · 可选' },
-  { key: 'requests', label: '请求模型', hint: '设置请求名与售价' },
+  { key: 'models', label: '实际模型', hint: '登记模型与成本' },
   { key: 'layers', label: '线路编排', hint: '设置顺位与重试' },
-  { key: 'overview', label: '预览与绑定', hint: '核对候选与分组' },
 ] as const;
 export type RoutingView = typeof steps[number]['key'];
 
@@ -72,27 +71,29 @@ function WritingSteps({ view, dsl, busy, onNavigate, catalog }: Pick<WorkspacePr
 }
 
 export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindingBundleID, groupList, onRetryGroups, onBind, view, dsl, onNavigate, onChange, busy, text, onTextChange, platforms, platformName }: WorkspaceProps) {
-  const { order: { models, requests }, selected, select } = selection;
-  const [previewModel, setPreviewModel] = useState('');
+  const { order: { models }, selected, select } = selection;
+  const activeRequestKey = catalog.requests[selection.indexOf('requests')]?.key ?? '';
+  const [previewFocusSeq, setPreviewFocusSeq] = useState(0);
   const previewSection = useRef<HTMLElement>(null);
   const jumpToPreview = useRef(false);
 
   useEffect(() => {
-    if (view === 'overview' && jumpToPreview.current) {
+    if (view === 'requests' && jumpToPreview.current) {
       jumpToPreview.current = false;
+      previewSection.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       previewSection.current?.focus();
     }
-  }, [view]);
+  }, [view, previewFocusSeq]);
 
   function open(collection: Collection, index?: number) {
     if (index !== undefined) select(collection, index);
     onNavigate(collection);
   }
 
-  function preview(model: string) {
-    setPreviewModel(model);
+  function preview() {
+    setPreviewFocusSeq((seq) => seq + 1);
     jumpToPreview.current = true;
-    onNavigate('overview');
+    onNavigate('requests');
   }
 
   function addAlias(model: string) {
@@ -124,26 +125,26 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
         <p className={styles.hint}>编辑整份配置。点击图形化或任一步骤时会校验 DSL，格式错误时保留原文。</p>
         <TextArea fullWidth className={styles.dslInput} value={text} spellCheck={false} aria-label="Bundle DSL（JSON）" readOnly={busy} onChange={(event) => onTextChange(event.target.value)} />
       </label> : (
-        <div key={view} className={view === 'overview' ? styles.overview : styles.editorScroll}>
-          {view === 'models' && <ModelsPanel {...panelProps('models')}
-            onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
-          {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
+        <div key={view} className={styles.editorScroll}>
           {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models}
             onManageContracts={(index) => open('contracts', index)} onOpenModels={() => open('models')}
-            onArrange={() => onNavigate('layers')} onPreview={preview} />}
+            onArrange={() => onNavigate('layers')} onPreview={preview}
+            footer={<>
+              <section className={styles.card} aria-label="分组绑定">
+                <h3 className={styles.bindingTitle}>分组绑定</h3>
+                {bindingBundleID === null ? <p className={styles.hint}>草稿可直接预览。点击左侧配置旁的发布图标，发布后即可绑定分组。</p>
+                  : groupList && !groupList.error && <GroupsPanel bundleID={bindingBundleID} groups={groupList.items} bindings={bindings} bundles={bundles}
+                    disabled={busy} onBind={onBind} />}
+              </section>
+              <section ref={previewSection} tabIndex={-1} aria-label="路由预览" className={styles.previewCard}>
+                <PreviewPanel catalog={catalog} model={activeRequestKey} groupList={groupList} onRetryGroups={onRetryGroups} />
+              </section>
+            </>} />}
+          {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
+          {view === 'models' && <ModelsPanel {...panelProps('models')}
+            onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
           {view === 'layers' && <OrchestrationPanel {...panelProps('requests')} modelOrder={models}
             platforms={platforms} platformName={platformName} onOpenRequests={() => open('requests')} onPreview={preview} />}
-          {view === 'overview' && <>
-            <section className={styles.card} aria-label="分组绑定">
-              <h3 className={styles.bindingTitle}>分组绑定</h3>
-              {bindingBundleID === null ? <p className={styles.hint}>草稿可直接预览。点击左侧配置旁的发布图标，发布后即可绑定分组。</p>
-                : groupList && !groupList.error && <GroupsPanel bundleID={bindingBundleID} groups={groupList.items} bindings={bindings} bundles={bundles}
-                  disabled={busy} onBind={onBind} />}
-            </section>
-            <section ref={previewSection} tabIndex={-1} aria-label="路由预览" className={styles.previewCard}>
-              <PreviewPanel catalog={catalog} requestOrder={requests} groupList={groupList} onRetryGroups={onRetryGroups} initialModel={previewModel} />
-            </section>
-          </>}
         </div>
       )}
     </div>

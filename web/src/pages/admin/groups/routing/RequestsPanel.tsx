@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react';
 import { Button } from '@heroui/react';
-import { ArrowRight, ArrowUpRight, Trash2 } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Plus } from 'lucide-react';
 import type { RoutingRequest } from '../../../../shared/api/routing';
 import { defaultPricing, priceModel, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
@@ -7,12 +8,13 @@ import { CatalogSection, requestSummary, type CatalogPanelProps } from './Catalo
 import { Field, KeyField, PriceFields, Select, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview }: CatalogPanelProps & {
+export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview, footer }: CatalogPanelProps & {
   onArrange: () => void;
   modelOrder: number[];
   onManageContracts: (index?: number) => void;
   onOpenModels: () => void;
-  onPreview: (model: string) => void;
+  onPreview: () => void;
+  footer?: ReactNode;
 }) {
   const confirm = useRoutingConfirmation();
   const request = catalog.requests[selectedIndex];
@@ -27,22 +29,27 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
   const contractIndex = catalog.contracts.findIndex((item) => item.key === request?.contract);
   const contractOptions = catalog.contracts.map((item) => ({ value: item.key, label: item.key }));
   if (request?.contract && contractIndex < 0) contractOptions.push({ value: request.contract, label: `${request.contract}（不存在）` });
+  function addRequest() {
+    const key = uniqueKey('request', catalog.requests.map((item) => item.key));
+    onChange({ ...catalog, requests: [...catalog.requests, { key, layers: [] }] });
+    onSelect(catalog.requests.length);
+  }
   function update(patch: Partial<RoutingRequest>) {
     if (request) onChange({ ...catalog, requests: replaceAt(catalog.requests, selectedIndex, { ...request, ...patch }) });
   }
   return (
-    <CatalogSection picker={picker} count={catalog.requests.length} title="请求模型" description="设置客户端请求名、售价来源和接口条件，再为每个请求编排线路。"
-      selectedIndex={selectedIndex} addLabel="添加请求模型" onAdd={disabled ? undefined : () => {
-        const key = uniqueKey('request', catalog.requests.map((item) => item.key));
-        onChange({ ...catalog, requests: [...catalog.requests, { key, layers: [] }] });
-        onSelect(catalog.requests.length);
-      }} empty="尚无对外公开的请求名。可直接添加请求模型，也可以从实际模型添加别名。">
+    <CatalogSection picker={picker} count={catalog.requests.length} title="请求模型" description="设置客户端请求名、售价来源和接口条件，并在下方绑定分组与预览路由。"
+      footer={footer}
+      actions={!disabled && <Button size="sm" variant="secondary" onPress={addRequest}>
+        <Plus aria-hidden="true" size={16} /> 添加请求模型
+      </Button>}
+      empty="尚无对外公开的请求名。可直接添加请求模型，也可以从实际模型添加别名。">
       {request && <>
         <section className={styles.card}>
           <div className={styles.sectionHead}>
             <div><h4>客户端入口</h4><p className={styles.hint}>{requestSummary(request)}</p></div>
             <div className={styles.row}>
-              <Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => onPreview(request.key)}>预览此请求 <ArrowUpRight aria-hidden="true" size={14} /></Button>
+              <Button size="sm" variant="ghost" isDisabled={disabled} onPress={onPreview}>预览此请求 <ArrowUpRight aria-hidden="true" size={14} /></Button>
               <Button size="sm" variant="primary" isDisabled={disabled} onPress={onArrange}>编排线路 <ArrowRight aria-hidden="true" size={14} /></Button>
             </div>
           </div>
@@ -76,12 +83,6 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
           </div>
         </section>
         {request.pricing && <PriceFields label="请求售价" pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
-        {!disabled && <div className={styles.detailActions}>
-          <Button size="sm" variant="ghost" onPress={() => confirm({
-            title: '移除请求名？', message: `将移除「${request.key}」和它的全部编排，不影响其他请求名。`, confirmLabel: '移除请求名',
-            onConfirm: () => onChange({ ...catalog, requests: catalog.requests.filter((_, index) => index !== selectedIndex) }),
-          })}><Trash2 aria-hidden="true" size={16} /> 移除请求名</Button>
-        </div>}
       </>}
     </CatalogSection>
   );

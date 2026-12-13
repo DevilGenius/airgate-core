@@ -36,7 +36,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 0;
+  border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
   border-radius: 0.875rem;
   background: color-mix(in oklab, var(--surface-secondary) 64%, var(--background));
 }
@@ -108,7 +108,6 @@
 
 .sidebarItem[data-selected='true'] {
   background: color-mix(in oklab, var(--accent) 10%, var(--surface));
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .sidebarItem .sidebarSelect {
@@ -276,8 +275,9 @@
 .modeSwitch {
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
+  width: var(--routing-pair-width);
   height: 2.25rem;
   padding: 0.1875rem;
   background: color-mix(in oklab, var(--surface-secondary) 78%, var(--background));
@@ -391,7 +391,7 @@
 
 .steps ol {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
   padding: 0;
   list-style: none;
@@ -500,8 +500,7 @@
 
 /* ── Scroll Containers & Alerts ───────────────────────────────────────────── */
 
-.editorScroll,
-.overview {
+.editorScroll {
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
@@ -511,13 +510,19 @@
   scrollbar-width: thin;
 }
 
-.overview {
+.catalogFlow {
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
+  min-width: 0;
 }
 
-.overview > .previewCard {
+.catalogFlow > :not(.previewCard) {
+  flex: none;
+}
+
+.catalogFlow > .previewCard {
+  flex: 1 0 15rem;
   min-height: 15rem;
 }
 
@@ -601,10 +606,59 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.catalogTrigger span {
+.catalogTriggerLabel {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.catalogTrigger[data-status='inactive'] .catalogTriggerLabel {
+  color: var(--muted);
+}
+
+.catalogStatusDot {
+  flex: none;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 999px;
+  background: var(--success);
+  transition: transform 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+[data-status='inactive'] > .catalogStatusDot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--muted) 72%, transparent);
+}
+
+.catalogStatusToggle,
+.catalogStatusStatic {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.375rem;
+  height: 1.375rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.catalogStatusToggle {
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.catalogStatusToggle:hover {
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+
+.catalogStatusToggle:hover > .catalogStatusDot {
+  transform: scale(1.2);
+}
+
+.catalogStatusToggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .catalogTrigger svg {
@@ -685,10 +739,39 @@
   min-width: 0;
 }
 
+.catalogRow {
+  --catalog-row-bg: transparent;
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 0.5rem;
+  background: var(--catalog-row-bg);
+  transition: background-color 140ms ease;
+}
+
+.catalogRow[data-has-status='true'] {
+  padding-inline-start: 0.25rem;
+}
+
+.catalogRow[data-has-status='true'] .catalogItem {
+  padding-inline-start: 0.25rem;
+}
+
+.catalogRow:hover {
+  --catalog-row-bg: var(--surface-secondary);
+}
+
+.catalogRow[data-selected='true'] {
+  --catalog-row-bg: color-mix(in oklab, var(--accent) 12%, var(--surface));
+}
+
 .catalogList .catalogItem {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.125rem;
+  flex: 1 1 0;
+  min-width: 0;
   width: 100%;
   height: auto;
   text-align: start;
@@ -696,9 +779,14 @@
   padding: 0.4375rem 0.5625rem;
   border: 0;
   border-radius: 0.5rem;
+  background: transparent;
   line-height: 1.35;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.catalogList .catalogItem:hover {
+  background: transparent;
 }
 
 .catalogItem strong {
@@ -707,17 +795,19 @@
 }
 
 .catalogList .catalogItem[data-single-line] {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
   height: var(--routing-control-compact-height);
   min-height: 0;
   min-width: 0;
   padding-block: 0;
-  align-items: center;
   white-space: nowrap;
 }
 
 .catalogItem[data-single-line] strong {
+  flex: 1;
   min-width: 0;
-  justify-self: stretch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -742,13 +832,69 @@
   color: var(--muted);
 }
 
-.catalogItem:hover {
-  background: var(--surface-secondary);
+.catalogItem[aria-pressed='true'] {
+  color: var(--accent);
 }
 
-.catalogItem[aria-pressed='true'] {
-  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
-  color: var(--accent);
+.catalogItem[aria-pressed='true'][data-inactive='true'] strong {
+  color: var(--muted);
+}
+
+.catalogRowActions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-inline: 0.875rem 0.25rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+  background: linear-gradient(90deg, transparent, var(--catalog-row-bg) 0.75rem);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.catalogRow:hover .catalogRowActions,
+.catalogRowActions:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.catalogItemAction {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.root .catalogList .catalogRemoveIcon {
+  width: 1.5rem;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0;
+  border-radius: var(--routing-control-micro-radius);
+  color: var(--muted);
+  transition: color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.root .catalogList .catalogRemoveIcon:disabled {
+  opacity: 0.35;
+}
+
+.root .catalogList .catalogRemoveIcon:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 12%, transparent);
+}
+
+@media (hover: none) {
+  .catalogRowActions {
+    position: static;
+    padding-inline: 0 0.25rem;
+    background: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .catalogDetail {
@@ -760,24 +906,6 @@
 
 .catalogDetail :is(h4, summary) {
   overflow-wrap: anywhere;
-}
-
-.detailActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.5rem;
-  padding-top: 0.125rem;
-  color: var(--danger);
-}
-
-.detailActions button:not(:disabled) {
-  color: var(--danger);
-}
-
-.detailActions button:not(:disabled):hover {
-  background: color-mix(in oklab, var(--danger) 10%, transparent);
 }
 
 .card summary {
@@ -817,7 +945,7 @@
 
 .previewControls {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
   gap: 0.5rem;
 }
@@ -825,25 +953,6 @@
 .previewControls > [data-slot='select'] {
   width: 100%;
   min-width: 0;
-}
-
-.previewMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem 0.5rem;
-}
-
-.metaPill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.1875rem 0.5625rem;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--surface-secondary) 78%, var(--background));
-  color: var(--muted);
-  font-size: 0.75rem;
-  line-height: 1.25;
 }
 
 .candidateFrame {
@@ -898,6 +1007,15 @@
 
 .candidateTable thead th:last-child {
   width: 22%;
+}
+
+.candidateTable tbody {
+  transition: opacity 160ms ease;
+}
+
+.candidateFrame[data-refreshing='true'] .candidateTable tbody {
+  opacity: 0.6;
+  transition-delay: 140ms;
 }
 
 .candidateTable tbody tr td {
@@ -1066,6 +1184,7 @@
   --routing-control-micro-height: 1.75rem;
   --routing-control-radius: 0.5rem;
   --routing-control-micro-radius: 0.375rem;
+  --routing-pair-width: 13rem;
   --field-radius: var(--routing-control-radius);
   display: flex;
   flex-direction: column;
@@ -1165,6 +1284,23 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+
+.actionPair {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.5rem;
+  width: var(--routing-pair-width);
+  flex: none;
+}
+
+.root .actionPair :global(.button.button--sm) {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 0.5rem;
+  white-space: nowrap;
 }
 
 .field {
@@ -1973,7 +2109,7 @@ div.dropdownPopover:is([data-slot='select-popover'], [data-slot='combo-box-popov
 
 @container routing-workspace (width <= 46rem) {
   .steps ol {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.25rem;
   }
   .steps {
@@ -2001,33 +2137,40 @@ div.dropdownPopover:is([data-slot='select-popover'], [data-slot='combo-box-popov
   .bindingGrid {
     --binding-columns: 2;
   }
-  .previewControls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .priceGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @container routing-workspace (width > 38rem) {
+  .editorScroll {
+    padding-inline: 0;
+  }
   .editorScroll > .section {
     height: 100%;
   }
   .section > .sectionHead {
     flex: none;
   }
-  .catalogDetail {
+  .section > .catalogDetail,
+  .section > .catalogFlow {
     flex: 1;
     min-height: 0;
-    align-content: start;
     overflow: auto;
     overscroll-behavior: contain;
     padding-inline-end: 0.25rem;
     scrollbar-width: thin;
   }
+  .section > .catalogDetail {
+    align-content: start;
+  }
 }
 
 @container routing-workspace (width <= 38rem) {
+  .modeSwitch,
+  .actionPair {
+    width: auto;
+  }
   .modeSwitch button {
     padding-inline: 0.5rem;
   }
@@ -2045,6 +2188,7 @@ div.dropdownPopover:is([data-slot='select-popover'], [data-slot='combo-box-popov
 
 @container routing-workspace (width <= 30rem) {
   .grid3,
+  .previewControls,
   .priceMetaGrid,
   .priceMetaGrid[data-manual='true'] {
     grid-template-columns: minmax(0, 1fr);

@@ -18,8 +18,12 @@ function AttemptInput({ value, onChange, disabled, ariaLabel }: {
   disabled: boolean;
   ariaLabel: string;
 }) {
+  const [prevValue, setPrevValue] = useState(value);
   const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
+  if (prevValue !== value) {
+    setPrevValue(value);
+    setDraft(String(value));
+  }
   function commit(raw: string) {
     const trimmed = raw.trim();
     if (!trimmed) {

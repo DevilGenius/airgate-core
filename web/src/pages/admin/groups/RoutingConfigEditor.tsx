@@ -60,11 +60,11 @@ async function loadIndex() {
 export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const [document, setDocument] = useState(makeDocument);
   const [index, setIndex] = useState<{ rows: RoutingDraftSummary[]; bindings: RoutingBinding[] }>({ rows: [], bindings: [] });
-  const [view, setView] = useState<RoutingView>('models');
+  const [view, setView] = useState<RoutingView>('requests');
   const [dsl, setDSL] = useState(false);
   const [groupList, setGroupList] = useState<RoutingGroupList>();
   const selection = useCatalogSelection(document.catalog);
-  const collection = dsl || view === 'overview' ? null : view === 'layers' ? 'requests' : view;
+  const collection = dsl ? null : view === 'layers' ? 'requests' : view;
   const showSelector = selection.pickerOpen && collection !== null && document.catalog[collection].length > 0;
   const [workspaceID, setWorkspaceID] = useState(0);
   const [busy, setBusy] = useState(true);
@@ -84,7 +84,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const pending = selected?.validation_status === 'pending';
   const validationLabel = failed ? '未通过' : pending ? '待校验' : '已发布';
   const hasPending = index.rows.some((item) => item.validation_status === 'pending');
-  const needsGroups = !dsl && view === 'overview';
+  const needsGroups = !dsl && view === 'requests';
 
   useEffect(() => {
     let active = true;
@@ -182,7 +182,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   function install(next: EditorDocument) {
     setDocument(next);
-    setView('models');
+    setView('requests');
     setDSL(false);
     selection.reset();
     setWorkspaceID((current) => current + 1);
@@ -282,7 +282,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
           operations.current.delete(saved.id);
           if (value) setDocument(makeDocument(value, saved.title, { ...saved, state: 'published' }, saved.id));
           setIndex((prev) => ({ ...prev, rows: prev.rows.map((item) => item.id === saved.id ? { ...item, state: 'published' } : item) }));
-          setNotice(`配置 #${saved.id} 已发布，可在「预览与绑定」中绑定分组。`);
+          setNotice(`配置 #${saved.id} 已发布，可在「请求模型」中绑定分组。`);
           await refresh();
         }),
       });
@@ -363,7 +363,8 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
                   dirty={dirty} baseBundleID={baseBundleID} draftTitle={!published && dirty ? title.trim() : undefined}
                   onRemove={remove} onCopy={copy} onPublish={publish} onRefresh={() => void run(refresh)} onNew={() => leave(() => install(makeDocument()))} />
               </div>
-              {showSelector && <CatalogSidebar collection={collection} catalog={catalog} selection={selection} />}
+              {showSelector && <CatalogSidebar collection={collection} catalog={catalog} selection={selection} disabled={busy}
+                paused={confirmation !== null} onChange={(next) => edit({ catalog: next, text: formatRouting(next) })} />}
             </aside>
             <section className={styles.editorMain} aria-label="配置内容">
               <header className={styles.bundleHeader}>
