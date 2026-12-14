@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
+
 	entaccount "github.com/DevilGenius/airgate-core/ent/account"
 	appgroup "github.com/DevilGenius/airgate-core/internal/app/group"
 )
@@ -298,6 +300,36 @@ func TestGroupStoreDeleteClearsOptionalEdgesAndProtectsSubscriptions(t *testing.
 	}
 	if err := NewGroupStore(db).Delete(ctx, 999999); !errors.Is(err, appgroup.ErrGroupNotFound) {
 		t.Fatalf("Delete missing error = %v, want ErrGroupNotFound", err)
+	}
+}
+
+func TestGroupStoreOverviewRoutingBindings(t *testing.T) {
+	db := enttestOpen(t)
+	defer func() { _ = db.Close() }()
+	ctx := t.Context()
+	bound := db.Group.Create().SetName("bound").SaveX(ctx)
+	unbound := db.Group.Create().SetName("unbound").SaveX(ctx)
+	fresh := db.Group.Create().SetName("fresh").SaveX(ctx)
+	var result entsql.Result
+	if err := db.Driver().Exec(ctx, `INSERT INTO routing_bundles (id, active_version_id, title)
+		VALUES (12, 28, 'original'), (28, NULL, 'renamed')`, []any{}, &result); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Driver().Exec(ctx, `INSERT INTO routing_group_bindings (group_id, bundle_id)
+		VALUES (?, 12), (?, NULL)`, []any{bound.ID, unbound.ID}, &result); err != nil {
+		t.Fatal(err)
+	}
+	stats, _, err := NewGroupStore(db).StatsForGroups(ctx, []int{bound.ID, unbound.ID, fresh.ID}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stats[bound.ID]; got.RoutingBundleID != 12 || got.RoutingBundleTitle != "renamed" {
+		t.Fatalf("want stable bundle ID and active version title, got %+v", got)
+	}
+	for _, id := range []int{unbound.ID, fresh.ID} {
+		if got, ok := stats[id]; !ok || got.RoutingBundleID != 0 || got.RoutingBundleTitle != "" {
+			t.Fatalf("unbound group %d: %+v", id, got)
+		}
 	}
 }
 

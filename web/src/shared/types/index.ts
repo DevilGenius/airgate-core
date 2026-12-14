@@ -365,7 +365,10 @@ export interface GroupStatsResp {
   total_cost: number;
 }
 
-export type GroupOverviewResp = GroupResp & GroupStatsResp;
+export type GroupOverviewResp = GroupResp & GroupStatsResp & {
+  routing_bundle_id: number;
+  routing_bundle_title: string;
+};
 
 export interface CreateGroupReq {
   name: string;

@@ -61,6 +61,15 @@ func OpenEnt(t *testing.T, dsn string, migrateOpts ...entschema.MigrateOption) *
 		_ = client.Close()
 		t.Fatalf("create membership index: %v", err)
 	}
+	// Only the columns read by the group overview are needed in SQLite.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS routing_bundles (
+		id INTEGER PRIMARY KEY, active_version_id INTEGER, title TEXT NOT NULL
+	); CREATE TABLE IF NOT EXISTS routing_group_bindings (
+		group_id INTEGER PRIMARY KEY, bundle_id INTEGER
+	)`); err != nil {
+		_ = client.Close()
+		t.Fatalf("create group routing tables: %v", err)
+	}
 	// SQL-managed table: intentionally separate from the accounts Ent schema.
 	if _, err := db.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS account_name_counters (
 		platform TEXT NOT NULL,

@@ -41,7 +41,9 @@ func toGroupStatsResp(stats appgroup.GroupStats) dto.GroupStatsResp {
 
 func toGroupOverviewResp(item appgroup.Group, stats appgroup.GroupStats) dto.GroupOverviewResp {
 	return dto.GroupOverviewResp{
-		GroupResp:      toGroupRespFromDomain(item),
-		GroupStatsResp: toGroupStatsResp(stats),
+		GroupResp:          toGroupRespFromDomain(item),
+		GroupStatsResp:     toGroupStatsResp(stats),
+		RoutingBundleID:    stats.RoutingBundleID,
+		RoutingBundleTitle: stats.RoutingBundleTitle,
 	}
 }

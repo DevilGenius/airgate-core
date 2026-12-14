@@ -69,13 +69,13 @@ func TestGroupAndProxyRoutesSuccessWithSQLite(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"total":1`) {
 		t.Fatalf("group list body = %s", w.Body.String())
 	}
-	if strings.Contains(w.Body.String(), `"account_total"`) {
+	if strings.Contains(w.Body.String(), `"account_total"`) || strings.Contains(w.Body.String(), `"routing_bundle_id"`) {
 		t.Fatalf("lightweight group list unexpectedly contains stats: %s", w.Body.String())
 	}
 
 	w = invokeHandlerForValidation(http.MethodGet, "/groups/overview?page=1&page_size=10&service_tier=", "", nil, nil, groupHandler.ListGroupOverview)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
-	if !strings.Contains(w.Body.String(), `"account_total":0`) {
+	if !strings.Contains(w.Body.String(), `"account_total":0`) || !strings.Contains(w.Body.String(), `"routing_bundle_id":0`) {
 		t.Fatalf("group overview body = %s", w.Body.String())
 	}
 

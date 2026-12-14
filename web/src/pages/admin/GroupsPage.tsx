@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
   RefreshCw,
@@ -41,6 +41,23 @@ function NativeGroupChip({
   );
 }
 
+function GroupRoutingCell({ bundleId, title }: { bundleId: number; title: string }) {
+  const { t } = useTranslation();
+  const bound = bundleId > 0;
+  const hint = t('groups.routing_unbound_hint');
+  return (
+    <span className="ag-group-routing" data-bound={bound} title={bound ? `${title} · #${bundleId}` : hint}>
+      <span className="ag-group-routing__status">
+        {bound ? t('groups.routing_bound') : t('groups.routing_unbound')}
+      </span>
+      <span className="ag-group-routing__detail">
+        <span className="min-w-0 truncate">{bound ? title : hint}</span>
+        {bound && <span className="shrink-0 font-mono">#{bundleId}</span>}
+      </span>
+    </span>
+  );
+}
+
 function GroupRowActionButton({
   ariaLabel,
   children,
@@ -74,6 +91,7 @@ function GroupRowActionButton({
 
 export default function GroupsPage() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { page, setPage, pageSize, setPageSize } = usePagination(DEFAULT_PAGE_SIZE, 'admin.groups');
 
   // 弹窗状态
@@ -166,10 +184,11 @@ export default function GroupsPage() {
         ariaLabel={t('groups.title', 'Groups')}
         className="ag-groups-table"
         contentClassName="ag-groups-table-content"
-        minWidth={960}
+        minWidth={1128}
       >
             <CommonTable.Header>
               <CommonTable.Column id="name" style={{ width: 144 }}>{t('common.name')}</CommonTable.Column>
+              <CommonTable.Column id="global_routing" style={{ width: 168 }}>{t('groups.global_routing')}</CommonTable.Column>
               <CommonTable.Column id="subscription_type" style={{ width: 84 }}>{t('groups.subscription_type')}</CommonTable.Column>
               <CommonTable.Column id="rate_multiplier" style={{ width: 72 }}>
                 {t('groups.rate_multiplier')}
@@ -195,10 +214,10 @@ export default function GroupsPage() {
             </CommonTable.Header>
             <CommonTable.Body>
               {isLoading ? (
-                <TableLoadingRow colSpan={9} />
+                <TableLoadingRow colSpan={10} />
               ) : rows.length === 0 ? (
                 <CommonTable.Row id="empty">
-                  <CommonTable.Cell colSpan={9}>
+                  <CommonTable.Cell colSpan={10}>
                     <EmptyState>
                       <div className="text-sm text-default-500">{t('common.no_data')}</div>
                     </EmptyState>
@@ -213,6 +232,9 @@ export default function GroupsPage() {
                           {row.name}
                         </span>
                       </span>
+                    </CommonTable.Cell>
+                    <CommonTable.Cell>
+                      <GroupRoutingCell bundleId={row.routing_bundle_id} title={row.routing_bundle_title} />
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       <NativeGroupChip tone={row.subscription_type === 'subscription' ? 'accent' : 'default'}>
@@ -387,7 +409,12 @@ export default function GroupsPage() {
           </AlertDialog.Container>
         </AlertDialog.Backdrop>
       </AlertDialog>
-      {showRoutingConfig && <RoutingConfigEditor onClose={() => setShowRoutingConfig(false)} />}
+      {showRoutingConfig && (
+        <RoutingConfigEditor onClose={() => {
+          setShowRoutingConfig(false);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.groupsOverview() });
+        }} />
+      )}
     </TablePage>
   );
 }

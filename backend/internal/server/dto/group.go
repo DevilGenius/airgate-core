@@ -34,6 +34,8 @@ type GroupStatsResp struct {
 type GroupOverviewResp struct {
 	GroupResp
 	GroupStatsResp
+	RoutingBundleID    int64  `json:"routing_bundle_id"` // 0 表示未绑定
+	RoutingBundleTitle string `json:"routing_bundle_title"`
 }
 
 // CreateGroupReq 创建分组请求

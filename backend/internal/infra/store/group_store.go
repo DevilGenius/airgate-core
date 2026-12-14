@@ -370,7 +370,40 @@ func (s *GroupStore) StatsForGroups(ctx context.Context, groupIDs []int, todaySt
 		result[groupID] = stats
 	}
 
+	if err := s.loadGroupRoutingBindings(ctx, groupIDs, result); err != nil {
+		return nil, nil, err
+	}
 	return result, activeAccounts, nil
+}
+
+// 绑定使用稳定的配置编号，名称取自当前发布版本。独立于用量查询，确保新分组也能显示绑定。
+func (s *GroupStore) loadGroupRoutingBindings(ctx context.Context, groupIDs []int, stats map[int]appgroup.GroupStats) error {
+	builder := entsql.Dialect(s.db.Driver().Dialect())
+	binding := builder.Table("routing_group_bindings")
+	bundle := builder.Table("routing_bundles").As("bundle")
+	version := builder.Table("routing_bundles").As("version")
+	query, args := builder.Select(binding.C("group_id"), bundle.C("id"), version.C("title")).
+		From(binding).
+		Join(bundle).On(binding.C("bundle_id"), bundle.C("id")).
+		Join(version).On(bundle.C("active_version_id"), version.C("id")).
+		Where(entsql.InInts(binding.C("group_id"), groupIDs...)).Query()
+	var rows entsql.Rows
+	if err := s.db.Driver().Query(ctx, query, args, &rows); err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var groupID int
+		var bundleID int64
+		var title string
+		if err := rows.Scan(&groupID, &bundleID, &title); err != nil {
+			return err
+		}
+		item := stats[groupID]
+		item.RoutingBundleID, item.RoutingBundleTitle = bundleID, title
+		stats[groupID] = item
+	}
+	return rows.Err()
 }
 
 type groupUsageSummary struct {
