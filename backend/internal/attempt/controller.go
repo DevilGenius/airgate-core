@@ -4,6 +4,7 @@ package attempt
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"time"
 
@@ -163,14 +164,32 @@ func (g *outputGuard) Emit(_ context.Context, output protocol.Output) error {
 	return err
 }
 
-// CanReplay is deliberately conservative: response commitment and uncertain
-// execution forbid ordinary retry, even for a transient provider failure.
+// Service failures can be retried before delivery without claiming the first
+// upstream did no work. Plugins classify overload events (including in-band
+// server_is_overloaded) as a model-family transient, even without HTTP status.
+// A transport error, synthetic gateway status or diagnostic text is not enough.
+func retryableServiceFailure(result execution.Result) bool {
+	f := result.Failure
+	if result.Status != execution.Failed || result.Evidence != execution.PossiblyExecuted ||
+		result.Usage != nil || result.Timing.FirstTokenMs != 0 || f == nil || f.Class != execution.Transient {
+		return false
+	}
+	switch f.HTTPStatus {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return f.Scope == execution.ScopeModelFamily
+	}
+}
+
+// CanReplay only considers validated terminal results. The runner also checks
+// persistence, cancellation, continuation state and both routing budgets.
 func CanReplay(result execution.Result, committed bool) bool {
 	if committed || result.Status != execution.Failed || result.Failure == nil {
 		return false
 	}
 	if result.Evidence != execution.NotSent && result.Evidence != execution.Rejected {
-		return false
+		return retryableServiceFailure(result)
 	}
 	switch result.Failure.Class {
 	case execution.Authentication, execution.AccountDisabled, execution.RefreshRequired, execution.ModelAccessDenied, execution.RateLimited, execution.QuotaExhausted, execution.Transient, execution.Unsupported, execution.ContextExceeded:

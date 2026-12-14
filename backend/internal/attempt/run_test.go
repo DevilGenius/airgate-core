@@ -171,11 +171,11 @@ func TestRunnerFeedbackPrecedesSettlementAndDoesNotDelayFallback(t *testing.T) {
 		r, j, resolver, plan, req := runnerFixture(t, provider)
 		_, err := r.Run(ctx, plan, req, fakeSink{}, nil)
 		cancel()
-		want := 1
+		want, attempts := 2, 2 // one credential in each of the two layers
 		if cancelled {
-			want = 0
+			want, attempts = 0, 1
 		}
-		if err == nil || len(j.records) != 1 || len(resolver.observed) != want {
+		if err == nil || len(j.records) != attempts || len(resolver.observed) != want {
 			t.Fatalf("cancelled=%v err=%v attempts=%d observations=%v", cancelled, err, len(j.records), resolver.observed)
 		}
 	}

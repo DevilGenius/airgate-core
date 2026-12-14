@@ -180,6 +180,13 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 			}
 			provisional = provisional || row.State == "pending_reconciliation"
 		} else if row.State == "pending_reconciliation" && outcome.Evidence != execution.Executed {
+			// An unmetered upstream outage remains pending on its own attempt.
+			// It must neither charge the user nor suppress a later confirmed sale.
+			if len(row.Cost) == 0 && retryableServiceFailure(execution.Result{
+				Status: outcome.Status, Evidence: outcome.Evidence, Failure: outcome.Failure, Timing: outcome.Timing, Usage: outcome.Usage,
+			}) {
+				continue
+			}
 			uncertain = true
 		}
 		// Unknown execution cannot authorize a debit. Missing counters on a

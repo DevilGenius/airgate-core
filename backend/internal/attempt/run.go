@@ -277,10 +277,13 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			completed = true
 			return result, errors.Join(priceErr, persistErr)
 		}
-		// Missing counters cannot justify replay. They also need not abort an
-		// explicitly requested continuation of the same confirmed execution.
+		// The original attempt stays pending for reconciliation. Only an explicit
+		// service failure before delivery may bypass missing usage for a retry;
+		// never replay a continuation of an already executed generation this way.
+		replay := CanReplay(result, sink.Committed())
+		unmeteredRetry := !continuing && replay && result.Evidence == execution.PossiblyExecuted && errors.Is(priceErr, pricing.ErrIncompleteUsage)
 		unmeteredRepair := result.Status == execution.RepairRequired && result.Evidence == execution.Executed && errors.Is(priceErr, pricing.ErrIncompleteUsage)
-		if persistErr != nil || err != nil || (priceErr != nil && !unmeteredRepair) {
+		if persistErr != nil || err != nil || (priceErr != nil && !unmeteredRepair && !unmeteredRetry) {
 			var upstreamErr error
 			if result.Failure != nil {
 				upstreamErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
@@ -300,7 +303,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			continuing = true
 			continue
 		}
-		if !CanReplay(result, sink.Committed()) {
+		if !replay {
 			return result, fmt.Errorf("execution cannot safely replay: %s: %s", result.Failure.Class, result.Failure.Message)
 		}
 		continuing, provisional = false, false
