@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Ban } from 'lucide-react';
 import { getAdminServerNowMs } from '../../../shared/api/adminEvents';
@@ -60,12 +60,6 @@ function extractHttpStatusLabel(reason: string | undefined): string | undefined 
   return match ? `HTTP ${match[1]}` : undefined;
 }
 
-function accountHasLiveCooldown(row: AccountResp, now: number): boolean {
-  const stateUntil = row.state_until ? Date.parse(row.state_until) : 0;
-  if (stateUntil > now) return true;
-  return (row.family_cooldowns || []).some((fc) => Date.parse(fc.until) > now);
-}
-
 const TRANSIENT_FAMILY_COOLDOWN_REASON_MARKERS = [
   'not supported when using codex with a chatgpt account',
   'overload',
@@ -88,44 +82,47 @@ function isFamilyBackoff(cooldown: FamilyCooldownDTO): boolean {
   return TRANSIENT_FAMILY_COOLDOWN_REASON_MARKERS.some((marker) => reason.includes(marker));
 }
 
-let cooldownClockNow = getAdminServerNowMs();
 let cooldownClockTimer: number | null = null;
 const cooldownClockListeners = new Set<() => void>();
 
+function tickCooldownClock() {
+  cooldownClockListeners.forEach((notify) => notify());
+}
+
 function subscribeCooldownClock(listener: () => void) {
-  cooldownClockNow = getAdminServerNowMs();
   cooldownClockListeners.add(listener);
   if (cooldownClockTimer == null) {
-    cooldownClockTimer = window.setInterval(() => {
-      cooldownClockNow = getAdminServerNowMs();
-      cooldownClockListeners.forEach((notify) => notify());
-    }, 1000);
+    cooldownClockTimer = window.setInterval(tickCooldownClock, 1000);
+    // Background tabs can suspend timers while cooldowns continue to expire.
+    document.addEventListener('visibilitychange', tickCooldownClock);
   }
 
   return () => {
     cooldownClockListeners.delete(listener);
     if (cooldownClockListeners.size === 0 && cooldownClockTimer != null) {
       window.clearInterval(cooldownClockTimer);
+      document.removeEventListener('visibilitychange', tickCooldownClock);
       cooldownClockTimer = null;
     }
   };
 }
 
-function subscribeIdleClock() {
-  return () => {};
+// Share one tick across active rows. In the last second, wake only this row
+// at the exact deadline (e.g. a 7.5s backoff), not at the next full tick.
+function useCooldownClock(deadline: number, now: number) {
+  const [, refresh] = useReducer((tick: number) => tick + 1, 0);
+  const active = Number.isFinite(deadline);
+  const lastSecond = deadline - now <= 1000;
+  // Keep the shared tick as a fallback if a timeout fires early or the
+  // server clock is recalibrated while the tab is in the background.
+  useEffect(() => active ? subscribeCooldownClock(refresh) : undefined, [active]);
+  useEffect(() => {
+    if (!lastSecond) return;
+    const timer = window.setTimeout(refresh, Math.max(0, deadline - getAdminServerNowMs()));
+    return () => window.clearTimeout(timer);
+  }, [deadline, lastSecond]);
 }
 
-function getCooldownClockSnapshot() {
-  return cooldownClockNow;
-}
-
-function useCooldownClock(enabled: boolean): number {
-  return useSyncExternalStore(
-    enabled ? subscribeCooldownClock : subscribeIdleClock,
-    getCooldownClockSnapshot,
-    getCooldownClockSnapshot,
-  );
-}
 /**
  * AccountStatusCell 将状态拆成最多三行：
  *   1. 主状态（活跃 / 限流 / 账号级退避 / 已禁用）
@@ -135,12 +132,7 @@ function useCooldownClock(enabled: boolean): number {
  */
 export function AccountStatusCell({ row }: { row: AccountResp }) {
   const { t } = useTranslation();
-  const hasLiveCooldown = accountHasLiveCooldown(row, getAdminServerNowMs());
-  const [isCooldownHovered, setIsCooldownHovered] = useState(false);
-  const hoverNowRef = useRef<number | null>(null);
-  const tickingNow = useCooldownClock(hasLiveCooldown && !isCooldownHovered);
-  const liveNow = hasLiveCooldown ? tickingNow : getAdminServerNowMs();
-  const now = isCooldownHovered && hoverNowRef.current != null ? hoverNowRef.current : liveNow;
+  const now = getAdminServerNowMs();
   const untilMs = row.state_until ? Date.parse(row.state_until) : 0;
   const remainingMs = untilMs - now;
   const hasCountdown = untilMs > 0 && remainingMs > 0;
@@ -148,11 +140,15 @@ export function AccountStatusCell({ row }: { row: AccountResp }) {
   // 过滤出仍生效的家族冷却（后端可能返回刚到期的）。
   const transientFamilyCooldowns: FamilyCooldownDTO[] = [];
   const rateLimitedFamilyCooldowns: FamilyCooldownDTO[] = [];
+  let deadline = hasCountdown ? untilMs : Infinity;
   for (const cooldown of row.family_cooldowns ?? []) {
-    if (!(Date.parse(cooldown.until) > now)) continue;
+    const until = Date.parse(cooldown.until);
+    if (!(until > now)) continue;
+    deadline = Math.min(deadline, until);
     const group = isFamilyBackoff(cooldown) ? transientFamilyCooldowns : rateLimitedFamilyCooldowns;
     group.push(cooldown);
   }
+  useCooldownClock(deadline, now);
   // showTotal=true 时 tooltip 展示本次冷却窗口的总退避时长（后端 duration_ms，
   // 来自系统设置的固定 N 秒或指数退避档位）；旧数据没有该字段时退化为剩余时间。
   const cooldownTooltip = (cooldowns: FamilyCooldownDTO[], showTotal: boolean) => cooldowns
@@ -177,19 +173,6 @@ export function AccountStatusCell({ row }: { row: AccountResp }) {
       {label}
     </span>
   );
-
-  const freezeCooldownHoverProps = hasLiveCooldown
-    ? {
-      onMouseEnter: () => {
-        hoverNowRef.current = liveNow;
-        setIsCooldownHovered(true);
-      },
-      onMouseLeave: () => {
-        hoverNowRef.current = null;
-        setIsCooldownHovered(false);
-      },
-    }
-    : undefined;
 
   // 主状态始终占据第一行；家族冷却与模型降级不能抢占主状态位置。
   let mainBadge: ReactElement;
@@ -297,22 +280,10 @@ export function AccountStatusCell({ row }: { row: AccountResp }) {
     { key: 'transient', badges: transientStatusBadges },
   ].filter((row) => row.badges.length > 0);
 
-  if (statusRows.length === 1 && mainBadges.length === 1) {
-    if (!freezeCooldownHoverProps) return mainBadge;
-    return (
-      <div className="flex w-full max-w-full flex-col items-center gap-0.5 text-center" {...freezeCooldownHoverProps}>
-        <div className="flex max-w-full flex-nowrap items-center justify-center gap-0.5">
-          {mainBadge}
-        </div>
-      </div>
-    );
-  }
+  if (statusRows.length === 1 && !Number.isFinite(deadline)) return mainBadge;
 
   return (
-    <div
-      className="flex w-full max-w-full flex-col items-center gap-0.5 text-center"
-      {...freezeCooldownHoverProps}
-    >
+    <div className="flex w-full max-w-full flex-col items-center gap-0.5 text-center">
       {statusRows.map((row) => (
         <div key={row.key} className="flex max-w-full flex-nowrap items-center justify-center gap-0.5">
           {row.badges.map((item) => (

@@ -1,11 +1,94 @@
 import { StrictMode, Suspense } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountCapacityStore } from './accountRuntimeStores';
 import { AccountCapacityChip, AccountCapacityLiveChip, AccountStatusCell } from './accountStatusCapacity';
 import type { AccountResp } from '../../../shared/types';
 
 describe('account family cooldowns', () => {
+  it('expires each cooldown while hovered without a server update and stops the clock', () => {
+    vi.useFakeTimers();
+    try {
+      const until = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+      const row: AccountResp = {
+        id: 1, name: 'test-account', email: null, state: 'degraded', state_until: until(3),
+        platform: 'openai', type: 'oauth', credentials: {}, model_policy: {},
+        max_concurrency: 4, current_concurrency: 0, rate_multiplier: 1, upstream_is_pool: false,
+        group_ids: [], created_at: '', updated_at: '', extra: { cognition_degraded: false },
+        family_cooldowns: [
+          { family: 'short', until: until(1), reason: 'transient' },
+          { family: 'long', until: until(2), reason: 'transient', duration_ms: 7500 },
+          { family: 'other', until: until(4), reason: 'rate_limited' },
+        ],
+      };
+      const { unmount } = render(<AccountStatusCell row={row} />);
+      const badge = screen.getByText('家族退避中 2s');
+      fireEvent.mouseEnter(badge);
+      act(() => vi.advanceTimersByTime(1000));
+      const remaining = screen.getByText('家族退避中 1s');
+      expect(remaining.title).not.toContain('short');
+      expect(remaining.title).toContain('long 7.5s');
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByText(/^家族退避中/)).not.toBeInTheDocument();
+      expect(screen.getByText('降级 1s')).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByText(/^降级 /)).not.toBeInTheDocument();
+      expect(screen.getByText('家族限流')).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByText('家族限流')).not.toBeInTheDocument();
+      expect(screen.getByTitle('账号降智检测结果')).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('removes a 7.5s backoff at its deadline even when hovered in the final second', () => {
+    vi.useFakeTimers();
+    try {
+      const row: AccountResp = {
+        id: 2, name: 'test-account', email: null, state: 'active',
+        platform: 'openai', type: 'oauth', credentials: {}, model_policy: {},
+        max_concurrency: 4, current_concurrency: 0, rate_multiplier: 1, upstream_is_pool: false,
+        group_ids: [], created_at: '', updated_at: '',
+        family_cooldowns: [{ family: 'gpt', until: new Date(Date.now() + 7500).toISOString(), reason: 'transient', duration_ms: 7500 }],
+      };
+      const { unmount } = render(<StrictMode><AccountStatusCell row={row} /></StrictMode>);
+      act(() => vi.advanceTimersByTime(7000));
+      fireEvent.mouseEnter(screen.getByText('家族退避中 1s'));
+      act(() => vi.advanceTimersByTime(499));
+      expect(screen.getByText('家族退避中 1s')).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.queryByText(/^家族退避中/)).not.toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('respects a renewed deadline and catches up when a suspended tab becomes visible', () => {
+    vi.useFakeTimers();
+    try {
+      const row: AccountResp = {
+        id: 3, name: 'test-account', email: null, state: 'rate_limited',
+        platform: 'openai', type: 'oauth', credentials: {}, model_policy: {},
+        max_concurrency: 4, current_concurrency: 0, rate_multiplier: 1, upstream_is_pool: false,
+        group_ids: [], created_at: '', updated_at: '', state_until: new Date(Date.now() + 500).toISOString(),
+      };
+      const { rerender } = render(<AccountStatusCell row={row} />);
+      rerender(<AccountStatusCell row={{ ...row, state_until: new Date(Date.now() + 5000).toISOString() }} />);
+      act(() => vi.advanceTimersByTime(500));
+      expect(screen.getByText(/^限流中 /)).toBeInTheDocument();
+      vi.setSystemTime(Date.now() + 6000);
+      fireEvent(document, new Event('visibilitychange'));
+      expect(screen.queryByText(/^限流中 /)).not.toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     'model_access_denied (HTTP 400)', 'model_access_denied', 'transient', 'transient (HTTP 503)',
     "HTTP 400: invalid_request_error: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.",
