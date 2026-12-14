@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Chip, EmptyState, Modal, Skeleton, useOverlayState } from '@heroui/react';
+import { EmptyState, Modal, Skeleton, useOverlayState } from '@heroui/react';
 import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim';
 import { useQuery } from '@tanstack/react-query';
 import { usersApi } from '../../../shared/api/users';
 import { getTotalPages } from '../../../shared/utils/pagination';
 import { CommonTable } from '../../../shared/components/CommonTable';
+import { NativeTag, type NativeTagTone } from '../../../shared/components/NativeStatusChip';
 import { TimeCell } from '../../../shared/components/TimeCell';
 import { TablePaginationFooter } from '../../../shared/components/TablePaginationFooter';
 import { DEFAULT_PAGE_SIZE } from '../../../shared/constants';
@@ -37,7 +38,7 @@ export function BalanceHistoryModal({ open, user, onClose }: BalanceHistoryModal
     }
   };
 
-  const actionColor = (action: string): 'success' | 'warning' | 'accent' => {
+  const actionColor = (action: string): NativeTagTone => {
     switch (action) {
       case 'add': return 'success';
       case 'subtract': return 'warning';
@@ -69,9 +70,9 @@ export function BalanceHistoryModal({ open, user, onClose }: BalanceHistoryModal
               <Modal.CloseTrigger />
             </Modal.Header>
             <Modal.Body>
-              <div className="mb-4 rounded-md border border-glass-border bg-surface px-4 py-3">
-                <p className="text-xs uppercaser text-text-tertiary">{t('users.current_balance')}</p>
-                <p className="mt-1 font-mono text-lg font-bold">${user.balance.toFixed(2)}</p>
+              <div className="mb-4 rounded-lg border border-border/75 bg-surface-secondary/60 px-4 py-3">
+                <p className="text-xs font-medium text-text-tertiary">{t('users.current_balance')}</p>
+                <p className="mt-1 font-mono text-lg font-bold tabular-nums text-text">${user.balance.toFixed(2)}</p>
               </div>
 
               <CommonTable
@@ -111,7 +112,7 @@ export function BalanceHistoryModal({ open, user, onClose }: BalanceHistoryModal
                 <CommonTable.Row id="empty">
                   <CommonTable.Cell colSpan={5}>
                     <EmptyState>
-                      <div className="text-sm text-default-500">{t('common.no_data')}</div>
+                      <div className="text-sm text-text-tertiary">{t('common.no_data')}</div>
                     </EmptyState>
                   </CommonTable.Cell>
                 </CommonTable.Row>
@@ -119,12 +120,12 @@ export function BalanceHistoryModal({ open, user, onClose }: BalanceHistoryModal
                 rows.map((row: BalanceLogResp) => (
                   <CommonTable.Row id={String(row.id)} key={row.id}>
                     <CommonTable.Cell>
-                      <Chip color={actionColor(row.action)} size="sm" variant="soft">
+                      <NativeTag tone={actionColor(row.action)}>
                         {actionLabel(row.action)}
-                      </Chip>
+                      </NativeTag>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className={`font-mono text-xs font-semibold ${row.action === 'add' ? 'text-success' : row.action === 'subtract' ? 'text-danger' : 'text-info'}`}>
+                      <span className={`font-mono text-xs font-semibold tabular-nums ${row.action === 'add' ? 'text-success' : row.action === 'subtract' ? 'text-warning' : 'text-accent'}`}>
                         {row.action === 'add' ? '+' : row.action === 'subtract' ? '-' : '='}{row.amount.toFixed(2)}
                       </span>
                     </CommonTable.Cell>

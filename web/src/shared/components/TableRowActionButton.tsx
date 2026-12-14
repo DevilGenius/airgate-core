@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-type TableRowActionTone = 'danger' | 'default' | 'info' | 'muted' | 'primary' | 'success' | 'warning';
+export type TableRowActionTone = 'danger' | 'default' | 'info' | 'muted' | 'primary' | 'success' | 'warning';
 
 export function TableRowActionButton({
   ariaBusy = false,
@@ -8,6 +8,7 @@ export function TableRowActionButton({
   children,
   isDisabled = false,
   onClick,
+  size = 'square',
   title,
   tone = 'default',
 }: {
@@ -16,6 +17,7 @@ export function TableRowActionButton({
   children: ReactNode;
   isDisabled?: boolean;
   onClick: () => void;
+  size?: 'square' | 'text';
   title?: string;
   tone?: TableRowActionTone;
 }) {
@@ -24,7 +26,9 @@ export function TableRowActionButton({
       type="button"
       aria-busy={ariaBusy || undefined}
       aria-label={ariaLabel}
-      className="ag-table-row-native-action"
+      className={size === 'text'
+        ? 'ag-table-row-native-action ag-table-row-native-action--text'
+        : 'ag-table-row-native-action'}
       data-tone={tone}
       disabled={isDisabled}
       title={title ?? ariaLabel}

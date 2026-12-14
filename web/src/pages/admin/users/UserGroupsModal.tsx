@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import {
   Button,
-  Chip,
   Input,
   Modal,
   ScrollShadow,
@@ -14,6 +13,7 @@ import {
 } from '@heroui/react';
 import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim';
 import { NativeCheckbox } from '../../../shared/components/NativeCheckbox';
+import { NativeTag } from '../../../shared/components/NativeStatusChip';
 import { usersApi } from '../../../shared/api/users';
 import { groupsApi } from '../../../shared/api/groups';
 import { useCrudMutation } from '../../../shared/hooks/useCrudMutation';
@@ -135,7 +135,7 @@ export function UserGroupsModal({ open, user, onClose, onSaved }: UserGroupsModa
       <Table.Row
         id={String(group.id)}
         key={group.id}
-        className={selected ? 'bg-primary-subtle/55' : undefined}
+        className={selected ? 'bg-accent-soft/50' : undefined}
       >
         <Table.Cell className="h-10 w-12 border-b border-border-subtle px-2 py-1 text-center">
           <NativeCheckbox
@@ -151,9 +151,9 @@ export function UserGroupsModal({ open, user, onClose, onSaved }: UserGroupsModa
           </span>
         </Table.Cell>
         <Table.Cell className="h-10 w-20 border-b border-border-subtle px-2 py-1.5">
-          <Chip color={group.is_exclusive ? 'warning' : 'default'} size="sm" variant="soft">
+          <NativeTag tone={group.is_exclusive ? 'warning' : 'default'}>
             {group.is_exclusive ? t('groups.type_exclusive') : t('groups.type_public')}
-          </Chip>
+          </NativeTag>
         </Table.Cell>
         <Table.Cell className="h-10 w-32 border-b border-border-subtle px-2 py-1">
           {renderRateField(group, rateEnabled)}

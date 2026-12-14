@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MobileRecordList, type MobileRecordItem } from '../../../shared/components/MobileRecordList';
+import { NativeTag } from '../../../shared/components/NativeStatusChip';
 import type { TableRowMoreMenuItem } from '../../../shared/components/TableRowMoreMenu';
 import type { UserResp } from '../../../shared/types';
-import { getAvatarColor } from '../../../shared/utils/avatar';
 import { TimeCell } from '../../../shared/components/TimeCell';
 
 export function UsersMobileList({
@@ -26,27 +26,22 @@ export function UsersMobileList({
     id: row.id,
     title: (
       <span className="flex min-w-0 items-center gap-2">
-        <span
-          className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-white text-xs font-semibold"
-          style={{ backgroundColor: getAvatarColor(row.email) }}
-        >
+        <span className="ag-users-avatar ag-users-avatar--sm" data-role={row.role}>
           {(row.email[0] ?? '?').toUpperCase()}
         </span>
-        <span className="truncate" title={row.email}>{row.email}</span>
+        <span className="truncate font-medium text-text" title={row.email}>{row.email}</span>
       </span>
     ),
     description: row.username || '-',
     meta: (
-      <span className="ag-users-role-chip" data-tone={row.role === 'admin' ? 'warning' : 'default'}>
-        <span className="ag-users-role-chip__label">
-          {row.role === 'admin' ? t('users.role_admin') : t('users.role_user')}
-        </span>
-      </span>
+      <NativeTag tone={row.role === 'admin' ? 'warning' : 'default'}>
+        {row.role === 'admin' ? t('users.role_admin') : t('users.role_user')}
+      </NativeTag>
     ),
     fields: [
       {
         label: t('users.balance'),
-        value: <span className="font-mono">${row.balance.toFixed(2)}</span>,
+        value: <span className={`font-mono tabular-nums ${row.balance > 0 ? 'font-medium text-text' : 'text-text-tertiary'}`}>${row.balance.toFixed(2)}</span>,
       },
       {
         label: t('common.status'),

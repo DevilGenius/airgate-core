@@ -92,8 +92,7 @@ export function EditUserModal({ open, user, onClose, onSubmit, loading }: EditUs
                 </HeroTextField>
                 <NativeSwitch
                   isSelected={form.status === 'active'}
-                  contentClassName="text-xs"
-                  contentStyle={{ color: form.status === 'active' ? 'var(--ag-success)' : 'var(--ag-text-tertiary)' }}
+                  contentClassName={form.status === 'active' ? 'text-xs font-medium text-success' : 'text-xs text-text-tertiary'}
                   label={form.status === 'active' ? t('status.enabled') : t('status.disabled')}
                   onChange={(isSelected) =>
                     setForm({ ...form, status: isSelected ? 'active' : 'disabled' })

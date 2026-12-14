@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowRight, ArrowUpRight, Plus } from 'lucide-react';
 import type { RoutingRequest } from '../../../../shared/api/routing';
@@ -7,12 +8,14 @@ import { CatalogSection, requestSummary, type CatalogPanelProps } from './Catalo
 import { Field, KeyField, PriceFields, Select, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview }: CatalogPanelProps & {
+export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview, onShowBindings, footer }: CatalogPanelProps & {
   onArrange: () => void;
   modelOrder: number[];
   onManageContracts: (index?: number) => void;
   onOpenModels: () => void;
   onPreview: () => void;
+  onShowBindings: () => void;
+  footer: ReactNode;
 }) {
   const confirm = useRoutingConfirmation();
   const request = catalog.requests[selectedIndex];
@@ -36,10 +39,14 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
     if (request) onChange({ ...catalog, requests: replaceAt(catalog.requests, selectedIndex, { ...request, ...patch }) });
   }
   return (
-    <CatalogSection picker={picker} count={catalog.requests.length} title="请求模型" description="设置请求名、售价来源和接口条件，再到「线路编排与绑定」为请求添加线路。"
-      actions={!disabled && <Button size="sm" variant="secondary" onPress={addRequest}>
-        <Plus aria-hidden="true" size={16} /> 添加请求模型
-      </Button>}
+    <CatalogSection picker={picker} count={catalog.requests.length} title="请求模型" description="设置请求名、售价来源和接口条件，在下方绑定分组并预览路由。"
+      footer={footer}
+      actions={!disabled && <div className={styles.row}>
+        <Button size="sm" variant="ghost" onPress={onShowBindings}>分组绑定</Button>
+        <Button size="sm" variant="secondary" onPress={addRequest}>
+          <Plus aria-hidden="true" size={16} /> 添加请求模型
+        </Button>
+      </div>}
       empty="尚无对外公开的请求名。可直接添加请求模型，也可以从实际模型添加别名。">
       {request && <>
         <section className={styles.card}>

@@ -17,7 +17,7 @@
   min-height: var(--ag-groups-table-header-height) !important;
   max-height: var(--ag-groups-table-header-height) !important;
   line-height: 1 !important;
-  padding: 0 !important;
+  padding: 0 0.5rem !important;
   text-transform: none !important;
   white-space: nowrap !important;
 }
@@ -33,7 +33,7 @@
   height: var(--ag-groups-table-row-height) !important;
   min-height: var(--ag-groups-table-row-height) !important;
   line-height: 1 !important;
-  padding: 0 !important;
+  padding: 0 0.5rem !important;
 }
 
 .ag-groups-table-content :where([data-slot="table-body"] [data-slot="table-row"]:hover [data-slot="table-cell"],
@@ -62,21 +62,18 @@
 }
 
 .ag-group-routing__status {
-  color: var(--ag-warning);
+  color: var(--ag-text);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 550;
 }
 
-.ag-group-routing[data-bound="true"] .ag-group-routing__status {
+.ag-group-routing__status > svg {
+  flex: none;
+  color: var(--ag-warning);
+}
+
+.ag-group-routing[data-bound="true"] .ag-group-routing__status > svg {
   color: var(--ag-success);
-}
-
-.ag-group-routing__status::before {
-  content: '';
-  width: 0.375rem;
-  height: 0.375rem;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 .ag-group-routing__detail {
@@ -87,49 +84,6 @@
 .ag-resource-table-mobile .ag-group-routing__detail > :first-child {
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.ag-groups-table .ag-groups-soft-chip {
-  display: inline-flex;
-  box-sizing: border-box;
-  max-width: 100%;
-  min-width: 0;
-  height: 1.5rem;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  padding-inline: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: 1;
-  vertical-align: middle;
-  white-space: nowrap;
-}
-
-.ag-groups-table .ag-groups-soft-chip[data-tone="accent"] {
-  border-color: color-mix(in oklab, var(--ag-primary) 28%, transparent);
-  background: var(--ag-primary-subtle);
-  color: var(--ag-primary);
-}
-
-.ag-groups-table .ag-groups-soft-chip[data-tone="default"] {
-  border-color: color-mix(in oklab, var(--ag-border) 88%, transparent);
-  background: var(--ag-default-bg);
-  color: var(--ag-default-foreground);
-}
-
-.ag-groups-table .ag-groups-soft-chip[data-tone="warning"] {
-  border-color: color-mix(in oklab, var(--ag-warning) 28%, transparent);
-  background: var(--ag-warning-subtle);
-  color: var(--ag-warning);
-}
-
-.ag-groups-table .ag-groups-soft-chip__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .ag-model-policy-textarea::placeholder {

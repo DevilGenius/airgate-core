@@ -32,9 +32,10 @@ it('shows routing next to the name and refreshes bindings when the editor closes
   const row = await screen.findByRole('row', { name: /开发测试/ });
   expect(screen.getAllByRole('columnheader').slice(0, 3).map((cell) => cell.textContent))
     .toEqual(['名称', '全局路由', '订阅类型']);
-  const routing = within(row).getAllByRole('cell')[1];
+  const routing = within(row).getAllByRole('cell')[1]!;
   expect(routing).toHaveTextContent('未绑定');
-  expect(routing).toHaveTextContent('无法路由生成请求');
+  expect(routing).not.toHaveTextContent('无法路由生成请求');
+  expect(within(routing).getByTitle('无法路由生成请求')).toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '全局路由配置' }));
   await user.click(screen.getByRole('button', { name: '关闭路由配置' }));

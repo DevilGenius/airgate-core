@@ -16,10 +16,11 @@ import { SearchFilterInput } from '../../shared/components/SearchFilterInput';
 import { TableLoadingRow } from '../../shared/components/TableLoadingRow';
 import { CommonTable } from '../../shared/components/CommonTable';
 import { TablePage } from '../../shared/components/TablePage';
+import { TableRowActionButton } from '../../shared/components/TableRowActionButton';
 import { TableRowMoreMenu, type TableRowMoreMenuItem } from '../../shared/components/TableRowMoreMenu';
+import { NativeTag } from '../../shared/components/NativeStatusChip';
 import { NativeSwitch } from '../../shared/components/NativeSwitch';
 import { SimpleSelect } from '../../shared/components/SimpleSelect';
-import { getAvatarColor } from '../../shared/utils/avatar';
 import { TimeCell } from '../../shared/components/TimeCell';
 import { CreateUserModal } from './users/CreateUserModal';
 import { EditUserModal } from './users/EditUserModal';
@@ -32,62 +33,6 @@ import type { UserResp } from '../../shared/types';
 import { Plus, RefreshCw } from 'lucide-react';
 
 const FALLBACK_DEFAULT_USER_MAX_CONCURRENCY = 5;
-
-type UserRowActionTone = 'default' | 'danger' | 'info' | 'muted' | 'primary' | 'success' | 'warning';
-
-function NativeUserRoleChip({
-  children,
-  tone,
-}: {
-  children: string;
-  tone: 'default' | 'warning';
-}) {
-  return (
-    <span className="ag-users-role-chip" data-tone={tone}>
-      <span className="ag-users-role-chip__label">{children}</span>
-    </span>
-  );
-}
-
-function UserRowActionButton({
-  ariaLabel,
-  children,
-  isCircleSymbol = false,
-  onClick,
-  title,
-  tone = 'default',
-}: {
-  ariaLabel: string;
-  children: string;
-  isCircleSymbol?: boolean;
-  onClick: () => void;
-  title?: string;
-  tone?: UserRowActionTone;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={ariaLabel}
-      className="ag-table-row-native-action"
-      data-tone={tone}
-      title={title ?? ariaLabel}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-    >
-      <span className="sr-only">{ariaLabel}</span>
-      <span
-        aria-hidden="true"
-        className={isCircleSymbol
-          ? 'ag-table-row-native-action__label ag-table-row-native-action__label--circle'
-          : 'ag-table-row-native-action__label'}
-      >
-        {children}
-      </span>
-    </button>
-  );
-}
 
 function defaultUserMaxConcurrency(settings?: Array<{ key: string; value: string }>) {
   const raw = settings?.find((item) => item.key === 'default_concurrency')?.value;
@@ -199,8 +144,7 @@ export default function UsersPage() {
       ariaLabel={row.status === 'active' ? t('users.disable') : t('users.enable')}
       isDisabled={row.role === 'admin'}
       isSelected={row.status === 'active'}
-      contentClassName="text-xs"
-      contentStyle={{ color: row.status === 'active' ? 'var(--ag-success)' : 'var(--ag-text-tertiary)' }}
+      contentClassName={row.status === 'active' ? 'text-xs font-medium text-success' : 'text-xs text-text-tertiary'}
       label={row.status === 'active' ? t('status.enabled') : t('status.disabled')}
       onChange={(isSelected) => {
         if (isSelected) {
@@ -214,54 +158,50 @@ export default function UsersPage() {
 
   const renderUserActions = (row: UserResp, showMoreMenu = true) => (
     <div className="ag-table-row-actions ag-users-row-actions flex items-center justify-center gap-0.5">
-      <UserRowActionButton
+      <TableRowActionButton
         ariaLabel={t('common.edit')}
         title={t('common.edit')}
         onClick={() => setEditingUser(row)}
       >
-        {t('common.edit_short', '编辑')}
-      </UserRowActionButton>
-      <UserRowActionButton
+        <span aria-hidden="true" className="ag-table-row-native-action__label">{t('common.edit_short', '编辑')}</span>
+      </TableRowActionButton>
+      <TableRowActionButton
         ariaLabel={t('users.api_keys')}
         title={t('users.api_keys')}
-        tone="primary"
         onClick={() => setApiKeysUser(row)}
       >
-        {t('users.api_keys_short', '密钥')}
-      </UserRowActionButton>
-      <UserRowActionButton
+        <span aria-hidden="true" className="ag-table-row-native-action__label">{t('users.api_keys_short', '密钥')}</span>
+      </TableRowActionButton>
+      <TableRowActionButton
         ariaLabel={t('users.groups')}
         title={t('users.groups')}
-        tone="info"
         onClick={() => setGroupsUser(row)}
       >
-        {t('users.groups_short', '分组')}
-      </UserRowActionButton>
-      <UserRowActionButton
+        <span aria-hidden="true" className="ag-table-row-native-action__label">{t('users.groups_short', '分组')}</span>
+      </TableRowActionButton>
+      <TableRowActionButton
         ariaLabel={t('users.topup')}
         title={t('users.topup')}
         tone="success"
-        isCircleSymbol
         onClick={() => setBalanceUser({ user: row, defaultAction: 'add' })}
       >
-        +
-      </UserRowActionButton>
-      <UserRowActionButton
+        <span aria-hidden="true" className="ag-table-row-native-action__label ag-table-row-native-action__label--circle">+</span>
+      </TableRowActionButton>
+      <TableRowActionButton
         ariaLabel={t('users.refund')}
         title={t('users.refund')}
         tone="warning"
-        isCircleSymbol
         onClick={() => setBalanceUser({ user: row, defaultAction: 'subtract' })}
       >
-        -
-      </UserRowActionButton>
-      <UserRowActionButton
+        <span aria-hidden="true" className="ag-table-row-native-action__label ag-table-row-native-action__label--circle">-</span>
+      </TableRowActionButton>
+      <TableRowActionButton
         ariaLabel={t('users.balance_history')}
         title={t('users.balance_history')}
         onClick={() => setBalanceHistoryUser(row)}
       >
-        {t('users.balance_history_short', '记录')}
-      </UserRowActionButton>
+        <span aria-hidden="true" className="ag-table-row-native-action__label">{t('users.balance_history_short', '记录')}</span>
+      </TableRowActionButton>
       {showMoreMenu ? (
         row.role === 'admin' ? (
           <span className="ag-users-row-action-placeholder" aria-hidden="true" />
@@ -372,7 +312,7 @@ export default function UsersPage() {
                 <CommonTable.Row id="empty">
                   <CommonTable.Cell colSpan={8}>
                     <EmptyState>
-                      <div className="text-sm text-default-500">{t('common.no_data')}</div>
+                      <div className="text-sm text-text-tertiary">{t('common.no_data')}</div>
                     </EmptyState>
                   </CommonTable.Cell>
                 </CommonTable.Row>
@@ -380,29 +320,31 @@ export default function UsersPage() {
                 rows.map((row) => (
                   <CommonTable.Row id={String(row.id)} key={row.id}>
                     <CommonTable.Cell>
-                      <span className="text-text-tertiary font-mono">{row.id}</span>
+                      <span className="font-mono text-xs text-text-tertiary tabular-nums">{row.id}</span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       <div className="ag-users-identity">
-                        <div
-                          className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-semibold flex-shrink-0"
-                          style={{ backgroundColor: getAvatarColor(row.email) }}
-                        >
+                        <span className="ag-users-avatar" data-role={row.role}>
                           {(row.email[0] ?? '?').toUpperCase()}
-                        </div>
-                        <span className="text-text truncate" title={row.email}>{row.email}</span>
+                        </span>
+                        <span className="truncate font-medium text-text" title={row.email}>{row.email}</span>
                       </div>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       <span className="ag-users-cell-truncate text-text-secondary" title={row.username || undefined}>{row.username || '-'}</span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <NativeUserRoleChip tone={row.role === 'admin' ? 'warning' : 'default'}>
+                      <NativeTag tone={row.role === 'admin' ? 'warning' : 'default'}>
                         {row.role === 'admin' ? t('users.role_admin') : t('users.role_user')}
-                      </NativeUserRoleChip>
+                      </NativeTag>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className="ag-users-cell-truncate font-mono" title={`$${row.balance.toFixed(2)}`}>${row.balance.toFixed(2)}</span>
+                      <span
+                        className={`ag-users-cell-truncate font-mono tabular-nums ${row.balance > 0 ? 'font-medium text-text' : 'text-text-tertiary'}`}
+                        title={`$${row.balance.toFixed(2)}`}
+                      >
+                        ${row.balance.toFixed(2)}
+                      </span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       {renderUserStatus(row)}

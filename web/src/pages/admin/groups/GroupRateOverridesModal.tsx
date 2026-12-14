@@ -138,17 +138,17 @@ export function GroupRateOverridesModal({ open, group, onClose }: GroupRateOverr
               <Modal.CloseTrigger />
             </Modal.Header>
             <Modal.Body>
-      <div className="mb-4 flex items-center gap-3 rounded-lg border border-glass-border px-3 py-2.5 text-sm">
+      <div className="mb-4 flex items-center gap-3 rounded-lg border border-border/75 bg-surface-secondary/60 px-3 py-2.5 text-sm">
         <span className="font-medium text-text">{group.name}</span>
-        <span className="text-text-tertiary">#{group.id}</span>
-        <span className="text-text-tertiary">|</span>
-        <span className="text-text-tertiary">
-          {t('groups.default_rate')}: <span className="font-mono text-primary">{formatRateMultiplier(group.rate_multiplier)}x</span>
+        <span className="font-mono text-xs text-text-tertiary">#{group.id}</span>
+        <span className="text-border">|</span>
+        <span className="text-text-secondary">
+          {t('groups.default_rate')}: <span className="font-mono font-medium text-accent">{formatRateMultiplier(group.rate_multiplier)}x</span>
         </span>
       </div>
 
       <div className="mb-4">
-        <p className="mb-2 text-xs font-medium uppercaser text-text-secondary">
+        <p className="mb-2 text-xs font-medium text-text-secondary">
           {t('groups.rate_override_add')}
         </p>
         <div className="flex items-start gap-2">
@@ -203,7 +203,7 @@ export function GroupRateOverridesModal({ open, group, onClose }: GroupRateOverr
       </div>
 
       <div>
-        <p className="mb-2 text-xs font-medium uppercaser text-text-secondary">
+        <p className="mb-2 text-xs font-medium text-text-secondary">
           {t('groups.rate_override_list', { count: overrides.length })}
         </p>
         {isLoading ? (
@@ -211,13 +211,13 @@ export function GroupRateOverridesModal({ open, group, onClose }: GroupRateOverr
         ) : overrides.length === 0 ? (
           <p className="py-8 text-center text-sm text-text-tertiary">{t('groups.rate_override_empty')}</p>
         ) : (
-          <div className="overflow-hidden rounded-lg border border-glass-border">
+          <div className="overflow-hidden rounded-lg border border-border/75 bg-surface">
             {(overrides as GroupRateOverrideResp[]).map((row, index) => {
               const isEditing = editingUserId === row.user_id;
               return (
                 <div
                   key={row.user_id}
-                  className={`flex items-center gap-3 px-3 py-2.5 text-sm ${index === 0 ? '' : 'border-t border-glass-border'}`}
+                  className={`flex items-center gap-3 px-3 py-2.5 text-sm ${index === 0 ? '' : 'border-t border-border/60'}`}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-text">{row.email}</div>

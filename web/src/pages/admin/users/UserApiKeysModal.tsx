@@ -4,9 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertDialog, Button, EmptyState, Modal, Skeleton, Spinner, useOverlayState } from '@heroui/react';
 import { RotateCcw } from 'lucide-react';
 import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim';
-import {
-  StatusChip,
-} from '../../../shared/ui';
+import { NativeStatusChip } from '../../../shared/components/NativeStatusChip';
+import { TableRowActionButton } from '../../../shared/components/TableRowActionButton';
 import { usersApi } from '../../../shared/api/users';
 import { apikeysApi } from '../../../shared/api/apikeys';
 import { queryKeys } from '../../../shared/queryKeys';
@@ -107,7 +106,7 @@ export function UserApiKeysModal({ open, user, onClose }: UserApiKeysModalProps)
                       <CommonTable.Row id="empty">
                         <CommonTable.Cell colSpan={6}>
                           <EmptyState>
-                            <div className="text-sm text-default-500">{t('common.no_data')}</div>
+                            <div className="text-sm text-text-tertiary">{t('common.no_data')}</div>
                           </EmptyState>
                         </CommonTable.Cell>
                       </CommonTable.Row>
@@ -121,33 +120,32 @@ export function UserApiKeysModal({ open, user, onClose }: UserApiKeysModalProps)
                             </span>
                           </CommonTable.Cell>
                           <CommonTable.Cell>
-                            <span className="font-mono text-xs">
+                            <span className="font-mono text-xs tabular-nums">
                               ${row.used_quota.toFixed(2)} / {row.quota_usd > 0 ? `$${row.quota_usd.toFixed(2)}` : '∞'}
                             </span>
                           </CommonTable.Cell>
                           <CommonTable.Cell>
-                            <StatusChip status={row.status} />
+                            <NativeStatusChip status={row.status} />
                           </CommonTable.Cell>
                           <CommonTable.Cell>
                             <span className="text-xs text-text-secondary">{formatDate(row.created_at)}</span>
                           </CommonTable.Cell>
                           <CommonTable.Cell>
                             <div className="ag-table-row-actions flex justify-center">
-                              <Button
-                                isIconOnly
-                                size="sm"
-                                variant="secondary"
-                                aria-label={t('api_keys.reset_usage')}
+                              <TableRowActionButton
+                                ariaBusy={resetUsageMutation.isPending && resetUsageMutation.variables === row.id}
+                                ariaLabel={t('api_keys.reset_usage')}
                                 isDisabled={
                                   resetUsageMutation.isPending ||
                                   (row.used_quota <= 0 && row.used_quota_actual <= 0)
                                 }
-                                onPress={() => setResetTarget(row)}
+                                title={t('api_keys.reset_usage')}
+                                onClick={() => setResetTarget(row)}
                               >
                                 {resetUsageMutation.isPending && resetUsageMutation.variables === row.id
                                   ? <Spinner size="sm" />
                                   : <RotateCcw className="w-3.5 h-3.5" />}
-                              </Button>
+                              </TableRowActionButton>
                             </div>
                           </CommonTable.Cell>
                         </CommonTable.Row>

@@ -215,7 +215,7 @@ export function GroupFormModal({
 
         {!isEdit ? (
           <div>
-            <p className="mb-1.5 text-xs font-medium uppercaser text-text-secondary">
+            <p className="mb-1.5 text-xs font-medium text-text-secondary">
               {t('groups.copy_accounts_title')}
             </p>
             {copyFromGroupIds.length > 0 ? (
@@ -374,7 +374,7 @@ export function GroupFormModal({
 
         {form.subscription_type === 'subscription' ? (
           <div>
-            <p className="mb-1.5 text-xs font-medium uppercaser text-text-secondary">
+            <p className="mb-1.5 text-xs font-medium text-text-secondary">
               {t('groups.quotas')}
             </p>
             <p className="mb-2 text-[11px] text-text-tertiary">{t('groups.quota_hint')}</p>

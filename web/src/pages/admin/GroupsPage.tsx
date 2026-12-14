@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Link,
   Plus,
   RefreshCw,
+  Unlink,
 } from 'lucide-react';
 import { AlertDialog, Button, EmptyState, Spinner } from '@heroui/react';
 import { DialogTriggerShim } from '../../shared/components/DialogTriggerShim';
@@ -17,75 +19,33 @@ import { TablePaginationFooter } from '../../shared/components/TablePaginationFo
 import { TableLoadingRow } from '../../shared/components/TableLoadingRow';
 import { CommonTable } from '../../shared/components/CommonTable';
 import { TablePage } from '../../shared/components/TablePage';
+import { TableRowActionButton } from '../../shared/components/TableRowActionButton';
 import { TableRowMoreMenu } from '../../shared/components/TableRowMoreMenu';
 import { MetricChips } from '../../shared/components/MetricChips';
+import { NativeTag } from '../../shared/components/NativeStatusChip';
 import { GroupFormModal } from './groups/EditGroupModal';
 import { GroupRateOverridesModal } from './groups/GroupRateOverridesModal';
 import { RoutingConfigEditor } from './groups/RoutingConfigEditor';
 import type { GroupResp, CreateGroupReq, UpdateGroupReq } from '../../shared/types';
 
-type GroupRowActionTone = 'danger' | 'default' | 'primary';
-type GroupChipTone = 'accent' | 'default' | 'warning';
-
-function NativeGroupChip({
-  children,
-  tone,
-}: {
-  children: string;
-  tone: GroupChipTone;
-}) {
-  return (
-    <span className="ag-groups-soft-chip" data-tone={tone}>
-      <span className="ag-groups-soft-chip__label">{children}</span>
-    </span>
-  );
-}
-
 function GroupRoutingCell({ bundleId, title }: { bundleId: number; title: string }) {
   const { t } = useTranslation();
   const bound = bundleId > 0;
+  const StatusIcon = bound ? Link : Unlink;
   const hint = t('groups.routing_unbound_hint');
   return (
     <span className="ag-group-routing" data-bound={bound} title={bound ? `${title} · #${bundleId}` : hint}>
       <span className="ag-group-routing__status">
+        <StatusIcon aria-hidden="true" size={13} strokeWidth={2} />
         {bound ? t('groups.routing_bound') : t('groups.routing_unbound')}
       </span>
-      <span className="ag-group-routing__detail">
-        <span className="min-w-0 truncate">{bound ? title : hint}</span>
-        {bound && <span className="shrink-0 font-mono">#{bundleId}</span>}
-      </span>
+      {bound && (
+        <span className="ag-group-routing__detail">
+          <span className="min-w-0 truncate">{title}</span>
+          <span className="shrink-0 font-mono text-text-tertiary">#{bundleId}</span>
+        </span>
+      )}
     </span>
-  );
-}
-
-function GroupRowActionButton({
-  ariaLabel,
-  children,
-  onClick,
-  title,
-  tone = 'default',
-}: {
-  ariaLabel: string;
-  children: string;
-  onClick: () => void;
-  title?: string;
-  tone?: GroupRowActionTone;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={ariaLabel}
-      className="ag-table-row-native-action"
-      data-tone={tone}
-      title={title ?? ariaLabel}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-    >
-      <span className="sr-only">{ariaLabel}</span>
-      <span aria-hidden="true" className="ag-table-row-native-action__label">{children}</span>
-    </button>
   );
 }
 
@@ -147,17 +107,19 @@ export default function GroupsPage() {
 
   return (
     <TablePage
+      className="ag-toolbar-standard-page"
       actions={(
         <>
           <Button
             isIconOnly
             aria-label={t('common.refresh', 'Refresh')}
             className="ag-page-toolbar-button"
+            isDisabled={isFetching}
             size="sm"
             variant="ghost"
             onPress={() => refetch()}
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
           </Button>
           <Button className="ag-page-toolbar-button" variant="secondary" onPress={() => setShowRoutingConfig(true)}>全局路由配置</Button>
           <Button className="ag-page-toolbar-button" variant="primary" onPress={() => setShowCreateModal(true)}>
@@ -208,7 +170,7 @@ export default function GroupsPage() {
               <CommonTable.Column id="priority" style={{ width: 64 }}>
                 {t('groups.priority')}
               </CommonTable.Column>
-              <CommonTable.Column id="actions" style={{ width: 96 }}>
+              <CommonTable.Column id="actions" style={{ width: 124 }}>
                 {t('common.actions')}
               </CommonTable.Column>
             </CommonTable.Header>
@@ -219,7 +181,7 @@ export default function GroupsPage() {
                 <CommonTable.Row id="empty">
                   <CommonTable.Cell colSpan={10}>
                     <EmptyState>
-                      <div className="text-sm text-default-500">{t('common.no_data')}</div>
+                      <div className="text-sm text-text-tertiary">{t('common.no_data')}</div>
                     </EmptyState>
                   </CommonTable.Cell>
                 </CommonTable.Row>
@@ -228,7 +190,7 @@ export default function GroupsPage() {
                     <CommonTable.Row id={String(row.id)} key={row.id}>
                     <CommonTable.Cell>
                       <span className="inline-flex max-w-[9.5rem] items-center">
-                        <span style={{ color: 'var(--ag-text)' }} className="truncate font-medium">
+                        <span className="truncate font-medium text-text" title={row.name}>
                           {row.name}
                         </span>
                       </span>
@@ -237,22 +199,22 @@ export default function GroupsPage() {
                       <GroupRoutingCell bundleId={row.routing_bundle_id} title={row.routing_bundle_title} />
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <NativeGroupChip tone={row.subscription_type === 'subscription' ? 'accent' : 'default'}>
+                      <NativeTag tone={row.subscription_type === 'subscription' ? 'accent' : 'default'}>
                         {row.subscription_type === 'subscription' ? t('groups.type_subscription') : t('groups.type_standard')}
-                      </NativeGroupChip>
+                      </NativeTag>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       <div className="min-w-0">
-                        <span className="font-mono" style={{ color: 'var(--ag-primary)' }}>
+                        <span className={`font-mono tabular-nums ${row.rate_multiplier !== 1 ? 'font-medium text-accent' : 'text-text-secondary'}`}>
                           {row.rate_multiplier}x
                         </span>
                       </div>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       {row.is_exclusive ? (
-                        <NativeGroupChip tone="warning">{t('groups.type_exclusive')}</NativeGroupChip>
+                        <NativeTag tone="warning">{t('groups.type_exclusive')}</NativeTag>
                       ) : (
-                        <NativeGroupChip tone="default">{t('groups.type_public')}</NativeGroupChip>
+                        <NativeTag tone="default">{t('groups.type_public')}</NativeTag>
                       )}
                     </CommonTable.Cell>
                     <CommonTable.Cell className="ag-groups-metric-cell">
@@ -295,35 +257,36 @@ export default function GroupsPage() {
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       <div className="inline-flex min-w-[6.75rem] items-center justify-end whitespace-nowrap font-mono tabular-nums">
-                        <span className="font-mono" style={{ color: row.capacity_used > 0 ? 'var(--ag-primary)' : undefined }}>
+                        <span className={row.capacity_used > 0 ? 'font-medium text-accent' : 'text-text-secondary'}>
                           {row.capacity_used}
                         </span>
-                        <span className="mx-0.5" style={{ color: 'var(--ag-text-tertiary)' }}>/</span>
-                        <span className="font-mono">{row.capacity_total}</span>
+                        <span className="mx-0.5 text-text-tertiary">/</span>
+                        <span className="text-text-secondary">{row.capacity_total}</span>
                       </div>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className="inline-flex items-center font-mono">
+                      <span className="inline-flex items-center font-mono tabular-nums text-text-secondary">
                         {row.priority}
                       </span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <div className="ag-table-row-actions flex items-center justify-center gap-0.5">
-                        <GroupRowActionButton
+                      <div className="ag-table-row-actions flex items-center justify-center gap-1">
+                        <TableRowActionButton
                           ariaLabel={t('common.edit')}
+                          size="text"
                           title={t('common.edit')}
                           onClick={() => setEditingGroup(row)}
                         >
                           {t('common.edit_short', '编辑')}
-                        </GroupRowActionButton>
-                        <GroupRowActionButton
+                        </TableRowActionButton>
+                        <TableRowActionButton
                           ariaLabel={t('groups.rate_override_manage')}
+                          size="text"
                           title={t('groups.rate_override_manage')}
-                          tone="primary"
                           onClick={() => setRateOverrideGroup(row)}
                         >
                           {t('groups.rate_override_short', '倍率')}
-                        </GroupRowActionButton>
+                        </TableRowActionButton>
                         <TableRowMoreMenu
                           ariaLabel={t('common.more')}
                           menuLabel={t('common.actions')}

@@ -72,25 +72,25 @@
   grid-template-columns: 2.75rem minmax(5.25rem, 1fr);
   align-items: center;
   border: 1px solid transparent;
-  border-radius: 0.25rem !important;
+  border-radius: 0.375rem !important;
   color: var(--ag-text) !important;
   gap: 0.375rem;
   padding: 0.125rem 0.5rem;
 }
 
 :is(.ag-api-keys-table, .ag-groups-table) .ag-metric-chip[data-tone="default"] {
-  border-color: color-mix(in oklab, var(--ag-border) 88%, transparent);
+  border-color: color-mix(in oklab, var(--ag-border) 78%, transparent);
   background: var(--ag-default-bg);
 }
 
 :is(.ag-api-keys-table, .ag-groups-table) .ag-metric-chip[data-tone="accent"] {
-  border-color: color-mix(in oklab, var(--ag-primary) 28%, transparent);
-  background: var(--ag-primary-subtle);
+  border-color: color-mix(in oklab, var(--ag-primary) 24%, transparent);
+  background: color-mix(in oklab, var(--ag-primary) 11%, transparent);
 }
 
 :is(.ag-api-keys-table, .ag-groups-table) .ag-metric-chip[data-tone="warning"] {
-  border-color: color-mix(in oklab, var(--ag-warning) 28%, transparent);
-  background: var(--ag-warning-subtle);
+  border-color: color-mix(in oklab, var(--ag-warning) 26%, transparent);
+  background: color-mix(in oklab, var(--ag-warning) 12%, transparent);
 }
 
 .ag-api-keys-table .ag-metric-chips--quota .ag-metric-chip[data-tone="warning"] {
@@ -99,8 +99,8 @@
 }
 
 :is(.ag-api-keys-table, .ag-groups-table) .ag-metric-chip[data-tone="success"] {
-  border-color: color-mix(in oklab, var(--ag-success) 28%, transparent);
-  background: var(--ag-success-subtle);
+  border-color: color-mix(in oklab, var(--ag-success) 24%, transparent);
+  background: color-mix(in oklab, var(--ag-success) 11%, transparent);
 }
 
 .ag-api-keys-table .ag-metric-chips--quota .ag-metric-chip[data-tone="success"] {
@@ -109,8 +109,8 @@
 }
 
 :is(.ag-api-keys-table, .ag-groups-table) .ag-metric-chip[data-tone="danger"] {
-  border-color: color-mix(in oklab, var(--ag-danger) 28%, transparent);
-  background: var(--ag-danger-subtle);
+  border-color: color-mix(in oklab, var(--ag-danger) 24%, transparent);
+  background: color-mix(in oklab, var(--ag-danger) 11%, transparent);
 }
 
 :is(.ag-api-keys-table, .ag-groups-table) .ag-metric-chip-content {

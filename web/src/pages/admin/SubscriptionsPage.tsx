@@ -4,15 +4,9 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Plus,
   Users,
-  Settings2,
-  Layers,
-  User,
   RefreshCw,
 } from 'lucide-react';
 import { Button, EmptyState } from '@heroui/react';
-import {
-  StatusChip,
-} from '../../shared/ui';
 import { subscriptionsApi } from '../../shared/api/subscriptions';
 import { groupsApi } from '../../shared/api/groups';
 import { usersApi } from '../../shared/api/users';
@@ -24,8 +18,10 @@ import { getTotalPages } from '../../shared/utils/pagination';
 import { TablePaginationFooter } from '../../shared/components/TablePaginationFooter';
 import { TableLoadingRow } from '../../shared/components/TableLoadingRow';
 import { CommonTable } from '../../shared/components/CommonTable';
+import { NativeStatusChip, NativeTag } from '../../shared/components/NativeStatusChip';
 import { SimpleSelect } from '../../shared/components/SimpleSelect';
 import { TablePage } from '../../shared/components/TablePage';
+import { TableRowActionButton } from '../../shared/components/TableRowActionButton';
 import { AssignModal } from './subscriptions/AssignModal';
 import { BulkAssignModal } from './subscriptions/BulkAssignModal';
 import { AdjustModal } from './subscriptions/AdjustModal';
@@ -128,6 +124,7 @@ export default function SubscriptionsPage() {
 
   return (
     <TablePage
+      className="ag-toolbar-standard-page"
       toolbar={(
         <div className="ag-page-toolbar-filter-row">
             <div className="ag-toolbar-control">
@@ -151,11 +148,12 @@ export default function SubscriptionsPage() {
             isIconOnly
             aria-label={t('common.refresh', 'Refresh')}
             className="ag-page-toolbar-button"
+            isDisabled={isFetching}
             size="sm"
             variant="ghost"
             onPress={() => refetch()}
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
           </Button>
           <Button
             className="ag-page-toolbar-button"
@@ -212,7 +210,7 @@ export default function SubscriptionsPage() {
                 <CommonTable.Row id="empty">
                   <CommonTable.Cell colSpan={7}>
                     <EmptyState>
-                      <div className="text-sm text-default-500">{t('common.no_data')}</div>
+                      <div className="text-sm text-text-tertiary">{t('common.no_data')}</div>
                     </EmptyState>
                   </CommonTable.Cell>
                 </CommonTable.Row>
@@ -220,43 +218,37 @@ export default function SubscriptionsPage() {
                 rows.map((row) => (
                   <CommonTable.Row id={String(row.id)} key={row.id}>
                     <CommonTable.Cell>
-                      <span className="font-mono">{row.id}</span>
+                      <span className="font-mono text-xs text-text-tertiary tabular-nums">{row.id}</span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className="inline-flex max-w-full min-w-0 items-center justify-center gap-1.5">
-                        <User className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
-                        <span className="min-w-0 truncate" title={getUserEmail(row.user_id)}>
-                          {getUserEmail(row.user_id)}
-                        </span>
+                      <span className="block max-w-full truncate font-medium text-text" title={getUserEmail(row.user_id)}>
+                        {getUserEmail(row.user_id)}
                       </span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className="inline-flex max-w-full min-w-0 items-center justify-center gap-1.5">
-                        <Layers className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
-                        <span className="min-w-0 truncate font-medium text-text" title={row.group_name}>
-                          {row.group_name}
-                        </span>
-                      </span>
+                      <NativeTag title={row.group_name} tone="default">
+                        {row.group_name}
+                      </NativeTag>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className="font-mono">{formatDate(row.effective_at)}</span>
+                      <span className="font-mono text-xs text-text-secondary tabular-nums">{formatDate(row.effective_at)}</span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className="font-mono">{formatDate(row.expires_at)}</span>
+                      <span className="font-mono text-xs text-text-secondary tabular-nums">{formatDate(row.expires_at)}</span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <StatusChip status={row.status} />
+                      <NativeStatusChip status={row.status} />
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <div className="ag-table-row-actions flex justify-center">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onPress={() => setAdjustingSub(row)}
+                      <div className="ag-table-row-actions flex items-center justify-center">
+                        <TableRowActionButton
+                          ariaLabel={t('subscriptions.adjust')}
+                          size="text"
+                          title={t('subscriptions.adjust')}
+                          onClick={() => setAdjustingSub(row)}
                         >
-                          <Settings2 className="w-3.5 h-3.5" />
                           {t('subscriptions.adjust')}
-                        </Button>
+                        </TableRowActionButton>
                       </div>
                     </CommonTable.Cell>
                   </CommonTable.Row>

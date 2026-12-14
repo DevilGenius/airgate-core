@@ -6,17 +6,19 @@ import { useToast } from '../../shared/ui';
 import { useCrudMutation } from '../../shared/hooks/useCrudMutation';
 import { queryKeys } from '../../shared/queryKeys';
 import { usePagination } from '../../shared/hooks/usePagination';
-import { AlertDialog, Button, Chip, EmptyState, Form, Input, Label, Modal, Spinner, TextField as HeroTextField, useOverlayState } from '@heroui/react';
+import { AlertDialog, Button, EmptyState, Form, Input, Label, Modal, Spinner, TextField as HeroTextField, useOverlayState } from '@heroui/react';
 import { DialogTriggerShim } from '../../shared/components/DialogTriggerShim';
-import { StatusChip } from '../../shared/ui';
-import { Plus, Pencil, Trash2, Zap, RefreshCw } from 'lucide-react';
+import { Plus, RefreshCw } from 'lucide-react';
 import type { ProxyResp, CreateProxyReq, UpdateProxyReq } from '../../shared/types';
 import { getTotalPages } from '../../shared/utils/pagination';
 import { TablePaginationFooter } from '../../shared/components/TablePaginationFooter';
 import { TableLoadingRow } from '../../shared/components/TableLoadingRow';
 import { CommonTable } from '../../shared/components/CommonTable';
+import { NativeStatusChip, NativeTag } from '../../shared/components/NativeStatusChip';
 import { SimpleSelect } from '../../shared/components/SimpleSelect';
 import { TablePage } from '../../shared/components/TablePage';
+import { TableRowActionButton } from '../../shared/components/TableRowActionButton';
+import { TableRowMoreMenu } from '../../shared/components/TableRowMoreMenu';
 import { formatProxySlot } from '../../shared/utils/proxy';
 
 // 代理表单数据
@@ -249,17 +251,19 @@ export default function ProxiesPage() {
 
   return (
     <TablePage
+      className="ag-toolbar-standard-page"
       actions={(
         <>
           <Button
             isIconOnly
             aria-label={t('common.refresh', 'Refresh')}
             className="ag-page-toolbar-button"
-            size="md"
+            isDisabled={isFetching}
+            size="sm"
             variant="ghost"
             onPress={() => refetch()}
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
           </Button>
           <Button className="ag-page-toolbar-button" variant="primary" onPress={openCreate}>
             <Plus className="w-4 h-4" />
@@ -295,7 +299,7 @@ export default function ProxiesPage() {
               <CommonTable.Column id="endpoint" style={{ width: 224 }}>{t('proxies.address')}</CommonTable.Column>
               <CommonTable.Column id="username" style={{ width: 144 }}>{t('proxies.username')}</CommonTable.Column>
               <CommonTable.Column id="status" style={{ width: 96 }}>{t('common.status')}</CommonTable.Column>
-              <CommonTable.Column id="actions" style={{ width: 168 }}>{t('common.actions')}</CommonTable.Column>
+              <CommonTable.Column id="actions" style={{ width: 132 }}>{t('common.actions')}</CommonTable.Column>
             </CommonTable.Header>
             <CommonTable.Body>
               {isLoading ? (
@@ -304,7 +308,7 @@ export default function ProxiesPage() {
                 <CommonTable.Row id="empty">
                   <CommonTable.Cell colSpan={7}>
                     <EmptyState>
-                      <div className="text-sm text-default-500">{t('common.no_data')}</div>
+                      <div className="text-sm text-text-tertiary">{t('common.no_data')}</div>
                     </EmptyState>
                   </CommonTable.Cell>
                 </CommonTable.Row>
@@ -312,63 +316,66 @@ export default function ProxiesPage() {
                 rows.map((row) => (
                   <CommonTable.Row id={String(row.id)} key={row.id}>
                     <CommonTable.Cell>
-                      <span className="font-mono text-text-tertiary">{row.id}</span>
+                      <span className="font-mono text-xs text-text-tertiary tabular-nums">{row.id}</span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className="block max-w-full truncate text-text" title={row.name}>
+                      <span className="block max-w-full truncate font-medium text-text" title={row.name}>
                         {row.name}
                       </span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <Chip color={row.protocol === 'http' ? 'accent' : 'warning'} size="sm" variant="soft">
+                      <NativeTag tone={row.protocol === 'http' ? 'accent' : 'info'}>
                         {row.protocol.toUpperCase()}
-                      </Chip>
+                      </NativeTag>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <span className="block max-w-full truncate font-mono" title={`${row.address}:${row.port}`}>
+                      <span className="block max-w-full truncate font-mono text-xs text-text-secondary" title={`${row.address}:${row.port}`}>
                         {row.address}:{row.port}
                       </span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
                       <span
-                        className="block max-w-full truncate text-text-secondary"
+                        className={`block max-w-full truncate ${row.mode === 'group' ? 'font-mono text-xs text-text-secondary tabular-nums' : row.username ? 'text-text-secondary' : 'text-text-tertiary'}`}
                         title={proxyUsernameDisplay(row)}
                       >
                         {proxyUsernameDisplay(row)}
                       </span>
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <StatusChip status={row.status} />
+                      <NativeStatusChip status={row.status} />
                     </CommonTable.Cell>
                     <CommonTable.Cell>
-                      <div className="ag-table-row-actions flex justify-center gap-1">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onPress={() => openEdit(row)}
+                      <div className="ag-table-row-actions flex items-center justify-center gap-1">
+                        <TableRowActionButton
+                          ariaLabel={t('common.edit')}
+                          size="text"
+                          title={t('common.edit')}
+                          onClick={() => openEdit(row)}
                         >
-                          <Pencil className="w-3.5 h-3.5" />
-                          {t('common.edit')}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
+                          {t('common.edit_short', '编辑')}
+                        </TableRowActionButton>
+                        <TableRowActionButton
+                          ariaBusy={testingId === row.id}
+                          ariaLabel={t('common.test')}
                           isDisabled={testingId === row.id}
-                          onPress={() => handleTest(row.id)}
+                          size="text"
+                          title={t('common.test')}
+                          onClick={() => handleTest(row.id)}
                         >
-                          {testingId === row.id ? <Spinner size="sm" /> : <Zap className="w-3.5 h-3.5" />}
-                          {t('common.test')}
-                        </Button>
-                        <Button
-                          isIconOnly
-                          aria-label={t('common.delete')}
-                          size="sm"
-                          variant="danger-soft"
-                          className="text-danger"
-                          onPress={() => setDeleteTarget(row)}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
+                          {testingId === row.id ? <Spinner size="sm" /> : t('common.test')}
+                        </TableRowActionButton>
+                        <TableRowMoreMenu
+                          ariaLabel={t('common.more')}
+                          menuLabel={t('common.actions')}
+                          items={[
+                            {
+                              key: 'delete',
+                              label: t('common.delete'),
+                              onSelect: () => setDeleteTarget(row),
+                              tone: 'danger',
+                            },
+                          ]}
+                        />
                       </div>
                     </CommonTable.Cell>
                   </CommonTable.Row>
@@ -400,55 +407,59 @@ export default function ProxiesPage() {
                       required
                     />
                   </HeroTextField>
-                  <div className="space-y-1.5">
-                    <Label>{t('proxies.mode')}</Label>
-                    <SimpleSelect
-                      ariaLabel={t('proxies.mode')}
-                      fullWidth
-                      items={[
-                        { key: 'single', label: t('proxies.mode_single') },
-                        { key: 'group', label: t('proxies.mode_group') },
-                      ]}
-                      selectedKey={form.mode}
-                      selectedLabel={form.mode === 'group' ? t('proxies.mode_group') : t('proxies.mode_single')}
-                      onSelectionChange={(key) => setForm({ ...form, mode: (key || 'single') as 'single' | 'group' })}
-                    />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>{t('proxies.mode')}</Label>
+                      <SimpleSelect
+                        ariaLabel={t('proxies.mode')}
+                        fullWidth
+                        items={[
+                          { key: 'single', label: t('proxies.mode_single') },
+                          { key: 'group', label: t('proxies.mode_group') },
+                        ]}
+                        selectedKey={form.mode}
+                        selectedLabel={form.mode === 'group' ? t('proxies.mode_group') : t('proxies.mode_single')}
+                        onSelectionChange={(key) => setForm({ ...form, mode: (key || 'single') as 'single' | 'group' })}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('proxies.protocol')}</Label>
+                      <SimpleSelect
+                        ariaLabel={t('proxies.protocol')}
+                        fullWidth
+                        items={protocolOptions.map((item) => ({ key: item.id, label: item.label }))}
+                        selectedKey={form.protocol}
+                        selectedLabel={selectedProtocolLabel}
+                        onSelectionChange={(key) =>
+                          setForm({
+                            ...form,
+                            protocol: (key || 'http') as 'http' | 'socks5',
+                          })
+                        }
+                      />
+                    </div>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label>{t('proxies.protocol')}</Label>
-                    <SimpleSelect
-                      ariaLabel={t('proxies.protocol')}
-                    fullWidth
-                      items={protocolOptions.map((item) => ({ key: item.id, label: item.label }))}
-                    selectedKey={form.protocol}
-                      selectedLabel={selectedProtocolLabel}
-                    onSelectionChange={(key) =>
-                      setForm({
-                        ...form,
-                        protocol: (key || 'http') as 'http' | 'socks5',
-                      })
-                    }
-                    />
+                  <div className="grid grid-cols-3 gap-3">
+                    <HeroTextField className="col-span-2" fullWidth isRequired>
+                      <Label>{t('proxies.address')}</Label>
+                      <Input
+                        value={form.address}
+                        onChange={(e) => setForm({ ...form, address: e.target.value })}
+                        placeholder={t('proxies.address_placeholder')}
+                        required
+                      />
+                    </HeroTextField>
+                    <HeroTextField fullWidth isRequired>
+                      <Label>{t('proxies.port')}</Label>
+                      <Input
+                        type="number"
+                        value={form.port}
+                        onChange={(e) => setForm({ ...form, port: e.target.value })}
+                        placeholder={t('proxies.port_placeholder')}
+                        required
+                      />
+                    </HeroTextField>
                   </div>
-                  <HeroTextField fullWidth isRequired>
-                    <Label>{t('proxies.address')}</Label>
-                    <Input
-                      value={form.address}
-                      onChange={(e) => setForm({ ...form, address: e.target.value })}
-                      placeholder={t('proxies.address_placeholder')}
-                      required
-                    />
-                  </HeroTextField>
-                  <HeroTextField fullWidth isRequired>
-                    <Label>{t('proxies.port')}</Label>
-                    <Input
-                      type="number"
-                      value={form.port}
-                      onChange={(e) => setForm({ ...form, port: e.target.value })}
-                      placeholder={t('proxies.port_placeholder')}
-                      required
-                    />
-                  </HeroTextField>
                   {form.mode === 'group' ? (
                     <div className="space-y-1.5">
                       <Label>{t('proxies.slot_range')}</Label>

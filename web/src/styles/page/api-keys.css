@@ -72,6 +72,13 @@
   padding: 0 !important;
 }
 
+:is(.ag-subscriptions-table,
+  .ag-proxies-table) :where([data-slot="table-column"], [data-slot="th"], .table__column),
+:is(.ag-subscriptions-table,
+  .ag-proxies-table) :where([data-slot="table-cell"], [data-slot="td"], .table__cell) {
+  padding-inline: 0.625rem !important;
+}
+
 :is(.ag-api-keys-table,
   .ag-groups-table,
   .ag-subscriptions-table,

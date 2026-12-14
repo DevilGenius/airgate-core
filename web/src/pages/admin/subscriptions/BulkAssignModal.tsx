@@ -112,7 +112,7 @@ export function BulkAssignModal({
                       placeholder={t('users.search_placeholder')}
                     />
                   </div>
-                  <div className="grid max-h-56 gap-2 overflow-y-auto rounded-md border border-glass-border bg-surface p-2">
+                  <div className="grid max-h-56 gap-2 overflow-y-auto rounded-lg border border-border/75 bg-surface-secondary/40 p-2">
                     {filteredUsers.length === 0 ? (
                       <div className="flex min-h-20 items-center justify-center text-sm text-text-tertiary">
                         {t('common.no_data')}
@@ -124,14 +124,14 @@ export function BulkAssignModal({
                           key={user.id}
                           className={`w-full rounded-md border p-2.5 transition-colors ${
                             isSelected
-                              ? 'border-primary bg-primary-subtle'
-                              : 'border-border-subtle bg-bg-surface hover:bg-bg-hover'
+                              ? 'border-accent/45 bg-accent-soft'
+                              : 'border-border/60 bg-surface hover:bg-bg-hover'
                           }`}
                           isSelected={isSelected}
                           onChange={(selected) => toggleUser(user.id, selected)}
                         >
                           <span className="flex min-w-0 items-center gap-2">
-                            <User className={isSelected ? 'h-3.5 w-3.5 shrink-0 text-primary' : 'h-3.5 w-3.5 shrink-0 text-text-tertiary'} />
+                            <User className={isSelected ? 'h-3.5 w-3.5 shrink-0 text-accent' : 'h-3.5 w-3.5 shrink-0 text-text-tertiary'} />
                             <span className="min-w-0 text-left">
                               <span className="block truncate text-sm font-medium text-text">{user.email}</span>
                               <span className="block truncate text-xs text-text-tertiary">{user.username || '-'}</span>

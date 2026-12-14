@@ -196,7 +196,7 @@ describe('routing editor steps', () => {
     const catalog = emptyCatalog();
     catalog.requests = [{ key: 'edited-in-json', layers: [newLayer('target')] }];
     fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
-    for (const name of ['模型路由接口', '实际模型', '线路编排与绑定', '请求模型']) {
+    for (const name of ['模型路由接口', '实际模型', '线路编排', '请求模型']) {
       fireEvent.click(step(name));
       expect(screen.queryByRole('textbox', { name: 'Bundle DSL（JSON）' })).not.toBeInTheDocument();
       expect(step(name)).toHaveAttribute('aria-current', 'step');
@@ -231,7 +231,7 @@ describe('routing editor steps', () => {
     openPicker('请求模型');
     fireEvent.pointerDown(screen.getByRole('textbox', { name: '配置名称' }));
     expect(aside.queryByRole('searchbox')).not.toBeInTheDocument();
-    fireEvent.click(step('线路编排与绑定'));
+    fireEvent.click(step('线路编排'));
     openPicker('请求模型');
     fireEvent.click(aside.getByRole('button', { name: '关闭选择框' }));
     expect(aside.queryByRole('searchbox')).not.toBeInTheDocument();
@@ -263,7 +263,7 @@ describe('routing editor steps', () => {
     expect(requests[0]).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(requests[2]!);
     expect(sidebar.queryByRole('list', { name: '请求模型列表' })).not.toBeInTheDocument();
-    fireEvent.click(step('线路编排与绑定'));
+    fireEvent.click(step('线路编排'));
     expect(openPicker('请求模型')).toHaveTextContent('gpt-6.2');
     expect(sidebar.getByRole('searchbox', { name: '搜索请求模型' })).toBeInTheDocument();
     expect(sidebar.getByRole('button', { name: /^gpt-6\.2/, pressed: true })).toBeInTheDocument();
@@ -320,10 +320,14 @@ describe('routing editor steps', () => {
     vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Production' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
-    expect(step('线路编排与绑定')).toHaveAttribute('aria-current', 'step');
+    expect(step('请求模型')).toHaveAttribute('aria-current', 'step');
+    fireEvent.click(step('线路编排'));
+    expect(screen.queryByRole('region', { name: '分组绑定' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '路由预览' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '前往添加请求模型' }));
     expect(step('请求模型')).toHaveAttribute('aria-current', 'step');
-    expect(screen.queryByRole('region', { name: '分组绑定' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '分组绑定' }));
+    expect(screen.getByRole('region', { name: '分组绑定' })).toHaveFocus();
     expect(screen.getByRole('button', { name: '添加请求模型' })).toBeVisible();
     expect(screen.queryByRole('button', { name: '移除请求名' })).toBeNull();
     fireEvent.click(step('模型路由接口'));
@@ -360,7 +364,7 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('coding-upstream');
     expect(screen.getByRole('button', { name: /售价来源$/ })).toHaveTextContent('同名模型 · coding-upstream');
     fireEvent.click(screen.getByRole('button', { name: '编排线路' }));
-    expect(step('线路编排与绑定')).toHaveAttribute('aria-current', 'step');
+    expect(step('线路编排')).toHaveAttribute('aria-current', 'step');
     const table = within(screen.getByRole('table', { name: 'coding-upstream 线路编排' }));
     expect(table.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['顺位', '启用', '凭证池', '实际模型', '平台', '执行模板', '协议 / 成本', '操作']);
     expect(table.queryByRole('textbox', { name: '上游模型' })).not.toBeInTheDocument();
@@ -381,10 +385,8 @@ describe('routing editor steps', () => {
     expect(table.getAllByRole('checkbox', { name: '启用' })).toHaveLength(2);
     expect(screen.queryByRole('textbox', { name: '请求名' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: / 实际模型$/ })[0]!).toHaveTextContent('coding-upstream');
-    fireEvent.click(screen.getByRole('button', { name: '分组绑定' }));
-    expect(screen.getByRole('region', { name: '分组绑定' })).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));
-    expect(step('线路编排与绑定')).toHaveAttribute('aria-current', 'step');
+    expect(step('请求模型')).toHaveAttribute('aria-current', 'step');
     const preview = screen.getByRole('region', { name: '路由预览' });
     expect(preview).toHaveFocus();
     expect(within(preview).queryByRole('button', { name: /请求模型$/ })).not.toBeInTheDocument();
@@ -406,7 +408,7 @@ describe('routing editor steps', () => {
       models: ['primary', 'peer', 'fallback'].map((key) => ({ ...newModel(), key })),
       requests: [{ key: 'coding', layers: [primary, fallback] }],
     }) } });
-    fireEvent.click(step('线路编排与绑定'));
+    fireEvent.click(step('线路编排'));
     const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
     async function deleteFirst() {
       fireEvent.click(table.getAllByRole('button', { name: '删除线路' })[0]!);
@@ -432,7 +434,7 @@ describe('routing editor steps', () => {
     fireEvent.change(editor, { target: { value: formatRouting({ ...emptyCatalog(),
       models: ['first', 'second'].map((key) => ({ ...newModel(), key })), requests: [{ key: 'coding', layers: [first, second] }],
     }) } });
-    fireEvent.click(step('线路编排与绑定'));
+    fireEvent.click(step('线路编排'));
     const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
     const increaseFirst = table.getByRole('button', { name: /增加顺位：.*first$/ });
     const increaseSecond = table.getByRole('button', { name: /增加顺位：.*second$/ });
@@ -456,7 +458,7 @@ describe('routing editor steps', () => {
     fireEvent.change(editor, { target: { value: formatRouting({ ...emptyCatalog(),
       models: ['first', 'second'].map((key) => ({ ...newModel(), key })), requests: [{ key: 'coding', layers: [first, second] }],
     }) } });
-    fireEvent.click(step('线路编排与绑定'));
+    fireEvent.click(step('线路编排'));
     const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
     const ranks = () => table.getAllByRole('cell', { name: /^顺位 / }).map((cell) => cell.textContent);
     expect(ranks()).toEqual(['1', '2']);
@@ -497,10 +499,10 @@ describe('routing editor steps', () => {
     const priceSource = screen.getByRole('button', { name: /售价来源$/ });
     expect(priceSource).toHaveTextContent('请选择售价来源');
     await selectOption(user, priceSource, 'primary');
-    fireEvent.click(within(step('线路编排与绑定')).getByText('1'));
+    fireEvent.click(within(step('线路编排')).getByText('2'));
     fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
     fireEvent.click(screen.getByRole('button', { name: '图形化' }));
-    expect(step('线路编排与绑定')).toHaveAttribute('aria-current', 'step');
+    expect(step('线路编排')).toHaveAttribute('aria-current', 'step');
     expect(screen.getByRole('heading', { name: 'coding' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /减小顺位：.*tertiary$/ }));
     expect(screen.getByText(/售价：primary/)).toBeInTheDocument();
@@ -520,7 +522,7 @@ describe('routing editor steps', () => {
     const routeInterface = screen.getByRole('button', { name: / 模型路由接口$/ });
     await selectOption(user, routeInterface, '无额外条件');
     expect(routeInterface).toHaveTextContent('无额外条件');
-    fireEvent.click(step('线路编排与绑定'));
+    fireEvent.click(step('线路编排'));
     expect(screen.getByRole('cell', { name: /顺位 1：.*tertiary$/ })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: /顺位 2：.*backup$/ })).toBeInTheDocument();
   });
@@ -532,7 +534,7 @@ describe('routing editor steps', () => {
     fireEvent.change(editor, { target: { value: formatRouting({ ...emptyCatalog(),
       models: ['primary', 'peer', 'last'].map((key) => ({ ...newModel(), key })), requests: [{ key: 'coding', layers }],
     }) } });
-    fireEvent.click(step('线路编排与绑定'));
+    fireEvent.click(step('线路编排'));
     const table = within(screen.getByRole('table', { name: 'coding 线路编排' }));
     fireEvent.click(table.getAllByRole('button', { name: '高级设置' })[1]!);
     const upstream = table.getByRole('textbox', { name: '上游模型' });
@@ -703,7 +705,7 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('textbox', { name: '配置名称' })).toHaveValue('First draft');
     const steps = within(screen.getByRole('navigation', { name: '编写步骤' })).getAllByRole('button');
     expect(steps).toHaveLength(4);
-    ['线路编排与绑定', '请求模型', '模型路由接口', '实际模型'].forEach((label, index) => {
+    ['请求模型', '线路编排', '模型路由接口', '实际模型'].forEach((label, index) => {
       expect(steps[index]).toHaveAccessibleName(`第 ${index + 1} 步：${label}`);
     });
     expect(steps[0]).toHaveAttribute('aria-current', 'step');
@@ -801,7 +803,7 @@ describe('routing editor steps', () => {
     }] }).mockResolvedValueOnce({ candidates: [], reason: '没有符合要求的凭证' });
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await screen.findByRole('button', { name: /Selected catalog.*#20/, pressed: true });
-    expect(step('线路编排与绑定')).toHaveAttribute('aria-current', 'step');
+    expect(step('请求模型')).toHaveAttribute('aria-current', 'step');
     const previewSection = screen.getByRole('region', { name: '路由预览' });
     expect(screen.getByRole('region', { name: '分组绑定' }).nextElementSibling).toBe(previewSection);
     const preview = within(previewSection);
@@ -875,9 +877,7 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
   vi.mocked(routingApi.publish).mockClear();
   render(<RoutingConfigEditor onClose={vi.fn()} />);
   await screen.findByRole('button', { name: /Published bundle.*#12/, pressed: true });
-  const firstStep = step('线路编排与绑定');
-  expect(firstStep).toHaveAccessibleName('第 1 步：线路编排与绑定');
-  expect(firstStep).toHaveAttribute('aria-current', 'step');
+  expect(step('请求模型')).toHaveAttribute('aria-current', 'step');
   expect(screen.queryByRole('heading', { name: '已发布配置概览' })).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox', { name: '配置名称' }), { target: { value: 'Unsaved working copy' } });
   const bindings = within(screen.getByRole('region', { name: '分组绑定' }));
@@ -933,17 +933,16 @@ it('refreshes the overview bindings for the selected Bundle and does not offer b
   vi.mocked(routingApi.draft).mockResolvedValueOnce({ ...draft, payload: emptyCatalog() });
   render(<RoutingConfigEditor onClose={vi.fn()} />);
   await screen.findByRole('button', { name: /Published bundle.*#12/, pressed: true });
-  expect(step('线路编排与绑定')).toHaveAttribute('aria-current', 'step');
   const bindings = within(screen.getByRole('region', { name: '分组绑定' }));
   expect(await bindings.findByRole('checkbox', { name: /Group/ })).toBeInTheDocument();
-  fireEvent.click(step('请求模型'));
+  fireEvent.click(step('线路编排'));
   fireEvent.click(screen.getByRole('button', { name: /Work in progress.*#11/, pressed: false }));
   await screen.findByRole('button', { name: /Work in progress.*#11/, pressed: true });
-  expect(step('线路编排与绑定')).toHaveAttribute('aria-current', 'step');
+  expect(step('请求模型')).toHaveAttribute('aria-current', 'step');
   expect(within(screen.getByRole('region', { name: '分组绑定' })).queryByRole('checkbox')).not.toBeInTheDocument();
 });
 
-it('guides an empty request back to step one before previewing or applying it', async () => {
+it('guides an empty request to step two before previewing or applying it', async () => {
   const bundle = publishedConfig(27, 'Routing');
   const catalog = { ...emptyCatalog(), models: [{ ...newModel(), key: 'gpt-5.6' }] };
   vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Team' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
@@ -962,12 +961,16 @@ it('guides an empty request back to step one before previewing or applying it', 
   expect(await screen.findByRole('alert')).toHaveTextContent('请求模型「gpt-5.6」尚未配置线路');
   expect(routingApi.replace).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));
-  expect(step('线路编排与绑定')).toHaveAttribute('aria-current', 'step');
+  expect(step('请求模型')).toHaveAttribute('aria-current', 'step');
   const preview = screen.getByRole('region', { name: '路由预览' });
   expect(preview).toHaveFocus();
   expect(preview).toHaveTextContent('至少添加一条线路');
   expect(routingApi.preview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '编排线路' }));
+  expect(step('线路编排')).toHaveAttribute('aria-current', 'step');
   fireEvent.click(screen.getByRole('button', { name: '添加线路' }));
+  fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));
+  expect(step('请求模型')).toHaveAttribute('aria-current', 'step');
   await waitFor(() => expect(routingApi.preview).toHaveBeenCalledExactlyOnceWith(0, expect.any(Object), 1,
     'gpt-5.6', '/v1/responses', '', expect.any(AbortSignal)));
 });
@@ -978,7 +981,7 @@ it('manages global and per-layer attempt budgets together in one unified panel',
   catalog.models = ['primary', 'backup'].map((key) => ({ ...newModel(), key }));
   catalog.requests = [{ key: 'coding', layers: [] }];
   fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
-  fireEvent.click(step('线路编排与绑定'));
+  fireEvent.click(step('线路编排'));
   expect(screen.queryByRole('button', { name: '添加顺位' })).not.toBeInTheDocument();
   const add = screen.getByRole('button', { name: '添加线路' });
   fireEvent.click(add);
@@ -1044,7 +1047,7 @@ it('follows the selected request model in preview without remounting the form or
     { key: 'beta', layers: [newLayer('beta')] },
   ];
   fireEvent.change(editor, { target: { value: formatRouting(catalog) } });
-  fireEvent.click(step('线路编排与绑定'));
+  fireEvent.click(step('请求模型'));
   const previewSection = screen.getByRole('region', { name: '路由预览' });
   const preview = within(previewSection);
   expect(preview.queryByRole('button', { name: /请求模型$/ })).not.toBeInTheDocument();
@@ -1056,7 +1059,7 @@ it('follows the selected request model in preview without remounting the form or
   fireEvent.click(screen.getByRole('button', { name: /^alpha/ }));
   expect(screen.getByRole('button', { name: '选择请求模型' })).toBe(picker);
   expect(picker).toHaveTextContent('alpha');
-  expect(screen.getByRole('table', { name: 'alpha 线路编排' })).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: '请求名' })).toHaveValue('alpha');
   // Previous preview rows stay visible while the new request is in flight.
   await waitFor(() => expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.any(Object), 1, 'alpha', '/v1/responses', '', expect.any(AbortSignal)));
   expect(preview.getByText('Beta upstream')).toBeInTheDocument();

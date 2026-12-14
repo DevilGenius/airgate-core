@@ -14,8 +14,8 @@ import { RequestsPanel } from './RequestsPanel';
 import type { RoutingGroupList } from './types';
 
 const steps = [
-  { key: 'layers', label: '线路编排与绑定', hint: '顺位、分组绑定与预览' },
-  { key: 'requests', label: '请求模型', hint: '请求名、售价与接口' },
+  { key: 'requests', label: '请求模型', hint: '请求名、分组绑定与预览' },
+  { key: 'layers', label: '线路编排', hint: '设置顺位与重试' },
   { key: 'contracts', label: '模型路由接口', hint: '筛选条件 · 可选' },
   { key: 'models', label: '实际模型', hint: '登记模型与成本' },
 ] as const;
@@ -80,7 +80,7 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
   const jumpToPreview = useRef(false);
 
   useEffect(() => {
-    if (view === 'layers' && jumpToPreview.current) {
+    if (view === 'requests' && jumpToPreview.current) {
       jumpToPreview.current = false;
       previewSection.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       previewSection.current?.focus();
@@ -95,7 +95,7 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
   function preview() {
     setPreviewFocusSeq((seq) => seq + 1);
     jumpToPreview.current = true;
-    onNavigate('layers');
+    onNavigate('requests');
   }
 
   function addAlias(model: string) {
@@ -128,8 +128,9 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
         <TextArea fullWidth className={styles.dslInput} value={text} spellCheck={false} aria-label="Bundle DSL（JSON）" readOnly={busy} onChange={(event) => onTextChange(event.target.value)} />
       </label> : (
         <div key={view} className={styles.editorScroll}>
-          {view === 'layers' && <OrchestrationPanel {...panelProps('requests')} modelOrder={models}
-            platforms={platforms} platformName={platformName} onOpenRequests={() => open('requests')} onPreview={preview}
+          {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models}
+            onManageContracts={(index) => open('contracts', index)} onOpenModels={() => open('models')}
+            onArrange={() => onNavigate('layers')} onPreview={preview}
             onShowBindings={() => {
               bindingSection.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               bindingSection.current?.focus({ preventScroll: true });
@@ -148,9 +149,8 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
                 <PreviewPanel catalog={catalog} model={activeRequestKey} groupList={groupList} onRetryGroups={onRetryGroups} />
               </section>
             </>} />}
-          {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models}
-            onManageContracts={(index) => open('contracts', index)} onOpenModels={() => open('models')}
-            onArrange={() => onNavigate('layers')} onPreview={preview} />}
+          {view === 'layers' && <OrchestrationPanel {...panelProps('requests')} modelOrder={models}
+            platforms={platforms} platformName={platformName} onOpenRequests={() => open('requests')} onPreview={preview} />}
           {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
           {view === 'models' && <ModelsPanel {...panelProps('models')}
             onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}

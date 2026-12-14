@@ -61,6 +61,34 @@
   text-align: start;
 }
 
+.ag-users-avatar {
+  display: inline-flex;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in oklab, var(--ag-primary) 24%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in oklab, var(--ag-primary) 11%, transparent);
+  color: var(--ag-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ag-users-avatar--sm {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.375rem;
+}
+
+.ag-users-avatar[data-role="admin"] {
+  border-color: color-mix(in oklab, var(--ag-warning) 26%, transparent);
+  background: color-mix(in oklab, var(--ag-warning) 12%, transparent);
+  color: var(--ag-warning);
+}
+
 .ag-users-table .ag-users-cell-start {
   display: block;
   width: 100%;

@@ -49,8 +49,8 @@ export function BalanceModal({ open, user, defaultAction, onClose, onSubmit, loa
             </Modal.Header>
             <Modal.Body>
               <div className="space-y-4">
-                <div className="flex items-center gap-3 rounded-lg border border-glass-border bg-bg-elevated px-4 py-3">
-                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-primary-subtle text-base font-semibold text-primary">
+                <div className="flex items-center gap-3 rounded-lg border border-border/75 bg-surface-secondary/60 px-4 py-3">
+                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent-soft text-base font-semibold text-accent">
                     {avatarLetter}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -97,11 +97,17 @@ export function BalanceModal({ open, user, defaultAction, onClose, onSubmit, loa
                   />
                 </HeroTextField>
 
-                <div className="flex items-center justify-between rounded-lg border border-primary/30 bg-primary-subtle px-4 py-3">
+                <div
+                  className={`flex items-center justify-between rounded-lg border px-4 py-3 ${
+                    isRefund
+                      ? 'border-warning/30 bg-warning-subtle'
+                      : 'border-accent/25 bg-accent-soft'
+                  }`}
+                >
                   <span className="text-sm text-text-secondary">
                     {t('users.balance_after_op', '操作后余额')}:
                   </span>
-                  <span className={`font-mono text-lg font-bold ${afterBalance < 0 ? 'text-danger' : 'text-text'}`}>
+                  <span className={`font-mono text-lg font-bold tabular-nums ${afterBalance < 0 ? 'text-danger' : 'text-text'}`}>
                     ${afterBalance.toFixed(7)}
                   </span>
                 </div>

@@ -85,7 +85,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const pending = selected?.validation_status === 'pending';
   const validationLabel = failed ? '未通过' : pending ? '待校验' : '已发布';
   const hasPending = index.rows.some((item) => item.validation_status === 'pending');
-  const needsGroups = !dsl && view === 'layers';
+  const needsGroups = !dsl && view === 'requests';
 
   useEffect(() => {
     let active = true;
