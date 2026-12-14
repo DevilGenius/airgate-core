@@ -14,12 +14,13 @@ import { RequestsPanel } from './RequestsPanel';
 import type { RoutingGroupList } from './types';
 
 const steps = [
-  { key: 'requests', label: '请求模型', hint: '请求名、绑定与预览' },
+  { key: 'layers', label: '线路编排与绑定', hint: '顺位、分组绑定与预览' },
+  { key: 'requests', label: '请求模型', hint: '请求名、售价与接口' },
   { key: 'contracts', label: '模型路由接口', hint: '筛选条件 · 可选' },
   { key: 'models', label: '实际模型', hint: '登记模型与成本' },
-  { key: 'layers', label: '线路编排', hint: '设置顺位与重试' },
 ] as const;
 export type RoutingView = typeof steps[number]['key'];
+export const firstRoutingView = steps[0].key;
 
 interface WorkspaceProps {
   selection: CatalogSelection;
@@ -74,11 +75,12 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
   const { order: { models }, selected, select } = selection;
   const activeRequestKey = catalog.requests[selection.indexOf('requests')]?.key ?? '';
   const [previewFocusSeq, setPreviewFocusSeq] = useState(0);
+  const bindingSection = useRef<HTMLElement>(null);
   const previewSection = useRef<HTMLElement>(null);
   const jumpToPreview = useRef(false);
 
   useEffect(() => {
-    if (view === 'requests' && jumpToPreview.current) {
+    if (view === 'layers' && jumpToPreview.current) {
       jumpToPreview.current = false;
       previewSection.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       previewSection.current?.focus();
@@ -93,7 +95,7 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
   function preview() {
     setPreviewFocusSeq((seq) => seq + 1);
     jumpToPreview.current = true;
-    onNavigate('requests');
+    onNavigate('layers');
   }
 
   function addAlias(model: string) {
@@ -126,25 +128,32 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
         <TextArea fullWidth className={styles.dslInput} value={text} spellCheck={false} aria-label="Bundle DSL（JSON）" readOnly={busy} onChange={(event) => onTextChange(event.target.value)} />
       </label> : (
         <div key={view} className={styles.editorScroll}>
-          {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models}
-            onManageContracts={(index) => open('contracts', index)} onOpenModels={() => open('models')}
-            onArrange={() => onNavigate('layers')} onPreview={preview}
+          {view === 'layers' && <OrchestrationPanel {...panelProps('requests')} modelOrder={models}
+            platforms={platforms} platformName={platformName} onOpenRequests={() => open('requests')} onPreview={preview}
+            onShowBindings={() => {
+              bindingSection.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              bindingSection.current?.focus({ preventScroll: true });
+            }}
             footer={<>
-              <section className={styles.card} aria-label="分组绑定">
+              <section ref={bindingSection} tabIndex={-1} className={styles.card} aria-label="分组绑定">
                 <h3 className={styles.bindingTitle}>分组绑定</h3>
                 {bindingBundleID === null ? <p className={styles.hint}>草稿可直接预览。点击左侧配置旁的发布图标，发布后即可绑定分组。</p>
-                  : groupList && !groupList.error && <GroupsPanel bundleID={bindingBundleID} groups={groupList.items} bindings={bindings} bundles={bundles}
-                    disabled={busy} onBind={onBind} />}
+                  : groupList && !groupList.error && <>
+                    <p className={styles.hint}>绑定整份已发布配置，不限于当前请求模型。勾选或取消后立即保存。</p>
+                    <GroupsPanel bundleID={bindingBundleID} groups={groupList.items} bindings={bindings} bundles={bundles}
+                      disabled={busy} onBind={onBind} />
+                  </>}
               </section>
               <section ref={previewSection} tabIndex={-1} aria-label="路由预览" className={styles.previewCard}>
                 <PreviewPanel catalog={catalog} model={activeRequestKey} groupList={groupList} onRetryGroups={onRetryGroups} />
               </section>
             </>} />}
+          {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models}
+            onManageContracts={(index) => open('contracts', index)} onOpenModels={() => open('models')}
+            onArrange={() => onNavigate('layers')} onPreview={preview} />}
           {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
           {view === 'models' && <ModelsPanel {...panelProps('models')}
             onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
-          {view === 'layers' && <OrchestrationPanel {...panelProps('requests')} modelOrder={models}
-            platforms={platforms} platformName={platformName} onOpenRequests={() => open('requests')} onPreview={preview} />}
         </div>
       )}
     </div>

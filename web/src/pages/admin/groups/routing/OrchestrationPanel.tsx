@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { priceModel } from '../routingEditor';
@@ -7,12 +8,14 @@ import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
 import { LayersPanel } from './LayersPanel';
 import { replaceAt } from './Fields';
 
-export function OrchestrationPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onOpenRequests, onPreview, platforms, platformName }: CatalogPanelProps & {
+export function OrchestrationPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onOpenRequests, onPreview, onShowBindings, footer, platforms, platformName }: CatalogPanelProps & {
   modelOrder: number[];
   platforms: string[];
   platformName: (platform: string) => string;
   onOpenRequests: () => void;
   onPreview: () => void;
+  onShowBindings: () => void;
+  footer: ReactNode;
 }) {
   const request = catalog.requests[selectedIndex];
   const policy = catalog.policy_snapshot as { max_attempts?: number; max_repairs?: number } | undefined;
@@ -22,12 +25,14 @@ export function OrchestrationPanel({ catalog, picker, modelOrder, onChange, disa
     onChange({ ...catalog, policy_snapshot: { ...policy, max_attempts: limit, max_repairs: Math.min(repairs, limit - 1) } });
   }
 
-  return <CatalogSection picker={picker} title="线路编排" description="用上下箭头调整顺位。数字越小越优先，同顺位共享尝试次数。合并后自动连续编号。"
+  return <CatalogSection picker={picker} title="线路编排与绑定" description="为当前请求编排线路，数字越小越优先，同顺位共享尝试次数。"
+    footer={footer}
     count={catalog.requests.length}
     actions={<div className={styles.row}>
       <Button size="sm" variant="ghost" isDisabled={disabled} onPress={onOpenRequests}>
         <ArrowLeft aria-hidden="true" size={14} />{request ? '编辑请求模型' : '前往添加请求模型'}
       </Button>
+      <Button size="sm" variant="ghost" isDisabled={disabled} onPress={onShowBindings}>分组绑定</Button>
       {request && <Button size="sm" variant="secondary" isDisabled={disabled} onPress={onPreview}>
         预览此请求 <ArrowUpRight aria-hidden="true" size={14} />
       </Button>}

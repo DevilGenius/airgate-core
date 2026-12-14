@@ -10,7 +10,8 @@ import { emptyCatalog, formatRouting, parseCatalog, timestampConfigName } from '
 import { RoutingConfirmationContext, type Confirmation } from './routing/Confirmation';
 import { CatalogSidebar, useCatalogSelection } from './routing/CatalogSection';
 import { DraftsPanel, routingConfigRows } from './routing/DraftsPanel';
-import { RoutingWorkspace, type RoutingView } from './routing/RoutingWorkspace';
+import { firstRoutingView, RoutingWorkspace, type RoutingView } from './routing/RoutingWorkspace';
+import { layerCountError } from './routing/routeOrder';
 import type { GroupOption, RoutingGroupList } from './routing/types';
 import styles from './RoutingConfigModal.module.css';
 
@@ -60,7 +61,7 @@ async function loadIndex() {
 export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const [document, setDocument] = useState(makeDocument);
   const [index, setIndex] = useState<{ rows: RoutingDraftSummary[]; bindings: RoutingBinding[] }>({ rows: [], bindings: [] });
-  const [view, setView] = useState<RoutingView>('requests');
+  const [view, setView] = useState<RoutingView>(firstRoutingView);
   const [dsl, setDSL] = useState(false);
   const [groupList, setGroupList] = useState<RoutingGroupList>();
   const selection = useCatalogSelection(document.catalog);
@@ -84,7 +85,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const pending = selected?.validation_status === 'pending';
   const validationLabel = failed ? '未通过' : pending ? '待校验' : '已发布';
   const hasPending = index.rows.some((item) => item.validation_status === 'pending');
-  const needsGroups = !dsl && view === 'requests';
+  const needsGroups = !dsl && view === 'layers';
 
   useEffect(() => {
     let active = true;
@@ -182,7 +183,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   function install(next: EditorDocument) {
     setDocument(next);
-    setView('requests');
+    setView(firstRoutingView);
     setDSL(false);
     selection.reset();
     setWorkspaceID((current) => current + 1);
@@ -194,6 +195,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     if (busy) return;
     const next = { ...document, ...patch };
     if (next.title === title && next.text === text) return;
+    if (error && error === layerCountError(catalog.requests)) setError('');
     setNotice('');
     setDocument(next);
   }
@@ -216,6 +218,13 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   function currentCatalog() {
     return dsl ? parseCatalog(text) : catalog;
+  }
+
+  function catalogForPublication() {
+    const value = currentCatalog();
+    const issue = layerCountError(value.requests);
+    if (issue) throw new Error(issue);
+    return value;
   }
 
   function navigate(next: RoutingView) {
@@ -264,7 +273,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     const other = target && target.id !== row?.id ? target : null;
     if (!other && published) return;
     try {
-      const value = other ? undefined : currentCatalog();
+      const value = other ? undefined : catalogForPublication();
       const name = (other ? other.title : title).trim() || '未命名配置';
       const details = other ? `将发布服务器草稿 #${other.id} 的修订 ${other.revision}，不影响正在编辑的配置。`
         : `${dirty || !row ? '先保存到服务器，再发布。' : ''}${value?.requests.length ? `将发布 ${value.requests.length} 个请求名。` : '此配置没有请求名，发布后不会公开任何模型。'}`;
@@ -342,7 +351,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
             <Button variant="ghost" isDisabled={busy} onPress={close}>关闭</Button>
             {published ? (
               <Button variant="primary" isDisabled={busy || !dirty} onPress={() => void run(async () => {
-                const saved = await persist();
+                const saved = await persist(catalogForPublication());
                 setNotice(saved.revision === row?.revision ? '内容未变化' : `配置 #${saved.id} 已更新`);
               })}>保存并生效</Button>
             ) : (

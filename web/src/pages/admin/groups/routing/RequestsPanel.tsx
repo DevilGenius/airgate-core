@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowRight, ArrowUpRight, Plus } from 'lucide-react';
 import type { RoutingRequest } from '../../../../shared/api/routing';
@@ -8,13 +7,12 @@ import { CatalogSection, requestSummary, type CatalogPanelProps } from './Catalo
 import { Field, KeyField, PriceFields, Select, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
 
-export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview, footer }: CatalogPanelProps & {
+export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview }: CatalogPanelProps & {
   onArrange: () => void;
   modelOrder: number[];
   onManageContracts: (index?: number) => void;
   onOpenModels: () => void;
   onPreview: () => void;
-  footer?: ReactNode;
 }) {
   const confirm = useRoutingConfirmation();
   const request = catalog.requests[selectedIndex];
@@ -38,8 +36,7 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
     if (request) onChange({ ...catalog, requests: replaceAt(catalog.requests, selectedIndex, { ...request, ...patch }) });
   }
   return (
-    <CatalogSection picker={picker} count={catalog.requests.length} title="请求模型" description="设置客户端请求名、售价来源和接口条件，并在下方绑定分组与预览路由。"
-      footer={footer}
+    <CatalogSection picker={picker} count={catalog.requests.length} title="请求模型" description="设置请求名、售价来源和接口条件，再到「线路编排与绑定」为请求添加线路。"
       actions={!disabled && <Button size="sm" variant="secondary" onPress={addRequest}>
         <Plus aria-hidden="true" size={16} /> 添加请求模型
       </Button>}

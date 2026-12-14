@@ -1,7 +1,16 @@
-import type { RouteLayer, RoutingRoute } from '../../../../shared/api/routing';
+import type { RouteLayer, RoutingRequest, RoutingRoute } from '../../../../shared/api/routing';
 
 export const maxRanks = 32;
 export const maxRoutesPerRank = 128;
+
+// Preview and publication compile the whole catalog, including unselected requests.
+export function layerCountError(requests: RoutingRequest[]) {
+  const invalid = requests.find(({ layers }) => !layers.length || layers.length > maxRanks);
+  if (!invalid) return '';
+  return invalid.layers.length
+    ? `请求模型「${invalid.key}」最多允许 ${maxRanks} 个线路顺位。`
+    : `请求模型「${invalid.key}」尚未配置线路，请在「线路编排与绑定」中至少添加一条线路。`;
+}
 
 export function canStep(layers: RouteLayer[], index: number, delta: -1 | 1) {
   const source = layers[index];

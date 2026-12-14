@@ -45,6 +45,7 @@ export function useCatalogSelection(catalog: RoutingCatalog) {
 export type CatalogSelection = ReturnType<typeof useCatalogSelection>;
 
 export function requestSummary(request: RoutingRequest) {
+  if (!request.layers.length) return '尚未配置线路，请点击「编排线路」添加。';
   const active = request.layers.map(({ routes }) => routes.filter((route) => !route.disabled).length).filter(Boolean);
   if (!active.length) return '无启用线路';
   const count = active.reduce((sum, n) => sum + n, 0);

@@ -4,6 +4,7 @@ import { routingApi, type RoutingCatalog } from '../../../../shared/api/routing'
 import styles from '../RoutingConfigModal.module.css';
 import { efforts } from '../routingEditor';
 import { Field, Select, TextInput } from './Fields';
+import { layerCountError } from './routeOrder';
 import type { RoutingGroupList } from './types';
 
 const entrypoints = [
@@ -80,8 +81,9 @@ export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
   const groupError = groupList?.error;
   const path = entrypoint === 'custom' ? customPath.trim() : entrypoint;
 
-  const query = useMemo(() => group && model && path.startsWith('/')
-    ? { catalog, group, model, path, effort } : null, [catalog, group, model, path, effort]);
+  const layerError = layerCountError(catalog.requests);
+  const query = useMemo(() => !layerError && group && model && path.startsWith('/')
+    ? { catalog, group, model, path, effort } : null, [catalog, group, model, path, effort, layerError]);
   const [response, setResponse] = useState<{ query: NonNullable<typeof query>; result?: Preview; error?: string }>();
   const exact = query && response?.query === query ? response : undefined;
   // Keep the previous preview visible while the next query loads to avoid blanking and layout jumps.
@@ -133,7 +135,7 @@ export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
         {exact?.error && <p role="alert" className={styles.error}>{exact.error}</p>}
       </div>
       <PreviewResults result={displayed?.result} busy={pending && !displayed?.result} refreshing={refreshing}
-        emptyText={model ? '暂无预览结果' : '暂无请求模型'} />
+        emptyText={layerError || (model ? '暂无预览结果' : '暂无请求模型')} />
     </div>
   );
 }
