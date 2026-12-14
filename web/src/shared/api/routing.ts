@@ -117,6 +117,8 @@ export interface RoutingCatalog {
 }
 export interface RoutingDraft {
   id: number;
+  /** Optimistic lock for unpublished edits; not a published revision. */
+  draft_version?: number;
   revision: number;
   state: string;
   title: string;
@@ -128,6 +130,7 @@ export interface RoutingDraft {
 export interface RoutingDraftSummary {
   id: number;
   base_bundle_id: number | null;
+  draft_version?: number;
   revision: number;
   state: string;
   title: string;
@@ -176,13 +179,13 @@ export const routingApi = {
     post<RoutingDraft>(`${base}/drafts`, { base_bundle_id: baseBundle, title, payload: { ...payload, bundle_id: 0 } }),
   save: (draft: RoutingDraft, payload: RoutingCatalog) =>
     put<RoutingDraft>(`${base}/drafts/${draft.id}`, {
-      revision: draft.revision,
+      draft_version: draft.draft_version,
       title: draft.title,
       payload: { ...payload, bundle_id: 0 },
     }),
   publish: (draft: RoutingDraft, operationID: string) =>
-    post<{ state: string; bundle_id: number; event_id: number }>(`${base}/drafts/${draft.id}/publish`, {
-      revision: draft.revision,
+    post<{ state: string; bundle_id: number; event_id: number; revision: number }>(`${base}/drafts/${draft.id}/publish`, {
+      draft_version: draft.draft_version,
       operation_id: operationID,
     }),
 };

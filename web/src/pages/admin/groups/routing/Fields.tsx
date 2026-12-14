@@ -2,9 +2,9 @@ import { createContext, useContext, useId, useState, type ReactNode } from 'reac
 import { Accordion, Checkbox, ComboBox, Input, Label, ListBox, Select as HeroSelect } from '@heroui/react';
 import type { RoutingPricing } from '../../../../shared/api/routing';
 import { DropdownIndicator } from '../../../../shared/components/DropdownIndicator';
-import { baseRate, canonicalKey, conditionalRateCount, defaultPricing, efforts, priceDimensions, setBaseRate } from '../routingEditor';
+import { baseRate, canonicalKey, conditionalRateCount, defaultPricing, efforts, imageDimension, imagePricing, priceDimensions, setBaseRate } from '../routingEditor';
 import { useRoutingConfirmation } from './Confirmation';
-import { imageDimension, imagePricing, isImagePrice } from './imageRouting';
+import { isImagePrice } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
 
 export function replaceAt<T>(rows: T[], index: number, next: T): T[] {
@@ -291,15 +291,12 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
   const dimensions = image ? [{ id: imageDimension, label: '输出图片单价' }]
     : tokenRates ? priceDimensions : [...new Set(pricing.rates.map((rate) => rate.dimension))].map((id) => ({ id, label: id }));
 
-  function switchPricing(toImage: boolean) {
-    if (toImage ? image : tokenRates) return;
-    const apply = () => onChange(toImage ? imagePricing() : defaultPricing(''));
-    if (automatic && tokenRates && !pricing.tiering && !conditional && pricing.currency === 'USD' &&
-      pricing.rates.every((rate) => rate.per === '1000000' && (rate.amount === '0' || !rate.amount))) return apply();
+  function switchToTokens() {
+    if (tokenRates) return;
     confirm({
-      title: `切换为按${toImage ? '图片' : ' Token '}计费？`,
+      title: '切换为按 Token 计费？',
       message: `将替换当前${label}的计量方案、单价、条件价和阶梯价。原价格不会换算，请重新填写美元单价。`,
-      confirmLabel: '切换计价方式', onConfirm: apply,
+      confirmLabel: '切换计价方式', onConfirm: () => onChange(defaultPricing('')),
     });
   }
   return (
@@ -310,8 +307,8 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
           <span className={styles.hint}>{pricing.currency} · {automatic ? '自动计量' : `${pricing.meter_scheme} v${pricing.meter_scheme_version}`}</span>
         </div>
         <div role="group" aria-label={`${label}计价方式`} className={styles.modeSwitch}>
-          <button type="button" disabled={disabled} aria-pressed={tokenRates} onClick={() => switchPricing(false)}>按 Token 计费</button>
-          <button type="button" disabled={disabled} aria-pressed={image} onClick={() => switchPricing(true)}>按图片计费</button>
+          <button type="button" disabled={disabled} aria-pressed={tokenRates} onClick={switchToTokens}>按 Token 计费</button>
+          <button type="button" disabled={disabled} aria-pressed={image} onClick={() => { if (!image) onChange(imagePricing()); }}>按图片计费</button>
         </div>
       </div>
       <div className={styles.priceGrid}>

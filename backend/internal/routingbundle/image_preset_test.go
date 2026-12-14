@@ -31,7 +31,8 @@ func TestImagePricePresetRegistersGenerationAndEdit(t *testing.T) {
 	}
 	discovery, err := NewDiscovery(map[string]execution.Description{"openai": {
 		ContractVersion: execution.ContractVersion, Templates: []execution.Template{template},
-		MeterSchemes: []metering.Scheme{{ID: scheme, Version: 1, Dimensions: []string{metering.OutputImages}}},
+		MeterSchemes: []metering.Scheme{{ID: scheme, Version: 1, Dimensions: []string{metering.OutputImages},
+			Observations: append(metering.TokenDimensions(), "input_text_tokens", metering.InputImageTokens, "image_size")}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +51,8 @@ func TestImagePricePresetRegistersGenerationAndEdit(t *testing.T) {
 			t.Fatalf("image alias not resolved for %s: %+v %v", path, plan, err)
 		}
 		cost, err := plan.Calculate(0, metering.Measurement{Scheme: scheme, Version: 1, Complete: true,
-			Items: []metering.Item{{Dimensions: map[string]string{metering.OutputImages: "2"}}}})
+			Items: []metering.Item{{Dimensions: map[string]string{metering.OutputImages: "2"},
+				Attributes: map[string]string{"input": "2", "output": "3512", "input_text_tokens": "2", metering.InputImageTokens: "0", "image_size": "1024x1024"}}}})
 		if err != nil || cost.Charge.Amount.RatString() != "2/25" || cost.Actual.Amount.RatString() != "2/25" {
 			t.Fatalf("price of two outputs on %s: %+v %v", path, cost, err)
 		}

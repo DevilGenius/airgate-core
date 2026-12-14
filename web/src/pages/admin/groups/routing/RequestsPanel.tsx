@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowRight, ArrowUpRight, Plus } from 'lucide-react';
 import type { RoutingRequest } from '../../../../shared/api/routing';
-import { defaultPricing, priceModel, uniqueKey } from '../routingEditor';
+import { isGPTImage, priceModel, pricingForKey, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, requestSummary, type CatalogPanelProps } from './CatalogSection';
 import { Field, KeyField, PriceFields, Select, replaceAt } from './Fields';
@@ -64,13 +64,14 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
             <Field label="请求名">
               <KeyField value={request.key} ariaLabel="请求名" taken={catalog.requests.map((item) => item.key)} disabled={disabled} onCommit={(key) => {
                 const keepPrice = !request.pricing && !request.price_model && price && !models.some((item) => item.key === key);
-                update({ key, price_model: keepPrice ? request.key : request.price_model });
+                const pricing = request.pricing && !isGPTImage(request.key) ? pricingForKey(key, request.pricing) : request.pricing;
+                update({ key, pricing, price_model: keepPrice ? request.key : request.price_model });
               }} />
             </Field>
             <Field label="售价来源" hint="回退不变">
               <Select value={request.pricing ? 'custom' : `model:${source}`} options={priceOptions} placeholder="请选择售价来源" disabled={disabled}
                 onChange={(value) => {
-                  if (value === 'custom') return update({ price_model: undefined, pricing: request.pricing ?? price ?? defaultPricing('') });
+                  if (value === 'custom') return update({ price_model: undefined, pricing: request.pricing ?? pricingForKey(request.key, price) });
                   const model = value.slice('model:'.length);
                   const apply = () => update({ price_model: model === request.key ? undefined : model, pricing: undefined });
                   if (!request.pricing) return apply();

@@ -35,6 +35,18 @@ it('creates a named draft with its entire catalog in one request', () => {
   expect(put).not.toHaveBeenCalled();
 });
 
+it('keeps draft edit versions separate from published revision checks', () => {
+  vi.clearAllMocks();
+  const payload = { bundle_id: 0, models: [], requests: [], contracts: [] };
+  const draft = { id: 8, state: 'draft', title: 'Test', draft_version: 5, revision: 0 };
+  routingApi.save(draft, payload);
+  routingApi.publish(draft, 'op');
+  routingApi.replace({ id: 8, state: 'published', title: 'Test', revision: 1 }, payload);
+  expect(put).toHaveBeenNthCalledWith(1, '/api/v1/admin/routing/drafts/8', { draft_version: 5, title: 'Test', payload });
+  expect(post).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/routing/drafts/8/publish', { draft_version: 5, operation_id: 'op' });
+  expect(put).toHaveBeenNthCalledWith(2, '/api/v1/admin/routing/bundles/8', { revision: 1, title: 'Test', payload });
+});
+
 it('updates only the specified group member attributes', () => {
   vi.clearAllMocks();
   routingApi.groupMembers(7);

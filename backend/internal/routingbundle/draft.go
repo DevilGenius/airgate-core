@@ -121,6 +121,7 @@ func decodeStrict(data []byte, destination any) error {
 type Draft struct {
 	ID           int64          `json:"id"`
 	BaseBundleID *int64         `json:"base_bundle_id"`
+	DraftVersion int64          `json:"draft_version,omitzero"`
 	Revision     int64          `json:"revision"`
 	State        string         `json:"state"`
 	Title        string         `json:"title"`
@@ -133,6 +134,7 @@ type DraftSummary struct {
 	ValidationError  string    `json:"validation_error,omitempty"`
 	ID               int64     `json:"id"`
 	BaseBundleID     *int64    `json:"base_bundle_id"`
+	DraftVersion     int64     `json:"draft_version,omitzero"`
 	Revision         int64     `json:"revision"`
 	State            string    `json:"state"`
 	Title            string    `json:"title"`

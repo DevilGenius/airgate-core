@@ -77,7 +77,7 @@ func TestRoutingPublicationRejectsInvalidOperationAndRemovesOldRoutes(t *testing
 	r := gin.New()
 	s.registerRoutingCatalogRoutes(r.Group("/admin"))
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/admin/routing/drafts/1/publish", strings.NewReader(`{"revision":1,"generation":0,"operation_id":"test"}`))
+	req := httptest.NewRequest(http.MethodPost, "/admin/routing/drafts/1/publish", strings.NewReader(`{"draft_version":1,"generation":0,"operation_id":"test"}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid operation_id") {

@@ -17,7 +17,7 @@ export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex
 
   function addModel() {
     const key = uniqueKey('model', catalog.models.map((item) => item.key));
-    onChange({ ...catalog, models: [...catalog.models, { ...newModel(), key }] });
+    onChange({ ...catalog, models: [...catalog.models, newModel(key)] });
     onSelect(catalog.models.length);
   }
 

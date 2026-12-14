@@ -359,7 +359,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"id": id, "revision": 1, "title": req.Title, "state": "draft"})
+		response.Success(c, gin.H{"id": id, "revision": 0, "draft_version": 1, "title": req.Title, "state": "draft"})
 	})
 	routes.GET("/drafts", func(c *gin.Context) {
 		limit := 50
@@ -399,21 +399,21 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			return
 		}
 		var req struct {
-			Revision int64          `json:"revision"`
-			Title    string         `json:"title"`
-			Payload  jsontext.Value `json:"payload"`
+			DraftVersion int64          `json:"draft_version"`
+			Title        string         `json:"title"`
+			Payload      jsontext.Value `json:"payload"`
 		}
 		if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 			response.BindError(c, err)
 			return
 		}
 		req.Title = strings.TrimSpace(req.Title)
-		revision, err := s.routingCatalog.SaveDraft(c.Request.Context(), id, req.Revision, req.Title, req.Payload, routingActor(c))
+		draftVersion, err := s.routingCatalog.SaveDraft(c.Request.Context(), id, req.DraftVersion, req.Title, req.Payload, routingActor(c))
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"id": id, "revision": revision, "title": req.Title, "state": "draft"})
+		response.Success(c, gin.H{"id": id, "revision": 0, "draft_version": draftVersion, "title": req.Title, "state": "draft"})
 	})
 	routes.DELETE("/bundles/:id", func(c *gin.Context) {
 		id, ok := routingID(c)
@@ -432,28 +432,27 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			return
 		}
 		var req struct {
-			Revision int64 `json:"revision"`
-
-			OperationID string `json:"operation_id"`
+			DraftVersion int64  `json:"draft_version"`
+			OperationID  string `json:"operation_id"`
 		}
 		if err := c.ShouldBindWith(&req, httpjson.Binding{}); err != nil {
 			response.BindError(c, err)
 			return
 		}
-		if req.Revision <= 0 || req.OperationID == "" {
-			response.BadRequest(c, "revision and operation_id required")
+		if req.DraftVersion <= 0 || req.OperationID == "" {
+			response.BadRequest(c, "draft_version and operation_id required")
 			return
 		}
 		if s.routingPublisher == nil {
 			response.Error(c, 503, 503, "publication service unavailable")
 			return
 		}
-		result, err := s.routingPublisher.PublishDraft(c.Request.Context(), s.routingCatalog, id, req.Revision, req.OperationID)
+		result, err := s.routingPublisher.PublishDraft(c.Request.Context(), s.routingCatalog, id, req.DraftVersion, req.OperationID)
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"id": id, "state": "published", "bundle_id": result.BundleID, "event_id": result.EventID})
+		response.Success(c, gin.H{"id": id, "state": "published", "revision": result.Revision, "bundle_id": result.BundleID, "event_id": result.EventID})
 	})
 }
 

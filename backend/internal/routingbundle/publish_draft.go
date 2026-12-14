@@ -12,7 +12,7 @@ import (
 )
 
 // DraftStore executes prepare against the normalized candidate while the
-// revision is locked. The publisher installs the snapshot only after commit.
+// draft version is locked. The publisher installs the snapshot only after commit.
 type DraftStore interface {
 	Draft(context.Context, int64) (Draft, error)
 	PublishedDigest(context.Context, int64, int64, string) (int64, string, error)
@@ -21,14 +21,14 @@ type DraftStore interface {
 }
 
 type Publication struct {
-	BundleID, Revision int64
-	OperationID        string
-	Replacement        *Replacement
+	BundleID, DraftVersion int64
+	OperationID            string
+	Replacement            *Replacement
 }
 
 // PublishDraft has no intermediate durable state. Failed validation, CAS or
 // readiness checks roll back the entire normalized candidate to its draft.
-func (p *Publisher) PublishDraft(ctx context.Context, r DraftStore, id, revision int64, operationID string) (PublishResult, error) {
+func (p *Publisher) PublishDraft(ctx context.Context, r DraftStore, id, draftVersion int64, operationID string) (PublishResult, error) {
 	if _, err := uuid.Parse(operationID); err != nil {
 		return PublishResult{}, &DraftError{errors.New("invalid operation_id")}
 	}
@@ -46,15 +46,15 @@ func (p *Publisher) PublishDraft(ctx context.Context, r DraftStore, id, revision
 	if err != nil {
 		return PublishResult{}, err
 	}
-	if d.State != "draft" || d.Revision != revision {
-		return PublishResult{}, &DraftError{errors.New("draft revision conflict")}
+	if d.State != "draft" || d.DraftVersion != draftVersion {
+		return PublishResult{}, &DraftError{errors.New("draft version conflict")}
 	}
 	source, err := DecodeCatalog(d.Payload)
 	if err != nil {
 		return PublishResult{}, err
 	}
 	source.ID = id
-	return p.publish(ctx, r, source, revision, operationID, nil)
+	return p.publish(ctx, r, source, Publication{BundleID: id, DraftVersion: draftVersion, OperationID: operationID})
 }
 
 type Replacement struct {
@@ -129,10 +129,10 @@ func (p *Publisher) ReplacePublished(ctx context.Context, r DraftStore, id int64
 		}
 	}
 	source.ID = id
-	return p.publish(ctx, r, source, change.Revision, uuid.NewString(), &change)
+	return p.publish(ctx, r, source, Publication{BundleID: id, DraftVersion: 1, OperationID: uuid.NewString(), Replacement: &change})
 }
 
-func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, revision int64, operationID string, change *Replacement) (PublishResult, error) {
+func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, publication Publication) (PublishResult, error) {
 	validation, executors, err := p.discover(ctx, source)
 	if err != nil {
 		return PublishResult{}, err
@@ -142,7 +142,6 @@ func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, r
 		defer p.Runtime.writer.Unlock()
 	}
 	var snapshot *Snapshot
-	publication := Publication{BundleID: source.ID, Revision: revision, OperationID: operationID, Replacement: change}
 	eventID, err := r.CommitPublication(ctx, publication, func(normalized Catalog) (StoredArtifact, error) {
 		candidate, artifact, err := compileArtifact(normalized, validation)
 		if err != nil {
@@ -167,8 +166,9 @@ func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, r
 	if p.Runtime != nil {
 		p.Runtime.swapPublished(source.ID, snapshot)
 	}
-	if change != nil {
-		revision++
+	revision := int64(1)
+	if change := publication.Replacement; change != nil {
+		revision = change.Revision + 1
 	}
 	return PublishResult{BundleID: source.ID, Revision: revision, EventID: eventID}, nil
 }

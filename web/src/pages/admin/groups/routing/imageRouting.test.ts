@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RoutingCatalog, RoutingPricing } from '../../../../shared/api/routing';
-import { defaultPricing, emptyCatalog, newLayer, newModel, setBaseRate } from '../routingEditor';
-import { catalogIssue, imagePricing, layerForModel, suggestImages } from './imageRouting';
+import { defaultPricing, emptyCatalog, imagePricing, newLayer, newModel, pricingForKey, renameModel, setBaseRate } from '../routingEditor';
+import { catalogIssue, layerForModel, suggestImages } from './imageRouting';
 
 function imageCatalog() {
   const catalog: RoutingCatalog = emptyCatalog();
@@ -14,7 +14,20 @@ function imageCatalog() {
 }
 
 describe('image route configuration', () => {
-  it('uses the price preset, never the model name, to set new route defaults', () => {
+  it('defaults new gpt-image* prices without converting configured token prices', () => {
+    for (const key of ['gpt-image', 'GPT-Image-2.5-sunburst', 'gpt-image3']) {
+      expect(newModel(key).pricing).toEqual(imagePricing());
+      expect(pricingForKey(key)).toEqual(imagePricing());
+    }
+    expect(newModel('my-gpt-image').pricing).toEqual(defaultPricing());
+    const model = { ...newModel('model-1'), pricing: defaultPricing('4') };
+    const catalog = { ...emptyCatalog(), models: [model] };
+    expect(renameModel(catalog, 0, 'gpt-image-2').models[0]?.pricing).toBe(model.pricing);
+    const manual = { ...newModel('gpt-image-2'), pricing: defaultPricing('') };
+    expect(renameModel({ ...catalog, models: [manual] }, 0, 'gpt-image-3').models[0]?.pricing).toBe(manual.pricing);
+  });
+
+  it('uses the selected preset, not the model name, to set new route defaults', () => {
     const { catalog, price, route } = imageCatalog();
     expect(price).toEqual({ currency: 'USD', meter_scheme: 'openai.images.outputs', meter_scheme_version: 1,
       rates: [{ dimension: 'output_images', amount: '0.025', per: '1' }] });

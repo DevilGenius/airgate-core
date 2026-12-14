@@ -41,7 +41,9 @@ CREATE TABLE public.routing_bundles (
     CHECK (active_version_id IS NULL OR state = 'published'),
     state text NOT NULL DEFAULT 'draft'
         CHECK (state IN ('draft', 'published')),
-    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    -- Draft edits need a CAS token but do not consume published revisions.
+    draft_version bigint NOT NULL DEFAULT 1 CHECK (draft_version > 0),
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0 AND (state <> 'published' OR revision > 0)),
     title text NOT NULL CHECK (btrim(title) <> ''),
     draft_payload jsonb,
     schema_version integer NOT NULL DEFAULT 1 CHECK (schema_version = 1),
@@ -221,28 +223,27 @@ BEGIN
     RETURN result;
 END;
 $$;
-CREATE FUNCTION public.routing_save_draft(p_bundle_id bigint, p_expected_revision bigint, p_payload jsonb, p_title text, p_actor text)
+CREATE FUNCTION public.routing_save_draft(p_bundle_id bigint, p_expected_draft_version bigint, p_payload jsonb, p_title text, p_actor text)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE b public.routing_bundles%ROWTYPE; next_revision bigint;
+DECLARE b public.routing_bundles%ROWTYPE;
 BEGIN
     SELECT * INTO b FROM public.routing_bundles WHERE id = p_bundle_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'bundle not found' USING ERRCODE = 'P0002'; END IF;
     IF b.deleted_at IS NOT NULL OR b.state <> 'draft' THEN RAISE EXCEPTION 'bundle is not a draft' USING ERRCODE = '55000'; END IF;
-    IF b.revision IS DISTINCT FROM p_expected_revision THEN
-        RAISE EXCEPTION 'draft revision conflict' USING ERRCODE = '40001';
+    IF b.draft_version IS DISTINCT FROM p_expected_draft_version THEN
+        RAISE EXCEPTION 'draft version conflict' USING ERRCODE = '40001';
     END IF;
     IF p_actor IS NULL OR btrim(p_actor) = '' THEN
         RAISE EXCEPTION 'actor required' USING ERRCODE = '22023';
     END IF;
-    -- Compare only after checking the locked revision, including on a no-op.
+    -- Check the locked edit version even on a no-op.
     IF b.title = p_title AND b.draft_payload = p_payload THEN
-        RETURN b.revision;
+        RETURN b.draft_version;
     END IF;
-    next_revision := b.revision + 1;
     UPDATE public.routing_bundles SET draft_payload = p_payload, title = p_title,
-        revision = next_revision, updated_by = p_actor, updated_at = clock_timestamp()
-    WHERE id = p_bundle_id;
-    RETURN next_revision;
+        draft_version = b.draft_version + 1, updated_by = p_actor, updated_at = clock_timestamp()
+    WHERE id = p_bundle_id RETURNING draft_version INTO b.draft_version;
+    RETURN b.draft_version;
 END;
 $$;
 CREATE FUNCTION public.routing_delete_bundle(p_bundle_id bigint, p_actor text)
@@ -263,17 +264,16 @@ BEGIN
     RETURN p_bundle_id;
 END;
 $$;
-CREATE FUNCTION public.routing_lock_draft(p_bundle_id bigint, p_expected_revision bigint) RETURNS void
+CREATE FUNCTION public.routing_lock_draft(p_bundle_id bigint, p_expected_draft_version bigint) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE b public.routing_bundles%ROWTYPE;
 BEGIN
     SELECT * INTO b FROM public.routing_bundles WHERE id = p_bundle_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'bundle not found' USING ERRCODE = 'P0002'; END IF;
     IF b.deleted_at IS NOT NULL OR b.state <> 'draft' THEN RAISE EXCEPTION 'bundle is not a draft' USING ERRCODE = '55000'; END IF;
-    IF b.revision IS DISTINCT FROM p_expected_revision THEN
-        RAISE EXCEPTION 'draft revision conflict' USING ERRCODE = '40001';
+    IF b.draft_version IS DISTINCT FROM p_expected_draft_version THEN
+        RAISE EXCEPTION 'draft version conflict' USING ERRCODE = '40001';
     END IF;
-
 END;
 $$;
 CREATE FUNCTION public.routing_store_artifact(
@@ -313,7 +313,7 @@ BEGIN
   RAISE EXCEPTION 'configuration revision conflict; reload before saving' USING ERRCODE='40001';
  END IF;
  INSERT INTO public.routing_bundles(base_bundle_id,revision,draft_payload,title,created_by,updated_by)
- VALUES(p_id,p_revision+1,p_payload,p_title,p_actor,p_actor) RETURNING id INTO candidate;
+ VALUES(p_id,p_revision,p_payload,p_title,p_actor,p_actor) RETURNING id INTO candidate;
  RETURN candidate;
 END;
 $$;
@@ -329,8 +329,9 @@ BEGIN
   RETURN e.event_id;
  END IF;
  IF b.deleted_at IS NOT NULL OR b.state <> 'draft' OR b.compiled_artifact IS NULL OR b.request_models IS NULL THEN RAISE EXCEPTION 'draft is not compiled' USING ERRCODE='55000'; END IF;
- UPDATE public.routing_bundles SET state='published',draft_payload=NULL,published_at=clock_timestamp(),updated_at=clock_timestamp(),
-  active_version_id=CASE WHEN p_replace_id IS NULL THEN p_bundle_id END WHERE id=p_bundle_id;
+ UPDATE public.routing_bundles SET state='published',revision=b.revision+1,draft_payload=NULL,published_at=clock_timestamp(),updated_at=clock_timestamp(),
+  active_version_id=CASE WHEN p_replace_id IS NULL THEN p_bundle_id END WHERE id=p_bundle_id
+  RETURNING revision INTO b.revision;
  IF p_replace_id IS NOT NULL THEN
   UPDATE public.routing_bundles AS root SET active_version_id=p_bundle_id,updated_by=b.updated_by,updated_at=clock_timestamp()
   FROM public.routing_bundles AS previous WHERE root.id=p_replace_id AND root.deleted_at IS NULL

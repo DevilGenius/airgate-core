@@ -128,27 +128,33 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	source := rb.PublicationFixture()
 	source.ID = 0
 	raw, _ := json.Marshal(source)
-	id, err := repo.CreateDraft(ctx, nil, "Main", raw, "test")
+	id, err := repo.CreateDraft(ctx, nil, "Initial", raw, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = repo.LoadPublished(ctx, id); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("draft exposed as published: %v", err)
 	}
-	operation := uuid.NewString()
-	if _, err = pub.PublishDraft(ctx, repo, id, 2, operation); err == nil {
-		t.Fatal("published stale draft revision")
+	if next, err := repo.SaveDraft(ctx, id, 1, "Main", raw, "editor"); err != nil || next != 2 {
+		t.Fatal("draft version did not advance", next, err)
 	}
-	first, err := pub.PublishDraft(ctx, repo, id, 1, operation)
+	if draft, err := repo.Draft(ctx, id); err != nil || draft.Revision != 0 || draft.DraftVersion != 2 {
+		t.Fatal("saving created a publication revision", draft, err)
+	}
+	operation := uuid.NewString()
+	if _, err = pub.PublishDraft(ctx, repo, id, 1, operation); err == nil {
+		t.Fatal("published stale draft version")
+	}
+	first, err := pub.PublishDraft(ctx, repo, id, 2, operation)
 	if err != nil {
 		t.Fatal(err)
 	}
 	awaitChange()
 	if first.Revision != 1 {
-		t.Fatalf("publication changed the draft revision: %+v", first)
+		t.Fatalf("first publication must start at revision 1: %+v", first)
 	}
 	// Replaying the same operation after a lost reply must return the original event.
-	if again, err := pub.PublishDraft(ctx, repo, id, 1, operation); err != nil || again != first {
+	if again, err := pub.PublishDraft(ctx, repo, id, 2, operation); err != nil || again != first {
 		t.Fatal("publication was not idempotent", first, again, err)
 	}
 	if published, err := repo.LoadPublished(ctx, id); err != nil || published.ID != id {
@@ -325,12 +331,12 @@ func testPostgresDraftRevisions(t *testing.T, db *sql.DB, repo *store.Repository
 		t.Fatal(err)
 	}
 	draft, err := repo.Draft(ctx, id)
-	if err != nil || draft.Revision != 1 || draft.Title != "Copy" || draft.BaseBundleID == nil || *draft.BaseBundleID != base {
-		t.Fatal("expected named copy at revision 1", draft, err)
+	if err != nil || draft.Revision != 0 || draft.DraftVersion != 1 || draft.Title != "Copy" || draft.BaseBundleID == nil || *draft.BaseBundleID != base {
+		t.Fatal("expected unpublished copy at draft version 1", draft, err)
 	}
 	reordered := jsontext.Value(`{ "contracts": [], "requests": [], "models": [] }`)
 	if next, err := repo.SaveDraft(ctx, id, 1, "Copy", reordered, "other"); err != nil || next != 1 {
-		t.Fatal("equivalent JSON changed revision", next, err)
+		t.Fatal("equivalent JSON changed draft version", next, err)
 	}
 	var untouched bool
 	if err := db.QueryRowContext(ctx, `SELECT updated_by='creator' AND updated_at=created_at AND draft_payload=$2::jsonb FROM routing_bundles WHERE id=$1`, id, string(payload)).Scan(&untouched); err != nil || !untouched {
@@ -344,6 +350,9 @@ func testPostgresDraftRevisions(t *testing.T, db *sql.DB, repo *store.Repository
 	}
 	if next, err := repo.SaveDraft(ctx, id, 2, "Renamed", jsontext.Value(`{"models":[],"requests":[],"contracts":[{"key":"new"}]}`), "editor"); err != nil || next != 3 {
 		t.Fatal("content change did not advance once", next, err)
+	}
+	if draft, err := repo.Draft(ctx, id); err != nil || draft.Revision != 0 || draft.DraftVersion != 3 {
+		t.Fatal("saving draft created a revision", draft, err)
 	}
 }
 

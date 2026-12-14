@@ -77,11 +77,30 @@ func (s *usageSummary) observe(m *metering.Measurement) {
 			r.UsageMetadata["routing.counter_error"] = "true"
 		}
 	}
+	addMetadata := func(key, raw string) {
+		if raw != "" {
+			n, _ := strconv.Atoi(r.UsageMetadata[key])
+			add(&n, raw)
+			r.UsageMetadata[key] = strconv.Itoa(n)
+		}
+	}
 	for _, item := range m.Items {
-		add(&r.InputTokens, item.Dimensions["input"])
-		add(&r.OutputTokens, item.Dimensions["output"])
-		add(&r.CachedInputTokens, item.Dimensions["cache_read"])
-		add(&r.CacheCreationTokens, item.Dimensions["cache_write"])
+		buckets := item.Dimensions
+		if m.Scheme == "openai.images.outputs" {
+			// The per-image meter exposes the same exclusive token buckets as
+			// observations. Never add the overlapping text/image breakdown.
+			buckets = item.Attributes
+			addMetadata("openai.image.count", item.Dimensions[metering.OutputImages])
+			addMetadata("openai.image.input_text_tokens", item.Attributes["input_text_tokens"])
+			addMetadata("openai.image.input_image_tokens", item.Attributes[metering.InputImageTokens])
+			if size := item.Attributes["image_size"]; size != "" {
+				r.UsageMetadata["openai.image.size"] = size
+			}
+		}
+		add(&r.InputTokens, buckets["input"])
+		add(&r.OutputTokens, buckets["output"])
+		add(&r.CachedInputTokens, buckets["cache_read"])
+		add(&r.CacheCreationTokens, buckets["cache_write"])
 		add(&r.ReasoningOutputTokens, item.Attributes["reasoning_tokens"])
 		if tier := item.Attributes["service_tier"]; tier != "" {
 			if r.ServiceTier != "" && r.ServiceTier != tier {

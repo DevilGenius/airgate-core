@@ -19,13 +19,13 @@ type Repository struct{ db *sql.DB }
 func New(db *sql.DB) *Repository { return &Repository{db: db} }
 
 // SaveDraft allows incomplete DSL, but never changes active or publishes an
-// event. Optimistic revision checking is performed by the database function.
-func (r *Repository) SaveDraft(ctx context.Context, id, revision int64, title string, payload jsontext.Value, actor string) (int64, error) {
+// event. Draft version checks are independent of the published revision.
+func (r *Repository) SaveDraft(ctx context.Context, id, draftVersion int64, title string, payload jsontext.Value, actor string) (int64, error) {
 	if err := rb.ValidateDraft(title, payload, actor); err != nil {
 		return 0, err
 	}
 	var next int64
-	err := r.db.QueryRowContext(ctx, `SELECT public.routing_save_draft($1,$2,$3::jsonb,$4,$5)`, id, revision, string(payload), title, actor).Scan(&next)
+	err := r.db.QueryRowContext(ctx, `SELECT public.routing_save_draft($1,$2,$3::jsonb,$4,$5)`, id, draftVersion, string(payload), title, actor).Scan(&next)
 	return next, err
 }
 
@@ -40,7 +40,7 @@ func (r *Repository) CreateDraft(ctx context.Context, base *int64, title string,
 
 func (r *Repository) Draft(ctx context.Context, id int64) (rb.Draft, error) {
 	var d rb.Draft
-	err := r.db.QueryRowContext(ctx, `SELECT id,base_bundle_id,revision,state,title,draft_payload FROM public.routing_bundles WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.Payload)
+	err := r.db.QueryRowContext(ctx, `SELECT id,base_bundle_id,revision,draft_version,state,title,draft_payload FROM public.routing_bundles WHERE id=$1 AND state='draft' AND deleted_at IS NULL`, id).Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.DraftVersion, &d.State, &d.Title, &d.Payload)
 	return d, err
 }
 
@@ -49,7 +49,7 @@ func (r *Repository) Drafts(ctx context.Context, limit int) ([]rb.DraftSummary, 
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id,base_bundle_id,revision,state,title,updated_at
+	rows, err := r.db.QueryContext(ctx, `SELECT id,base_bundle_id,revision,draft_version,state,title,updated_at
         FROM public.routing_bundles WHERE state='draft' AND deleted_at IS NULL
         ORDER BY updated_at DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
@@ -59,7 +59,7 @@ func (r *Repository) Drafts(ctx context.Context, limit int) ([]rb.DraftSummary, 
 	drafts := make([]rb.DraftSummary, 0, limit)
 	for rows.Next() {
 		var d rb.DraftSummary
-		if err := rows.Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.State, &d.Title, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.BaseBundleID, &d.Revision, &d.DraftVersion, &d.State, &d.Title, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
 		drafts = append(drafts, d)
@@ -149,8 +149,8 @@ func (r *Repository) DeleteBundle(ctx context.Context, id int64, actor string) e
 }
 
 // materialize writes normalized rows inside the publication transaction only.
-func materialize(ctx context.Context, tx *sql.Tx, id, revision int64) error {
-	if _, err := tx.ExecContext(ctx, `SELECT public.routing_lock_draft($1,$2)`, id, revision); err != nil {
+func materialize(ctx context.Context, tx *sql.Tx, id, draftVersion int64) error {
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_lock_draft($1,$2)`, id, draftVersion); err != nil {
 		return err
 	}
 	var payload []byte

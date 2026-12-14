@@ -1,18 +1,9 @@
 import type { RoutingCatalog, RoutingModel, RoutingPricing, RoutingRequest, RoutingRoute } from '../../../../shared/api/routing';
-import { newLayer, priceModel, routesOf } from '../routingEditor';
+import { imageDimension, imageMeter, isGPTImage, newLayer, priceModel, routesOf } from '../routingEditor';
 import { layerCountError } from './routeOrder';
 
-export const imageMeter = 'openai.images.outputs';
-export const imageDimension = 'output_images';
 export const imageGenerationPath = '/v1/images/generations';
 export const imageEditPath = '/v1/images/edits';
-
-export function imagePricing(): RoutingPricing {
-  return {
-    currency: 'USD', meter_scheme: imageMeter, meter_scheme_version: 1,
-    rates: [{ dimension: imageDimension, amount: '', per: '1' }],
-  };
-}
 
 function imageRates(price: RoutingPricing) {
   return price.rates.length > 0 && price.rates.every((rate) => rate.dimension === imageDimension);
@@ -37,11 +28,10 @@ export function layerForModel(key: string, models: RoutingModel[]) {
   return layer;
 }
 
-// A name is a hint for older text-only configurations, never permission to
-// change a protocol or price. Only explicit routes select the preview path.
+// Existing routes still require an explicit protocol, regardless of the editor preset.
 export function suggestImages(request: RoutingRequest) {
   return routesOf(request).some((route) => !route.disabled && supportsImages(route) &&
-    (route.protocol === 'images' || /^gpt-image(?:-|$)/i.test(route.upstream_model || route.model)));
+    (route.protocol === 'images' || isGPTImage(route.upstream_model || route.model)));
 }
 
 const decimal = /^(0|[1-9]\d*)(\.\d+)?$/;

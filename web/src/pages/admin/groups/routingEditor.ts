@@ -48,7 +48,23 @@ export const defaultPricing = (amount = '0'): RoutingPricing => ({
   meter_scheme_version: 1,
   rates: priceDimensions.map(({ id }) => ({ dimension: id, amount, per: '1000000' })),
 });
-export const newModel = (): RoutingModel => ({ key: '', enabled: true, pricing: defaultPricing() });
+export const imageMeter = 'openai.images.outputs';
+export const imageDimension = 'output_images';
+export const isGPTImage = (key: string) => canonicalKey(key).startsWith('gpt-image');
+export const imagePricing = (): RoutingPricing => ({
+  currency: 'USD', meter_scheme: imageMeter, meter_scheme_version: 1,
+  rates: [{ dimension: imageDimension, amount: '', per: '1' }],
+});
+
+// Only apply the name-based preset to an unconfigured price in the editor.
+// Never reinterpret saved prices or convert token amounts into per-image rates.
+export function pricingForKey(key: string, price = defaultPricing('')) {
+  if (!isGPTImage(key) || price.currency !== 'USD' || price.meter_scheme !== 'auto' || price.tiering) return price;
+  const untouched = price.rates.length === priceDimensions.length && priceDimensions.every(({ id }) =>
+    price.rates.some(rate => rate.dimension === id && !rate.when && rate.per === '1000000' && (rate.amount === '0' || rate.amount === '')));
+  return untouched ? imagePricing() : price;
+}
+export const newModel = (key = ''): RoutingModel => ({ key, enabled: true, pricing: pricingForKey(key, defaultPricing()) });
 export const executionTemplates = [
   { value: 'api_key', label: 'API Key' },
   { value: 'oauth', label: 'OAuth' },
@@ -153,7 +169,9 @@ export function renameModel(catalog: RoutingCatalog, index: number, key: string)
   const old = catalog.models[index]?.key;
   return {
     ...catalog,
-    models: catalog.models.map((model, pos) => (pos === index ? { ...model, key } : model)),
+    models: catalog.models.map((model, pos) => pos === index
+      ? { ...model, key, pricing: isGPTImage(model.key) ? model.pricing : pricingForKey(key, model.pricing) }
+      : model),
     requests: catalog.requests.map((request) => ({
       ...mapRoutes(request, (r) => old && r.model === old ? { ...r, model: key } : r),
       price_model: old && priceModel(request) === old ? key : request.price_model,
