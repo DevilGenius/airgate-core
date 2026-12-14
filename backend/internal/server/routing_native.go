@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -94,9 +98,25 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		return fail(405, "method not allowed")
 	}
 	o.event.Stage = "body"
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<20))
+	limit := int64(16 << 20)
+	if iface.Protocol == "responses" || iface.Protocol == "chat" || iface.Protocol == "images" {
+		limit = generation.MaxMediaBody
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	if err != nil {
 		return fail(413, "request body exceeds limit")
+	}
+	if iface.Protocol == "images" && iface.Operation == "image.edit" {
+		if kind, params, _ := mime.ParseMediaType(c.GetHeader("Content-Type")); kind == "multipart/form-data" {
+			body, err = nativeImageEditJSON(body, params["boundary"])
+			var tooLarge *http.MaxBytesError
+			if len(body) > generation.MaxMediaBody || errors.As(err, &tooLarge) {
+				return fail(413, "encoded image edit exceeds limit")
+			}
+			if err != nil {
+				return fail(400, "invalid multipart image edit")
+			}
+		}
 	}
 	code, message := s.executeNative(c.Request.Context(), o, nativeCall{info: info, snapshot: snapshot, iface: iface, path: c.Request.URL.Path, headers: c.Request.Header, ip: c.ClientIP(), writer: c.Writer}, body)
 	if code != 0 {
@@ -137,6 +157,9 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	}()
 	o.event.BundleID = snapshot.ID()
 	o.event.Operation = string(iface.Operation)
+	if len(body) > generation.MaxMediaBody {
+		return 413, "request body exceeds limit"
+	}
 	var fields map[string]jsontext.Value
 	if json.Unmarshal(body, &fields) != nil {
 		return 400, "invalid JSON request"
@@ -148,9 +171,23 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if err != nil {
 		return 400, err.Error()
 	}
+	conversation, err := bridge.ReadConversation(iface.Protocol, fields, call.headers.Get)
+	if err != nil {
+		return 400, err.Error()
+	}
+	body, err = conversation.Normalize(body, fields)
+	if err != nil {
+		return 400, err.Error()
+	}
 	model, stream, requirements, err := bridge.Inspect(fields)
 	if err != nil {
 		return 400, err.Error()
+	}
+	if len(body) > generation.MaxMediaBody || len(body) > 16<<20 && iface.Protocol != "images" && !slices.ContainsFunc(requirements.Features, isMediaFeature) {
+		return 413, "request body exceeds limit"
+	}
+	if !nativeOperationAllowed(info.GroupOperationPolicies, iface, requirements) {
+		return 403, "image operation is not enabled for this group"
 	}
 	o.event.Model, o.event.Stream = model, stream
 	if call.expectedModel != "" && model != call.expectedModel || call.expectedStream != nil && stream != *call.expectedStream {
@@ -191,13 +228,20 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		return 429, "request concurrency limit reached"
 	}
 	defer release()
-	headers := map[string]string{}
-	for _, name := range []string{"anthropic-version", "anthropic-beta", "openai-beta"} {
-		if value := call.headers.Get(name); value != "" {
-			headers[name] = value
-		}
+	headers := nativeInputHeaders(call.headers, info, iface.Protocol)
+	if call.plugin != "" && headers["x-airgate-session-scope"] != "" {
+		scope := sha256.Sum256([]byte(headers["x-airgate-session-scope"] + "\x00" + call.plugin))
+		headers["x-airgate-session-scope"] = hex.EncodeToString(scope[:])
 	}
-	resolver := &attempt.NativeResolver{Filter: s.UpstreamFilter, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
+	o.event.Stage = "selection"
+	affinity, err := s.scheduler.ResolveAffinity(ctx, headers["x-airgate-session-scope"], string(iface.Protocol), conversation.Session, conversation.Previous, conversation.NeedsPrevious)
+	if errors.Is(err, scheduler.ErrContinuationAffinityMissing) {
+		return http.StatusBadRequest, "continuation not found or expired; resend the complete history without an anchor"
+	}
+	if err != nil {
+		return http.StatusServiceUnavailable, "continuation temporarily unavailable"
+	}
+	resolver := &attempt.NativeResolver{Affinity: affinity, Filter: s.UpstreamFilter, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
 	o.event.Stage = "execution"
 	runner := attempt.Runner{Resolver: resolver,
 		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
@@ -207,8 +251,13 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		})}
 	call.writer.Header().Set("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	call.writer.Header().Set("X-Request-ID", id)
-	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
+	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver, media: iface.Protocol == "images" || slices.ContainsFunc(requirements.Features, isMediaFeature)}
 	result, err := runner.Run(ctx, plan, attempt.RunRequest{HostPlugin: call.plugin, RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink, &o.event.Report)
+	if sink.delivered {
+		if bindErr := resolver.Delivered(ctx, sink.anchor.ID()); bindErr != nil {
+			slog.WarnContext(ctx, "native_affinity_write_failed", "request_id", id)
+		}
+	}
 	o.event.PendingReconciliation = o.event.Report.Provisional || errors.Is(err, attempt.ErrPendingSettlement)
 	if errors.Is(err, attempt.ErrDelivery) {
 		o.event.Stage = "delivery"
@@ -226,11 +275,55 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		if len(o.event.Report.Errors) == 0 && !errors.Is(err, attempt.ErrNoCandidate) {
 			o.event.Message = boundedLabel(err.Error(), 500)
 		}
+		if affinity.Required() && errors.Is(err, attempt.ErrNoCandidate) && result.Failure == nil {
+			return http.StatusServiceUnavailable, "continuation account unavailable for this route"
+		}
 		return classifyNativeFailure(result, err, resolver.BridgeError)
 	} else {
 		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model)
 	}
 	return 0, ""
+}
+
+func isMediaFeature(feature string) bool {
+	switch feature {
+	case "image", "audio", "video", "file", "image_generation":
+		return true
+	}
+	return false
+}
+
+func nativeOperationAllowed(policies map[string]bool, iface protocol.Interface, requirements protocol.Requirements) bool {
+	if iface.Protocol == "images" {
+		switch iface.Operation {
+		case "image.generate":
+			return policies["images.generate"]
+		case "image.edit":
+			return policies["images.edit"]
+		}
+	}
+	return !slices.Contains(requirements.Features, "image_generation") || policies["responses.image_generation"]
+}
+
+func nativeInputHeaders(src http.Header, info *auth.APIKeyInfo, id protocol.ID) map[string]string {
+	headers := map[string]string{}
+	names := []string{"anthropic-version", "anthropic-beta", "openai-beta"}
+	if id == "responses" {
+		names = append(names, "x-openai-internal-codex-responses-lite", "x-codex-beta-features", "originator", "session-id", "session_id", "x-session-id", "conversation-id", "conversation_id", "x-codex-turn-metadata")
+	}
+	if info.UserID > 0 {
+		scope := sha256.Sum256([]byte(strconv.Itoa(info.UserID) + ":" + strconv.Itoa(info.KeyID) + ":" + strconv.Itoa(info.GroupID)))
+		headers["x-airgate-session-scope"] = hex.EncodeToString(scope[:])
+	}
+	if info.GroupServiceTier != "" {
+		headers["x-airgate-service-tier"] = info.GroupServiceTier
+	}
+	for _, name := range names {
+		if value := src.Get(name); value != "" {
+			headers[name] = value
+		}
+	}
+	return headers
 }
 
 func classifyNativeFailure(result execution.Result, err, bridgeErr error) (int, string) {
@@ -301,9 +394,12 @@ type nativeHTTPSink struct {
 	bridge      *bridge.Response
 	writer      nativeWriter
 	stream      bool
+	media       bool
 	model       string
 	pending     []byte
 	terminal    []byte
+	anchor      *bridge.NativeAnchor
+	delivered   bool
 }
 
 // A prepared document or terminal frame also forbids replay, even though it
@@ -311,12 +407,15 @@ type nativeHTTPSink struct {
 func (s *nativeHTTPSink) Committed() bool { return s.writer.Written() || len(s.terminal) > 0 }
 
 func (s *nativeHTTPSink) ReleaseSuccess() error {
-	if len(s.terminal) == 0 {
-		return nil
+	if len(s.terminal) != 0 {
+		data := s.terminal
+		s.terminal = nil
+		if err := s.write(data); err != nil {
+			return err
+		}
 	}
-	data := s.terminal
-	s.terminal = nil
-	return s.write(data)
+	s.delivered = s.writer.Written()
+	return nil
 }
 
 func (s *nativeHTTPSink) write(data []byte) error {
@@ -376,6 +475,7 @@ func (s *nativeHTTPSink) Emit(ctx context.Context, out protocol.Output) error {
 		}
 		// Even a silent first attempt may have buffered a partial frame or metadata.
 		s.selectionID, s.pending, s.bridge = s.resolver.SelectionID, nil, nil
+		s.anchor = bridge.NewNativeAnchor(s.resolver.Interface.Protocol, s.resolver.Upstream)
 	}
 	if s.resolver != nil && s.bridge == nil && s.resolver.Upstream != s.resolver.Interface.Protocol {
 		s.bridge = &bridge.Response{From: s.resolver.Upstream, To: s.resolver.Interface.Protocol, Model: s.model, Names: s.resolver.ToolNames}
@@ -390,7 +490,11 @@ func (s *nativeHTTPSink) emitDocument(chunk []byte) error {
 	if s.Committed() {
 		return errors.New("multiple nonstream response documents")
 	}
-	if len(chunk) > (32<<20)-len(s.pending) {
+	limit := 32 << 20
+	if s.media {
+		limit = generation.MaxMediaBody
+	}
+	if len(chunk) > limit-len(s.pending) {
 		return errors.New("native JSON exceeds limit")
 	}
 	// Only try decoding at a possible object boundary. Text or base64 fields
@@ -408,7 +512,7 @@ func (s *nativeHTTPSink) emitDocument(chunk []byte) error {
 	if s.bridge != nil {
 		data, err = s.bridge.JSON(document)
 	} else {
-		data, err = bridge.RewriteModel(document, s.model)
+		data, err = s.anchor.RewriteModel(document, s.model)
 	}
 	if err != nil {
 		// The brace may have ended a nested object or occurred inside a string.
@@ -433,9 +537,13 @@ func (s *nativeHTTPSink) emitFrames(remaining []byte) error {
 		remaining = append(s.pending, remaining...)
 		s.pending = nil
 	}
+	frameLimit, terminalLimit := generation.MaxSSEFrame, 40<<20
+	if s.media {
+		frameLimit, terminalLimit = generation.MaxMediaBody, generation.MaxMediaBody
+	}
 	for len(remaining) > 0 {
 		end := sseFrameEnd(remaining, scan)
-		if end > generation.MaxSSEFrame || end < 0 && len(remaining) > generation.MaxSSEFrame {
+		if end > frameLimit || end < 0 && len(remaining) > frameLimit {
 			return errors.New("native SSE frame exceeds limit")
 		}
 		if end < 0 {
@@ -457,7 +565,7 @@ func (s *nativeHTTPSink) emitFrames(remaining []byte) error {
 			data, err = s.bridge.Frame(frame)
 			terminal = s.bridge.Finished()
 		} else {
-			data, terminal, err = bridge.RewriteSSE(frame, s.model)
+			data, terminal, err = s.anchor.RewriteSSE(frame, s.model)
 		}
 		if err != nil {
 			return err
@@ -466,7 +574,7 @@ func (s *nativeHTTPSink) emitFrames(remaining []byte) error {
 			continue
 		}
 		if terminal || len(s.terminal) != 0 {
-			if len(s.terminal)+len(data) > 40<<20 {
+			if len(s.terminal)+len(data) > terminalLimit {
 				return errors.New("native terminal output exceeds limit")
 			}
 			s.terminal = append(s.terminal, data...)

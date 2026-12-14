@@ -14,20 +14,27 @@ type RoutingPool struct {
 	Binding  int
 }
 type RouteChoice struct {
-	Account *routegraph.AccountNode
-	Binding int
-	load    float64
-	state   Schedulability
-	demoted bool
+	Account   *routegraph.AccountNode
+	Binding   int
+	load      float64
+	state     Schedulability
+	demoted   bool
+	preferred bool
 }
 
 // Each account gets exactly one draw, even if multiple templates or execution
 // models can reach it. A single sorted pool is already unique and needs no map.
 func (s *Scheduler) SelectRoutingPool(ctx context.Context, pools []RoutingPool) (RouteChoice, error) {
+	return s.SelectRoutingPoolPreferred(ctx, pools, 0)
+}
+
+// A soft preference breaks ties before load, never before priority, health or
+// model quality. Every candidate still passes saturation and cooldown checks.
+func (s *Scheduler) SelectRoutingPoolPreferred(ctx context.Context, pools []RoutingPool, preferred int) (RouteChoice, error) {
 	if len(pools) == 0 {
 		return RouteChoice{}, ErrNoAvailableAccount
 	}
-	var draw routeDraw
+	draw := routeDraw{preferred: preferred}
 	now := time.Now()
 	if len(pools) == 1 && strictlyIncreasingIDs(pools[0].Accounts) {
 		pool := pools[0]
@@ -136,11 +143,13 @@ func (s *Scheduler) scorePool(ctx context.Context, pool RoutingPool, bindings []
 }
 
 type routeDraw struct {
-	best RouteChoice
-	ties int
+	best      RouteChoice
+	ties      int
+	preferred int
 }
 
 func (d *routeDraw) add(candidate RouteChoice) {
+	candidate.preferred = d.preferred > 0 && candidate.Account.ID == d.preferred
 	if d.best.Account == nil || candidate.better(d.best) {
 		d.best = candidate
 		d.ties = 1
@@ -172,6 +181,9 @@ func (c RouteChoice) better(other RouteChoice) bool {
 	}
 	if c.demoted != other.demoted {
 		return !c.demoted
+	}
+	if c.preferred != other.preferred {
+		return c.preferred
 	}
 	return c.load < other.load
 }

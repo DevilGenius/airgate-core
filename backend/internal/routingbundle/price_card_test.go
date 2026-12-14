@@ -62,7 +62,12 @@ func TestAutoMetersFollowIngressAndPhysicalTarget(t *testing.T) {
 			if i == 0 {
 				usage.CacheTTLSeconds = new(int64(3600))
 			} else {
-				usage.Items[0].Attributes = map[string]string{"service_tier": "priority"}
+				// Media observations must not change either price, even when
+				// the ingress uses a different token scheme.
+				usage.Items[0].Attributes = map[string]string{
+					"service_tier": "priority", metering.InputImageTokens: "3",
+					metering.OutputImages: "1", "image_size": "1024x1024",
+				}
 			}
 			cost, err := p.Calculate(i, usage)
 			if err != nil || cost.Charge.MeterScheme != want || cost.Actual.MeterScheme != actual || cost.Charge.Amount.RatString() != "30" || cost.Actual.Amount.RatString() != "10" {

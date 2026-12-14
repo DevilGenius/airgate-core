@@ -86,16 +86,20 @@ func (s *usageSummary) observe(m *metering.Measurement) {
 	}
 	for _, item := range m.Items {
 		buckets := item.Dimensions
-		if m.Scheme == "openai.images.outputs" {
+		switch m.Scheme {
+		case "openai.images.outputs":
 			// The per-image meter exposes the same exclusive token buckets as
 			// observations. Never add the overlapping text/image breakdown.
 			buckets = item.Attributes
 			addMetadata("openai.image.count", item.Dimensions[metering.OutputImages])
 			addMetadata("openai.image.input_text_tokens", item.Attributes["input_text_tokens"])
 			addMetadata("openai.image.input_image_tokens", item.Attributes[metering.InputImageTokens])
-			if size := item.Attributes["image_size"]; size != "" {
-				r.UsageMetadata["openai.image.size"] = size
-			}
+		case "openai.api.tokens":
+			addMetadata("openai.image.count", item.Attributes[metering.OutputImages])
+			addMetadata("openai.image.input_image_tokens", item.Attributes[metering.InputImageTokens])
+		}
+		if size := item.Attributes["image_size"]; size != "" {
+			r.UsageMetadata["openai.image.size"] = size
 		}
 		add(&r.InputTokens, buckets["input"])
 		add(&r.OutputTokens, buckets["output"])

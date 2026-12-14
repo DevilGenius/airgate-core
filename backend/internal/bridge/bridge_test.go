@@ -11,6 +11,33 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
+func TestStableResponsesRequestRewrites(t *testing.T) {
+	const tools = `[{"type":"function","name":"read","parameters":{"type":"object","properties":{"z":{"const":9007199254740993},"a":{"type":"string"}}}}]`
+	raw := []byte(`{"model":"alias","reasoning_effort":"high","reasoning":{"summary":"auto"},"messages":[{"role":"user","content":"hi"}],"tools":` + tools + `}`)
+	var first []byte
+	for range 32 {
+		var fields map[string]jsontext.Value
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		body, err := Normalize("responses", raw, fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := Convert("responses", "responses", protocol.RawRequest{Body: body}, Conversion{Effort: "medium"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(wire.Body, []byte(tools)) || !bytes.Contains(wire.Body, []byte(`"effort":"medium"`)) {
+			t.Fatalf("lost schema order or effort override: %s", wire.Body)
+		}
+		if first != nil && !bytes.Equal(first, wire.Body) {
+			t.Fatalf("request changed between turns:\n%s\n%s", first, wire.Body)
+		}
+		first = wire.Body
+	}
+}
+
 func TestGenerationMatrix(t *testing.T) {
 	requests := map[protocol.ID]string{
 		"chat":      `{"model":"alias","messages":[{"role":"system","content":"guide"},{"role":"user","content":"hello"}],"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],"max_tokens":123,"temperature":0,"stream":false}`,

@@ -92,13 +92,18 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 	}
 	o.event.Stage = "interface"
 	iface, ok := snapshot.NativeHTTP(req.Path)
-	if !ok || string(iface.Operation) != req.Operation {
+	// Non-task Host calls carry the generic generate operation. The published
+	// Images path, not a caller-supplied task type, selects generation or edit.
+	imageCall := req.TaskID == 0 && req.Operation == "generate" && iface.Protocol == "images" && (iface.Operation == "image.generate" || iface.Operation == "image.edit")
+	if !ok || !imageCall && string(iface.Operation) != req.Operation {
 		return 400, "unsupported generation interface"
 	}
 	o.event.Endpoint = req.Path
 	info.GroupID = int(groupID)
 	if group := routegraph.Group(int(groupID)); group != nil {
 		info.GroupName = group.Name
+		info.GroupServiceTier = group.ServiceTier
+		info.GroupOperationPolicies = group.OperationPolicies
 	}
 	writer := &hostWriter{header: make(http.Header), emit: emit}
 	return s.executeNative(ctx, o, nativeCall{info: info, snapshot: snapshot, iface: iface, path: req.Path, writer: writer, plugin: principal, expectedModel: req.Model, expectedStream: &req.Stream}, req.Body)

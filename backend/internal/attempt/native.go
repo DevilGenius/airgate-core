@@ -60,6 +60,8 @@ type NativeResolver struct {
 	BridgeError     error
 	prepared        map[protocol.ID]preparedInput
 	unsupported     map[endpointScope]bool
+	Affinity        scheduler.RoutingAffinity
+	selectedTarget  scheduler.RouteTarget
 	selectedBinding routingbundle.Binding
 	selectedRule    execution.BaseURLRule
 	selectedPool    bool
@@ -92,6 +94,31 @@ func (r *NativeResolver) allows(b *routingbundle.Binding, a *ent.Account) bool {
 	return r.Filter(UpstreamFacts{GroupID: r.GroupID, AccountID: a.ID, Platform: b.Platform, RouteID: b.RouteID, Pool: b.Pool, Model: b.UpstreamModel, CognitionTested: tested, Degraded: degraded, SuccessRate: rate, Samples: samples})
 }
 
+func routeTarget(a *ent.Account, endpoint execution.Endpoint) scheduler.RouteTarget {
+	return scheduler.NewRouteTarget(a.ID, a.Platform, a.Type, string(endpoint.Protocol), endpoint.BaseURLRule.Key(a.Credentials["base_url"]))
+}
+
+// Called by the delivery gate, never by Observe: a successful execution may
+// still fail settlement, framing or delivery.
+func (r *NativeResolver) Delivered(ctx context.Context, anchor string) error {
+	return r.Scheduler.BindAffinity(ctx, r.Affinity, r.selectedTarget, anchor)
+}
+
+func (r *NativeResolver) acceptsState(a *ent.Account, endpoint execution.Endpoint) bool {
+	if !r.Affinity.Required() {
+		return true
+	}
+	if endpoint.Protocol != r.Interface.Protocol || a.ID != r.Affinity.Preferred() {
+		return false
+	}
+	// Only this executor can resolve a missing anchor from provider session
+	// state. A generic bridge cannot silently discard orphan tool results.
+	if r.Affinity.ImplicitAnchor() != "" && (a.Platform != "openai" || a.Type != "oauth" || endpoint.Protocol != "responses") {
+		return false
+	}
+	return r.Affinity.Allows(routeTarget(a, endpoint))
+}
+
 func (r *NativeResolver) EligibleAccounts(group *routegraph.GroupNode, b routingbundle.Binding) ([]*routegraph.AccountNode, execution.Endpoint) {
 	return r.eligibleAccounts(group, &b, nil)
 }
@@ -111,7 +138,7 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 		if account.State == entaccount.StateDisabled || !usableProxy(account.Account) ||
 			(excluded != nil && excluded[account.ID]) ||
 			(r.unsupported != nil && r.unsupported[endpointScope{b.Platform, b.AccountType(), endpoint.BaseURLRule.Key(account.Credentials["base_url"]), endpoint.Interface}]) ||
-			!r.allows(b, account.Account) {
+			!r.acceptsState(account.Account, endpoint) || !r.allows(b, account.Account) {
 			if kept == nil {
 				kept = make([]*routegraph.AccountNode, i, len(accounts)-1)
 				copy(kept, accounts[:i])
@@ -201,7 +228,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 	var choice scheduler.RouteChoice
 	var input protocol.RawRequest
 	for {
-		choice, err = r.Scheduler.SelectRoutingPool(ctx, pools)
+		choice, err = r.Scheduler.SelectRoutingPoolPreferred(ctx, pools, r.Affinity.Preferred())
 		if errors.Is(err, scheduler.ErrNoAvailableAccount) {
 			return Selection{}, ErrNoCandidate
 		}
@@ -235,6 +262,7 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 	if executor == nil {
 		return Selection{}, errors.New("captured executor unavailable")
 	}
+	r.selectedTarget = routeTarget(selected.Account, endpoint)
 	r.selectedBinding = b
 	r.selectedRule = endpoint.BaseURLRule
 	r.selectedPool = selected.UpstreamIsPool
@@ -242,10 +270,37 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 	if err != nil {
 		return Selection{}, err
 	}
+	headers := maps.Clone(input.Headers)
+	// A bridge drops client wire headers. Reattach only Core-owned context
+	// after selecting OpenAI, never a source protocol's authentication.
+	if selected.Platform == "openai" {
+		for _, name := range []string{"x-airgate-session-scope", "x-airgate-service-tier"} {
+			if value := r.Input.Headers[name]; value != "" {
+				if headers == nil {
+					headers = make(map[string]string)
+				}
+				headers[name] = value
+			}
+		}
+		if endpoint.Protocol == "responses" && selected.Type == "oauth" {
+			if headers == nil {
+				headers = make(map[string]string)
+			}
+			// A converted or self-contained input must not acquire a stored
+			// response ID independently of the routing decision.
+			headers["x-airgate-expected-anchor"] = "none"
+			if hash := r.Affinity.ImplicitAnchor(); hash != "" {
+				headers["x-airgate-expected-anchor"] = hash
+			}
+		}
+	} else {
+		delete(headers, "x-airgate-session-scope")
+		delete(headers, "x-airgate-service-tier")
+	}
 	return Selection{BindingIndex: choice.Binding, AccountName: selected.Name, Executor: executor, AllowCommittedContinuation: endpoint.CommittedContinuation, Request: execution.Request{
 		Interface: endpoint.Interface, AdapterVersion: r.AdapterVersion,
 		Account: execution.Account{ID: strconv.Itoa(selected.ID), Platform: selected.Platform, Type: selected.Type, Credentials: maps.Clone(selected.Credentials), ProxyURL: proxyURL},
-		Model:   b.UpstreamModel, Input: protocol.Input{Native: &protocol.RawRequest{Body: input.Body, Headers: maps.Clone(input.Headers)}},
+		Model:   b.UpstreamModel, Input: protocol.Input{Native: &protocol.RawRequest{Body: input.Body, Headers: headers}},
 	}}, nil
 }
 
@@ -303,6 +358,9 @@ func (r *NativeResolver) Limits(ctx context.Context, req execution.Request) (Lim
 	account := routegraph.Group(r.GroupID).CredentialAccount(id, selected.Platform, selected.Type, r.selectedBinding.Pool, req.Model)
 	if account == nil {
 		return Limits{}, fmt.Errorf("%w: account membership or model authorization revoked", ErrNoCandidate)
+	}
+	if r.Affinity.Required() && !r.Affinity.Allows(scheduler.NewRouteTarget(id, selected.Platform, selected.Type, string(req.Protocol), r.selectedRule.Key(selected.Credentials["base_url"]))) {
+		return Limits{}, fmt.Errorf("%w: continuation target changed", ErrNoCandidate)
 	}
 	if !maps.Equal(account.Credentials, selected.Credentials) {
 		return Limits{}, fmt.Errorf("%w: credential changed before admission", ErrNoCandidate)

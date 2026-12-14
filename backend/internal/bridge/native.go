@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 
 	"github.com/DevilGenius/airgate-sdk/protocol"
 	"github.com/DevilGenius/airgate-sdk/protocol/generation"
@@ -32,19 +33,33 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 			r.Features = append(r.Features, field.feature)
 		}
 	}
+	add := func(feature string) {
+		if !slices.Contains(r.Features, feature) {
+			r.Features = append(r.Features, feature)
+		}
+	}
 	if raw := fields["tool_choice"]; len(raw) > 0 && !bytes.HasPrefix(bytes.TrimSpace(raw), []byte(`"`)) {
 		var choice struct {
+			toolDeclaration
 			Disable *bool `json:"disable_parallel_tool_use"`
 		}
 		if json.Unmarshal(raw, &choice) != nil {
 			return "", false, r, errors.New("invalid tool_choice")
 		}
+		inspectTools([]toolDeclaration{choice.toolDeclaration}, add)
 		if choice.Disable != nil && fields["parallel_tool_calls"] == nil {
 			r.Features = append(r.Features, "parallel_tools")
 		}
 	}
-	if raw := fields["tools"]; bytes.Contains(raw, []byte("strict")) {
+	if choice := fields["tool_choice"]; len(choice) > 0 && choice[0] == '"' {
+		var kind string
+		if json.Unmarshal(choice, &kind) == nil {
+			inspectTools([]toolDeclaration{{Type: kind}}, add)
+		}
+	}
+	if raw := fields["tools"]; len(raw) > 0 {
 		var tools []struct {
+			toolDeclaration
 			Strict   bool `json:"strict"`
 			Function struct {
 				Strict bool `json:"strict"`
@@ -54,23 +69,46 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 			return "", false, r, errors.New("invalid tool definition")
 		}
 		for _, tool := range tools {
+			inspectTools([]toolDeclaration{tool.toolDeclaration}, add)
 			if tool.Strict || tool.Function.Strict {
-				r.Features = append(r.Features, "strict_tools")
-				break
+				add("strict_tools")
 			}
 		}
 	}
-	if hasImage(fields["input"]) || hasImage(fields["messages"]) {
-		r.Features = append(r.Features, "image")
+	for _, key := range []string{"messages", "input"} {
+		if err := inspectContent(fields[key], add); err != nil {
+			return "", false, r, err
+		}
+	}
+	if raw := fields["audio"]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		add("audio")
+	}
+	if raw := fields["modalities"]; len(raw) > 0 {
+		var types []string
+		if json.Unmarshal(raw, &types) != nil {
+			return "", false, r, errors.New("invalid modalities")
+		}
+		for _, kind := range types {
+			if kind == "audio" || kind == "video" {
+				add(kind)
+			}
+		}
 	}
 	return model, stream, r, nil
 }
 
 // RewriteModel projects a complete upstream document to the public model.
 func RewriteModel(data []byte, model string) ([]byte, error) {
+	return (*NativeAnchor)(nil).RewriteModel(data, model)
+}
+
+func (a *NativeAnchor) RewriteModel(data []byte, model string) ([]byte, error) {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 		return nil, errors.New("invalid native response object")
+	}
+	if a != nil {
+		a.observe("response.completed", fieldString(fields["id"]), fieldString(fields["status"]))
 	}
 	return rewriteModelFields(fields, model)
 }
@@ -98,6 +136,10 @@ func rewriteModelFields(fields map[string]jsontext.Value, model string) ([]byte,
 // RewriteSSE preserves event metadata and identifies the start of terminal
 // output. The caller decides when to commit it to the client.
 func RewriteSSE(frame []byte, model string) ([]byte, bool, error) {
+	return (*NativeAnchor)(nil).RewriteSSE(frame, model)
+}
+
+func (a *NativeAnchor) RewriteSSE(frame []byte, model string) ([]byte, bool, error) {
 	data := generation.SSEData(frame)
 	if data == nil {
 		return frame, false, nil
@@ -113,7 +155,17 @@ func RewriteSSE(frame []byte, model string) ([]byte, bool, error) {
 	if raw := fields["type"]; len(raw) > 0 {
 		_ = json.Unmarshal(raw, &kind)
 	}
-	terminal := kind == "response.completed" || kind == "response.done" || kind == "response.incomplete" || kind == "message_stop"
+	terminal := kind == "response.completed" || kind == "response.done" || kind == "response.incomplete" || kind == "image_generation.completed" || kind == "image_edit.completed" || kind == "message_stop"
+	if a != nil && (terminal || kind == "response.created" || kind == "response.failed" || kind == "error") {
+		var response struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		}
+		if raw := fields["response"]; raw != nil && json.Unmarshal(raw, &response) != nil {
+			a.invalid = true
+		}
+		a.observe(kind, response.ID, response.Status)
+	}
 	if choices := fields["choices"]; len(choices) > 0 && (bytes.Contains(choices, []byte("finish_reason")) || bytes.Contains(choices, []byte(`\u`))) {
 		var items []struct {
 			Reason string `json:"finish_reason"`

@@ -245,7 +245,7 @@ func TestBridgeReframesFragmentedUpstreamSSE(t *testing.T) {
 }
 
 func TestNativeTerminalWaitsForUsageCommit(t *testing.T) {
-	for _, frame := range []string{`{"type":"response.completed"}`, `{"type":"response.incomplete"}`, `{"type":"message_stop"}`, `{"choices":[{"finish_reason":"stop"}]}`, `[DONE]`} {
+	for _, frame := range []string{`{"type":"response.completed"}`, `{"type":"response.incomplete"}`, `{"type":"image_generation.completed"}`, `{"type":"image_edit.completed"}`, `{"type":"message_stop"}`, `{"choices":[{"finish_reason":"stop"}]}`, `[DONE]`} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		s := &nativeHTTPSink{writer: c.Writer, stream: true, model: "m"}

@@ -11,53 +11,88 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
-// Only inspect actual content blocks; an example in a text prompt or a tool
-// schema is not a request for vision. Avoid reparsing ordinary text requests.
-func hasImage(raw jsontext.Value) bool {
-	if !bytes.Contains(raw, []byte("image")) {
-		return false
+// Inspect content and tool collections, never schemas, arbitrary arguments or
+// the text of a prompt. The original media payload stays on the wire.
+type toolDeclaration struct {
+	Type  string            `json:"type"`
+	Tools []toolDeclaration `json:"tools"`
+}
+
+func inspectTools(tools []toolDeclaration, add func(string)) {
+	for _, t := range tools {
+		switch strings.TrimSpace(t.Type) {
+		case "image_generation":
+			add("image_generation")
+		case "web_search", "web_search_preview", "web_search_preview_2025_03_11", "web_search_2025_08_26":
+			add("search")
+		}
+		inspectTools(t.Tools, add)
+	}
+}
+
+func inspectContent(raw jsontext.Value, add func(string)) error {
+	if len(raw) == 0 || raw[0] == '"' {
+		return nil
+	}
+	for _, hint := range []string{"image", "audio", "video", "file", "tools", `\u`} {
+		if bytes.Contains(raw, []byte(hint)) {
+			return inspectBlocks(raw, add, 0)
+		}
+	}
+	return nil
+}
+
+func inspectBlocks(raw jsontext.Value, add func(string), depth int) error {
+	if len(raw) == 0 || raw[0] != '[' && raw[0] != '{' {
+		return nil
+	}
+	if depth > 4 {
+		return unsupported("nested media content")
 	}
 	type block struct {
-		Type    string         `json:"type"`
-		Content jsontext.Value `json:"content"`
+		Type    string            `json:"type"`
+		Content jsontext.Value    `json:"content"`
+		Output  jsontext.Value    `json:"output"`
+		Tools   []toolDeclaration `json:"tools"`
 	}
-	var items []struct {
-		Content jsontext.Value `json:"content"`
-		Output  jsontext.Value `json:"output"`
-	}
-	if json.Unmarshal(raw, &items) != nil {
-		return false
-	}
-	var contains func(jsontext.Value, bool) bool
-	contains = func(data jsontext.Value, nested bool) bool {
-		var blocks []block
-		if len(data) == 0 || data[0] != '[' || json.Unmarshal(data, &blocks) != nil {
-			return false
+	var blocks []block
+	if raw[0] == '{' {
+		blocks = make([]block, 1)
+		if err := json.Unmarshal(raw, &blocks[0]); err != nil {
+			return unsupported("input item")
 		}
-		for _, b := range blocks {
-			switch b.Type {
-			case "image", "image_url", "input_image":
-				return true
-			case "tool_result":
-				if !nested && contains(b.Content, true) {
-					return true
-				}
+	} else if err := json.Unmarshal(raw, &blocks); err != nil {
+		return unsupported("input items")
+	}
+	for _, b := range blocks {
+		switch strings.TrimSpace(b.Type) {
+		case "image", "image_url", "input_image":
+			add("image")
+		case "input_audio":
+			add("audio")
+		case "video", "input_video", "video_url":
+			add("video")
+		case "input_file", "file":
+			add("file")
+		case "additional_tools", "tool_search_output":
+			inspectTools(b.Tools, add)
+		}
+		if err := inspectBlocks(b.Content, add, depth+1); err != nil {
+			return err
+		}
+		if b.Type == "function_call_output" || b.Type == "custom_tool_call_output" {
+			if err := inspectBlocks(b.Output, add, depth+1); err != nil {
+				return err
 			}
 		}
-		return false
 	}
-	for _, item := range items {
-		if contains(item.Content, false) || contains(item.Output, true) {
-			return true
-		}
-	}
-	return false
+	return nil
 }
 
 // Only translate user-supplied URLs and typed image data. No fetching,
 // provider file identifiers or implicit downgrades of image detail.
 func imageBlock(p object, in, out protocol.ID) (object, error) {
-	var uri string
+	var uri, detail string
 	switch in {
 	case "messages":
 		if p["type"] != "image" || only(p, "type", "source") != nil {
@@ -92,8 +127,11 @@ func imageBlock(p object, in, out protocol.ID) (object, error) {
 			}
 			uri = str(p["image_url"])
 		}
-		if u["detail"] != nil && u["detail"] != "auto" {
-			return nil, unsupported("image detail")
+		if u["detail"] != nil {
+			detail = str(u["detail"])
+			if detail != "auto" && (out == "messages" || detail != "high" && detail != "low" && detail != "original") {
+				return nil, unsupported("image detail")
+			}
 		}
 	}
 	src := object{"type": "url", "url": uri}
@@ -114,21 +152,26 @@ func imageBlock(p object, in, out protocol.ID) (object, error) {
 	} else if u, err := url.Parse(uri); err != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" {
 		return nil, unsupported("image URL")
 	}
-	switch out {
-	case "messages":
+	if out == "messages" {
 		return object{"type": "image", "source": src}, nil
-	case "responses":
-		return object{"type": "input_image", "image_url": uri}, nil
-	default:
-		return object{"type": "image_url", "image_url": object{"url": uri}}, nil
 	}
+	image := object{}
+	if detail != "" {
+		image["detail"] = detail
+	}
+	if out == "responses" {
+		image["type"], image["image_url"] = "input_image", uri
+		return image, nil
+	}
+	image["url"] = uri
+	return object{"type": "image_url", "image_url": image}, nil
 }
 
 func referenceText(p object) (string, error) {
 	if str(p["tool_name"]) == "" || only(p, "type", "tool_name") != nil {
 		return "", unsupported("tool reference")
 	}
-	data, _ := json.Marshal(p)
+	data, _ := json.Marshal(p, json.Deterministic(true))
 	return string(data), nil
 }
 
@@ -174,7 +217,7 @@ func resultContent(result any, failed bool, in, out protocol.ID) (any, error) {
 				return nil, err
 			}
 			addText(text)
-		case "image", "input_image":
+		case "image", "input_image", "image_url":
 			if out == "chat" {
 				return nil, unsupported("tool result image")
 			}

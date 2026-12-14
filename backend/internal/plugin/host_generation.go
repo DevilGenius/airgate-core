@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 	pb "github.com/DevilGenius/airgate-sdk/protocol/proto"
 )
 
@@ -58,7 +59,7 @@ func (h *HostService) generate(ctx context.Context, pluginID string, payload []b
 		return nil, status.Error(codes.InvalidArgument, "invalid generation envelope")
 	}
 	body := hostForwardBody(req.Body)
-	if len(body) == 0 || len(body) > 16<<20 {
+	if len(body) == 0 || len(body) > generation.MaxMediaBody {
 		return nil, status.Error(codes.InvalidArgument, "invalid generation payload size")
 	}
 	if generate == nil {

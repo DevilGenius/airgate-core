@@ -9,6 +9,14 @@ import (
 )
 
 func TestImagePricePresetRegistersGenerationAndEdit(t *testing.T) {
+	for _, account := range []struct{ template, kind string }{{"api_key", "apikey"}, {"oauth", "oauth"}} {
+		t.Run(account.template, func(t *testing.T) {
+			testImagePricePreset(t, account.template, account.kind)
+		})
+	}
+}
+
+func testImagePricePreset(t *testing.T, templateID, kind string) {
 	const scheme = "openai.images.outputs"
 	catalog, err := DecodeCatalog([]byte(`{
 		"bundle_id":1,
@@ -16,13 +24,13 @@ func TestImagePricePresetRegistersGenerationAndEdit(t *testing.T) {
 			"currency":"USD","meter_scheme":"openai.images.outputs","meter_scheme_version":1,
 			"rates":[{"dimension":"output_images","amount":"0.04","per":"1"}]}}],
 		"requests":[{"key":"image-alias","price_model":"image-upstream","layers":[{"max_attempts":1,"routes":[{
-			"pool":"default","model":"image-upstream","platform":"openai","execution_template":"api_key","protocol":"images"}]}]}]
+			"pool":"default","model":"image-upstream","platform":"openai","execution_template":"` + templateID + `","protocol":"images"}]}]}]
 	}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	paths := map[string]protocol.Operation{"/v1/images/generations": "image.generate", "/v1/images/edits": "image.edit"}
-	template := execution.Template{ID: "api_key", AccountType: "apikey"}
+	template := execution.Template{ID: templateID, AccountType: kind}
 	for path, operation := range paths {
 		template.Interfaces = append(template.Interfaces, execution.Endpoint{
 			Interface: protocol.Interface{Protocol: "images", Operation: operation, Transport: "http"},
@@ -47,7 +55,7 @@ func TestImagePricePresetRegistersGenerationAndEdit(t *testing.T) {
 			t.Fatalf("missing image endpoint %s: %+v", path, iface)
 		}
 		plan, err := snapshot.Resolve(Request{Model: "image-alias", Path: path, Method: "POST", Protocol: iface.Protocol, Operation: operation})
-		if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].UpstreamModel != "image-upstream" {
+		if err != nil || len(plan.Candidates) != 1 || plan.Candidates[0].AccountType() != kind || plan.Candidates[0].UpstreamModel != "image-upstream" {
 			t.Fatalf("image alias not resolved for %s: %+v %v", path, plan, err)
 		}
 		cost, err := plan.Calculate(0, metering.Measurement{Scheme: scheme, Version: 1, Complete: true,

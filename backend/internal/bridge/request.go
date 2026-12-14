@@ -49,6 +49,10 @@ func only(m object, keys ...string) error {
 
 // Normalize is also run on same-protocol requests. Reuse the ingress parse;
 // keep the original bytes unless an unambiguous alias needs repair.
+//
+// Prompt Cache：Normalize、Convert 和 rewriteEffort 重新编码 map 时都要保留
+// json.Deterministic(true)。json/v2 默认键序不稳定；嵌入 jsontext.Value 或工具参数
+// 字符串后，下游无法再稳定其内部顺序。回归测试：TestStableResponsesRequestRewrites。
 func Normalize(id protocol.ID, body []byte, fields map[string]jsontext.Value) ([]byte, error) {
 	var limit string
 	switch id {
@@ -89,18 +93,53 @@ func Normalize(id protocol.ID, body []byte, fields map[string]jsontext.Value) ([
 		delete(fields, supplied)
 		changed = true
 	}
+	if id == "responses" && fields["reasoning_effort"] != nil {
+		// Normalize the legacy alias before Core ranks the request. A provider
+		// must not discover a different effort after admission.
+		var reasoning = map[string]jsontext.Value{}
+		if raw := fields["reasoning"]; raw != nil && (json.Unmarshal(raw, &reasoning) != nil || reasoning == nil) {
+			return nil, unsupported("reasoning")
+		}
+		if existing := reasoning["effort"]; existing != nil && !bytes.Equal(existing, fields["reasoning_effort"]) {
+			return nil, unsupported("conflicting reasoning effort")
+		}
+		reasoning["effort"] = fields["reasoning_effort"]
+		fields["reasoning"], _ = json.Marshal(reasoning, json.Deterministic(true))
+		delete(fields, "reasoning_effort")
+		changed = true
+	}
 	if id == "responses" && fields["messages"] != nil {
 		if fields["input"] != nil {
 			return nil, unsupported("both messages and input")
 		}
-		fields["input"] = fields["messages"]
+		// A messages alias carries Chat content blocks and tool history, not
+		// just a different field name. Preserve Responses-only root options.
+		var messages []any
+		if json.Unmarshal(fields["messages"], &messages, protocol.PreserveNumbers()) != nil {
+			return nil, unsupported("messages")
+		}
+		history := object{}
+		if err := convertHistory(object{"messages": messages}, history, "chat", "responses"); err != nil {
+			return nil, err
+		}
+		fields["input"], _ = json.Marshal(history["input"], json.Deterministic(true))
+		if system := str(history["instructions"]); system != "" {
+			var existing string
+			if raw := fields["instructions"]; raw != nil && json.Unmarshal(raw, &existing) != nil {
+				return nil, unsupported("instructions")
+			}
+			if existing != "" {
+				system += "\n\n" + existing
+			}
+			fields["instructions"], _ = json.Marshal(system)
+		}
 		delete(fields, "messages")
 		changed = true
 	}
 	if !changed {
 		return body, nil
 	}
-	return json.Marshal(fields)
+	return json.Marshal(fields, json.Deterministic(true))
 }
 
 // Conversion describes only the selected candidate. Empty Effort preserves
@@ -258,7 +297,7 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 	if err != nil {
 		return protocol.RawRequest{}, err
 	}
-	data, err := json.Marshal(target)
+	data, err := json.Marshal(target, json.Deterministic(true))
 	return protocol.RawRequest{Body: data}, err
 }
 
@@ -282,13 +321,13 @@ func rewriteEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
 			}
 		}
 		options["effort"] = value
-		fields[key], _ = json.Marshal(options)
+		fields[key], _ = json.Marshal(options, json.Deterministic(true))
 	case "chat":
 		fields["reasoning_effort"] = value
 	default:
 		return nil, unsupported("reasoning effort")
 	}
-	return json.Marshal(fields)
+	return json.Marshal(fields, json.Deterministic(true))
 }
 
 func convertTools(m, dst object, in, out protocol.ID) error {
@@ -630,7 +669,7 @@ func convertHistory(m, dst object, in, out protocol.ID) error {
 					if err := only(p, "type", "id", "name", "input"); err != nil {
 						return err
 					}
-					args, _ := json.Marshal(p["input"])
+					args, _ := json.Marshal(p["input"], json.Deterministic(true))
 					if err := appendCall(call{str(p["id"]), str(p["name"]), string(args)}); err != nil {
 						return err
 					}
