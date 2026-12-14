@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RoutingCatalog, RoutingPricing } from '../../../../shared/api/routing';
-import { defaultPricing, emptyCatalog, imagePricing, newLayer, newModel, pricingForKey, renameModel, setBaseRate } from '../routingEditor';
+import { defaultPricing, emptyCatalog, imagePricing, newLayer, newModel, newRoute, pricingForKey, renameModel, setBaseRate, withDefaultProtocol } from '../routingEditor';
 import { catalogIssue, layerForModel, suggestImages } from './imageRouting';
 
 function imageCatalog() {
@@ -27,7 +27,7 @@ describe('image route configuration', () => {
     expect(renameModel({ ...catalog, models: [manual] }, 0, 'gpt-image-3').models[0]?.pricing).toBe(manual.pricing);
   });
 
-  it('uses the selected preset, not the model name, to set new route defaults', () => {
+  it('defaults Images for per-image prices or gpt-image names without changing token prices', () => {
     const { catalog, price, route } = imageCatalog();
     expect(price).toEqual({ currency: 'USD', meter_scheme: 'openai.images.outputs', meter_scheme_version: 1,
       rates: [{ dimension: 'output_images', amount: '0.025', per: '1' }] });
@@ -36,8 +36,17 @@ describe('image route configuration', () => {
     const text = { ...newModel(), key: 'gpt-image-test' };
     const request = { key: text.key, layers: [layerForModel(text.key, [text])] };
     expect(suggestImages(request)).toBe(true);
-    expect(request.layers[0]?.routes[0]?.protocol).toBeUndefined();
-    expect(catalogIssue({ ...emptyCatalog(), requests: [request], models: [text] })).toBe('');
+    expect(request.layers[0]?.routes[0]?.protocol).toBe('images');
+    expect(catalogIssue({ ...emptyCatalog(), requests: [request], models: [text] })).toContain('按图片计费');
+  });
+
+  it('only defaults empty protocols on OpenAI API Key routes', () => {
+    expect(newRoute('gpt-image-2', 'openai', 'oauth').protocol).toBeUndefined();
+    expect(newRoute('gpt-image-2', 'other').protocol).toBeUndefined();
+    expect(newRoute('my-gpt-image').protocol).toBeUndefined();
+    const route = { ...newRoute('alias'), upstream_model: 'GPT-Image-2' };
+    expect(withDefaultProtocol(route).protocol).toBe('images');
+    expect(withDefaultProtocol({ ...route, protocol: 'bps' }).protocol).toBe('bps');
   });
 
   it('checks the entire catalog, including fallback protocols, while ignoring disabled routes', () => {
@@ -55,7 +64,7 @@ describe('image route configuration', () => {
     delete request.price_model;
     request.pricing = defaultPricing();
     expect(catalogIssue(catalog)).toContain('自定义售价');
-    request.pricing = imagePricing();
+    request.pricing = setBaseRate(imagePricing(), 'output_images', '');
     expect(catalogIssue(catalog)).toContain('图片单价');
     request.pricing = setBaseRate(request.pricing, 'output_images', '0');
     route.actual_pricing = defaultPricing();

@@ -863,6 +863,18 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('button', { name: '保存到服务器' })).toBeDisabled();
   });
 
+  it('switches image pricing back to blank token rates without confirmation', async () => {
+    const json = await openJSON();
+    fireEvent.change(json, { target: { value: formatRouting({ ...emptyCatalog(), models: [newModel('gpt-image-2')] }) } });
+    fireEvent.click(step('实际模型'));
+    fireEvent.change(screen.getByRole('textbox', { name: '输出图片单价' }), { target: { value: '0.06' } });
+    fireEvent.click(screen.getByRole('button', { name: '按 Token 计费' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '按 Token 计费', pressed: true })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: '输入' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: '输出' })).toHaveValue('');
+  });
+
   it('defaults a new gpt-image model to per-image pricing and creates an Images alias', async () => {
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
@@ -873,7 +885,7 @@ describe('routing editor steps', () => {
     fireEvent.blur(key);
     expect(screen.getByRole('button', { name: '按图片计费', pressed: true })).toBeVisible();
     const amount = screen.getByRole('textbox', { name: '输出图片单价' });
-    expect(amount).toHaveValue('');
+    expect(amount).toHaveValue('0.05');
     fireEvent.change(amount, { target: { value: '0.06' } });
     fireEvent.click(screen.getByRole('button', { name: '按图片计费' }));
     expect(amount).toHaveValue('0.06');
@@ -884,6 +896,25 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('combobox', { name: '出站协议' })).toHaveValue('images');
   });
 
+  it('defaults Images when selecting a gpt-image model and allows a manual protocol override', async () => {
+    const user = userEvent.setup();
+    const json = await openJSON();
+    fireEvent.change(json, { target: { value: formatRouting({ ...emptyCatalog(), models: [newModel('text'), newModel('GPT-Image-2')],
+      requests: [{ key: 'alias', layers: [newLayer('text')] }] }) } });
+    fireEvent.click(step('线路编排'));
+    fireEvent.click(screen.getByRole('button', { name: '高级设置' }));
+    const protocol = screen.getByRole('combobox', { name: '出站协议' });
+    const model = screen.getByRole('button', { name: / 实际模型$/ });
+    await selectOption(user, model, 'GPT-Image-2');
+    expect(protocol).toHaveValue('images');
+    await selectOption(user, model, 'text');
+    expect(protocol).toHaveValue('');
+    fireEvent.change(protocol, { target: { value: 'bps' } });
+    await selectOption(user, model, 'GPT-Image-2');
+    expect(protocol).toHaveValue('bps');
+    expect(screen.queryByRole('button', { name: '使用图片协议' })).not.toBeInTheDocument();
+  });
+
   it('switches an existing image alias without confirmation and previews both native image paths', async () => {
     const user = userEvent.setup();
     const bundle = publishedConfig(17, 'Image routes');
@@ -891,6 +922,7 @@ describe('routing editor steps', () => {
     model.pricing.meter_scheme = 'openai.api.tokens';
     model.pricing.rates[0]!.amount = '7.5';
     const request = { key: 'gpt-image-2.5', price_model: model.key, layers: [newLayer(model.key)] };
+    delete request.layers[0]!.routes[0]!.protocol; // Saved before the editor supplied an Images default.
     const catalog = { ...emptyCatalog(), models: [model], requests: [request] };
     vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 18, name: 'Max' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
     vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [bundle], next_before: 0 });
@@ -906,15 +938,12 @@ describe('routing editor steps', () => {
     fireEvent.click(screen.getByRole('button', { name: '按图片计费' }));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     const price = screen.getByRole('textbox', { name: '输出图片单价' });
-    expect(price).toHaveValue('');
+    expect(price).toHaveValue('0.05');
     fireEvent.change(price, { target: { value: '0.04' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存到服务器' }));
-    await screen.findByText('草稿已保存');
-    fireEvent.click(screen.getByRole('button', { name: '发布「Image routes」 #17' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/顺位 1.*Images/);
-    expect(routingApi.save).not.toHaveBeenCalled();
     fireEvent.click(step('线路编排'));
-    fireEvent.click(screen.getByRole('button', { name: '使用图片协议' }));
+    expect(screen.queryByText(/当前成本按图片计费/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '使用图片协议' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '高级设置' })).toHaveTextContent('Images');
     fireEvent.click(screen.getByRole('button', { name: '高级设置' }));
     expect(screen.getByRole('combobox', { name: '出站协议' })).toHaveValue('images');
     fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));
@@ -924,8 +953,8 @@ describe('routing editor steps', () => {
     await waitFor(() => expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.any(Object), 18, request.key,
       '/v1/images/edits', '', expect.any(AbortSignal)));
     fireEvent.click(screen.getByRole('button', { name: '保存到服务器' }));
-    await waitFor(() => expect(routingApi.save).toHaveBeenCalledOnce());
-    const saved = vi.mocked(routingApi.save).mock.calls[0]![1];
+    await waitFor(() => expect(routingApi.create).toHaveBeenCalledOnce());
+    const saved = vi.mocked(routingApi.create).mock.calls[0]![2];
     expect(saved.models[0]?.pricing).toEqual({ currency: 'USD', meter_scheme: 'openai.images.outputs', meter_scheme_version: 1,
       rates: [{ dimension: 'output_images', amount: '0.04', per: '1' }] });
     expect(saved.requests[0]).toMatchObject({ key: request.key, price_model: model.key });

@@ -3,8 +3,8 @@ import { Button, Checkbox, Input } from '@heroui/react';
 import { AlertTriangle, ArrowRight, Copy, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { routingApi, type PoolScope, type RouteLayer, type RoutingModel, type RoutingRequest, type RoutingRoute } from '../../../../shared/api/routing';
 import { validPool } from '../../../../shared/utils/credentialPool';
-import { executionTemplates, isExecutionTemplate, routesOf } from '../routingEditor';
-import { isImageCost, layerForModel, supportsImages } from './imageRouting';
+import { executionTemplates, isExecutionTemplate, isGPTImageRoute, routesOf, supportsImages, withDefaultProtocol } from '../routingEditor';
+import { isImageCost, layerForModel } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
 import { EffortInput, Field, NumberInput, PriceFields, Select, SuggestedInput, TagsInput, TextInput, replaceAt, type SelectOption } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
@@ -217,7 +217,11 @@ export function LayersPanel({ request, requests, models, platforms, platformName
                 onStep={(delta) => onChange(stepRoute(layers, index, route, delta, rows.key))} />}
               disabled={disabled} full={layer.routes.length >= maxRoutesPerRank} pools={pools} scopes={scopes} platformOptions={platformOptions} modelOptions={modelOptions}
               update={(patch) => {
-                const updated = { ...route, ...patch };
+                const next = { ...route, ...patch };
+                const targetChanged = 'model' in patch || 'upstream_model' in patch || 'platform' in patch || 'execution_template' in patch;
+                if (targetChanged && next.protocol === 'images' && isGPTImageRoute(route) && !isGPTImageRoute(next) &&
+                  !isImageCost(next.actual_pricing ?? models.find((m) => m.key === next.model)?.pricing)) next.protocol = undefined;
+                const updated = targetChanged ? withDefaultProtocol(next) : next;
                 rows.replace(updated, key);
                 setRoutes(replaceAt(layer.routes, pos, updated));
               }}
@@ -282,7 +286,10 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
         }} /></Field></td>
       <td className={styles.routeSettings} title={`高级设置 · ${summary}成本`}>
         <Button size="sm" variant="ghost" aria-label="高级设置" aria-expanded={open} aria-controls={open ? detailID : undefined}
-          data-custom={custom} onPress={() => setOpen(!open)}>
+          data-custom={custom} onPress={() => {
+            if (!open && !disabled && !route.protocol && available && isGPTImageRoute(route)) update({ protocol: 'images' });
+            setOpen(!open);
+          }}>
           <SlidersHorizontal aria-hidden="true" size={14} /><span>{summary}</span>
         </Button>
       </td>
@@ -292,13 +299,10 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
       </div></td>
     </tr>
     {!validPool(route.pool) && <tr><td className={styles.routeError} colSpan={columns.length} role="alert">池名为 1–64 位小写字母、数字或 . _ -，首位为字母或数字。</td></tr>}
-    {!route.disabled && route.platform === 'openai' && (image !== imageCost || image && !available) && <tr><td colSpan={columns.length}>
+    {!route.disabled && route.platform === 'openai' && (available ? image && !imageCost : image || imageCost) && <tr><td colSpan={columns.length}>
       <div className={styles.row}>
         {!available ? <span className={styles.error}>OpenAI 图片接口需选择 API Key 执行模板。</span>
-          : !image ? <>
-            <span className={styles.hint}>当前成本按图片计费，需使用 Images 协议。</span>
-            <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => update({ protocol: 'images' })}>使用图片协议</Button>
-          </> : <span className={styles.error}>请将{route.actual_pricing ? '自定义成本' : `实际模型「${route.model}」的模型价`}切换为「按图片计费」。</span>}
+          : <span className={styles.error}>请将{route.actual_pricing ? '自定义成本' : `实际模型「${route.model}」的模型价`}切换为「按图片计费」。</span>}
       </div>
     </td></tr>}
     {open && <tr id={detailID}><td colSpan={columns.length}>
@@ -306,7 +310,7 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
         <div className={styles.formGrid}>
           <Field label="上游模型"><TextInput value={route.upstream_model ?? ''} placeholder={route.model} disabled={disabled}
             onChange={(v) => update({ upstream_model: v || undefined })} /></Field>
-          <Field label="出站协议" hint={available ? '图片需选 Images' : undefined}><SuggestedInput value={route.protocol ?? ''} options={protocols} placeholder="自动桥接" disabled={disabled}
+          <Field label="出站协议"><SuggestedInput value={route.protocol ?? ''} options={protocols} placeholder="自动桥接" disabled={disabled}
             onChange={(v) => update({ protocol: v || undefined })} /></Field>
           <Field label="推理上限"><EffortInput value={route.max_effort} emptyLabel="继承模型" disabled={disabled}
             onChange={(max_effort) => update({ max_effort })} /></Field>

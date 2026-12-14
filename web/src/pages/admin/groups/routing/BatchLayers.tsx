@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@heroui/react';
 import type { RoutingCatalog, RoutingRequest } from '../../../../shared/api/routing';
-import { mapRoutes, routesOf } from '../routingEditor';
+import { mapRoutes, routesOf, withDefaultProtocol } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { Toggle } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
@@ -12,7 +12,7 @@ export function applyLayers(catalog: RoutingCatalog, source: RoutingRequest, key
   remaining.delete(source.key);
   function layersFor(key: string) {
     return mapRoutes(structuredClone(source), (route) => route.model === source.key
-      ? { ...route, model: key, upstream_model: undefined, actual_pricing: undefined }
+      ? withDefaultProtocol({ ...route, model: key, upstream_model: undefined, actual_pricing: undefined })
       : route).layers;
   }
   const requests = catalog.requests.map((item) => remaining.delete(item.key) ? { ...item, layers: layersFor(item.key) } : item);

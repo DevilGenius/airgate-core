@@ -293,6 +293,7 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
 
   function switchToTokens() {
     if (tokenRates) return;
+    if (image) return onChange(defaultPricing(''));
     confirm({
       title: '切换为按 Token 计费？',
       message: `将替换当前${label}的计量方案、单价、条件价和阶梯价。原价格不会换算，请重新填写美元单价。`,

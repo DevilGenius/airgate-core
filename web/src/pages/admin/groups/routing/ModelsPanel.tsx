@@ -1,7 +1,8 @@
 import { Button } from '@heroui/react';
 import { ArrowUpRight, Copy, Plus } from 'lucide-react';
 import type { RoutingModel } from '../../../../shared/api/routing';
-import { routesOf, newModel, priceModel, renameModel, uniqueKey } from '../routingEditor';
+import { mapRoutes, routesOf, newModel, priceModel, renameModel, uniqueKey, withDefaultProtocol } from '../routingEditor';
+import { isImagePrice } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, type CatalogPanelProps } from './CatalogSection';
 import { Collapsible, EffortInput, Field, KeyField, NumberInput, PriceFields, TagsInput, TextInput, replaceAt } from './Fields';
@@ -35,7 +36,11 @@ export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex
   }
 
   function update(patch: Partial<RoutingModel>) {
-    if (model) onChange({ ...catalog, models: replaceAt(catalog.models, selectedIndex, { ...model, ...patch }) });
+    if (!model) return;
+    const requests = isImagePrice(patch.pricing) && !isImagePrice(model.pricing)
+      ? catalog.requests.map((request) => mapRoutes(request, (route) => route.model === model.key ? withDefaultProtocol(route) : route))
+      : catalog.requests;
+    onChange({ ...catalog, requests, models: replaceAt(catalog.models, selectedIndex, { ...model, ...patch }) });
   }
 
   return (

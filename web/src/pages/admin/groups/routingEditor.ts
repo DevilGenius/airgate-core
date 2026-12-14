@@ -53,7 +53,7 @@ export const imageDimension = 'output_images';
 export const isGPTImage = (key: string) => canonicalKey(key).startsWith('gpt-image');
 export const imagePricing = (): RoutingPricing => ({
   currency: 'USD', meter_scheme: imageMeter, meter_scheme_version: 1,
-  rates: [{ dimension: imageDimension, amount: '', per: '1' }],
+  rates: [{ dimension: imageDimension, amount: '0.05', per: '1' }],
 });
 
 // Only apply the name-based preset to an unconfigured price in the editor.
@@ -71,7 +71,19 @@ export const executionTemplates = [
 ] as const;
 export const isExecutionTemplate = (name: string): name is typeof executionTemplates[number]['value'] =>
   executionTemplates.some(({ value }) => value === name);
-export const newRoute = (model: string, platform = 'openai', execution_template: RoutingRoute['execution_template'] = 'api_key'): RoutingRoute => ({
+export function supportsImages(route: RoutingRoute) {
+  return route.platform === 'openai' && route.execution_template === 'api_key';
+}
+
+export function isGPTImageRoute(route: RoutingRoute) {
+  return isGPTImage(route.model) || isGPTImage(route.upstream_model ?? '');
+}
+
+export function withDefaultProtocol(route: RoutingRoute): RoutingRoute {
+  return !route.protocol && supportsImages(route) && isGPTImageRoute(route) ? { ...route, protocol: 'images' } : route;
+}
+
+export const newRoute = (model: string, platform = 'openai', execution_template: RoutingRoute['execution_template'] = 'api_key'): RoutingRoute => withDefaultProtocol({
   id: crypto.randomUUID(), pool: 'default', model, platform, execution_template,
 });
 export const newLayer = (model: string): RouteLayer => ({ max_attempts: 1, routes: [newRoute(model)] });
@@ -173,7 +185,7 @@ export function renameModel(catalog: RoutingCatalog, index: number, key: string)
       ? { ...model, key, pricing: isGPTImage(model.key) ? model.pricing : pricingForKey(key, model.pricing) }
       : model),
     requests: catalog.requests.map((request) => ({
-      ...mapRoutes(request, (r) => old && r.model === old ? { ...r, model: key } : r),
+      ...mapRoutes(request, (r) => old && r.model === old ? withDefaultProtocol({ ...r, model: key }) : r),
       price_model: old && priceModel(request) === old ? key : request.price_model,
     })),
   };

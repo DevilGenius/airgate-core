@@ -1,5 +1,5 @@
-import type { RoutingCatalog, RoutingModel, RoutingPricing, RoutingRequest, RoutingRoute } from '../../../../shared/api/routing';
-import { imageDimension, imageMeter, isGPTImage, newLayer, priceModel, routesOf } from '../routingEditor';
+import type { RoutingCatalog, RoutingModel, RoutingPricing, RoutingRequest } from '../../../../shared/api/routing';
+import { imageDimension, imageMeter, isGPTImageRoute, newLayer, priceModel, routesOf, supportsImages } from '../routingEditor';
 import { layerCountError } from './routeOrder';
 
 export const imageGenerationPath = '/v1/images/generations';
@@ -18,10 +18,6 @@ export function isImageCost(price?: RoutingPricing) {
   return isImagePrice(price) || (!!price && (!price.meter_scheme || price.meter_scheme === 'auto') && imageRates(price));
 }
 
-export function supportsImages(route: RoutingRoute) {
-  return route.platform === 'openai' && route.execution_template === 'api_key';
-}
-
 export function layerForModel(key: string, models: RoutingModel[]) {
   const layer = newLayer(key);
   if (isImageCost(models.find((model) => model.key === key)?.pricing)) layer.routes[0]!.protocol = 'images';
@@ -31,7 +27,7 @@ export function layerForModel(key: string, models: RoutingModel[]) {
 // Existing routes still require an explicit protocol, regardless of the editor preset.
 export function suggestImages(request: RoutingRequest) {
   return routesOf(request).some((route) => !route.disabled && supportsImages(route) &&
-    (route.protocol === 'images' || isGPTImage(route.upstream_model || route.model)));
+    (route.protocol === 'images' || isGPTImageRoute(route)));
 }
 
 const decimal = /^(0|[1-9]\d*)(\.\d+)?$/;
