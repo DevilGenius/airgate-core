@@ -78,7 +78,7 @@ export function ModelsPanel({ catalog, picker, onChange, disabled, selectedIndex
             </div>
           </Collapsible>
         </section>
-        <PriceFields label="模型价" pricing={model.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />
+        <PriceFields label="模型价" modelKey={model.key} pricing={model.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />
         <section className={styles.card}>
           <div className={styles.sectionHead}>
             <div><h4>关联请求名</h4><p className={styles.hint}>包含直接引用此模型的线路和售价的请求名。</p></div>

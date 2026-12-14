@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@heroui/react';
 import { ArrowRight, ArrowUpRight, Plus } from 'lucide-react';
 import type { RoutingRequest } from '../../../../shared/api/routing';
-import { isGPTImage, priceModel, pricingForKey, uniqueKey } from '../routingEditor';
+import { priceModel, pricingForKey, uniqueKey } from '../routingEditor';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, requestSummary, type CatalogPanelProps } from './CatalogSection';
 import { Field, KeyField, PriceFields, Select, replaceAt } from './Fields';
@@ -64,7 +64,7 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
             <Field label="请求名">
               <KeyField value={request.key} ariaLabel="请求名" taken={catalog.requests.map((item) => item.key)} disabled={disabled} onCommit={(key) => {
                 const keepPrice = !request.pricing && !request.price_model && price && !models.some((item) => item.key === key);
-                const pricing = request.pricing && !isGPTImage(request.key) ? pricingForKey(key, request.pricing) : request.pricing;
+                const pricing = request.pricing && pricingForKey(key, request.pricing, request.key);
                 update({ key, pricing, price_model: keepPrice ? request.key : request.price_model });
               }} />
             </Field>
@@ -94,7 +94,7 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
             {priceIndex >= 0 && <Button size="sm" variant="secondary" onPress={() => onOpenModels(priceIndex)}>编辑模型价 <ArrowUpRight aria-hidden="true" size={14} /></Button>}
           </div>}
         </section>
-        {request.pricing && <PriceFields label="请求售价" pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
+        {request.pricing && <PriceFields label="请求售价" modelKey={request.key} pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
       </>}
     </CatalogSection>
   );

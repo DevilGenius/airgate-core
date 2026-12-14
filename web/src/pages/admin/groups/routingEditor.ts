@@ -1,3 +1,4 @@
+import modelDefaults from './routing/modelDefaults.json';
 import type {
   RoutingCatalog,
   RoutingModel,
@@ -13,7 +14,7 @@ export const priceDimensions = [
   { id: 'output', label: '输出' },
   { id: 'cache_read', label: '缓存读取' },
   { id: 'cache_write', label: '缓存写入' },
-];
+] as const;
 export const emptyCatalog = (): RoutingCatalog => ({
   models: [],
   requests: [],
@@ -42,29 +43,78 @@ export function timestampConfigName(now = new Date()) {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `配置-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
+const { tokens, images } = modelDefaults;
+const tokenPresets = [...tokens.models].sort((a, b) => b.prefix.length - a.prefix.length);
+function tokenPreset(key: string) {
+  const id = canonicalKey(key);
+  return tokenPresets.find(({ prefix }) => id.startsWith(prefix));
+}
+
 export const defaultPricing = (amount = '0'): RoutingPricing => ({
   currency: 'USD',
   meter_scheme: 'auto',
   meter_scheme_version: 1,
-  rates: priceDimensions.map(({ id }) => ({ dimension: id, amount, per: '1000000' })),
+  rates: priceDimensions.map(({ id }) => ({ dimension: id, amount, per: tokens.per })),
 });
 export const imageMeter = 'openai.images.outputs';
 export const imageDimension = 'output_images';
-export const isGPTImage = (key: string) => canonicalKey(key).startsWith('gpt-image');
+export const isGPTImage = (key: string) => canonicalKey(key).startsWith(images.prefix);
 export const imagePricing = (): RoutingPricing => ({
   currency: 'USD', meter_scheme: imageMeter, meter_scheme_version: 1,
-  rates: [{ dimension: imageDimension, amount: '0.05', per: '1' }],
+  rates: [{ dimension: imageDimension, amount: images.amount, per: '1' }],
 });
 
-// Only apply the name-based preset to an unconfigured price in the editor.
-// Never reinterpret saved prices or convert token amounts into per-image rates.
-export function pricingForKey(key: string, price = defaultPricing('')) {
-  if (!isGPTImage(key) || price.currency !== 'USD' || price.meter_scheme !== 'auto' || price.tiering) return price;
-  const untouched = price.rates.length === priceDimensions.length && priceDimensions.every(({ id }) =>
-    price.rates.some(rate => rate.dimension === id && !rate.when && rate.per === '1000000' && (rate.amount === '0' || rate.amount === '')));
-  return untouched ? imagePricing() : price;
+// Keep decimal prices as strings and materialize separate, editable DSL cards.
+export function tokenPricingForKey(key: string): RoutingPricing | undefined {
+  const preset = tokenPreset(key);
+  if (!preset) return;
+  const rates = (amounts: typeof preset.standard) => priceDimensions.map(({ id }) =>
+    ({ dimension: id, amount: amounts[id], per: tokens.per }));
+  const { sum, from } = tokens.long_context;
+  return {
+    currency: 'USD', meter_scheme: 'auto', meter_scheme_version: 1,
+    rates: rates(preset.standard),
+    tiering: { sum: [...sum], bands: [{ from, rates: rates(preset.long) }] },
+  };
 }
-export const newModel = (key = ''): RoutingModel => ({ key, enabled: true, pricing: pricingForKey(key, defaultPricing()) });
+
+function presetPricing(key: string) {
+  return isGPTImage(key) ? imagePricing() : tokenPricingForKey(key);
+}
+
+// Re-select defaults on rename only while the entire rate card is still a preset.
+// A manual price, meter, condition or tier must survive a change of model ID.
+export function pricingForKey(key: string, price = defaultPricing(''), previousKey = '') {
+  const next = presetPricing(key);
+  if (!next) return price;
+  const previous = presetPricing(previousKey);
+  if (previous) return JSON.stringify(price) === JSON.stringify(previous) ? next : price;
+  if (price.currency !== 'USD' || price.meter_scheme !== 'auto' || price.tiering) return price;
+  const untouched = price.rates.length === priceDimensions.length && priceDimensions.every(({ id }) =>
+    price.rates.some(rate => rate.dimension === id && !rate.when && rate.per === tokens.per && (rate.amount === '0' || rate.amount === '')));
+  return untouched ? next : price;
+}
+
+function modelWithKey(model: RoutingModel, key: string): RoutingModel {
+  const next = { ...model, key, pricing: pricingForKey(key, model.pricing, model.key) };
+  const preset = tokenPreset(key);
+  if (!preset && !isGPTImage(key)) return next;
+  const previous = tokenPreset(model.key);
+  const previousEffort = previous && (previous.max_effort ?? tokens.max_effort);
+  if (model.context_window == null || (previous && model.context_window === tokens.context_window)) {
+    next.context_window = preset && tokens.context_window;
+  }
+  if (model.max_output_tokens == null || (previous && model.max_output_tokens === tokens.max_output_tokens)) {
+    next.max_output_tokens = preset && tokens.max_output_tokens;
+  }
+  if (!model.profile?.max_effort || model.profile.max_effort === previousEffort) {
+    const max_effort = preset && (preset.max_effort ?? tokens.max_effort);
+    if (max_effort || previousEffort) next.profile = { ...model.profile, max_effort };
+  }
+  return next;
+}
+
+export const newModel = (key = ''): RoutingModel => modelWithKey({ key: '', enabled: true, pricing: defaultPricing() }, key);
 export const executionTemplates = [
   { value: 'api_key', label: 'API Key' },
   { value: 'oauth', label: 'OAuth' },
@@ -80,7 +130,7 @@ export function isGPTImageRoute(route: RoutingRoute) {
 }
 
 export function withDefaultProtocol(route: RoutingRoute): RoutingRoute {
-  return !route.protocol && supportsImages(route) && isGPTImageRoute(route) ? { ...route, protocol: 'images' } : route;
+  return !route.protocol && supportsImages(route) && isGPTImageRoute(route) ? { ...route, protocol: images.protocol } : route;
 }
 
 export const newRoute = (model: string, platform = 'openai', execution_template: RoutingRoute['execution_template'] = 'api_key'): RoutingRoute => withDefaultProtocol({
@@ -100,7 +150,7 @@ export function setBaseRate(price: RoutingPricing, dimension: string, amount: st
     ...price,
     rates: prev
       ? price.rates.map((rate) => (rate === prev ? { ...rate, amount } : rate))
-      : [...price.rates, { dimension, amount, per: '1000000' }],
+      : [...price.rates, { dimension, amount, per: tokens.per }],
   };
 }
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -178,14 +228,24 @@ export function priceModel(request: RoutingRequest) {
 }
 
 export function renameModel(catalog: RoutingCatalog, index: number, key: string) {
-  const old = catalog.models[index]?.key;
+  const source = catalog.models[index];
+  if (!source) return catalog;
+  const old = source.key;
+  const renamed = modelWithKey(source, key);
+  const leavingImages = isGPTImage(old) && !isGPTImage(key) && renamed.pricing !== source.pricing;
+  function renameRoute(route: RoutingRoute) {
+    if (!old || route.model !== old) return route;
+    const next = { ...route, model: key };
+    if (leavingImages && !route.actual_pricing && supportsImages(route) && route.protocol === images.protocol) {
+      next.protocol = undefined;
+    }
+    return withDefaultProtocol(next);
+  }
   return {
     ...catalog,
-    models: catalog.models.map((model, pos) => pos === index
-      ? { ...model, key, pricing: isGPTImage(model.key) ? model.pricing : pricingForKey(key, model.pricing) }
-      : model),
+    models: catalog.models.map((model, pos) => pos === index ? renamed : model),
     requests: catalog.requests.map((request) => ({
-      ...mapRoutes(request, (r) => old && r.model === old ? withDefaultProtocol({ ...r, model: key }) : r),
+      ...mapRoutes(request, renameRoute),
       price_model: old && priceModel(request) === old ? key : request.price_model,
     })),
   };

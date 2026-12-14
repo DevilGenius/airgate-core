@@ -326,7 +326,7 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
             {route.actual_pricing ? '恢复模型成本' : '自定义成本'}
           </Button>
         </div>
-        {route.actual_pricing && <PriceFields label="上游成本价" pricing={route.actual_pricing} disabled={disabled} onChange={(actual_pricing) => update({ actual_pricing })} />}
+        {route.actual_pricing && <PriceFields label="上游成本价" modelKey={route.model} pricing={route.actual_pricing} disabled={disabled} onChange={(actual_pricing) => update({ actual_pricing })} />}
       </div>
     </td></tr>}
   </>;

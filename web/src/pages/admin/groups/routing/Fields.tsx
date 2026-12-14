@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useState, type ReactNode } from 'reac
 import { Accordion, Checkbox, ComboBox, Input, Label, ListBox, Select as HeroSelect } from '@heroui/react';
 import type { RoutingPricing } from '../../../../shared/api/routing';
 import { DropdownIndicator } from '../../../../shared/components/DropdownIndicator';
-import { baseRate, canonicalKey, conditionalRateCount, defaultPricing, efforts, imageDimension, imagePricing, priceDimensions, setBaseRate } from '../routingEditor';
+import { baseRate, canonicalKey, conditionalRateCount, defaultPricing, efforts, imageDimension, imagePricing, priceDimensions, setBaseRate, tokenPricingForKey } from '../routingEditor';
 import { useRoutingConfirmation } from './Confirmation';
 import { isImagePrice } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
@@ -277,7 +277,8 @@ export function Collapsible({ title, children }: { title: string; children: Reac
   );
 }
 
-export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
+export function PriceFields({ modelKey, pricing, onChange, disabled, label = '售价' }: {
+  modelKey: string;
   pricing: RoutingPricing;
   onChange: (next: RoutingPricing) => void;
   disabled?: boolean;
@@ -293,11 +294,12 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
 
   function switchToTokens() {
     if (tokenRates) return;
-    if (image) return onChange(defaultPricing(''));
+    const apply = () => onChange(tokenPricingForKey(modelKey) ?? defaultPricing(''));
+    if (image) return apply();
     confirm({
       title: '切换为按 Token 计费？',
       message: `将替换当前${label}的计量方案、单价、条件价和阶梯价。原价格不会换算，请重新填写美元单价。`,
-      confirmLabel: '切换计价方式', onConfirm: () => onChange(defaultPricing('')),
+      confirmLabel: '切换计价方式', onConfirm: apply,
     });
   }
   return (

@@ -863,6 +863,27 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('button', { name: '保存到服务器' })).toBeDisabled();
   });
 
+  it('fills model limits and tiered prices on ID commit and saves the preset in the DSL', async () => {
+    render(<RoutingConfigEditor onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
+    fireEvent.click(step('实际模型'));
+    fireEvent.click(screen.getByRole('button', { name: '添加模型' }));
+    const key = screen.getByRole('textbox', { name: '模型 ID' });
+    fireEvent.change(key, { target: { value: ' GPT-5.6-Terra-Local ' } });
+    fireEvent.blur(key);
+    expect(screen.getByRole('textbox', { name: '输入' })).toHaveValue('2.5');
+    expect(screen.getByRole('textbox', { name: '缓存写入' })).toHaveValue('3.125');
+    expect(screen.getByRole('spinbutton', { name: '上下文窗口' })).toHaveValue(1050000);
+    expect(screen.getByRole('spinbutton', { name: '最大输出 tokens' })).toHaveValue(128000);
+    expect(screen.getByRole('button', { name: / 推理上限$/ })).toHaveTextContent('max');
+    fireEvent.click(screen.getByRole('button', { name: '按图片计费' }));
+    fireEvent.click(screen.getByRole('button', { name: '按 Token 计费' }));
+    expect(screen.getByRole('textbox', { name: '输出' })).toHaveValue('15');
+    fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
+    const text = screen.getByRole('textbox', { name: 'Bundle DSL（JSON）' }) as HTMLTextAreaElement;
+    expect(JSON.parse(text.value).models).toEqual([newModel('gpt-5.6-terra-local')]);
+  });
+
   it('switches image pricing back to blank token rates without confirmation', async () => {
     const json = await openJSON();
     fireEvent.change(json, { target: { value: formatRouting({ ...emptyCatalog(), models: [newModel('gpt-image-2')] }) } });
