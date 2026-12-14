@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { TextArea } from '@heroui/react';
 import { ChevronRight, GitBranch } from 'lucide-react';
 import type { RoutingBinding, RoutingBindingChange, RoutingCatalog, RoutingDraftSummary } from '../../../../shared/api/routing';
-import { newLayer, routesOf, uniqueKey } from '../routingEditor';
+import { routesOf, uniqueKey } from '../routingEditor';
+import { layerForModel } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogTrigger, type CatalogSelection, type Collection } from './CatalogSection';
 import { ContractsPanel } from './ContractsPanel';
@@ -101,7 +102,7 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
   function addAlias(model: string) {
     const keys = new Set(catalog.requests.map((item) => item.key));
     const key = keys.has(model) ? uniqueKey(model, keys) : model;
-    onChange({ ...catalog, requests: [...catalog.requests, { key, price_model: key === model ? undefined : model, layers: [newLayer(model)] }] });
+    onChange({ ...catalog, requests: [...catalog.requests, { key, price_model: key === model ? undefined : model, layers: [layerForModel(model, catalog.models)] }] });
     open('requests', catalog.requests.length);
   }
 
@@ -129,7 +130,7 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
       </label> : (
         <div key={view} className={styles.editorScroll}>
           {view === 'requests' && <RequestsPanel {...panelProps('requests')} modelOrder={models}
-            onManageContracts={(index) => open('contracts', index)} onOpenModels={() => open('models')}
+            onManageContracts={(index) => open('contracts', index)} onOpenModels={(index) => open('models', index)}
             onArrange={() => onNavigate('layers')} onPreview={preview}
             onShowBindings={() => {
               bindingSection.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });

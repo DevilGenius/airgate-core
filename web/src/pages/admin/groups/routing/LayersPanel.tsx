@@ -3,7 +3,8 @@ import { Button, Checkbox, Input } from '@heroui/react';
 import { AlertTriangle, ArrowRight, Copy, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { routingApi, type PoolScope, type RouteLayer, type RoutingModel, type RoutingRequest, type RoutingRoute } from '../../../../shared/api/routing';
 import { validPool } from '../../../../shared/utils/credentialPool';
-import { executionTemplates, isExecutionTemplate, newLayer, newRoute, routesOf } from '../routingEditor';
+import { executionTemplates, isExecutionTemplate, routesOf } from '../routingEditor';
+import { isImageCost, layerForModel, supportsImages } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
 import { EffortInput, Field, NumberInput, PriceFields, Select, SuggestedInput, TagsInput, TextInput, replaceAt, type SelectOption } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
@@ -143,7 +144,7 @@ export function LayersPanel({ request, requests, models, platforms, platformName
               }} />
             </div>
           )}
-          <Button size="sm" variant="primary" isDisabled={disabled || layers.length >= maxRanks} onPress={() => onChange([...layers, newLayer(modelKey)])}>
+          <Button size="sm" variant="primary" isDisabled={disabled || layers.length >= maxRanks} onPress={() => onChange([...layers, layerForModel(modelKey, models)])}>
             <Plus size={15} aria-hidden="true" />添加线路
           </Button>
         </div>
@@ -205,7 +206,7 @@ export function LayersPanel({ request, requests, models, platforms, platformName
           if (!route) return <tbody key={key}><tr className={styles.routeRow}>
             <td className={styles.routeRank}>顺位 {index + 1}</td>
             <td colSpan={columns.length - 1}>
-              <Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => setRoutes([newRoute(modelKey)])}>补充线路</Button>
+              <Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => setRoutes(layerForModel(modelKey, models).routes)}>补充线路</Button>
               <Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => removeLayer(index)}>删除空顺位</Button>
             </td>
           </tr></tbody>;
@@ -248,7 +249,12 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
   const detailID = useId();
   const caps = route.capability_overrides;
   const restrict = (patch: RoutingRoute['capability_overrides']) => update({ capability_overrides: { ...caps, ...patch } });
-  const summary = `${route.protocol || '自动桥接'} · ${route.actual_pricing ? '自定义' : '模型'}`;
+  const image = route.protocol === 'images';
+  const imageCost = isImageCost(route.actual_pricing ?? model?.pricing);
+  const available = supportsImages(route);
+  const summary = `${image ? 'Images' : route.protocol || '自动桥接'} · ${route.actual_pricing ? '自定义' : '模型'}`;
+  const protocols = [{ value: 'bps', label: 'BPS' }];
+  if (available) protocols.unshift({ value: 'images', label: '图片生成 / 编辑（Images）' });
   const custom = !!(route.protocol || route.actual_pricing || route.upstream_model || route.max_effort || caps?.features?.length || caps?.context_window || caps?.max_output_tokens);
   return <>
     <tr className={styles.routeRow} data-inactive={!!route.disabled} data-expanded={open}>
@@ -262,7 +268,8 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
         const matches = scopes.filter((s) => s.pool === pool);
         const unique = matches.length === 1 ? matches[0] : undefined;
         const template = unique?.type === 'apikey' ? 'api_key' : unique?.type;
-        update({ pool, ...(unique && template && isExecutionTemplate(template)
+        update({ pool, ...(unique && template && isExecutionTemplate(template) &&
+          (unique.platform !== route.platform || template !== route.execution_template)
           ? { platform: unique.platform, execution_template: template, protocol: undefined } : {}) });
       }} /></Field></td>
       <td><Field label="实际模型"><Select disabled={disabled} value={route.model} placeholder={route.model || '选择模型'} options={modelOptions}
@@ -285,12 +292,21 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
       </div></td>
     </tr>
     {!validPool(route.pool) && <tr><td className={styles.routeError} colSpan={columns.length} role="alert">池名为 1–64 位小写字母、数字或 . _ -，首位为字母或数字。</td></tr>}
+    {!route.disabled && route.platform === 'openai' && (image !== imageCost || image && !available) && <tr><td colSpan={columns.length}>
+      <div className={styles.row}>
+        {!available ? <span className={styles.error}>OpenAI 图片接口需选择 API Key 执行模板。</span>
+          : !image ? <>
+            <span className={styles.hint}>当前成本按图片计费，需使用 Images 协议。</span>
+            <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => update({ protocol: 'images' })}>使用图片协议</Button>
+          </> : <span className={styles.error}>请将{route.actual_pricing ? '自定义成本' : `实际模型「${route.model}」的模型价`}切换为「按图片计费」。</span>}
+      </div>
+    </td></tr>}
     {open && <tr id={detailID}><td colSpan={columns.length}>
       <div className={styles.routeDetails}>
         <div className={styles.formGrid}>
           <Field label="上游模型"><TextInput value={route.upstream_model ?? ''} placeholder={route.model} disabled={disabled}
             onChange={(v) => update({ upstream_model: v || undefined })} /></Field>
-          <Field label="出站协议"><SuggestedInput value={route.protocol ?? ''} options={[{ value: 'bps', label: 'BPS' }]} placeholder="自动桥接" disabled={disabled}
+          <Field label="出站协议" hint={available ? '图片需选 Images' : undefined}><SuggestedInput value={route.protocol ?? ''} options={protocols} placeholder="自动桥接" disabled={disabled}
             onChange={(v) => update({ protocol: v || undefined })} /></Field>
           <Field label="推理上限"><EffortInput value={route.max_effort} emptyLabel="继承模型" disabled={disabled}
             onChange={(max_effort) => update({ max_effort })} /></Field>

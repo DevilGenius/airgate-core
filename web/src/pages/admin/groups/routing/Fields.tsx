@@ -2,7 +2,9 @@ import { createContext, useContext, useId, useState, type ReactNode } from 'reac
 import { Accordion, Checkbox, ComboBox, Input, Label, ListBox, Select as HeroSelect } from '@heroui/react';
 import type { RoutingPricing } from '../../../../shared/api/routing';
 import { DropdownIndicator } from '../../../../shared/components/DropdownIndicator';
-import { baseRate, canonicalKey, conditionalRateCount, efforts, priceDimensions, setBaseRate } from '../routingEditor';
+import { baseRate, canonicalKey, conditionalRateCount, defaultPricing, efforts, priceDimensions, setBaseRate } from '../routingEditor';
+import { useRoutingConfirmation } from './Confirmation';
+import { imageDimension, imagePricing, isImagePrice } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
 
 export function replaceAt<T>(rows: T[], index: number, next: T): T[] {
@@ -281,28 +283,51 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
   disabled?: boolean;
   label?: string;
 }) {
+  const confirm = useRoutingConfirmation();
+  const image = isImagePrice(pricing);
   const conditional = conditionalRateCount(pricing);
   const automatic = (pricing.meter_scheme ?? 'auto') === 'auto';
   const tokenRates = pricing.rates.every((rate) => priceDimensions.some(({ id }) => id === rate.dimension));
-  const dimensions = tokenRates ? priceDimensions : [...new Set(pricing.rates.map((rate) => rate.dimension))].map((id) => ({ id, label: id }));
+  const dimensions = image ? [{ id: imageDimension, label: '输出图片单价' }]
+    : tokenRates ? priceDimensions : [...new Set(pricing.rates.map((rate) => rate.dimension))].map((id) => ({ id, label: id }));
+
+  function switchPricing(toImage: boolean) {
+    if (toImage ? image : tokenRates) return;
+    const apply = () => onChange(toImage ? imagePricing() : defaultPricing(''));
+    if (automatic && tokenRates && !pricing.tiering && !conditional && pricing.currency === 'USD' &&
+      pricing.rates.every((rate) => rate.per === '1000000' && (rate.amount === '0' || !rate.amount))) return apply();
+    confirm({
+      title: `切换为按${toImage ? '图片' : ' Token '}计费？`,
+      message: `将替换当前${label}的计量方案、单价、条件价和阶梯价。原价格不会换算，请重新填写美元单价。`,
+      confirmLabel: '切换计价方式', onConfirm: apply,
+    });
+  }
   return (
     <div className={styles.priceBlock}>
       <div className={styles.priceHead}>
-        <strong>{label}</strong>
-        <span className={styles.hint}>{pricing.currency} · {automatic ? '自动计量' : `${pricing.meter_scheme} v${pricing.meter_scheme_version}`}</span>
+        <div className={styles.row}>
+          <strong>{label}</strong>
+          <span className={styles.hint}>{pricing.currency} · {automatic ? '自动计量' : `${pricing.meter_scheme} v${pricing.meter_scheme_version}`}</span>
+        </div>
+        <div role="group" aria-label={`${label}计价方式`} className={styles.modeSwitch}>
+          <button type="button" disabled={disabled} aria-pressed={tokenRates} onClick={() => switchPricing(false)}>按 Token 计费</button>
+          <button type="button" disabled={disabled} aria-pressed={image} onClick={() => switchPricing(true)}>按图片计费</button>
+        </div>
       </div>
       <div className={styles.priceGrid}>
         {dimensions.map(dimension => {
           const rate = baseRate(pricing, dimension.id);
           const conditionalOnly = !rate && pricing.rates.some((row) => row.dimension === dimension.id && row.when);
-          const per = rate?.per ?? '1000000';
+          const per = rate?.per ?? (image ? '1' : '1000000');
+          const unit = image ? `${pricing.currency} / ${per === '1' ? '' : per}张` : tokenRates ? `/ ${per === '1000000' ? '百万' : per} tokens` : `/ ${per}`;
           return (
-            <Field key={dimension.id} label={dimension.label} hint={conditionalOnly ? '按条件计价' : tokenRates ? `/ ${per === '1000000' ? '百万' : per} tokens` : `/ ${per}`}>
-              <TextInput inputMode="decimal" value={rate?.amount ?? ''} placeholder={conditionalOnly ? '条件价' : '0'} disabled={disabled || conditionalOnly}
+            <Field key={dimension.id} label={dimension.label} hint={conditionalOnly ? '按条件计价' : unit}>
+              <TextInput inputMode="decimal" value={rate?.amount ?? ''} placeholder={conditionalOnly ? '条件价' : image ? '免费请填 0' : '0'} disabled={disabled || conditionalOnly}
                 onChange={(amount) => onChange(setBaseRate(pricing, dimension.id, amount))} />
             </Field>
           );
         })}
+        {image && <p className={styles.imagePriceHint}>按实际返回的图片数量计费。请使用 OpenAI API Key 线路，出站协议选择 Images。</p>}
       </div>
       <Collapsible title={`高级计价设置${conditional > 0 ? ` · ${conditional} 条条件价` : ''}${pricing.tiering ? ' · 阶梯价' : ''}`}>
         <div className={styles.priceMetaGrid} data-manual={!automatic || undefined}>
@@ -310,16 +335,16 @@ export function PriceFields({ pricing, onChange, disabled, label = '售价' }: {
             <TextInput value={pricing.currency} disabled={disabled} onChange={currency => onChange({ ...pricing, currency })} />
           </Field>
           <Field label="计量绑定">
-            <Select value={automatic ? 'auto' : 'manual'} disabled={disabled}
+            <Select value={automatic ? 'auto' : 'manual'} disabled={disabled || image}
               options={[{ value: 'auto', label: '自动' }, { value: 'manual', label: '手动绑定' }]}
               onChange={(mode) => onChange({ ...pricing, meter_scheme: mode === 'auto' ? 'auto' : '', meter_scheme_version: 1 })} />
           </Field>
           {!automatic && <>
             <Field label="计量方案">
-              <TextInput value={pricing.meter_scheme ?? ''} placeholder="输入方案 ID" disabled={disabled} onChange={meter_scheme => onChange({ ...pricing, meter_scheme })} />
+              <TextInput value={pricing.meter_scheme ?? ''} placeholder="输入方案 ID" disabled={disabled || image} onChange={meter_scheme => onChange({ ...pricing, meter_scheme })} />
             </Field>
             <Field label="版本">
-              <NumberInput value={pricing.meter_scheme_version} disabled={disabled} onChange={version => onChange({ ...pricing, meter_scheme_version: version ?? 1 })} />
+              <NumberInput value={pricing.meter_scheme_version} disabled={disabled || image} onChange={version => onChange({ ...pricing, meter_scheme_version: version ?? 1 })} />
             </Field>
           </>}
         </div>

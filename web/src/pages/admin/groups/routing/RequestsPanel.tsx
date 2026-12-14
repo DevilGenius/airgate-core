@@ -7,12 +7,13 @@ import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, requestSummary, type CatalogPanelProps } from './CatalogSection';
 import { Field, KeyField, PriceFields, Select, replaceAt } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
+import { isImagePrice, suggestImages } from './imageRouting';
 
 export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled, selectedIndex, onSelect, onManageContracts, onOpenModels, onArrange, onPreview, onShowBindings, footer }: CatalogPanelProps & {
   onArrange: () => void;
   modelOrder: number[];
   onManageContracts: (index?: number) => void;
-  onOpenModels: () => void;
+  onOpenModels: (index?: number) => void;
   onPreview: () => void;
   onShowBindings: () => void;
   footer: ReactNode;
@@ -21,7 +22,9 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
   const request = catalog.requests[selectedIndex];
   const models = modelOrder.map((index) => catalog.models[index]!);
   const source = request && priceModel(request);
-  const price = models.find((model) => model.key === source)?.pricing;
+  const priceIndex = catalog.models.findIndex((model) => model.key === source);
+  const price = catalog.models[priceIndex]?.pricing;
+  const imageHint = request && suggestImages(request) && !isImagePrice(request.pricing ?? price);
   const priceOptions = models.map(({ key }) => ({
     value: `model:${key}`, label: key === request?.key ? `同名模型 · ${key}` : key,
   }));
@@ -83,8 +86,12 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
             <Button variant="ghost" size="sm" onPress={() => onManageContracts(contractIndex < 0 ? undefined : contractIndex)}>
               {contractIndex < 0 ? '管理模型路由接口' : '查看所选接口'} <ArrowUpRight aria-hidden="true" size={14} />
             </Button>
-            {!models.length && <Button size="sm" variant="ghost" onPress={onOpenModels}>查看实际模型 <ArrowUpRight aria-hidden="true" size={14} /></Button>}
+            {!models.length && <Button size="sm" variant="ghost" onPress={() => onOpenModels()}>查看实际模型 <ArrowUpRight aria-hidden="true" size={14} /></Button>}
           </div>
+          {imageHint && <div className={styles.row}>
+            <p className={styles.hint}>如需图片生成或编辑，请按图片计费，并在线路中选择 Images。自动桥接不包含图片接口。</p>
+            {priceIndex >= 0 && <Button size="sm" variant="secondary" onPress={() => onOpenModels(priceIndex)}>编辑模型价 <ArrowUpRight aria-hidden="true" size={14} /></Button>}
+          </div>}
         </section>
         {request.pricing && <PriceFields label="请求售价" pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
       </>}

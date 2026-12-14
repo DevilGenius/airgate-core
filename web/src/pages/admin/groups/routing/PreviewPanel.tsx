@@ -2,15 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Table } from '@heroui/react';
 import { routingApi, type RoutingCatalog } from '../../../../shared/api/routing';
 import styles from '../RoutingConfigModal.module.css';
-import { efforts } from '../routingEditor';
+import { efforts, routesOf } from '../routingEditor';
 import { Field, Select, TextInput } from './Fields';
-import { layerCountError } from './routeOrder';
+import { catalogIssue, imageEditPath, imageGenerationPath } from './imageRouting';
 import type { RoutingGroupList } from './types';
 
 const entrypoints = [
   { value: '/v1/responses', label: 'Responses' },
   { value: '/v1/chat/completions', label: 'Chat' },
   { value: '/v1/messages', label: 'Messages' },
+  { value: imageGenerationPath, label: '图片生成' },
+  { value: imageEditPath, label: '图片编辑' },
   { value: 'custom', label: '自定义入口…' },
 ];
 
@@ -72,22 +74,27 @@ export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
   onRetryGroups: () => void;
 }) {
   const [selectedGroup, setSelectedGroup] = useState(0);
-  const [entrypoint, setEntrypoint] = useState('/v1/responses');
+  const request = catalog.requests.find((item) => item.key === model);
+  const imageRoute = !!request && routesOf(request).some((route) => !route.disabled && route.protocol === 'images');
+  const [selectedPath, setSelectedPath] = useState<{ image: boolean; value: string }>();
+  const entrypoint = selectedPath?.image === imageRoute ? selectedPath.value : imageRoute ? imageGenerationPath : '/v1/responses';
   const [customPath, setCustomPath] = useState('');
-  const [effort, setEffort] = useState('');
+  const [selectedEffort, setEffort] = useState('');
   const groups = groupList?.items ?? [];
   const group = groups.some((item) => item.id === selectedGroup) ? selectedGroup : groups[0]?.id ?? 0;
   const loadingGroups = !groupList;
   const groupError = groupList?.error;
   const path = entrypoint === 'custom' ? customPath.trim() : entrypoint;
 
-  const layerError = layerCountError(catalog.requests);
-  const query = useMemo(() => !layerError && group && model && path.startsWith('/')
-    ? { catalog, group, model, path, effort } : null, [catalog, group, model, path, effort, layerError]);
+  const imagePath = path === imageGenerationPath || path === imageEditPath;
+  const effort = imagePath ? '' : selectedEffort;
+  const issue = useMemo(() => catalogIssue(catalog), [catalog]);
+  const query = useMemo(() => !issue && group && model && path.startsWith('/')
+    ? { catalog, group, model, path, effort } : null, [catalog, group, model, path, effort, issue]);
   const [response, setResponse] = useState<{ query: NonNullable<typeof query>; result?: Preview; error?: string }>();
   const exact = query && response?.query === query ? response : undefined;
   // Keep the previous preview visible while the next query loads to avoid blanking and layout jumps.
-  const displayed = query ? (exact ?? (response?.result ? response : undefined)) : undefined;
+  const displayed = query ? (exact ?? (response?.result && response.query.path === path ? response : undefined)) : undefined;
   const pending = !!query && !exact;
   const refreshing = pending && !!displayed?.result;
 
@@ -121,10 +128,12 @@ export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
           <Select ariaLabel="凭证分组" value={group ? String(group) : ''} onChange={(value) => setSelectedGroup(Number(value))}
             disabled={!groups.length} options={groups.map((item) => ({ value: String(item.id), label: `分组：${item.name}` }))}
             placeholder={loadingGroups ? '加载分组…' : '暂无分组'} />
-          <Select ariaLabel="入站协议" value={entrypoint} onChange={setEntrypoint} options={entrypoints} />
-          <Select ariaLabel="推理档位" value={effort} onChange={setEffort}
+          <Select ariaLabel="入站协议" value={entrypoint} onChange={(value) => setSelectedPath({ image: imageRoute, value })} options={entrypoints} />
+          <Select ariaLabel="推理档位" value={effort} onChange={setEffort} disabled={imagePath}
             options={efforts.map((value) => ({ value, label: `推理：${value || '默认'}` }))} />
         </fieldset>
+        {imagePath && entrypoint !== 'custom' && <p className={styles.hint}>{path} · {imageRoute
+          ? '图片接口不使用推理档位' : '当前请求未启用图片协议，请在线路编排的「协议 / 成本」中选择 Images。'}</p>}
         {entrypoint === 'custom' && <Field className={styles.fieldCompact} label="自定义入口路径" hint="以 / 开头">
           <TextInput value={customPath} onChange={setCustomPath} placeholder="例如 /responses" />
         </Field>}
@@ -135,7 +144,7 @@ export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
         {exact?.error && <p role="alert" className={styles.error}>{exact.error}</p>}
       </div>
       <PreviewResults result={displayed?.result} busy={pending && !displayed?.result} refreshing={refreshing}
-        emptyText={layerError || (model ? '暂无预览结果' : '暂无请求模型')} />
+        emptyText={issue || (model ? '暂无预览结果' : '暂无请求模型')} />
     </div>
   );
 }

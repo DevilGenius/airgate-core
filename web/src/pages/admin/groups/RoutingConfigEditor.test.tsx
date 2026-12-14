@@ -782,6 +782,53 @@ describe('routing editor steps', () => {
     expect(await screen.findByText('修订 1')).toBeInTheDocument();
   });
 
+  it('repairs an existing image alias, preserves prices on cancel and previews both native image paths', async () => {
+    const user = userEvent.setup();
+    const bundle = publishedConfig(17, 'Image routes');
+    const model = { ...newModel(), key: 'gpt-image-2.5-sunburst' };
+    model.pricing.meter_scheme = 'openai.api.tokens';
+    model.pricing.rates[0]!.amount = '7.5';
+    const request = { key: 'gpt-image-2.5', price_model: model.key, layers: [newLayer(model.key)] };
+    const catalog = { ...emptyCatalog(), models: [model], requests: [request] };
+    vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 18, name: 'Max' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
+    vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [bundle], next_before: 0 });
+    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ ...bundle, catalog });
+    vi.mocked(routingApi.replace).mockClear().mockResolvedValueOnce({ ...bundle, revision: 2 });
+    vi.mocked(routingApi.preview).mockClear();
+    render(<RoutingConfigEditor onClose={vi.fn()} />);
+    await screen.findByRole('button', { name: /Image routes.*#17/, pressed: true });
+    fireEvent.click(screen.getByRole('button', { name: '编辑模型价' }));
+    expect(screen.getByRole('textbox', { name: '模型 ID' })).toHaveValue(model.key);
+    fireEvent.click(screen.getByRole('button', { name: '按图片计费' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取消' }));
+    expect(screen.getByRole('textbox', { name: '输入' })).toHaveValue('7.5');
+    fireEvent.click(screen.getByRole('button', { name: '按图片计费' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '切换计价方式' }));
+    const price = screen.getByRole('textbox', { name: '输出图片单价' });
+    expect(price).toHaveValue('');
+    fireEvent.change(price, { target: { value: '0.04' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存并生效' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/顺位 1.*Images/);
+    expect(routingApi.replace).not.toHaveBeenCalled();
+    fireEvent.click(step('线路编排'));
+    fireEvent.click(screen.getByRole('button', { name: '使用图片协议' }));
+    fireEvent.click(screen.getByRole('button', { name: '高级设置' }));
+    expect(screen.getByRole('combobox', { name: '出站协议' })).toHaveValue('images');
+    fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));
+    await waitFor(() => expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.any(Object), 18, request.key,
+      '/v1/images/generations', '', expect.any(AbortSignal)));
+    await selectOption(user, screen.getByRole('button', { name: /入站协议$/ }), '图片编辑');
+    await waitFor(() => expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.any(Object), 18, request.key,
+      '/v1/images/edits', '', expect.any(AbortSignal)));
+    fireEvent.click(screen.getByRole('button', { name: '保存并生效' }));
+    await waitFor(() => expect(routingApi.replace).toHaveBeenCalledOnce());
+    const saved = vi.mocked(routingApi.replace).mock.calls[0]![1];
+    expect(saved.models[0]?.pricing).toEqual({ currency: 'USD', meter_scheme: 'openai.images.outputs', meter_scheme_version: 1,
+      rates: [{ dimension: 'output_images', amount: '0.04', per: '1' }] });
+    expect(saved.requests[0]).toMatchObject({ key: request.key, price_model: model.key });
+    expect(saved.requests[0]?.layers[0]?.routes[0]).toEqual({ ...request.layers[0]!.routes[0], protocol: 'images' });
+  });
+
   it('previews the sidebar catalog regardless of group binding and shows the credential and zero priority', async () => {
     const user = userEvent.setup();
     vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Production' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);

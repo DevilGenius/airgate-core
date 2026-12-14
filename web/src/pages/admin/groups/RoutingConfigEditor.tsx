@@ -11,7 +11,7 @@ import { RoutingConfirmationContext, type Confirmation } from './routing/Confirm
 import { CatalogSidebar, useCatalogSelection } from './routing/CatalogSection';
 import { DraftsPanel, routingConfigRows } from './routing/DraftsPanel';
 import { firstRoutingView, RoutingWorkspace, type RoutingView } from './routing/RoutingWorkspace';
-import { layerCountError } from './routing/routeOrder';
+import { catalogIssue } from './routing/imageRouting';
 import type { GroupOption, RoutingGroupList } from './routing/types';
 import styles from './RoutingConfigModal.module.css';
 
@@ -195,7 +195,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     if (busy) return;
     const next = { ...document, ...patch };
     if (next.title === title && next.text === text) return;
-    if (error && error === layerCountError(catalog.requests)) setError('');
+    if (error && (patch.catalog || patch.text !== undefined)) setError('');
     setNotice('');
     setDocument(next);
   }
@@ -222,7 +222,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   function catalogForPublication() {
     const value = currentCatalog();
-    const issue = layerCountError(value.requests);
+    const issue = catalogIssue(value);
     if (issue) throw new Error(issue);
     return value;
   }
