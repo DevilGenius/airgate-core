@@ -303,13 +303,14 @@ func testRunnerRepair(t *testing.T, usage *metering.Measurement) {
 
 type gatedSink struct {
 	fakeSink
-	journal  *runnerJournal
-	released bool
+	journal    *runnerJournal
+	released   bool
+	releaseErr error
 }
 
 func (s *gatedSink) ReleaseSuccess() error {
 	s.released = s.journal.rootFinishes == 1 && s.journal.completed
-	return nil
+	return s.releaseErr
 }
 
 type failingFinishJournal struct{ *runnerJournal }
@@ -354,6 +355,18 @@ func TestRunnerRecordsSuccessfulDeliveryEvenWhenUnpriceable(t *testing.T) {
 	}
 }
 
+func TestRunnerReportsDeliveryFailureEvenWithPendingSettlement(t *testing.T) {
+	provider := &runnerProvider{run: func(execution.Request) execution.Result {
+		return execution.Result{Status: execution.Completed, Evidence: execution.Executed}
+	}}
+	r, j, _, plan, req := runnerFixture(t, provider)
+	sink := &gatedSink{journal: j, releaseErr: errors.New("client disconnected")}
+	_, err := r.Run(t.Context(), plan, req, sink, nil)
+	if !errors.Is(err, ErrDelivery) || !errors.Is(err, sink.releaseErr) || !errors.Is(err, ErrPendingSettlement) || !sink.released || len(j.records) != 1 {
+		t.Fatal("delivery failure was hidden or replayed", err, j)
+	}
+}
+
 func TestRunnerPricesKnownQuantitiesWithoutReplay(t *testing.T) {
 	u := runnerUsage()
 	u.Complete = false
@@ -364,8 +377,9 @@ func TestRunnerPricesKnownQuantitiesWithoutReplay(t *testing.T) {
 	}}
 	r, j, _, plan, req := runnerFixture(t, provider)
 	sink := &gatedSink{journal: j}
-	_, err := r.Run(t.Context(), plan, req, sink, nil)
-	if err != nil || !sink.released || calls != 1 || len(j.costs) != 1 || j.costs[0] == nil || !j.costs[0].Charge.Provisional || j.costs[0].Charge.Amount.RatString() != "2" {
+	var report rm.Report
+	_, err := r.Run(t.Context(), plan, req, sink, &report)
+	if err != nil || !report.Provisional || !sink.released || calls != 1 || len(j.costs) != 1 || j.costs[0] == nil || !j.costs[0].Charge.Provisional || j.costs[0].Charge.Amount.RatString() != "2" {
 		t.Fatal(j, err)
 	}
 }

@@ -2,6 +2,11 @@
 -- atomic: true
 -- PostgreSQL 14+. Runs after Ent creates public.groups; no business data is seeded.
 BEGIN;
+-- Retain key identity and quota counters for in-flight settlements. Ent creates
+-- deleted_at before this migration; a tombstone must never become active again.
+ALTER TABLE public.api_keys ADD CONSTRAINT api_keys_deleted_inactive
+    CHECK (deleted_at IS NULL OR (status = 'disabled' AND key_encrypted IS NULL));
+
 -- A group selects a published bundle; it cannot amend the compiled plan.
 ALTER TABLE public.groups
     DROP COLUMN IF EXISTS platform,
@@ -140,7 +145,7 @@ CREATE TABLE public.routing_outbox (
     operation_id uuid NOT NULL UNIQUE,
     bundle_id bigint REFERENCES public.routing_bundles(id),
     group_id bigint REFERENCES public.groups(id),
-    event_kind text NOT NULL CHECK (event_kind IN ('published','bound')), 
+    event_kind text NOT NULL CHECK (event_kind IN ('published','bound')),
     generation bigint NOT NULL CHECK (generation > 0),
     source_digest text CHECK (source_digest ~ '^[0-9a-f]{64}$'),
     artifact_digest text CHECK (artifact_digest ~ '^[0-9a-f]{64}$'),
@@ -358,7 +363,18 @@ BEGIN
  RETURN p_revision+1;
 END;
 $$;
--- Operational state, separate from the configuration catalog.
+-- Durable receipts outlive the operational journal. Ordinary requests reuse
+-- the unique billing_event_id index. Only replayable task IDs get a separate
+-- fence: even a task which never produced a usage row cannot be sent twice.
+ALTER TABLE public.usage_logs
+    ADD COLUMN routing_receipt bytea CHECK (octet_length(routing_receipt) = 32),
+    ADD COLUMN routing_extra_costs jsonb CHECK (jsonb_typeof(routing_extra_costs) = 'object');
+CREATE TABLE public.routing_task_receipts (
+    request_id text PRIMARY KEY CHECK (request_id ~ '^task:[1-9][0-9]*$'),
+    receipt bytea NOT NULL CHECK (octet_length(receipt) = 32)
+);
+
+-- Crash-durable working data, not permanent billing history.
 CREATE TABLE public.routing_execution_requests (
     request_id text PRIMARY KEY,
     bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
@@ -366,19 +382,44 @@ CREATE TABLE public.routing_execution_requests (
     state text NOT NULL DEFAULT 'started'
         CHECK (state IN ('started', 'settled', 'not_executed', 'pending_reconciliation')),
     settlement jsonb,
-    completion_digest text,
+    -- A known amount that could not be posted is not a debit or an adjustment.
+    pending_debit numeric(20,8) CHECK (pending_debit IS NULL OR
+        (pending_debit >= 0 AND state = 'pending_reconciliation' AND settlement IS NULL)),
+    completion_digest bytea CHECK (octet_length(completion_digest) = 32),
     failure text,
     created_at timestamptz NOT NULL DEFAULT now(),
     completed_at timestamptz,
+    expires_at timestamptz,
     CHECK ((state = 'started') = (completed_at IS NULL)),
+    CHECK ((state IN ('settled','not_executed')) = (expires_at IS NOT NULL)),
+    CHECK (expires_at IS NULL OR expires_at > completed_at),
     CHECK (state <> 'settled' OR settlement IS NOT NULL),
     CHECK (state = 'started' OR completion_digest IS NOT NULL)
 );
-CREATE INDEX routing_execution_requests_pending_idx ON public.routing_execution_requests(created_at)
+CREATE INDEX routing_execution_expiry_idx ON public.routing_execution_requests(expires_at,request_id)
+    WHERE expires_at IS NOT NULL;
+
+-- Run after winning the root PK, including when INSERT waited for a pruning
+-- transaction. The trigger sees the durable receipt, not a stale preflight.
+CREATE FUNCTION public.routing_check_execution_receipt() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.usage_logs WHERE billing_event_id='routing:' || NEW.request_id)
+       OR (NEW.request_id LIKE 'task:%' AND EXISTS (
+           SELECT 1 FROM public.routing_task_receipts WHERE request_id=NEW.request_id)) THEN
+        RAISE EXCEPTION 'execution already finalized' USING ERRCODE = 'AG001';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER routing_check_execution_receipt AFTER INSERT ON public.routing_execution_requests
+    FOR EACH ROW EXECUTE FUNCTION public.routing_check_execution_receipt();
+REVOKE ALL ON FUNCTION public.routing_check_execution_receipt() FROM PUBLIC;
+CREATE INDEX routing_execution_requests_pending_idx ON public.routing_execution_requests(created_at, request_id)
     WHERE state IN ('started', 'pending_reconciliation');
 CREATE TABLE public.routing_execution_attempts (
     attempt_id text PRIMARY KEY,
-    request_id text NOT NULL REFERENCES public.routing_execution_requests(request_id),
+    request_id text NOT NULL REFERENCES public.routing_execution_requests(request_id) ON DELETE CASCADE,
     bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
     route_id text NOT NULL CHECK (length(route_id) BETWEEN 1 AND 128),
     identity jsonb NOT NULL CHECK (jsonb_typeof(identity) = 'object'),
@@ -387,7 +428,7 @@ CREATE TABLE public.routing_execution_attempts (
     outcome jsonb,
     base_cost jsonb,
     failure text,
-    completion_digest text,
+    completion_digest bytea CHECK (octet_length(completion_digest) = 32),
     created_at timestamptz NOT NULL DEFAULT now(),
     completed_at timestamptz,
     CHECK ((state = 'started') = (completed_at IS NULL)),
@@ -395,12 +436,15 @@ CREATE TABLE public.routing_execution_attempts (
     CHECK (state = 'started' OR completion_digest IS NOT NULL)
 );
 CREATE INDEX routing_execution_attempts_request_idx ON public.routing_execution_attempts(request_id, created_at);
-CREATE INDEX routing_execution_attempts_reconciliation_idx ON public.routing_execution_attempts(created_at)
+CREATE INDEX routing_execution_attempts_reconciliation_idx ON public.routing_execution_attempts(created_at, attempt_id)
     WHERE state IN ('started', 'pending_reconciliation');
 
 CREATE TABLE public.routing_adjustments (
     operation_id uuid PRIMARY KEY,
-    request_id text NOT NULL UNIQUE REFERENCES public.routing_execution_requests(request_id),
+    request_id text NOT NULL UNIQUE,
+    bundle_id bigint NOT NULL REFERENCES public.routing_bundles(id),
+    identity jsonb NOT NULL CHECK (jsonb_typeof(identity) = 'object'),
+    final_settlement jsonb NOT NULL CHECK (jsonb_typeof(final_settlement) = 'object'),
     actor text NOT NULL CHECK (length(btrim(actor)) BETWEEN 1 AND 128),
     reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 1 AND 1024),
     corrected_base numeric(24,12) NOT NULL CHECK (corrected_base >= 0),
@@ -419,8 +463,10 @@ END;
 $$;
 CREATE TRIGGER routing_adjustment_immutable BEFORE UPDATE OR DELETE ON public.routing_adjustments
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_guard_adjustment();
+CREATE TRIGGER routing_task_receipt_immutable BEFORE UPDATE OR DELETE ON public.routing_task_receipts
+    FOR EACH STATEMENT EXECUTE FUNCTION public.routing_guard_adjustment();
 REVOKE ALL ON FUNCTION public.routing_guard_adjustment() FROM PUBLIC;
-REVOKE ALL ON TABLE public.routing_adjustments FROM PUBLIC;
+REVOKE ALL ON TABLE public.routing_adjustments, public.routing_task_receipts FROM PUBLIC;
 
 -- Grant only reviewed per-role privileges; never app ownership/TRUNCATE/DDL.
 REVOKE ALL ON TABLE public.routing_bundles, public.routing_models, public.routing_group_bindings, public.routing_outbox, public.routing_execution_requests, public.routing_execution_attempts FROM PUBLIC;
@@ -437,7 +483,8 @@ REVOKE ALL ON FUNCTION public.routing_check_committed_draft(),
     public.routing_publish_bundle(bigint, uuid, bigint), public.routing_bind_group(bigint, bigint, bigint, text) FROM PUBLIC;
 COMMENT ON TABLE public.routing_models IS 'A model owns its price: currency, meter scheme, rates and tiering are non-null columns of the same row.';
 COMMENT ON TABLE public.routing_outbox IS 'Transactional release log, idempotency record and at-least-once notification source.';
-COMMENT ON TABLE public.routing_execution_attempts IS 'Operational execution audit; priced records are not settled user charges.';
+COMMENT ON TABLE public.routing_execution_requests IS 'Temporary execution journal. Unfinished or pending requests never expire.';
+COMMENT ON TABLE public.routing_execution_attempts IS 'Temporary execution detail. Pruned with the finalized root, never independently.';
 COMMENT ON COLUMN public.routing_bundles.draft_payload IS 'Editable draft input, cleared atomically on publication.';
 COMMENT ON COLUMN public.routing_models.rates IS 'Structured rate array with decimal strings; validated and compiled by Core pricing.';
 COMMIT;

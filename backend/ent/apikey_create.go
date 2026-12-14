@@ -257,6 +257,20 @@ func (akc *APIKeyCreate) SetNillableStatus(a *apikey.Status) *APIKeyCreate {
 	return akc
 }
 
+// SetDeletedAt sets the "deleted_at" field.
+func (akc *APIKeyCreate) SetDeletedAt(t time.Time) *APIKeyCreate {
+	akc.mutation.SetDeletedAt(t)
+	return akc
+}
+
+// SetNillableDeletedAt sets the "deleted_at" field if the given value is not nil.
+func (akc *APIKeyCreate) SetNillableDeletedAt(t *time.Time) *APIKeyCreate {
+	if t != nil {
+		akc.SetDeletedAt(*t)
+	}
+	return akc
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (akc *APIKeyCreate) SetCreatedAt(t time.Time) *APIKeyCreate {
 	akc.mutation.SetCreatedAt(t)
@@ -624,6 +638,10 @@ func (akc *APIKeyCreate) createSpec() (*APIKey, *sqlgraph.CreateSpec) {
 	if value, ok := akc.mutation.Status(); ok {
 		_spec.SetField(apikey.FieldStatus, field.TypeEnum, value)
 		_node.Status = value
+	}
+	if value, ok := akc.mutation.DeletedAt(); ok {
+		_spec.SetField(apikey.FieldDeletedAt, field.TypeTime, value)
+		_node.DeletedAt = &value
 	}
 	if value, ok := akc.mutation.CreatedAt(); ok {
 		_spec.SetField(apikey.FieldCreatedAt, field.TypeTime, value)

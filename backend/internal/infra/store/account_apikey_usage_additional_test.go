@@ -551,8 +551,28 @@ func TestAPIKeyStoreMutationsAccessAndUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query usage log after key delete: %v", err)
 	}
-	if hasKey, err := usageLog.QueryAPIKey().Exist(ctx); err != nil || hasKey {
-		t.Fatalf("usage log has API key = %v err = %v, want false nil", hasKey, err)
+	retired, err := usageLog.QueryAPIKey().Only(ctx)
+	if err != nil || retired.ID != created.ID || retired.DeletedAt == nil || retired.Status != "disabled" || retired.KeyEncrypted != "" || retired.KeyHash == created.KeyHash {
+		t.Fatalf("expected a retired key with its usage history intact: %v %v", retired, err)
+	}
+	logs, _, _, err := NewUsageStore(db).ListAdmin(ctx, appusage.ListFilter{PageSize: 10})
+	if err != nil || len(logs) != 1 || !logs[0].APIKeyDeleted || logs[0].APIKeyID != int64(created.ID) {
+		t.Fatal("usage must show a deleted key without dropping its ID", logs, err)
+	}
+	if _, err := store.DeleteOwned(ctx, user.ID, created.ID); !errors.Is(err, appapikey.ErrKeyNotFound) {
+		t.Fatal("deleted a tombstone twice", err)
+	}
+	if _, err := store.UpdateAdmin(ctx, created.ID, appapikey.Mutation{Status: new("active")}); !errors.Is(err, appapikey.ErrKeyNotFound) {
+		t.Fatal("reactivated a deleted key", err)
+	}
+	if _, err := store.ResetUsageAdmin(ctx, created.ID); !errors.Is(err, appapikey.ErrKeyNotFound) {
+		t.Fatal("reset a retired key's counters", err)
+	}
+	if _, n, err := store.ListAdmin(ctx, appapikey.ListFilter{APIKeyID: &created.ID, Page: 1, PageSize: 10}); err != nil || n != 0 {
+		t.Fatal("deleted key visible to admin", n, err)
+	}
+	if _, n, err := store.ListByUser(ctx, user.ID, appapikey.ListFilter{Page: 1, PageSize: 10}); err != nil || n != 0 {
+		t.Fatal("deleted key visible to user", n, err)
 	}
 }
 

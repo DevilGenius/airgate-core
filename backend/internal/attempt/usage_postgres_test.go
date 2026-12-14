@@ -1,6 +1,7 @@
 package attempt_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"math/big"
@@ -13,6 +14,7 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/billing"
+	keyStore "github.com/DevilGenius/airgate-core/internal/infra/store"
 	catalogstore "github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
 	"github.com/DevilGenius/airgate-core/internal/infra/store/ledger"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
@@ -305,14 +307,33 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	assert(`SELECT state='settled' AND settlement->>'user_debit'='0.00400000' AND original_settlement->>'user_debit'='0.00600000' AND user_delta=-0.002 AND key_delta=-0.001 FROM routing_execution_requests JOIN routing_adjustments USING(request_id) WHERE request_id='partial'`)
 	assert(`SELECT sum(requests)=9 AND sum(actual_cost)=0.03790 FROM usage_hourly_rollups`)
 	assert(`SELECT sum(requests)=9 AND sum(actual_cost)=0.03790 AND sum(billed_cost)=0.02254 FROM usage_api_key_hourly_rollups`)
-	pending, err := j.Pending(ctx, time.Now().Add(time.Minute), 100)
+	// Force equal timestamps so a timestamp-only cursor would skip entries.
+	if _, err := db.Exec(`UPDATE routing_execution_attempts SET created_at='2026-01-01' WHERE request_id IN ('missing','ambiguous')`); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().Add(time.Minute)
+	pending, err := j.Pending(ctx, before, 100, attempt.PendingCursor{})
 	if err != nil || len(pending) == 0 {
 		t.Fatal(pending, err)
 	}
+	var cursor attempt.PendingCursor
+	var foundRoot bool
 	for _, p := range pending {
 		if p.Record.RequestID == "partial" {
 			t.Fatal("corrected attempt still pending")
 		}
+		if p.Record.RequestID == "owner-changed" {
+			foundRoot = p.Scope == "request" && p.Record.AttemptID == "" && p.PendingDebit == "0.00618000" && p.BillingState == "pending_reconciliation"
+		}
+		page, err := j.Pending(ctx, before, 1, cursor)
+		if err != nil || len(page) != 1 || page[0].Cursor() != p.Cursor() {
+			t.Fatal("pending page skipped or repeated an entry", cursor, page, err)
+		}
+		cursor = p.Cursor()
+	}
+	stats, err := j.PendingStats(ctx)
+	if err != nil || !foundRoot || stats.Oldest == nil || stats.Provisional == 0 || stats.Unpriced < 2 || stats.UnpostedDebit != "0.00618000" {
+		t.Fatal("missing request-only failure or incorrect pending totals", stats, pending, err)
 	}
 	other := correction
 	other.Expected = billing.Adjustment{UserDebit: "0.00300000", KeyBilled: "0.00150000"}
@@ -439,5 +460,185 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		assertStored(t, `SELECT actual_cost=0.012104 AND billed_cost=0.012104 AND account_cost=0.001221 AND usage_metadata->>'routing.charge_meter'='openai.api.tokens' AND usage_metadata->>'routing.actual_meter'='claude.messages.tokens' FROM usage_logs WHERE billing_event_id='routing:cross'`)
 		assertStored(t, `SELECT balance=9.94699599 FROM users WHERE id=1`)
 		assertStored(t, `SELECT used_quota=100000000000.01210402 AND used_quota_actual=100000000000.01210401 FROM api_keys WHERE id=3`)
+	})
+
+	// Delete after admission but before the posting transaction. Historical
+	// attribution survives and exactly one debit is still possible.
+	root.HostPlugin, root.APIKeyID, root.SellRate = "", 3, "1"
+	ids = begin("in-flight-delete", usage, cost)
+	if _, err := keyStore.NewAPIKeyStore(client).DeleteOwned(ctx, user.ID, 3); err != nil {
+		t.Fatal(err)
+	}
+	blocked := root
+	blocked.RequestID = "after-delete"
+	if err := j.BeginRequest(ctx, blocked); !errors.Is(err, attempt.ErrJournalConflict) {
+		t.Fatal("deleted key admitted a new request", err)
+	}
+	for range 2 {
+		if err := j.FinishRequest(ctx, root, ids, true, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assert(`SELECT state='settled' FROM routing_execution_requests WHERE request_id='in-flight-delete'`)
+	assert(`SELECT count(*)=2 FROM usage_logs WHERE api_key_usage_logs=3 AND billing_event_id IN ('routing:charged','routing:in-flight-delete')`)
+	assert(`SELECT deleted_at IS NOT NULL AND used_quota=100000000000.02546402 FROM api_keys WHERE id=3`)
+	assert(`SELECT balance=9.93363599 FROM users WHERE id=1`)
+
+	t.Run("temporary journal and durable receipts", func(t *testing.T) {
+		ctx := t.Context()
+		check := func(q string) { assertStored(t, q) }
+		exec := func(q string) {
+			t.Helper()
+			if _, err := db.ExecContext(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		host := root
+		host.HostPlugin, host.APIKeyID, host.RequestID = "client", 0, "host"
+		check(`SELECT expires_at-completed_at=interval '1 hour' FROM routing_execution_requests WHERE request_id='host'`)
+		check(`SELECT expires_at>=completed_at+interval '168 hours' FROM routing_execution_requests WHERE request_id='fee-only'`)
+		check(`SELECT bool_and(expires_at IS NULL) FROM routing_execution_requests WHERE state='pending_reconciliation'`)
+		check(`SELECT count(*)=0 FROM routing_task_receipts`)
+		if n, err := store.PruneExpired(ctx, 100); err != nil || n != (attempt.PruneResult{}) {
+			t.Fatal("premature cleanup", n, err)
+		}
+
+		// A replayable task without usage needs a fence too. A retried task
+		// keeps the full diagnostic window, even with a successful delivery.
+		never, retry, active := host, host, host
+		never.RequestID, retry.RequestID, active.RequestID = "task:901", "task:902", "active"
+		for _, r := range []billing.RequestRecord{never, retry, active} {
+			if err := j.BeginRequest(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := j.FinishRequest(ctx, never, nil, false, attempt.ErrNoCandidate); err != nil {
+			t.Fatal(err)
+		}
+		retryAttempt := a
+		retryAttempt.RequestID = retry.RequestID
+		for _, id := range []string{"failed", "delivered"} {
+			retryAttempt.AttemptID = id
+			if err := j.Begin(ctx, retryAttempt); err != nil {
+				t.Fatal(err)
+			}
+			result, price := execution.HTTPFailure(429, nil), (*routingbundle.BaseCost)(nil)
+			if id == "delivered" {
+				result, price = execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: usage}, cost
+			}
+			if err := j.Finish(ctx, retryAttempt, result, price, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := j.FinishRequest(ctx, retry, []string{"delivered"}, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		check(`SELECT count(*)=2 AND bool_and(expires_at-completed_at=interval '168 hours') FROM routing_execution_requests WHERE request_id LIKE 'task:%'`)
+		check(`SELECT count(*)=2 FROM routing_task_receipts`)
+		check(`SELECT routing_extra_costs ? 'USD' AND octet_length(routing_receipt)=32 FROM usage_logs WHERE billing_event_id='routing:task:902'`)
+		check(`SELECT balance=9.92027599 FROM users WHERE id=1`)
+		before, err := j.PendingStats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Age only test fixtures, including unresolved and in-flight rows.
+		exec(`UPDATE routing_execution_requests SET created_at=created_at-interval '9 days', completed_at=completed_at-interval '9 days', expires_at=expires_at-interval '9 days'`)
+		exec(`UPDATE routing_execution_attempts SET created_at=created_at-interval '9 days'`)
+		client.MonitorRequestEvent.Create().SetHash("retain-live").SetRequestID("host").SetExpiresAt(time.Now().Add(time.Hour)).SaveX(ctx)
+		// A separately locked eligible root must not block another node's batch.
+		lock, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Rollback() }()
+		if _, err := lock.ExecContext(ctx, `SELECT 1 FROM routing_execution_requests WHERE request_id='charged' FOR UPDATE`); err != nil {
+			t.Fatal(err)
+		}
+		// Missing evidence must defer the root without starving later rows.
+		exec(`UPDATE usage_logs SET routing_receipt=NULL WHERE billing_event_id='routing:task:902'`)
+		deferred := 0
+		for {
+			pass, cancel := context.WithTimeout(ctx, 3*time.Second)
+			n, err := store.PruneExpired(pass, 1)
+			cancel()
+			if err != nil || n.Removed+n.Deferred > 1 {
+				t.Fatal(n, err)
+			}
+			deferred += n.Deferred
+			if n.Removed+n.Deferred == 0 {
+				break
+			}
+		}
+		if deferred != 2 {
+			t.Fatal("expected two protected roots", deferred)
+		}
+		check(`SELECT count(*)=3 FROM routing_execution_requests WHERE expires_at IS NOT NULL AND request_id IN ('host','charged','task:902')`)
+		check(`SELECT count(*)=2 FROM routing_execution_requests WHERE expires_at>now()`)
+		check(`SELECT count(*)=2 FROM routing_execution_attempts WHERE request_id='task:902'`)
+		if err := lock.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		exec(`UPDATE monitor_request_events SET expires_at=now()-interval '1 minute' WHERE request_id='host'`)
+		exec(`UPDATE usage_logs SET routing_receipt=(SELECT receipt FROM routing_task_receipts WHERE request_id='task:902') WHERE billing_event_id='routing:task:902'`)
+		exec(`UPDATE routing_execution_requests SET expires_at=now()-interval '1 minute' WHERE request_id IN ('host','task:902')`)
+		if n, err := store.PruneExpired(ctx, 100); err != nil || n != (attempt.PruneResult{Removed: 3}) {
+			t.Fatal(n, err)
+		}
+		check(`SELECT count(*)=0 FROM routing_execution_requests WHERE state IN ('settled','not_executed')`)
+		check(`SELECT count(*)=0 FROM routing_execution_attempts WHERE request_id IN ('host','charged','partial','fee-only','task:902')`)
+		check(`SELECT count(*)=1 FROM routing_execution_requests WHERE request_id='active' AND state='started'`)
+		check(`SELECT count(*)=2 FROM routing_execution_attempts WHERE request_id='repair'`)
+		after, err := j.PendingStats(ctx)
+		if err != nil || after.Requests != before.Requests || after.UnpostedDebit != before.UnpostedDebit || after.Provisional != before.Provisional {
+			t.Fatal("cleanup changed outstanding settlements", before, after, err)
+		}
+		for _, r := range []billing.RequestRecord{host, never, retry, active} {
+			if err := j.BeginRequest(ctx, r); !errors.Is(err, attempt.ErrJournalConflict) {
+				t.Fatal("duplicate admission", r.RequestID, err)
+			}
+		}
+		if err := j.FinishRequest(ctx, host, []string{"host-1"}, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.FinishRequest(ctx, never, nil, false, attempt.ErrNoCandidate); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.FinishRequest(ctx, retry, []string{"wrong"}, true, nil); !errors.Is(err, attempt.ErrJournalConflict) {
+			t.Fatal("conflicting intent", err)
+		}
+		host.UserID++
+		if err := j.FinishRequest(ctx, host, []string{"host-1"}, true, nil); !errors.Is(err, attempt.ErrJournalConflict) {
+			t.Fatal("changed owner", err)
+		}
+		if _, err := review.ConfirmAdjustment(ctx, "fee-only", 4, other); err != nil {
+			t.Fatal("lost confirmation replay", err)
+		}
+		if _, err := review.ConfirmAdjustment(ctx, "fee-only", 5, other); !errors.Is(err, billing.ErrAdjustmentConflict) {
+			t.Fatal("wrong version", err)
+		}
+		check(`SELECT identity->>'UserID'='1' AND original_settlement->>'user_debit'='0.00100000' AND final_settlement->>'user_debit'='0.00400000' FROM routing_adjustments WHERE request_id='fee-only'`)
+		check(`SELECT balance=9.92027599 FROM users WHERE id=1`)
+		check(`SELECT count(*)=1 AND sum(actual_cost)=0.01336 FROM usage_logs WHERE billing_event_id='routing:host'`)
+		check(`SELECT sum(actual_cost)=(SELECT sum(actual_cost) FROM usage_logs) FROM usage_hourly_rollups`)
+		check(`SELECT sum(billed_cost)=(SELECT sum(billed_cost) FROM usage_logs) FROM usage_api_key_hourly_rollups`)
+
+		// A backlog is drained in bounded transactions, not one DELETE over
+		// the whole table. Include child rows to exercise the FK index.
+		exec(`WITH roots AS (
+ INSERT INTO routing_execution_requests(request_id,bundle_id,identity,state,completion_digest,created_at,completed_at,expires_at)
+ SELECT 'batch-'||n,4,'{}','not_executed',sha256(n::text::bytea),now()-interval '9 days',now()-interval '9 days',now()-interval '2 days'
+ FROM generate_series(1,1250) n RETURNING request_id,bundle_id,created_at,completed_at,completion_digest
+)
+INSERT INTO routing_execution_attempts(attempt_id,request_id,bundle_id,route_id,identity,state,created_at,completed_at,completion_digest)
+SELECT request_id,request_id,bundle_id,'primary','{}','not_executed',created_at,completed_at,completion_digest FROM roots`)
+		for _, want := range []int{500, 500, 250, 0} {
+			start := time.Now()
+			n, err := store.PruneExpired(ctx, 500)
+			if err != nil || n != (attempt.PruneResult{Removed: want}) {
+				t.Fatalf("cleanup batch: %+v, want %d: %v", n, want, err)
+			}
+			t.Logf("pruned %d roots and their attempts in %s", n.Removed, time.Since(start))
+		}
+		check(`SELECT count(*)=0 FROM routing_execution_attempts WHERE request_id LIKE 'batch-%'`)
 	})
 }

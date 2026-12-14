@@ -166,7 +166,7 @@ var (
 		return db.User.Query().All(ctx)
 	}
 	queryRefreshAPIKeys = func(ctx context.Context, db *ent.Client) ([]*ent.APIKey, error) {
-		return db.APIKey.Query().WithUser().All(ctx)
+		return db.APIKey.Query().Where(entapikey.DeletedAtIsNil()).WithUser().All(ctx)
 	}
 )
 
@@ -402,7 +402,7 @@ func RefreshAPIKey(ctx context.Context, db *ent.Client, keyID int) error {
 		return nil
 	}
 	read := func(ctx context.Context) (*ent.APIKey, error) {
-		return db.APIKey.Query().Where(entapikey.IDEQ(keyID)).WithUser().Only(ctx)
+		return db.APIKey.Query().Where(entapikey.IDEQ(keyID), entapikey.DeletedAtIsNil()).WithUser().Only(ctx)
 	}
 	return refreshEntity(ctx, read, func(next *Snapshot, key *ent.APIKey) {
 		if key == nil {

@@ -7,4 +7,3 @@ export interface RoutingGroupList {
   items: GroupOption[];
   error?: string;
 }
-

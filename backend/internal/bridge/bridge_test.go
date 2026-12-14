@@ -65,6 +65,19 @@ func TestGenerationMatrix(t *testing.T) {
 	}
 }
 
+func TestFilteredChatDoesNotFinishAsSuccessfulGeneration(t *testing.T) {
+	for _, target := range []protocol.ID{"responses", "messages"} {
+		r := Response{From: "chat", To: target, Model: "alias"}
+		if _, err := r.Frame([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")); err != nil {
+			t.Fatal(err)
+		}
+		data, err := r.Frame([]byte("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n"))
+		if !errors.Is(err, protocol.ErrUnsupportedSemantics) || r.Finished() || len(data) != 0 {
+			t.Fatalf("%s: filtered stream became a completed response: %s %v", target, data, err)
+		}
+	}
+}
+
 func TestStreamMatrix(t *testing.T) {
 	streams := map[protocol.ID][]string{
 		"chat":      {`{"id":"x","choices":[{"delta":{"content":"hello"}}]}`, `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"lookup","arguments":"{"}}]}}]}`, `{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}`, `{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":2}}`, `[DONE]`},

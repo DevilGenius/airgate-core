@@ -374,6 +374,26 @@ func (aku *APIKeyUpdate) SetNillableStatus(a *apikey.Status) *APIKeyUpdate {
 	return aku
 }
 
+// SetDeletedAt sets the "deleted_at" field.
+func (aku *APIKeyUpdate) SetDeletedAt(t time.Time) *APIKeyUpdate {
+	aku.mutation.SetDeletedAt(t)
+	return aku
+}
+
+// SetNillableDeletedAt sets the "deleted_at" field if the given value is not nil.
+func (aku *APIKeyUpdate) SetNillableDeletedAt(t *time.Time) *APIKeyUpdate {
+	if t != nil {
+		aku.SetDeletedAt(*t)
+	}
+	return aku
+}
+
+// ClearDeletedAt clears the value of the "deleted_at" field.
+func (aku *APIKeyUpdate) ClearDeletedAt() *APIKeyUpdate {
+	aku.mutation.ClearDeletedAt()
+	return aku
+}
+
 // SetUpdatedAt sets the "updated_at" field.
 func (aku *APIKeyUpdate) SetUpdatedAt(t time.Time) *APIKeyUpdate {
 	aku.mutation.SetUpdatedAt(t)
@@ -661,6 +681,12 @@ func (aku *APIKeyUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	}
 	if value, ok := aku.mutation.Status(); ok {
 		_spec.SetField(apikey.FieldStatus, field.TypeEnum, value)
+	}
+	if value, ok := aku.mutation.DeletedAt(); ok {
+		_spec.SetField(apikey.FieldDeletedAt, field.TypeTime, value)
+	}
+	if aku.mutation.DeletedAtCleared() {
+		_spec.ClearField(apikey.FieldDeletedAt, field.TypeTime)
 	}
 	if value, ok := aku.mutation.UpdatedAt(); ok {
 		_spec.SetField(apikey.FieldUpdatedAt, field.TypeTime, value)
@@ -1130,6 +1156,26 @@ func (akuo *APIKeyUpdateOne) SetNillableStatus(a *apikey.Status) *APIKeyUpdateOn
 	return akuo
 }
 
+// SetDeletedAt sets the "deleted_at" field.
+func (akuo *APIKeyUpdateOne) SetDeletedAt(t time.Time) *APIKeyUpdateOne {
+	akuo.mutation.SetDeletedAt(t)
+	return akuo
+}
+
+// SetNillableDeletedAt sets the "deleted_at" field if the given value is not nil.
+func (akuo *APIKeyUpdateOne) SetNillableDeletedAt(t *time.Time) *APIKeyUpdateOne {
+	if t != nil {
+		akuo.SetDeletedAt(*t)
+	}
+	return akuo
+}
+
+// ClearDeletedAt clears the value of the "deleted_at" field.
+func (akuo *APIKeyUpdateOne) ClearDeletedAt() *APIKeyUpdateOne {
+	akuo.mutation.ClearDeletedAt()
+	return akuo
+}
+
 // SetUpdatedAt sets the "updated_at" field.
 func (akuo *APIKeyUpdateOne) SetUpdatedAt(t time.Time) *APIKeyUpdateOne {
 	akuo.mutation.SetUpdatedAt(t)
@@ -1447,6 +1493,12 @@ func (akuo *APIKeyUpdateOne) sqlSave(ctx context.Context) (_node *APIKey, err er
 	}
 	if value, ok := akuo.mutation.Status(); ok {
 		_spec.SetField(apikey.FieldStatus, field.TypeEnum, value)
+	}
+	if value, ok := akuo.mutation.DeletedAt(); ok {
+		_spec.SetField(apikey.FieldDeletedAt, field.TypeTime, value)
+	}
+	if akuo.mutation.DeletedAtCleared() {
+		_spec.ClearField(apikey.FieldDeletedAt, field.TypeTime)
 	}
 	if value, ok := akuo.mutation.UpdatedAt(); ok {
 		_spec.SetField(apikey.FieldUpdatedAt, field.TypeTime, value)

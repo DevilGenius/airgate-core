@@ -988,7 +988,7 @@ func apiKeyBalanceAlertCandidateIDs(batch []UsageRecord) []int {
 
 func (r *Recorder) checkAPIKeyBalanceAlerts(ctx context.Context, keyIDs []int, callback APIKeyBalanceAlertFunc) {
 	keys, err := r.db.APIKey.Query().
-		Where(entapikey.IDIn(keyIDs...)).
+		Where(entapikey.DeletedAtIsNil(), entapikey.IDIn(keyIDs...)).
 		WithUser().
 		All(ctx)
 	if err != nil {
@@ -1012,6 +1012,7 @@ func (r *Recorder) checkAPIKeyBalanceAlerts(ctx context.Context, keyIDs []int, c
 		affected, err := r.db.APIKey.Update().
 			Where(
 				entapikey.IDEQ(key.ID),
+				entapikey.DeletedAtIsNil(),
 				entapikey.BalanceAlertEnabledEQ(true),
 				entapikey.BalanceAlertEmailNEQ(""),
 				entapikey.BalanceAlertThresholdGT(0),

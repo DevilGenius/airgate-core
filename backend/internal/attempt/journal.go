@@ -3,7 +3,6 @@ package attempt
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -18,14 +17,19 @@ import (
 
 var ErrJournalConflict = errors.New("attempt journal identity or completion conflict")
 
+// CompletionDigest is stored as 32 bytes throughout the journal and receipts.
+type CompletionDigest [sha256.Size]byte
+
 // JournalStore owns atomic state transitions. The projection runs against a
 // locked root and its ordered attempts, never an unlocked or live route view.
 type JournalStore interface {
 	StartRequest(context.Context, billing.RequestRecord, []byte) error
 	StartAttempt(context.Context, AttemptRecord, []byte) error
 	CompleteAttempt(context.Context, string, []byte, AttemptCompletion) error
-	Settle(context.Context, billing.RequestRecord, []byte, string, ProjectRequest) (*billing.UsageRecord, error)
-	Pending(context.Context, time.Time, int) ([]PendingAttempt, error)
+	Settle(context.Context, billing.RequestRecord, []byte, CompletionDigest, ProjectRequest) (*billing.UsageRecord, error)
+	Pending(context.Context, time.Time, int, PendingCursor) ([]PendingAttempt, error)
+	PendingStats(context.Context) (PendingStats, error)
+	PruneExpired(context.Context, int) (PruneResult, error)
 }
 
 type DurableJournal struct {
@@ -102,9 +106,10 @@ func encodeCost(key, currency string, amount *big.Rat) (exactCost, error) {
 }
 
 type AttemptCompletion struct {
-	State           string
-	Outcome, Cost   []byte
-	Failure, Digest string
+	State         string
+	Outcome, Cost []byte
+	Failure       string
+	Digest        CompletionDigest
 }
 
 func prepareCompletion(record AttemptRecord, result execution.Result, cost *routingbundle.BaseCost, cause error) (AttemptCompletion, error) {
@@ -160,8 +165,7 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 	if err != nil {
 		return c, err
 	}
-	h := sha256.Sum256(data)
-	c.Digest = hex.EncodeToString(h[:])
+	c.Digest = sha256.Sum256(data)
 	return c, nil
 }
 
@@ -180,17 +184,48 @@ func (j *DurableJournal) Finish(ctx context.Context, record AttemptRecord, resul
 	return j.Store.CompleteAttempt(ctx, record.AttemptID, identity, c)
 }
 
-type PendingAttempt struct {
-	Record    AttemptRecord
-	State     string
-	CreatedAt time.Time
+type PendingStats struct {
+	Requests      int64      `json:"requests"`
+	Provisional   int64      `json:"provisional"`
+	Unpriced      int64      `json:"unknown_debit_count"`
+	UnpostedDebit string     `json:"known_unposted_debit_usd"`
+	Oldest        *time.Time `json:"oldest_at"`
 }
 
-// Pending includes unfinished attempts: a process crash is unknown execution,
-// never a reason to automatically regenerate or infer zero consumption.
-func (j *DurableJournal) Pending(ctx context.Context, before time.Time, limit int) ([]PendingAttempt, error) {
-	if j == nil || j.Store == nil || limit < 1 || limit > 1000 {
+type PendingCursor struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+type PendingAttempt struct {
+	Record       AttemptRecord
+	State        string
+	CreatedAt    time.Time
+	Scope        string `json:"scope"`
+	BillingState string `json:"billing_state"`
+	PendingDebit string `json:"pending_debit_usd,omitempty"`
+}
+
+func (p PendingAttempt) Cursor() PendingCursor {
+	id := p.Record.AttemptID
+	if p.Scope == "request" {
+		id = p.Record.RequestID
+	}
+	return PendingCursor{CreatedAt: p.CreatedAt, ID: p.Scope + ":" + id}
+}
+
+// A request-only row means there is no pending child to represent its
+// unsettled root. Neither kind of row authorizes replay or automatic debit.
+func (j *DurableJournal) Pending(ctx context.Context, before time.Time, limit int, after PendingCursor) ([]PendingAttempt, error) {
+	if j == nil || j.Store == nil || limit < 1 || limit > 1000 || after.CreatedAt.IsZero() != (after.ID == "") {
 		return nil, errors.New("invalid journal scan")
 	}
-	return j.Store.Pending(ctx, before, limit)
+	return j.Store.Pending(ctx, before, limit, after)
+}
+
+func (j *DurableJournal) PendingStats(ctx context.Context) (PendingStats, error) {
+	if j == nil || j.Store == nil {
+		return PendingStats{}, errors.New("request journal unavailable")
+	}
+	return j.Store.PendingStats(ctx)
 }

@@ -79,6 +79,7 @@ func (s *AuthStore) ValidateAPIKeySession(ctx context.Context, userID, keyID int
 	ak, err := s.db.APIKey.Query().
 		Where(
 			entapikey.IDEQ(keyID),
+			entapikey.DeletedAtIsNil(),
 			entapikey.StatusEQ(entapikey.StatusActive),
 			entapikey.HasUserWith(entuser.IDEQ(userID)),
 		).

@@ -111,11 +111,11 @@ func init() {
 	// apikey.DefaultBalanceAlertNotified holds the default value on creation for the balance_alert_notified field.
 	apikey.DefaultBalanceAlertNotified = apikeyDescBalanceAlertNotified.Default.(bool)
 	// apikeyDescCreatedAt is the schema descriptor for created_at field.
-	apikeyDescCreatedAt := apikeyFields[19].Descriptor()
+	apikeyDescCreatedAt := apikeyFields[20].Descriptor()
 	// apikey.DefaultCreatedAt holds the default value on creation for the created_at field.
 	apikey.DefaultCreatedAt = apikeyDescCreatedAt.Default.(func() time.Time)
 	// apikeyDescUpdatedAt is the schema descriptor for updated_at field.
-	apikeyDescUpdatedAt := apikeyFields[20].Descriptor()
+	apikeyDescUpdatedAt := apikeyFields[21].Descriptor()
 	// apikey.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	apikey.DefaultUpdatedAt = apikeyDescUpdatedAt.Default.(func() time.Time)
 	// apikey.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.

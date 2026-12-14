@@ -377,6 +377,9 @@ func (r *Response) consume(m object) (bool, error) {
 				return false, unsupported("multiple choices")
 			}
 			if s := str(c["finish_reason"]); s != "" {
+				if s == "content_filter" {
+					return false, unsupported("refusal")
+				}
 				r.reason = s
 			}
 			d := obj(c["delta"])

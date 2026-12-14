@@ -27,6 +27,12 @@ func TestTerminalSuccessPolicy(t *testing.T) {
 	if s.RecordRequestTrace(t.Context(), event, rm.TraceInput{RequestBody: []byte(`{}`)}) || len(s.queue) != 0 || len(s.traceQueue) != 0 || s.RuntimeStats().DroppedTotal != 0 || s.RuntimeStats().QueuedTotal != 0 {
 		t.Fatal("first-pass success consumed monitor capacity")
 	}
+	pending := event
+	pending.PendingReconciliation = true
+	s.RecordRequest(t.Context(), pending)
+	if len(s.queue) != 1 || s.normalizeRequestInput((<-s.queue).Request).Detail["pending_reconciliation"] != true {
+		t.Fatal("pending first-pass settlement lost")
+	}
 	for _, kind := range []string{"retry", "repair"} {
 		e := event
 		e.Report.Last.Completed = false

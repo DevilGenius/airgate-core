@@ -189,10 +189,10 @@ func (s *Service) Record(ctx context.Context, input monitoring.EventInput) {
 	}
 }
 
-// RecordRequest skips first-pass successes without consuming queue capacity
-// or counting a drop. Successful retries and repairs keep their diagnostics.
+// RecordRequest skips normal first-pass successes, but preserves retry,
+// repair and pending settlement diagnostics.
 func (s *Service) RecordRequest(ctx context.Context, input requestmonitoring.EventInput) {
-	if s == nil || (strings.TrimSpace(input.Type) == requestmonitoring.TypeSucceeded && !input.Report.RetriedOrRepaired()) {
+	if s == nil || (strings.TrimSpace(input.Type) == requestmonitoring.TypeSucceeded && !input.PendingReconciliation && !input.Report.RetriedOrRepaired()) {
 		return
 	}
 	s.enqueueRequestEvent(input)

@@ -45,6 +45,7 @@ func (APIKey) Fields() []ent.Field {
 			Comment("API Key 剩余额度提醒是否已发送，用于避免重复通知。"),
 		field.Time("expires_at").Optional().Nillable(),
 		field.Enum("status").Values("active", "disabled").Default("active"),
+		field.Time("deleted_at").Optional().Nillable(),
 		field.Time("created_at").Default(timeNow).Immutable(),
 		field.Time("updated_at").Default(timeNow).UpdateDefault(timeNow),
 	}

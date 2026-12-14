@@ -38,7 +38,7 @@ WITH buckets AS MATERIALIZED (
 )
 SELECT b.api_key_id, COALESCE(k.name, ''), b.requests, b.tokens, b.billed_cost, b.bucket_start
 FROM selected_buckets b
-LEFT JOIN public.api_keys k ON k.id = b.api_key_id
+LEFT JOIN public.api_keys k ON k.id = b.api_key_id AND k.deleted_at IS NULL
 ORDER BY b.bucket_start, b.api_key_id`
 
 // ListAPIKeyTrendLogs reads only Top12 buckets from the hourly projection.

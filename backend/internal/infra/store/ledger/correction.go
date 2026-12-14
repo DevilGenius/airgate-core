@@ -37,14 +37,13 @@ func (s *Store) Correct(ctx context.Context, id string, version int64, c billing
 		var state string
 		err := tx.QueryRowContext(ctx, `SELECT identity,settlement,state FROM public.routing_execution_requests
 WHERE request_id=$1 AND bundle_id=$2 FOR UPDATE`, id, version).Scan(&identity, &original, &state)
-		if err != nil {
-			return err
-		}
-		if state == "settled" {
+		// After expiry the immutable adjustment is the authoritative receipt.
+		// Replaying a matching confirmation never needs the temporary rows.
+		if errors.Is(err, sql.ErrNoRows) || err == nil && state == "settled" {
 			var same bool
 			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM public.routing_adjustments
 WHERE operation_id=$1 AND request_id=$2 AND actor=$3 AND reason=$4 AND corrected_base=$5::numeric
- AND user_delta::text=$6 AND key_delta::text=$7)`, c.OperationID, id, c.Actor, c.Reason, c.Base, c.Expected.UserDebit, c.Expected.KeyBilled).Scan(&same)
+ AND user_delta::text=$6 AND key_delta::text=$7 AND bundle_id=$8)`, c.OperationID, id, c.Actor, c.Reason, c.Base, c.Expected.UserDebit, c.Expected.KeyBilled, version).Scan(&same)
 			if err != nil {
 				return err
 			}
@@ -52,6 +51,9 @@ WHERE operation_id=$1 AND request_id=$2 AND actor=$3 AND reason=$4 AND corrected
 				return billing.ErrAdjustmentConflict
 			}
 			return nil
+		}
+		if err != nil {
+			return err
 		}
 		if state != "pending_reconciliation" {
 			return billing.ErrAdjustmentConflict
@@ -69,8 +71,8 @@ WHERE operation_id=$1 AND request_id=$2 AND actor=$3 AND reason=$4 AND corrected
 			return err
 		}
 		w := writer{ctx, tx, billing.ErrAdjustmentConflict}
-		err = w.one(`INSERT INTO public.routing_adjustments(operation_id,request_id,actor,reason,corrected_base,user_delta,key_delta,original_settlement)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb) ON CONFLICT DO NOTHING`, c.OperationID, id, c.Actor, c.Reason, c.Base, revision.Delta.UserDebit, revision.Delta.KeyBilled, string(original))
+		err = w.one(`INSERT INTO public.routing_adjustments(operation_id,request_id,actor,reason,corrected_base,user_delta,key_delta,original_settlement,bundle_id,identity,final_settlement)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb) ON CONFLICT DO NOTHING`, c.OperationID, id, c.Actor, c.Reason, c.Base, revision.Delta.UserDebit, revision.Delta.KeyBilled, string(original), version, string(identity), string(updated))
 		if err != nil {
 			return err
 		}
@@ -81,7 +83,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb) ON CONFLICT DO NOTHING`, c.OperationID, 
 		if err = w.postBalances(p.Record, revision.Delta); err != nil {
 			return err
 		}
-		return w.one(`UPDATE public.routing_execution_requests SET state='settled',settlement=$2::jsonb
+		return w.one(`UPDATE public.routing_execution_requests SET state='settled',settlement=$2::jsonb,expires_at=now()+interval '168 hours'
 WHERE request_id=$1 AND state='pending_reconciliation'`, id, string(updated))
 	})
 	if err != nil {

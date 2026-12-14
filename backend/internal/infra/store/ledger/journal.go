@@ -3,11 +3,15 @@
 package ledger
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/lib/pq"
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
 	"github.com/DevilGenius/airgate-core/internal/billing"
@@ -60,10 +64,14 @@ ON CONFLICT(request_id) DO NOTHING`, r.RequestID, r.BundleID, string(identity), 
 	} else {
 		result, err = s.db.ExecContext(ctx, `INSERT INTO public.routing_execution_requests(request_id,bundle_id,identity)
 SELECT $1,$2,$3::jsonb FROM public.api_keys k JOIN public.users u ON u.id=k.user_api_keys
-WHERE k.id=$4 AND u.id=$5 AND k.group_api_keys=$6 AND k.status='active' AND u.status='active'
+WHERE k.id=$4 AND u.id=$5 AND k.group_api_keys=$6 AND k.deleted_at IS NULL AND k.status='active' AND u.status='active'
 AND u.balance > 0 AND (k.quota_usd <= 0 OR k.used_quota < k.quota_usd)
 AND (k.expires_at IS NULL OR k.expires_at > now())
 ON CONFLICT(request_id) DO NOTHING`, r.RequestID, r.BundleID, string(identity), r.APIKeyID, r.UserID, r.GroupID)
+	}
+	var dbErr *pq.Error
+	if errors.As(err, &dbErr) && dbErr.Code == "AG001" {
+		return attempt.ErrJournalConflict
 	}
 	return exactlyOne(attempt.ErrJournalConflict, result, err)
 }
@@ -81,13 +89,13 @@ SELECT $1,request_id,bundle_id,$4,$5::jsonb FROM root ON CONFLICT (attempt_id) D
 func (s *Store) CompleteAttempt(ctx context.Context, id string, identity []byte, c attempt.AttemptCompletion) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		var state string
-		var previous sql.NullString
+		var previous []byte
 		var same bool
 		err := tx.QueryRowContext(ctx, `SELECT state,completion_digest,identity=$2::jsonb FROM public.routing_execution_attempts WHERE attempt_id=$1 FOR UPDATE`, id, string(identity)).Scan(&state, &previous, &same)
 		if err != nil {
 			return err
 		}
-		if !same || state != "started" && previous.String != c.Digest {
+		if !same || state != "started" && !bytes.Equal(previous, c.Digest[:]) {
 			return attempt.ErrJournalConflict
 		}
 		if state != "started" {
@@ -98,7 +106,7 @@ func (s *Store) CompleteAttempt(ctx context.Context, id string, identity []byte,
 			cost = string(c.Cost)
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE public.routing_execution_attempts SET state=$2,outcome=$3::jsonb,base_cost=$4::jsonb,
- failure=NULLIF($5,''),completion_digest=$6,completed_at=now() WHERE attempt_id=$1 AND state='started'`, id, c.State, string(c.Outcome), cost, c.Failure, c.Digest)
+ failure=NULLIF($5,''),completion_digest=$6,completed_at=now() WHERE attempt_id=$1 AND state='started'`, id, c.State, string(c.Outcome), cost, c.Failure, c.Digest[:])
 		return exactlyOne(attempt.ErrJournalConflict, result, err)
 	})
 }
@@ -123,12 +131,39 @@ WHERE request_id=$1 ORDER BY created_at,attempt_id FOR UPDATE`, id)
 	return result, rows.Err()
 }
 
-func (s *Store) Pending(ctx context.Context, before time.Time, limit int) ([]attempt.PendingAttempt, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT a.identity,a.state,a.created_at FROM public.routing_execution_attempts a
-WHERE a.state IN ('started','pending_reconciliation') AND a.created_at<$1
-AND NOT EXISTS (SELECT 1 FROM public.routing_adjustments c WHERE c.request_id=a.request_id
- AND (c.original_settlement->'delivered_attempts') ? a.attempt_id)
-ORDER BY a.created_at,a.attempt_id LIMIT $2`, before, limit)
+func (s *Store) PendingStats(ctx context.Context) (attempt.PendingStats, error) {
+	var stats attempt.PendingStats
+	err := s.db.QueryRowContext(ctx, `SELECT count(*), count(settlement),
+ count(*) FILTER (WHERE settlement IS NULL AND pending_debit IS NULL),
+ COALESCE(sum(pending_debit),0)::text, min(created_at)
+FROM public.routing_execution_requests WHERE state='pending_reconciliation'`).Scan(
+		&stats.Requests, &stats.Provisional, &stats.Unpriced, &stats.UnpostedDebit, &stats.Oldest)
+	return stats, err
+}
+
+func (s *Store) Pending(ctx context.Context, before time.Time, limit int, after attempt.PendingCursor) ([]attempt.PendingAttempt, error) {
+	// Include roots left behind by a failed debit or a crash after the last
+	// priced attempt. Never assign that root failure to a successful attempt.
+	rows, err := s.db.QueryContext(ctx, `WITH pending AS (
+ SELECT a.identity,a.state,a.created_at,'attempt' AS scope,'attempt:' || a.attempt_id AS cursor_id,a.request_id
+ FROM public.routing_execution_attempts a
+ WHERE a.state IN ('started','pending_reconciliation') AND a.created_at<$1
+ AND NOT EXISTS (SELECT 1 FROM public.routing_adjustments c WHERE c.request_id=a.request_id
+  AND (c.original_settlement->'delivered_attempts') ? a.attempt_id)
+ UNION ALL
+ SELECT jsonb_build_object('RequestID',r.request_id,'BundleID',r.bundle_id,'RequestedModel',r.identity->>'RequestedModel'),
+ r.state,r.created_at,'request','request:' || r.request_id,r.request_id
+ FROM public.routing_execution_requests r
+ WHERE r.state IN ('started','pending_reconciliation') AND r.created_at<$1
+ AND NOT EXISTS (SELECT 1 FROM public.routing_execution_attempts a WHERE a.request_id=r.request_id
+  AND a.state IN ('started','pending_reconciliation'))
+)
+SELECT p.identity,p.state,p.created_at,p.scope,
+ CASE WHEN r.state='pending_reconciliation' AND r.settlement IS NOT NULL THEN 'provisional' ELSE r.state END,
+ COALESCE(r.pending_debit::text,'')
+FROM pending p JOIN public.routing_execution_requests r USING(request_id)
+WHERE (p.created_at,p.cursor_id)>($3,$4)
+ORDER BY p.created_at,p.cursor_id LIMIT $2`, before, limit, after.CreatedAt, after.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +172,7 @@ ORDER BY a.created_at,a.attempt_id LIMIT $2`, before, limit)
 	for rows.Next() {
 		var entry attempt.PendingAttempt
 		var identity []byte
-		if err := rows.Scan(&identity, &entry.State, &entry.CreatedAt); err != nil {
+		if err := rows.Scan(&identity, &entry.State, &entry.CreatedAt, &entry.Scope, &entry.BillingState, &entry.PendingDebit); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(identity, &entry.Record, json.RejectUnknownMembers(true)); err != nil {

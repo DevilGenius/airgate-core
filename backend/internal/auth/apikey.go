@@ -52,6 +52,7 @@ var (
 	queryAPIKeyForLogin = func(ctx context.Context, db *ent.Client, hash string) (*ent.APIKey, error) {
 		return db.APIKey.Query().
 			Where(
+				apikey.DeletedAtIsNil(),
 				apikey.KeyHash(hash),
 				apikey.StatusEQ(apikey.StatusActive),
 				apikey.HasUserWith(user.StatusEQ(user.StatusActive)),
@@ -63,6 +64,7 @@ var (
 	queryAPIKeyForValidation = func(ctx context.Context, db *ent.Client, hash string) (*ent.APIKey, error) {
 		return db.APIKey.Query().
 			Where(
+				apikey.DeletedAtIsNil(),
 				apikey.KeyHash(hash),
 				apikey.StatusEQ(apikey.StatusActive),
 				apikey.HasUserWith(user.StatusEQ(user.StatusActive)),

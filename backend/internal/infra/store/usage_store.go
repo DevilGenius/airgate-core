@@ -687,7 +687,7 @@ func mapUsageLog(item *ent.UsageLog) appusage.LogRecord {
 		record.UserEmail = item.UserEmailSnapshot
 		record.UserDeleted = record.UserID > 0
 	}
-	record.APIKeyDeleted = item.Edges.APIKey == nil
+	record.APIKeyDeleted = item.Edges.APIKey == nil || item.Edges.APIKey.DeletedAt != nil
 	if item.Edges.APIKey != nil {
 		record.APIKeyID = int64(item.Edges.APIKey.ID)
 		record.APIKeyName = item.Edges.APIKey.Name

@@ -41,7 +41,7 @@ type Dispatch struct {
 // needed only when another Execute actually starts. Only the last model and
 // timing are projected; the authoritative history stays in the journal.
 type Report struct {
-	Started                                                bool
+	Started, Provisional                                   bool
 	Blocked                                                int
 	Prior                                                  []Dispatch
 	Errors                                                 []AttemptError `json:"-"`

@@ -21,6 +21,19 @@ func TestRoutingCatalogUnavailableDoesNotPanic(t *testing.T) {
 	}
 }
 
+func TestPendingRoutingCursorRequiresTimestampAndID(t *testing.T) {
+	s := &Server{routingCatalog: catalog.New(nil)}
+	r := gin.New()
+	s.registerRoutingCatalogRoutes(r.Group("/admin"))
+	for _, query := range []string{"after_id=attempt:1", "after=2026-01-01T00:00:00Z", "after=bad&after_id=request:1", "before=2026-01-01T00:00:00Z&after=2026-01-02T00:00:00Z&after_id=request:1"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/routing/attempts/pending?"+query, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", query, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestRoutingEditorHasNoActivationEndpoint(t *testing.T) {
 	r := gin.New()
 	s := &Server{}

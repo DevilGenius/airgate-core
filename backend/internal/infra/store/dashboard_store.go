@@ -565,11 +565,11 @@ func (s *DashboardStore) loadStatsSnapshotFresh(ctx context.Context, todayStart,
 		userPred = append(userPred, usageUserPredicate(int64(userID)))
 	}
 
-	totalAPIKeys, err := s.db.APIKey.Query().Count(ctx)
+	totalAPIKeys, err := s.db.APIKey.Query().Where(entapikey.DeletedAtIsNil()).Count(ctx)
 	if err != nil {
 		return appdashboard.StatsSnapshot{}, err
 	}
-	enabledAPIKeys, err := s.db.APIKey.Query().Where(entapikey.StatusEQ(entapikey.StatusActive)).Count(ctx)
+	enabledAPIKeys, err := s.db.APIKey.Query().Where(entapikey.DeletedAtIsNil(), entapikey.StatusEQ(entapikey.StatusActive)).Count(ctx)
 	if err != nil {
 		return appdashboard.StatsSnapshot{}, err
 	}

@@ -209,8 +209,14 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	call.writer.Header().Set("X-Request-ID", id)
 	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
 	result, err := runner.Run(ctx, plan, attempt.RunRequest{HostPlugin: call.plugin, RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink, &o.event.Report)
-	if errors.Is(err, attempt.ErrPendingSettlement) {
-		o.event.PendingReconciliation = true
+	o.event.PendingReconciliation = o.event.Report.Provisional || errors.Is(err, attempt.ErrPendingSettlement)
+	if errors.Is(err, attempt.ErrDelivery) {
+		o.event.Stage = "delivery"
+		o.event.Message = attempt.ErrDelivery.Error()
+		slog.WarnContext(ctx, "native_delivery_failed", "request_id", id, "pending_reconciliation", o.event.PendingReconciliation, "error", err)
+		return http.StatusBadGateway, o.event.Message
+	}
+	if o.event.PendingReconciliation {
 		slog.WarnContext(ctx, "native_usage_pending_reconciliation", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "requested_model", model, "error", err)
 	} else if err != nil {
 		slog.ErrorContext(ctx, "native_execution_failed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "requested_model", model, "output_limit_set", requirements.MaxOutputTokens != nil, "required_features", requirements.Features, "error", err)
@@ -323,7 +329,10 @@ func (s *nativeHTTPSink) write(data []byte) error {
 		}
 		s.writer.WriteHeader(http.StatusOK)
 	}
-	_, err := s.writer.Write(data)
+	n, err := s.writer.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
 	if err == nil && s.stream {
 		s.writer.Flush()
 	}

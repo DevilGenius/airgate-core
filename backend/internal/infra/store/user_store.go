@@ -290,7 +290,7 @@ func balanceUserPredicate(userID int) predicate.BalanceLog {
 
 // GetAPIKeyName 获取 API Key 名称。
 func (s *UserStore) GetAPIKeyName(ctx context.Context, keyID int) (string, error) {
-	ak, err := s.db.APIKey.Get(ctx, keyID)
+	ak, err := s.db.APIKey.Query().Where(entapikey.IDEQ(keyID), entapikey.DeletedAtIsNil()).Only(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -300,7 +300,7 @@ func (s *UserStore) GetAPIKeyName(ctx context.Context, keyID int) (string, error
 // GetAPIKeyInfo 获取 API Key 基本信息（名称、额度、到期时间、销售/分组倍率）。
 func (s *UserStore) GetAPIKeyInfo(ctx context.Context, keyID int) (appuser.APIKeyBrief, error) {
 	ak, err := s.db.APIKey.Query().
-		Where(entapikey.IDEQ(keyID)).
+		Where(entapikey.IDEQ(keyID), entapikey.DeletedAtIsNil()).
 		WithUser().
 		WithGroup().
 		Only(ctx)
@@ -328,7 +328,7 @@ func (s *UserStore) GetAPIKeyInfo(ctx context.Context, keyID int) (appuser.APIKe
 // todayStart 必须由调用方按用户时区计算好。
 func (s *UserStore) ListAPIKeys(ctx context.Context, userID, page, pageSize int, todayStart time.Time) ([]appuser.APIKey, int64, error) {
 	query := s.db.APIKey.Query().
-		Where(entapikey.HasUserWith(entuser.IDEQ(userID))).
+		Where(entapikey.DeletedAtIsNil(), entapikey.HasUserWith(entuser.IDEQ(userID))).
 		WithGroup()
 
 	total, err := query.Count(ctx)

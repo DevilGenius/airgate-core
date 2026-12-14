@@ -155,6 +155,17 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 	})
 	routes.POST("/requests/:request_id/adjustment/preview", s.routingAdjustment(false))
 	routes.POST("/requests/:request_id/adjustment/confirm", s.routingAdjustment(true))
+	routes.GET("/requests/pending/stats", func(c *gin.Context) {
+		stats, err := s.executionJournal.PendingStats(c.Request.Context())
+		if err != nil {
+			routingCatalogError(c, err)
+			return
+		}
+		response.Success(c, struct {
+			attempt.PendingStats
+			LocalFailures uint64 `json:"local_adjustment_failures_since_start"`
+		}{stats, s.adjustmentFailures.Load()})
+	})
 	routes.GET("/attempts/pending", func(c *gin.Context) {
 		limit := 100
 		if raw := c.Query("limit"); raw != "" {
@@ -174,12 +185,26 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			}
 			before = value
 		}
-		pending, err := s.executionJournal.Pending(c.Request.Context(), before, limit)
+		var after attempt.PendingCursor
+		if raw, id := c.Query("after"), c.Query("after_id"); raw != "" || id != "" {
+			at, err := time.Parse(time.RFC3339Nano, raw)
+			if err != nil || at.IsZero() || !at.Before(before) || id == "" || len(id) > 256 || strings.ContainsRune(id, 0) {
+				response.BadRequest(c, "invalid after / after_id cursor")
+				return
+			}
+			after = attempt.PendingCursor{CreatedAt: at, ID: id}
+		}
+		pending, err := s.executionJournal.Pending(c.Request.Context(), before, limit, after)
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"items": pending, "before": before, "limit": limit})
+		page := gin.H{"items": pending, "before": before, "limit": limit}
+		if len(pending) == limit {
+			next := pending[limit-1].Cursor()
+			page["next_after"], page["next_after_id"] = next.CreatedAt, next.ID
+		}
+		response.Success(c, page)
 	})
 	routes.GET("/bundles", func(c *gin.Context) {
 		var before int64

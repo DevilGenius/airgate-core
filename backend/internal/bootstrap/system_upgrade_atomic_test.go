@@ -26,8 +26,13 @@ func TestRoutingUpgradeIsOneEmbeddedAtomicMigration(t *testing.T) {
 		if _, err := atomicUpgradeStatements(upgrade.SQL); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 7 {
-			t.Fatal("expected four configuration/control tables, two journals and one adjustment ledger")
+		if strings.Count(upgrade.SQL, "CREATE TABLE public.routing_") != 8 {
+			t.Fatal("expected four configuration/control tables, two temporary journals, task receipts and adjustment audit")
+		}
+		for _, required := range []string{"CREATE TABLE public.routing_task_receipts", "CREATE TRIGGER routing_check_execution_receipt", "REFERENCES public.routing_execution_requests(request_id) ON DELETE CASCADE", "CREATE INDEX routing_execution_expiry_idx", "final_settlement jsonb NOT NULL"} {
+			if !strings.Contains(upgrade.SQL, required) {
+				t.Fatalf("missing journal lifecycle requirement: %s", required)
+			}
 		}
 		if !strings.Contains(upgrade.SQL, "CREATE TABLE public.routing_adjustments") || !strings.Contains(upgrade.SQL, "CREATE TRIGGER routing_adjustment_immutable") {
 			t.Fatal("missing append-only adjustment ledger")

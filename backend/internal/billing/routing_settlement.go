@@ -34,7 +34,8 @@ func (r RequestRecord) Identity() ([]byte, error) {
 	if _, err := r.Policy.Charge(new(big.Rat)); err != nil {
 		return nil, err
 	}
-	return json.Marshal(r)
+	// The exact encoding also participates in the permanent completion receipt.
+	return json.Marshal(r, json.Deterministic(true))
 }
 
 // Settlement records rounded postings separately from the exact charge.

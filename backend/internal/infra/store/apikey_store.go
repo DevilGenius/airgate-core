@@ -10,7 +10,6 @@ import (
 	entapikey "github.com/DevilGenius/airgate-core/ent/apikey"
 	entgroup "github.com/DevilGenius/airgate-core/ent/group"
 	"github.com/DevilGenius/airgate-core/ent/predicate"
-	entusagelog "github.com/DevilGenius/airgate-core/ent/usagelog"
 	entuser "github.com/DevilGenius/airgate-core/ent/user"
 	appapikey "github.com/DevilGenius/airgate-core/internal/app/apikey"
 	"github.com/DevilGenius/airgate-core/internal/billing"
@@ -29,7 +28,7 @@ func NewAPIKeyStore(db *ent.Client) *APIKeyStore {
 // ListByUser 查询当前用户 API Key 列表。
 func (s *APIKeyStore) ListByUser(ctx context.Context, userID int, filter appapikey.ListFilter) ([]appapikey.Key, int64, error) {
 	query := s.db.APIKey.Query().
-		Where(entapikey.HasUserWith(entuser.IDEQ(userID))).
+		Where(entapikey.DeletedAtIsNil(), entapikey.HasUserWith(entuser.IDEQ(userID))).
 		WithUser().
 		WithGroup()
 
@@ -58,7 +57,7 @@ func (s *APIKeyStore) ListByUser(ctx context.Context, userID int, filter appapik
 
 // ListAdmin 查询全局 API Key 列表。
 func (s *APIKeyStore) ListAdmin(ctx context.Context, filter appapikey.ListFilter) ([]appapikey.Key, int64, error) {
-	query := s.db.APIKey.Query().WithUser().WithGroup()
+	query := s.db.APIKey.Query().Where(entapikey.DeletedAtIsNil()).WithUser().WithGroup()
 	if filter.UserID != nil && *filter.UserID > 0 {
 		query.Where(entapikey.HasUserWith(entuser.IDEQ(*filter.UserID)))
 	}
@@ -175,6 +174,7 @@ func (s *APIKeyStore) UpdateAdmin(ctx context.Context, id int, mutation appapike
 // ResetUsageAdmin 管理员重置 API Key 累计用量。
 func (s *APIKeyStore) ResetUsageAdmin(ctx context.Context, id int) (appapikey.Key, error) {
 	if err := s.db.APIKey.UpdateOneID(id).
+		Where(entapikey.DeletedAtIsNil()).
 		SetUsedQuota(0).
 		SetUsedQuotaActual(0).
 		SetBalanceAlertNotified(false).
@@ -193,29 +193,20 @@ func (s *APIKeyStore) DeleteOwned(ctx context.Context, userID, id int) (appapike
 	if err != nil {
 		return appapikey.Key{}, err
 	}
-	deleted := mapAPIKey(item)
-
-	tx, err := s.db.Tx(ctx)
+	// Keep the owner, ID, usage edges and counters for already admitted requests.
+	// Retire both secrets and release the custom key hash in the same update.
+	err = s.db.APIKey.UpdateOneID(id).
+		Where(entapikey.DeletedAtIsNil(), entapikey.HasUserWith(entuser.IDEQ(userID)), entapikey.KeyHashEQ(item.KeyHash)).
+		SetDeletedAt(time.Now()).SetStatus(entapikey.StatusDisabled).
+		SetKeyHash("deleted:" + strconv.Itoa(id)).ClearKeyEncrypted().
+		SetBalanceAlertEnabled(false).SetBalanceAlertEmail("").Exec(ctx)
+	if ent.IsNotFound(err) {
+		return appapikey.Key{}, appapikey.ErrKeyNotFound
+	}
 	if err != nil {
 		return appapikey.Key{}, err
 	}
-	defer func() {
-		_ = tx.Rollback()
-	}()
-
-	if err := tx.UsageLog.Update().
-		Where(entusagelog.HasAPIKeyWith(entapikey.IDEQ(id))).
-		ClearAPIKey().
-		Exec(ctx); err != nil {
-		return appapikey.Key{}, err
-	}
-	if err := tx.APIKey.DeleteOneID(id).Exec(ctx); err != nil {
-		return appapikey.Key{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return appapikey.Key{}, err
-	}
-	return deleted, nil
+	return mapAPIKey(item), nil
 }
 
 // FindOwned 查询当前用户的 API Key。
@@ -229,7 +220,7 @@ func (s *APIKeyStore) FindOwned(ctx context.Context, userID, id int) (appapikey.
 
 func (s *APIKeyStore) findOwnedAPIKeyWithEdges(ctx context.Context, userID, id int) (*ent.APIKey, error) {
 	item, err := s.db.APIKey.Query().
-		Where(entapikey.IDEQ(id), entapikey.HasUserWith(entuser.IDEQ(userID))).
+		Where(entapikey.IDEQ(id), entapikey.DeletedAtIsNil(), entapikey.HasUserWith(entuser.IDEQ(userID))).
 		WithUser().
 		WithGroup().
 		Only(ctx)
@@ -251,7 +242,10 @@ func (s *APIKeyStore) updateByID(ctx context.Context, id int, mutation appapikey
 	if current != nil && needCurrent {
 		mutation.ResetBalanceAlertNotified = shouldResetBalanceAlertNotified(current, mutation)
 	}
-	builder := s.db.APIKey.UpdateOneID(id)
+	builder := s.db.APIKey.UpdateOneID(id).Where(entapikey.DeletedAtIsNil())
+	if ownerUserID != nil {
+		builder.Where(entapikey.HasUserWith(entuser.IDEQ(*ownerUserID)))
+	}
 	applyAPIKeyMutationUpdate(builder, mutation)
 	if err := builder.Exec(ctx); err != nil {
 		if ent.IsNotFound(err) {
@@ -266,7 +260,7 @@ func (s *APIKeyStore) apiKeyForUpdate(ctx context.Context, id int, ownerUserID *
 	if ownerUserID == nil && !needCurrent {
 		return nil, nil
 	}
-	query := s.db.APIKey.Query().Where(entapikey.IDEQ(id))
+	query := s.db.APIKey.Query().Where(entapikey.IDEQ(id), entapikey.DeletedAtIsNil())
 	if ownerUserID != nil {
 		query.Where(entapikey.HasUserWith(entuser.IDEQ(*ownerUserID)))
 	}
@@ -326,7 +320,7 @@ func balanceAlertConfigChanged(current *ent.APIKey, mutation appapikey.Mutation)
 
 func (s *APIKeyStore) loadByID(ctx context.Context, id int) (appapikey.Key, error) {
 	item, err := s.db.APIKey.Query().
-		Where(entapikey.IDEQ(id)).
+		Where(entapikey.IDEQ(id), entapikey.DeletedAtIsNil()).
 		WithUser().
 		WithGroup().
 		Only(ctx)

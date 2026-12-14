@@ -66,8 +66,7 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 		}
 	}()
 	e := &o.event
-	// First-pass successes only resolve alerts. A retry or repair retains one
-	// terminal event with its attempt history, never a success trace.
+	// Keep retried, repaired or unsettled successes without retaining a raw trace.
 	switch {
 	case status == 0 || status >= 200 && status < 300:
 		if recovery, ok := o.recorder.(monitoring.RecoveryRecorder); ok && e.Report.Last.Completed {
@@ -76,13 +75,16 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 				GroupID: e.GroupID, Platform: e.Report.Platform, PluginID: e.PluginID, Model: e.Report.ExecutionModel,
 			})
 		}
-		if !e.Report.RetriedOrRepaired() {
+		if !e.PendingReconciliation && !e.Report.RetriedOrRepaired() {
 			return
 		}
 		if status == 0 {
 			status = http.StatusOK
 		}
 		e.Type, e.Severity = rm.TypeSucceeded, rm.SeverityInfo
+		if e.PendingReconciliation {
+			e.Severity = rm.SeverityWarning
+		}
 	case status == 499 || errors.Is(ctx.Err(), context.Canceled):
 		status, e.Type, e.Severity, e.ErrorCode = 499, rm.TypeCanceled, rm.SeverityInfo, "client_canceled"
 		if e.Message == "" {

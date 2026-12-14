@@ -17,6 +17,7 @@ import (
 )
 
 var ErrNoCandidate = errors.New("no execution candidate available")
+var ErrDelivery = errors.New("final response delivery failed")
 
 // Selection is Core-owned. The resolver checks credentials/authorization and
 // resolves a concrete interface; no binding or pricing identity reaches plugins.
@@ -92,8 +93,6 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	if req.RequestID == "" || req.Deadline.IsZero() || req.MaxAttempts < 1 || req.MaxAttempts > 32 || req.MaxRepairs < 0 || req.MaxRepairs >= req.MaxAttempts {
 		return result, errors.New("invalid root execution budget")
 	}
-	ctx, cancel := context.WithDeadline(ctx, req.Deadline)
-	defer cancel()
 	req.MaxAttempts = min(req.MaxAttempts, plan.Policy.MaxAttempts)
 	req.MaxRepairs = min(req.MaxRepairs, plan.Policy.MaxRepairs)
 	deadline := time.Now().Add(time.Duration(plan.Policy.TimeoutSeconds) * time.Second)
@@ -110,7 +109,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		report.Started = true
 	}
 	var delivered []string
-	completed := false
+	completed, provisional := false, false
 	defer func() {
 		persistCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer stop()
@@ -122,12 +121,15 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			}
 		}
 		if completed {
+			if report != nil {
+				report.Provisional = provisional
+			}
 			if runErr != nil {
 				runErr = errors.Join(ErrPendingSettlement, runErr)
 			}
 			if finalizer, ok := sink.(interface{ ReleaseSuccess() error }); ok {
 				if err := finalizer.ReleaseSuccess(); err != nil {
-					runErr = errors.Join(runErr, err)
+					runErr = errors.Join(ErrDelivery, err, runErr)
 				}
 			}
 		}
@@ -265,6 +267,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		// Delivery and priceability are independent. Even a completed response
 		// with no usage must be identifiable in the root usage log. Never replay it.
 		if result.Status == execution.Completed && result.Evidence == execution.Executed && err == nil {
+			provisional = provisional || (cost != nil && cost.Charge.Provisional)
 			delivered = append(delivered, record.AttemptID)
 			if finalizer, ok := sink.(interface{ Complete() error }); ok {
 				if finalErr := finalizer.Complete(); finalErr != nil {
@@ -288,6 +291,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			delivered = append(delivered, record.AttemptID)
 		}
 		if result.Status == execution.RepairRequired {
+			provisional = provisional || unmeteredRepair || (cost != nil && cost.Charge.Provisional)
 			if repairs >= req.MaxRepairs || (sink.Committed() && !selected.AllowCommittedContinuation) {
 				return result, errors.New("repair unavailable or budget exhausted")
 			}
@@ -299,7 +303,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		if !CanReplay(result, sink.Committed()) {
 			return result, fmt.Errorf("execution cannot safely replay: %s: %s", result.Failure.Class, result.Failure.Message)
 		}
-		continuing = false
+		continuing, provisional = false, false
 		delivered = nil
 		lastErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
 		// Pin one fresh OAuth attempt only after validation, settlement and

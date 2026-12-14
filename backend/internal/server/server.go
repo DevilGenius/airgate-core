@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -62,12 +63,13 @@ type Server struct {
 	events          *adminevents.Service
 	handlers        *bootstrap.HTTPHandlers
 	// Optional in-process predicate; set before serving. Must be concurrency-safe and nonblocking.
-	UpstreamFilter   func(attempt.UpstreamFacts) bool
-	routingCatalog   *catalog.Repository
-	executionJournal attempt.DurableJournal
-	reconciliation   billing.Reconciliation
-	routingRuntime   *routingbundle.Runtime
-	routingPublisher *routingbundle.Publisher
+	UpstreamFilter     func(attempt.UpstreamFacts) bool
+	routingCatalog     *catalog.Repository
+	executionJournal   attempt.DurableJournal
+	reconciliation     billing.Reconciliation
+	adjustmentFailures atomic.Uint64
+	routingRuntime     *routingbundle.Runtime
+	routingPublisher   *routingbundle.Publisher
 
 	pluginStartCancel context.CancelFunc
 }
@@ -279,6 +281,9 @@ func (s *Server) StartPlugins(ctx context.Context) {
 	pluginCtx, cancel := context.WithCancel(ctx)
 	s.pluginStartCancel = cancel
 
+	if s.executionJournal.Store != nil {
+		safego.Go("execution_journal_retention", func() { s.executionJournal.RunRetention(pluginCtx) })
+	}
 	if s.events != nil {
 		safego.Go("admin_event_service", func() { s.events.Run(pluginCtx) })
 	}

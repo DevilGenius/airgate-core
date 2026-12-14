@@ -51,6 +51,9 @@ func (s *Server) routingAdjustment(confirm bool) gin.HandlerFunc {
 			delta, err = s.reconciliation.PreviewAdjustment(c.Request.Context(), id, req.Version, base)
 		}
 		if err != nil {
+			if confirm {
+				s.adjustmentFailures.Add(1)
+			}
 			routingCatalogError(c, err)
 			return
 		}

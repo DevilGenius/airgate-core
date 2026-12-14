@@ -47,6 +47,7 @@ func (s *Server) loadAPIKeyUsageSnapshot(c *gin.Context) (*apiKeyUsageSnapshot, 
 	ak, err := s.db.APIKey.Query().
 		Where(
 			apikey.KeyHash(auth.HashAPIKey(key)),
+			apikey.DeletedAtIsNil(),
 			apikey.StatusEQ(apikey.StatusActive),
 		).
 		Only(c.Request.Context())

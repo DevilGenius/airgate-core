@@ -70,7 +70,7 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 		if req.TaskID <= 0 || req.GroupID <= 0 || s.db == nil {
 			return 403, "task key requires a bound group"
 		}
-		key, err := s.db.APIKey.Query().Where(apikey.ID(int(req.APIKeyID)), apikey.StatusEQ(apikey.StatusActive)).WithGroup().WithUser().Only(ctx)
+		key, err := s.db.APIKey.Query().Where(apikey.ID(int(req.APIKeyID)), apikey.DeletedAtIsNil(), apikey.StatusEQ(apikey.StatusActive)).WithGroup().WithUser().Only(ctx)
 		if err != nil || key.Edges.User == nil || key.Edges.User.ID != user.ID || key.Edges.Group == nil || key.Edges.Group.ID != int(req.GroupID) || key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now()) || key.QuotaUsd > 0 && key.UsedQuota >= key.QuotaUsd {
 			return 403, "invalid task key"
 		}

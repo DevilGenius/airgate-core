@@ -3,7 +3,6 @@ package attempt
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -36,6 +35,7 @@ type Posting struct {
 	State, Failure string
 	Usage          *billing.UsageRecord
 	Amounts        billing.RoutingAmounts
+	PendingDebit   string // Known, not posted. Never used to update balances.
 	Settlement     *billing.Settlement
 }
 
@@ -82,16 +82,18 @@ func (j *DurableJournal) FinishRequest(ctx context.Context, record billing.Reque
 	if len(failure) > 8192 {
 		failure = failure[:8192]
 	}
+	// Bind the receipt to both the original owner/prices and the final intent.
+	// Once the working rows expire there is no identity JSON to compare against.
 	intent, err := json.Marshal(struct {
+		Identity  jsontext.Value
 		Delivered []string
 		Completed bool
 		Failure   string
-	}{delivered, completed, failure}, json.Deterministic(true))
+	}{identity, delivered, completed, failure}, json.Deterministic(true))
 	if err != nil {
 		return err
 	}
-	hash := sha256.Sum256(intent)
-	digest := hex.EncodeToString(hash[:])
+	digest := sha256.Sum256(intent)
 	finish := func(pendingOnly bool) error {
 		usage, err := j.Store.Settle(ctx, record, identity, digest, func(history RequestHistory) (Posting, error) {
 			return projectRequest(record, j.LogContext, history, delivered, completed, failure, pendingOnly)
@@ -102,7 +104,7 @@ func (j *DurableJournal) FinishRequest(ctx context.Context, record billing.Reque
 		return err
 	}
 	// Retry only the idempotent ledger transaction, never the upstream send.
-	// A lost COMMIT reply is resolved by the locked root and the same digest.
+	// A lost COMMIT reply is resolved by the locked root or its durable receipt.
 	for range 2 {
 		err = finish(false)
 		if err == nil || !completed || errors.Is(err, ErrJournalConflict) || ctx.Err() != nil {
@@ -242,12 +244,17 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 	if pendingOnly {
 		post.Failure = "root settlement failed; reconciliation required"
 	}
-	if !pendingOnly && completed && !uncertain && selected == len(delivered) && lastCompleted {
+	if completed && !uncertain && selected == len(delivered) && lastCompleted {
 		settlement, err := priceDelivery(record, chain, delivered, provisional)
-		if err != nil {
+		if pendingOnly {
+			// Pricing errors must not prevent the usage-only fallback. Only
+			// report an unposted amount if the frozen plan could price it.
+			if err == nil && settlement != nil {
+				post.PendingDebit = settlement.Debit
+			}
+		} else if err != nil {
 			return Posting{}, err
-		}
-		if settlement != nil {
+		} else if settlement != nil {
 			post.Settlement = settlement
 			post.Amounts, err = summary.priced(chain.charge, settlement.Debit, settlement.Billed)
 			if err != nil {

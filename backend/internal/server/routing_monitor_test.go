@@ -52,6 +52,18 @@ func (s *successObserver) RecordRequestTrace(context.Context, rm.EventInput, rm.
 	return true
 }
 
+func TestNativePendingFirstPassSuccessIsVisible(t *testing.T) {
+	var recorder successObserver
+	o := (&Server{}).observeNative(rm.SourceHTTP, "POST", "/v1/responses")
+	o.recorder = &recorder
+	o.event.PendingReconciliation = true
+	o.event.Report.Append(rm.Dispatch{AttemptRef: rm.AttemptRef{ID: "first", Kind: "initial", Completed: true}})
+	o.finish(t.Context(), 0)
+	if recorder.traces != 0 || len(recorder.events) != 1 || !recorder.events[0].PendingReconciliation || recorder.events[0].Severity != rm.SeverityWarning {
+		t.Fatalf("pending success was lost: %+v", recorder)
+	}
+}
+
 func TestNativeSuccessMonitoring(t *testing.T) {
 	for _, tc := range []struct {
 		source, kind          string
