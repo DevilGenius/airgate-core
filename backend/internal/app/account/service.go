@@ -1168,16 +1168,6 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 					logger.Error("account_test_record_usage_failed", sdk.LogFieldUserID, userID, sdk.LogFieldAccountID, item.ID, sdk.LogFieldError, recordErr)
 				}
 			}
-			if policy.Enabled {
-				degraded := forwardErr != nil || outcome.Kind != sdk.OutcomeSuccess || capture.overflow || !policy.matcher.MatchString(capture.text())
-				if _, persistErr := s.updateAccount(runCtx, item.ID, UpdateInput{CognitionDegraded: &degraded}); persistErr != nil {
-					return timing, fmt.Errorf("保存降智检测结果失败: %w", persistErr)
-				}
-				timing.CognitionDegraded = &degraded
-				if s.stateWriter != nil {
-					s.stateWriter.RefreshRouteGraphAccount(runCtx, item.ID)
-				}
-			}
 			if forwardErr != nil {
 				s.recordConnectivityTestFailure(runCtx, item, modelID, "probe_execution_error", forwardErr)
 				return timing, forwardErr
@@ -1186,7 +1176,25 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 			// 这是管理员工具，失败原因要保留真实上游诊断，方便直接排查账号态 / 上游态问题。
 			if outcome.Kind == sdk.OutcomeSuccess {
 				s.resolveAccountMonitorEvents(runCtx, item.ID)
-				if timing.CognitionDegraded != nil && *timing.CognitionDegraded {
+				// 限流、上游错误和不完整的采集都不能作为降智判据。
+				if !policy.Enabled {
+					return timing, nil
+				}
+				if err := runCtx.Err(); err != nil {
+					return timing, err
+				}
+				if capture.overflow {
+					return timing, errors.New("降智检测回复超过采集上限，未修改检测结果")
+				}
+				degraded := !policy.matcher.MatchString(capture.text())
+				if _, persistErr := s.updateAccount(runCtx, item.ID, UpdateInput{CognitionDegraded: &degraded}); persistErr != nil {
+					return timing, fmt.Errorf("保存降智检测结果失败: %w", persistErr)
+				}
+				timing.CognitionDegraded = &degraded
+				if s.stateWriter != nil {
+					s.stateWriter.RefreshRouteGraphAccount(runCtx, item.ID)
+				}
+				if degraded {
 					return timing, errors.New("降智检测未命中正常回复正则，已标记降智")
 				}
 				return timing, nil

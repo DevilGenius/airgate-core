@@ -40,13 +40,13 @@ func (b *testConnectivityBilling) Record(ctx context.Context, record billing.Usa
 }
 
 func TestConnectivityUsageSettlement(t *testing.T) {
-	for _, name := range []string{"success", "degraded", "cancelled-during-settlement", "cancelled-before-usage", "no-usage", "admission-denied"} {
+	for _, name := range []string{"success", "degraded", "cancelled-after-success", "cancelled-during-settlement", "cancelled-before-usage", "no-usage", "admission-denied"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			calls := 0
 			biller := &testConnectivityBilling{}
-			if name == "cancelled-during-settlement" {
+			if name == "cancelled-during-settlement" || name == "cancelled-after-success" {
 				// Cancel only after Usage has crossed the RPC boundary.
 				biller.beforeRecord = cancel
 			}
@@ -56,7 +56,7 @@ func TestConnectivityUsageSettlement(t *testing.T) {
 			runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{
 				platform: "openai",
 				handle: func(context.Context, string, string, string, http.Header, []byte) (int, http.Header, []byte, error) {
-					if name == "degraded" {
+					if name == "degraded" || name == "cancelled-after-success" || name == "cancelled-during-settlement" {
 						return 200, nil, []byte(`{"enabled":true,"prompt":"compute","regexp":"^42$"}`), nil
 					}
 					return 200, nil, []byte(`{"enabled":false}`), nil
@@ -83,7 +83,12 @@ func TestConnectivityUsageSettlement(t *testing.T) {
 				findByID: func(context.Context, int, LoadOptions) (Account, error) {
 					return Account{ID: 11, Platform: "openai", Type: "apikey", RateMultiplier: 0.5}, nil
 				},
-				update: func(context.Context, int, UpdateInput) (Account, error) { return Account{ID: 11}, nil },
+				update: func(context.Context, int, UpdateInput) (Account, error) {
+					if name != "degraded" {
+						t.Fatal("unexpected cognition update")
+					}
+					return Account{ID: 11}, nil
+				},
 			}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, nil)
 			service.SetConnectivityTestBilling(biller)
 			plan, err := service.PrepareConnectivityTest(ctx, 11, "model-test", 7)
@@ -102,6 +107,9 @@ func TestConnectivityUsageSettlement(t *testing.T) {
 			}
 			if name == "degraded" && (err == nil || timing.CognitionDegraded == nil || !*timing.CognitionDegraded) {
 				t.Fatalf("expected cognition failure, timing=%+v err=%v", timing, err)
+			}
+			if name == "cancelled-after-success" && (!errors.Is(err, context.Canceled) || timing.CognitionDegraded != nil) {
+				t.Fatalf("cancelled probe returned a cognition result: timing=%+v err=%v", timing, err)
 			}
 			if name == "cancelled-during-settlement" || name == "cancelled-before-usage" {
 				if ctx.Err() != context.Canceled {

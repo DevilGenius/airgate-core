@@ -31,7 +31,7 @@ describe('account test result classification', () => {
   it('preserves success and rate-limit categories', () => {
     expect(accountTestResultStatus({ success: true, cognitionDegraded: false })).toBe('success');
     expect(accountTestResultStatus({ success: true })).toBe('success');
-    expect(accountTestResultStatus({ success: false, cognitionDegraded: true, error: 'HTTP 429' })).toBe('warning');
+    expect(accountTestResultStatus({ success: false, error: 'HTTP 429: usage_limit_reached: The usage limit has been reached' })).toBe('warning');
   });
   it.each([
     '上游账号当前被限流，请稍后重试',

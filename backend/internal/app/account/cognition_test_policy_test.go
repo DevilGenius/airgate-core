@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,16 +15,20 @@ import (
 
 func TestCognitionTestPolicy(t *testing.T) {
 	for _, tc := range []struct {
-		name                    string
-		enabled                 bool
-		pattern, text           string
-		wantDegraded, wantError bool
+		name                                string
+		enabled                             bool
+		pattern, text                       string
+		wantUpdate, wantDegraded, wantError bool
 	}{
-		{"normal", true, "^42$", "42", false, false},
-		{"degraded", true, "^42$", "41", true, true},
-		{"empty", true, "^42$", "", true, true},
-		{"upstream-error", true, "^42$", "42", true, true},
-		{"disabled", false, "[", "41", false, false},
+		{"normal", true, "^42$", "42", true, false, false},
+		{"degraded", true, "^42$", "41", true, true, true},
+		{"empty", true, "^42$", "", true, true, true},
+		{"rate-limit", true, "^42$", "", false, false, true},
+		{"upstream-error", true, "^42$", "42", false, false, true},
+		{"server-error", true, "^42$", "41", false, false, true},
+		{"transport-error", true, "^42$", "4", false, false, true},
+		{"overflow", true, "^42$", "42", false, false, true},
+		{"disabled", false, "[", "41", false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			updates := 0
@@ -57,7 +62,21 @@ func TestCognitionTestPolicy(t *testing.T) {
 							return execution.Result{}, err
 						}
 					}
-					if tc.name == "upstream-error" {
+					switch tc.name {
+					case "rate-limit":
+						return execution.HTTPFailure(http.StatusTooManyRequests, nil).WithUpstreamError([]byte(`{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`)), nil
+					case "server-error":
+						return execution.HTTPFailure(http.StatusBadGateway, nil), nil
+					case "transport-error":
+						return execution.Result{}, errors.New("connection reset")
+					case "overflow":
+						chunk := protocol.Output{Native: &protocol.RawChunk{Data: make([]byte, 64<<10)}}
+						for range 64 {
+							if err := sink.Emit(ctx, chunk); err != nil {
+								return execution.Result{}, err
+							}
+						}
+					case "upstream-error":
 						return execution.Result{Status: execution.Failed, Evidence: execution.Executed, Failure: &execution.Failure{Class: execution.Transient}}, nil
 					}
 					return execution.Result{Status: execution.Completed, Evidence: execution.Executed}, nil
@@ -91,12 +110,18 @@ func TestCognitionTestPolicy(t *testing.T) {
 			if (err != nil) != tc.wantError {
 				t.Fatalf("error=%v", err)
 			}
-			if tc.enabled {
-				if updates != 1 || timing.CognitionDegraded == nil {
-					t.Fatal("missing persisted result")
+			if tc.name == "rate-limit" && err.Error() != "HTTP 429: usage_limit_reached: The usage limit has been reached" {
+				t.Fatalf("lost rate limit diagnostic: %v", err)
+			}
+			if tc.name == "overflow" && err.Error() != "降智检测回复超过采集上限，未修改检测结果" {
+				t.Fatalf("unexpected overflow error: %v", err)
+			}
+			if tc.wantUpdate {
+				if updates != 1 || timing.CognitionDegraded == nil || *timing.CognitionDegraded != tc.wantDegraded {
+					t.Fatal("missing or incorrect persisted result")
 				}
 			} else if updates != 0 || timing.CognitionDegraded != nil {
-				t.Fatal("disabled test changed flag")
+				t.Fatal("inconclusive or disabled test changed flag")
 			}
 		})
 	}

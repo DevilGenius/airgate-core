@@ -31,7 +31,7 @@ export type AccountTestResultStatus = 'success' | 'warning' | 'cognition' | 'err
 export function accountTestResultStatus(result: AccountTestRunResult): AccountTestResultStatus {
   if (result.success) return 'success';
   if (isRateLimitWarning(result.error)) return 'warning';
-  // Upstream failures also set the persisted degradation flag; only a mismatch is a cognition result.
+  // Only a completed probe with a regex mismatch is a cognition failure.
   if (result.cognitionDegraded === true && result.error === '降智检测未命中正常回复正则，已标记降智') return 'cognition';
   return 'error';
 }
