@@ -382,12 +382,19 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 		t.Fatal(err)
 	}
 	change := rb.Replacement{Revision: 1, Actor: "test", Title: "updated", Payload: payload}
-	draftID, err := repo.CreateUpdateDraft(ctx, id, change)
+	draftID, err := repo.CreateUpdateDraft(ctx, id, unchanged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pub.PublishDraft(ctx, repo, draftID, 1, uuid.NewString()); err == nil {
+		t.Fatal("unchanged update draft created a revision")
+	}
+	staleID, err := repo.CreateUpdateDraft(ctx, id, change)
 	if err != nil {
 		t.Fatal(err)
 	}
 	saved, err := repo.SaveDraft(ctx, draftID, 1, "updated", payload, "editor")
-	if err != nil || saved.Revision != 1 || saved.BaseBundleID == nil || *saved.BaseBundleID != id {
+	if err != nil || saved.DraftVersion != 2 || saved.Revision != 1 || saved.BaseBundleID == nil || *saved.BaseBundleID != id {
 		t.Fatal("update draft lost its base", saved, err)
 	}
 	if head, _, err := repo.PublishedConfig(ctx, id); err != nil || head.Revision != 1 || head.Title != "Main" {
@@ -403,6 +410,15 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	}
 	if again, err := pub.PublishDraft(ctx, repo, draftID, saved.DraftVersion, op); err != nil || again != result {
 		t.Fatal("update retry lost the stable bundle ID", again, err)
+	}
+	if _, err := pub.PublishDraft(ctx, repo, staleID, 1, uuid.NewString()); err == nil {
+		t.Fatal("stale update draft replaced a newer head")
+	}
+	if draft, err := repo.Draft(ctx, staleID); err != nil || draft.Revision != 1 {
+		t.Fatal("failed publication lost the draft", draft, err)
+	}
+	if err := repo.DeleteBundle(ctx, staleID, "editor"); err != nil {
+		t.Fatal(err)
 	}
 	first, err := pub.Runtime.CaptureGroup(1, id)
 	if err != nil || first.ID() == id {

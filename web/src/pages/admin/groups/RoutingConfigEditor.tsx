@@ -9,7 +9,7 @@ import { usePlatforms } from '../../../shared/hooks/usePlatforms';
 import { emptyCatalog, formatRouting, parseCatalog, timestampConfigName } from './routingEditor';
 import { RoutingConfirmationContext, type Confirmation } from './routing/Confirmation';
 import { CatalogSidebar, useCatalogSelection } from './routing/CatalogSection';
-import { DraftsPanel, routingConfigRows } from './routing/DraftsPanel';
+import { DraftsPanel, routingConfigRows, sidebarConfigs } from './routing/DraftsPanel';
 import { firstRoutingView, RoutingWorkspace, type RoutingView } from './routing/RoutingWorkspace';
 import { catalogIssue } from './routing/imageRouting';
 import type { GroupOption, RoutingGroupList } from './routing/types';
@@ -78,8 +78,9 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const { platforms, platformName } = usePlatforms();
   const { catalog, title, text, row, savedText, baseBundleID } = document;
   const dirty = title.trim() !== (row?.title ?? '') || text !== savedText;
-  const bindingBundle = row?.state === 'published' ? row : null;
-  const published = !!bindingBundle;
+  const published = row?.state === 'published';
+  const bindingBundle = published ? row : row && row.revision > 0
+    ? index.rows.find((item) => item.id === baseBundleID && item.state === 'published') : null;
   const selected = bindingBundle && index.rows.find((item) => item.id === bindingBundle.id && item.revision === bindingBundle.revision);
   const failed = selected?.validation_status === 'failed';
   const pending = selected?.validation_status === 'pending';
@@ -94,9 +95,9 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
         const next = await loadIndex();
         if (!active) return;
         setIndex(next);
-        const first = next.rows[0];
+        const first = sidebarConfigs(next.rows)[0];
         if (first) {
-          const loaded = await loadDocument(first);
+          const loaded = await loadDocument(first.update ?? first.item);
           if (active) setDocument(loaded);
         }
       } catch (reason) {
@@ -269,13 +270,18 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   function publish(target?: RoutingDraftSummary) {
     if (busy || (target && target.state !== 'draft')) return;
-    // Publishing another row must never save, parse or replace the open editor.
+    // Never publish unrelated local changes along with a sidebar draft.
     const other = target && target.id !== row?.id ? target : null;
     if (!other && published) return;
+    const updatesOpenBundle = other && other.revision > 0 && other.base_bundle_id === bindingBundle?.id;
+    if (updatesOpenBundle && dirty) {
+      setError('请先保存或放弃当前配置的修改，再发布它的更新草稿。');
+      return;
+    }
     try {
       const value = other ? undefined : catalogForPublication();
       const name = (other ? other.title : title).trim() || '未命名配置';
-      const details = other ? `将发布服务器草稿 #${other.id}，不影响正在编辑的配置。`
+      const details = other ? `将发布服务器草稿${other.revision ? '' : ` #${other.id}`}，${updatesOpenBundle ? '发布后重新加载当前配置' : '不影响正在编辑的配置'}。`
         : `${dirty || !row ? '先保存到服务器，再发布。' : ''}${value?.requests.length ? `将发布 ${value.requests.length} 个请求名。` : '此配置没有请求名，发布后不会公开任何模型。'}`;
       const draft = other ?? row;
       const impact = draft && draft.revision > 0 && draft.base_bundle_id
@@ -299,6 +305,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
           setIndex((prev) => ({ ...prev, rows: prev.rows
             .filter((item) => item.id !== saved.id || item.id === id)
             .map((item) => item.id === id ? { ...item, ...head, validation_status: undefined, validation_error: undefined } : item) }));
+          if (updatesOpenBundle) install(await loadDocument({ ...other, ...head }));
           setNotice(`配置 #${id} 已发布`);
           await refresh();
         }),
@@ -330,13 +337,22 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
       return;
     }
     if (!target || index.bindings.some((item) => item.bundle_id === target.id)) return;
+    const original = target.state === 'draft' && target.revision > 0
+      ? index.rows.find((item) => item.id === target.base_bundle_id && item.state === 'published') : undefined;
     setConfirmation({
-      title: '删除配置？', message: `删除配置 #${target.id}「${target.title || '未命名配置'}」后，它将不再显示或可供绑定，历史审计数据保留。`, confirmLabel: '删除配置',
+      title: original ? '放弃草稿？' : '删除配置？',
+      message: original ? `仅删除配置 #${original.id}「${original.title}」的更新草稿，已发布版本和分组绑定不变。`
+        : `删除配置 #${target.id}「${target.title || '未命名配置'}」后，它将不再显示或可供绑定，历史审计数据保留。`,
+      confirmLabel: original ? '放弃草稿' : '删除配置',
       onConfirm: () => void run(async () => {
         await routingApi.removeBundle(target.id);
-        if (current) install(makeDocument());
-        setIndex((prev) => ({ ...prev, rows: prev.rows.filter((item) => item.id !== target.id) }));
-        setNotice(`配置 #${target.id} 已删除`);
+        const rows = index.rows.filter((item) => item.id !== target.id);
+        setIndex((prev) => ({ ...prev, rows }));
+        if (current) {
+          const next = original && sidebarConfigs(rows).find(({ item }) => item.id === original.id);
+          install(next ? await loadDocument(next.update ?? next.item) : makeDocument());
+        }
+        setNotice(original ? '已放弃草稿' : `配置 #${target.id} 已删除`);
         await refresh();
       }),
     });
