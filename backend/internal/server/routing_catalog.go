@@ -346,6 +346,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 	routes.POST("/drafts", func(c *gin.Context) {
 		var req struct {
 			BaseBundleID *int64         `json:"base_bundle_id"`
+			BaseRevision int64          `json:"base_revision"`
 			Title        string         `json:"title"`
 			Payload      jsontext.Value `json:"payload"`
 		}
@@ -354,12 +355,24 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			return
 		}
 		req.Title = strings.TrimSpace(req.Title)
-		id, err := s.routingCatalog.CreateDraft(c.Request.Context(), req.BaseBundleID, req.Title, req.Payload, routingActor(c))
+		var id int64
+		var err error
+		if req.BaseRevision != 0 {
+			if req.BaseBundleID == nil || *req.BaseBundleID <= 0 || req.BaseRevision < 0 {
+				response.BadRequest(c, "invalid base bundle or revision")
+				return
+			}
+			id, err = s.routingCatalog.CreateUpdateDraft(c.Request.Context(), *req.BaseBundleID, routingbundle.Replacement{
+				Revision: req.BaseRevision, Title: req.Title, Payload: req.Payload, Actor: routingActor(c),
+			})
+		} else {
+			id, err = s.routingCatalog.CreateDraft(c.Request.Context(), req.BaseBundleID, req.Title, req.Payload, routingActor(c))
+		}
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"id": id, "revision": 0, "draft_version": 1, "title": req.Title, "state": "draft"})
+		response.Success(c, gin.H{"id": id, "base_bundle_id": req.BaseBundleID, "revision": req.BaseRevision, "draft_version": 1, "title": req.Title, "state": "draft"})
 	})
 	routes.GET("/drafts", func(c *gin.Context) {
 		limit := 50
@@ -408,12 +421,12 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			return
 		}
 		req.Title = strings.TrimSpace(req.Title)
-		draftVersion, err := s.routingCatalog.SaveDraft(c.Request.Context(), id, req.DraftVersion, req.Title, req.Payload, routingActor(c))
+		saved, err := s.routingCatalog.SaveDraft(c.Request.Context(), id, req.DraftVersion, req.Title, req.Payload, routingActor(c))
 		if err != nil {
 			routingCatalogError(c, err)
 			return
 		}
-		response.Success(c, gin.H{"id": id, "revision": 0, "draft_version": draftVersion, "title": req.Title, "state": "draft"})
+		response.Success(c, gin.H{"id": id, "base_bundle_id": saved.BaseBundleID, "revision": saved.Revision, "draft_version": saved.DraftVersion, "title": saved.Title, "state": saved.State})
 	})
 	routes.DELETE("/bundles/:id", func(c *gin.Context) {
 		id, ok := routingID(c)

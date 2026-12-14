@@ -20,13 +20,25 @@ func New(db *sql.DB) *Repository { return &Repository{db: db} }
 
 // SaveDraft allows incomplete DSL, but never changes active or publishes an
 // event. Draft version checks are independent of the published revision.
-func (r *Repository) SaveDraft(ctx context.Context, id, draftVersion int64, title string, payload jsontext.Value, actor string) (int64, error) {
+func (r *Repository) SaveDraft(ctx context.Context, id, draftVersion int64, title string, payload jsontext.Value, actor string) (rb.Draft, error) {
 	if err := rb.ValidateDraft(title, payload, actor); err != nil {
+		return rb.Draft{}, err
+	}
+	d := rb.Draft{ID: id, Title: title, State: "draft"}
+	err := r.db.QueryRowContext(ctx, `SELECT public.routing_save_draft($1,$2,$3::jsonb,$4,$5), base_bundle_id, revision
+FROM public.routing_bundles WHERE id=$1`, id, draftVersion, string(payload), title, actor).Scan(&d.DraftVersion, &d.BaseBundleID, &d.Revision)
+	return d, err
+}
+
+// An update draft records the expected head revision. Copies instead start at
+// revision zero and publish as independent configurations.
+func (r *Repository) CreateUpdateDraft(ctx context.Context, base int64, change rb.Replacement) (int64, error) {
+	if err := rb.ValidateDraft(change.Title, change.Payload, change.Actor); err != nil {
 		return 0, err
 	}
-	var next int64
-	err := r.db.QueryRowContext(ctx, `SELECT public.routing_save_draft($1,$2,$3::jsonb,$4,$5)`, id, draftVersion, string(payload), title, actor).Scan(&next)
-	return next, err
+	var id int64
+	err := r.db.QueryRowContext(ctx, `SELECT public.routing_stage_replacement($1,$2,$3::jsonb,$4,$5)`, base, change.Revision, string(change.Payload), change.Title, change.Actor).Scan(&id)
+	return id, err
 }
 
 func (r *Repository) CreateDraft(ctx context.Context, base *int64, title string, payload jsontext.Value, actor string) (int64, error) {

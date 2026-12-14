@@ -25,8 +25,8 @@ vi.mock('../../../shared/api/routing', () => ({ routingApi: {
   draft: vi.fn(),
   preview: vi.fn().mockResolvedValue({ candidates: [] }),
   removeBundle: vi.fn().mockResolvedValue({ id: 22, deleted: true }),
-  create: vi.fn(async (_base: number | null, title: string) => ({ id: 30, title, revision: 0, draft_version: 1, state: 'draft' })),
-  save: vi.fn(async ({ id, title, draft_version }: RoutingDraft) => ({ id, title, revision: 0, draft_version: draft_version! + 1, state: 'draft' })),
+  create: vi.fn(async (base_bundle_id: number | null, title: string, _payload: unknown, revision = 0) => ({ id: 30, base_bundle_id, title, revision, draft_version: 1, state: 'draft' })),
+  save: vi.fn(async ({ id, title, base_bundle_id, revision, draft_version }: RoutingDraft) => ({ id, title, base_bundle_id, revision, draft_version: draft_version! + 1, state: 'draft' })),
   publish: vi.fn().mockResolvedValue({ state: 'published', bundle_id: 30, event_id: 1, revision: 1 }),
   replace: vi.fn(),
   saveBindings: vi.fn(),
@@ -77,7 +77,7 @@ describe('routing editor steps', () => {
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(title).toHaveValue('Local edit');
-    expect(screen.getByRole('button', { name: '发布更新' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '保存到服务器' })).toBeEnabled();
   });
 
   it('requires HeroUI confirmation before deleting a configuration', async () => {
@@ -189,7 +189,8 @@ describe('routing editor steps', () => {
     } else {
       expect(screen.getByRole('button', { name: '删除配置 #22' })).toBeEnabled();
     }
-    expect(screen.queryByRole('button', { name: '保存到服务器' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存到服务器' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '发布更新' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '发布' })).not.toBeInTheDocument();
   });
   it('returns to each authoring step and preserves JSON changes', async () => {
@@ -733,7 +734,7 @@ describe('routing editor steps', () => {
       await screen.findByRole('button', { name: /Original bundle.*#22/, pressed: true });
       fireEvent.click(step('实际模型'));
       fireEvent.change(screen.getByRole('textbox', { name: /^显示名称/ }), { target: { value: 'Temporary model' } });
-      expect(screen.getByText('发布后将同步更新所有已绑定分组')).toBeInTheDocument();
+      expect(screen.getByText('保存为草稿，不影响已绑定分组')).toBeInTheDocument();
       expect(routingApi.create).not.toHaveBeenCalled();
       expect(routingApi.save).not.toHaveBeenCalled();
       expect(storageWrite).not.toHaveBeenCalled();
@@ -751,19 +752,22 @@ describe('routing editor steps', () => {
     }
   });
 
-  it('replaces the selected configuration in place, retaining edits on conflict and creating only on copy', async () => {
-    const original = publishedConfig(22, 'Original bundle');
-    const updated = { ...original, title: 'Next version', revision: 4 };
-    vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [original], next_before: 0 });
-    vi.mocked(routingApi.bindings).mockResolvedValueOnce({ items: [{ group_id: 1, bundle_id: 22, revision: 1 }] });
-    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...original, revision: 3 });
-    vi.mocked(routingApi.replace).mockClear().mockRejectedValueOnce(new Error('save failed')).mockResolvedValueOnce(updated);
-    vi.mocked(routingApi.create).mockClear();
+  it('saves an update draft without publishing until sidebar confirmation, then retains the bound ID', async () => {
+    const original = { ...publishedConfig(22, 'Original bundle'), revision: 3 };
+    const updated = { ...original, title: 'Final version', revision: 4 };
+    vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [original], next_before: 0 })
+      .mockResolvedValueOnce({ items: [updated], next_before: 0 });
+    const bindings = { items: [{ group_id: 1, bundle_id: 22, revision: 1 }] };
+    vi.mocked(routingApi.bindings).mockResolvedValueOnce(bindings).mockResolvedValueOnce(bindings);
+    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ catalog: emptyCatalog(), ...original });
+    vi.mocked(routingApi.replace).mockClear();
+    vi.mocked(routingApi.publish).mockClear().mockResolvedValueOnce({ state: 'published', bundle_id: 22, revision: 4, event_id: 2 });
+    vi.mocked(routingApi.create).mockClear().mockRejectedValueOnce(new Error('save failed'));
     vi.mocked(routingApi.save).mockClear();
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await screen.findByRole('button', { name: /Original bundle.*#22/, pressed: true });
     const name = screen.getByRole('textbox', { name: '配置名称' });
-    const save = screen.getByRole('button', { name: '发布更新' });
+    const save = screen.getByRole('button', { name: '保存到服务器' });
     expect(save).toBeDisabled();
     fireEvent.change(name, { target: { value: 'Next version' } });
     expect(screen.getByRole('button', { name: '放弃修改' })).toBeEnabled();
@@ -771,18 +775,29 @@ describe('routing editor steps', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('save failed');
     expect(name).toHaveValue('Next version');
     fireEvent.click(save);
-    const updatedTag = await within(name.closest('header')!).findByRole('status');
-    expect(updatedTag).toHaveTextContent('配置 #22 已更新');
-    expect(screen.queryByText(/分组绑定保持不变/)).not.toBeInTheDocument();
-    expect(routingApi.replace).toHaveBeenLastCalledWith(expect.objectContaining({ id: 22, revision: 3, title: 'Next version' }), expect.any(Object));
-    await screen.findByRole('button', { name: /Next version.*#22/, pressed: true });
-    expect(within(screen.getByRole('complementary', { name: '配置和草稿' })).getByText('修订 4')).toBeInTheDocument();
-    expect(routingApi.create).not.toHaveBeenCalled();
-    expect(routingApi.save).not.toHaveBeenCalled();
+    await screen.findByText('草稿已保存');
+    expect(routingApi.create).toHaveBeenLastCalledWith(22, 'Next version', expect.any(Object), 3);
+    expect(screen.getByText('修订 3')).toBeInTheDocument();
+    expect(screen.getByText('更新配置 #22 · 基于修订 3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Original bundle.*#22.*1 个分组/ })).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: 'Final version' } });
+    fireEvent.click(save);
+    await screen.findByText('草稿已保存');
+    expect(routingApi.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 30, draft_version: 1 }), expect.any(Object));
+    expect(routingApi.replace).not.toHaveBeenCalled();
+    expect(routingApi.publish).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '发布「Final version」 #30' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('将更新配置 #22');
+    fireEvent.click(screen.getByRole('button', { name: '确认发布' }));
+    await screen.findByRole('button', { name: /Final version.*#22/, pressed: true });
+    expect(routingApi.publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 30, draft_version: 2 }), expect.any(String));
+    expect(screen.getByText('修订 4')).toBeInTheDocument();
+    vi.mocked(routingApi.create).mockClear();
+    vi.mocked(routingApi.save).mockClear();
     fireEvent.click(screen.getByRole('button', { name: '复制为草稿 #22' }));
     await waitFor(() => expect(screen.getByRole('button', { name: '保存到服务器' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '保存到服务器' }));
-    await waitFor(() => expect(routingApi.create).toHaveBeenCalledExactlyOnceWith(22, 'Next version 副本', expect.any(Object)));
+    await waitFor(() => expect(routingApi.create).toHaveBeenCalledExactlyOnceWith(22, 'Final version 副本', expect.any(Object)));
     expect(routingApi.save).not.toHaveBeenCalled();
     expect(await screen.findByText('未发布')).toBeInTheDocument();
   });
@@ -819,7 +834,8 @@ describe('routing editor steps', () => {
     vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 18, name: 'Max' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
     vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [bundle], next_before: 0 });
     vi.mocked(routingApi.bundle).mockResolvedValueOnce({ ...bundle, catalog });
-    vi.mocked(routingApi.replace).mockClear().mockResolvedValueOnce({ ...bundle, revision: 2 });
+    vi.mocked(routingApi.create).mockClear();
+    vi.mocked(routingApi.save).mockClear();
     vi.mocked(routingApi.preview).mockClear();
     render(<RoutingConfigEditor onClose={vi.fn()} />);
     await screen.findByRole('button', { name: /Image routes.*#17/, pressed: true });
@@ -831,9 +847,11 @@ describe('routing editor steps', () => {
     const price = screen.getByRole('textbox', { name: '输出图片单价' });
     expect(price).toHaveValue('');
     fireEvent.change(price, { target: { value: '0.04' } });
-    fireEvent.click(screen.getByRole('button', { name: '发布更新' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存到服务器' }));
+    await screen.findByText('草稿已保存');
+    fireEvent.click(screen.getByRole('button', { name: '发布「Image routes」 #30' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/顺位 1.*Images/);
-    expect(routingApi.replace).not.toHaveBeenCalled();
+    expect(routingApi.save).not.toHaveBeenCalled();
     fireEvent.click(step('线路编排'));
     fireEvent.click(screen.getByRole('button', { name: '使用图片协议' }));
     fireEvent.click(screen.getByRole('button', { name: '高级设置' }));
@@ -844,9 +862,9 @@ describe('routing editor steps', () => {
     await selectOption(user, screen.getByRole('button', { name: /入站协议$/ }), '图片编辑');
     await waitFor(() => expect(routingApi.preview).toHaveBeenLastCalledWith(0, expect.any(Object), 18, request.key,
       '/v1/images/edits', '', expect.any(AbortSignal)));
-    fireEvent.click(screen.getByRole('button', { name: '发布更新' }));
-    await waitFor(() => expect(routingApi.replace).toHaveBeenCalledOnce());
-    const saved = vi.mocked(routingApi.replace).mock.calls[0]![1];
+    fireEvent.click(screen.getByRole('button', { name: '保存到服务器' }));
+    await waitFor(() => expect(routingApi.save).toHaveBeenCalledOnce());
+    const saved = vi.mocked(routingApi.save).mock.calls[0]![1];
     expect(saved.models[0]?.pricing).toEqual({ currency: 'USD', meter_scheme: 'openai.images.outputs', meter_scheme_version: 1,
       rates: [{ dimension: 'output_images', amount: '0.04', per: '1' }] });
     expect(saved.requests[0]).toMatchObject({ key: request.key, price_model: model.key });
@@ -1028,7 +1046,9 @@ it('guides an empty request to step two before previewing or applying it', async
   const name = screen.getByRole('textbox', { name: '请求名' });
   fireEvent.change(name, { target: { value: 'gpt-5.6' } });
   fireEvent.blur(name);
-  fireEvent.click(screen.getByRole('button', { name: '发布更新' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存到服务器' }));
+  await screen.findByText('草稿已保存');
+  fireEvent.click(screen.getByRole('button', { name: '发布「Routing」 #30' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('请求模型「gpt-5.6」尚未配置线路');
   expect(routingApi.replace).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '预览此请求' }));

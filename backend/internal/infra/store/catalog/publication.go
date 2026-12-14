@@ -19,10 +19,14 @@ FROM public.routing_bundles WHERE id=$1 AND state='published' AND deleted_at IS 
 	return a, err
 }
 
-func (r *Repository) PriorPublication(ctx context.Context, operationID string) (rb.PublishResult, bool, error) {
+func (r *Repository) PriorPublication(ctx context.Context, draftID int64, operationID string) (rb.PublishResult, bool, error) {
 	var p rb.PublishResult
-	err := r.db.QueryRowContext(ctx, `SELECT e.bundle_id,b.revision,e.event_id FROM public.routing_outbox e
-JOIN public.routing_bundles b ON b.id=e.bundle_id WHERE e.operation_id=$1::uuid AND e.event_kind='published'`, operationID).Scan(&p.BundleID, &p.Revision, &p.EventID)
+	var versionID int64
+	err := r.db.QueryRowContext(ctx, `SELECT e.bundle_id,CASE WHEN b.active_version_id IS NULL THEN b.base_bundle_id ELSE b.id END,b.revision,e.event_id FROM public.routing_outbox e
+JOIN public.routing_bundles b ON b.id=e.bundle_id WHERE e.operation_id=$1::uuid AND e.event_kind='published'`, operationID).Scan(&versionID, &p.BundleID, &p.Revision, &p.EventID)
+	if err == nil && versionID != draftID {
+		return rb.PublishResult{}, false, &rb.DraftError{Err: errors.New("operation_id reused for another bundle")}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, false, nil
 	}
@@ -44,17 +48,15 @@ WHERE c.id=$1 AND c.deleted_at IS NULL AND b.revision=$2 AND b.title=$3`, id, re
 }
 
 // The normalized source, validation receipt, head swap and outbox event share
-// one transaction. A rejected candidate never becomes visible, even as a draft.
+// one transaction. A failed publication leaves any saved draft editable.
 func (r *Repository) CommitPublication(ctx context.Context, p rb.Publication, prepare func(rb.Catalog) (rb.StoredArtifact, error)) (int64, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	id := p.BundleID
-	var replaceID *int64
+	id := p.DraftID
 	if change := p.Replacement; change != nil {
-		replaceID = &p.BundleID
 		if err := tx.QueryRowContext(ctx, `SELECT public.routing_stage_replacement($1,$2,$3::jsonb,$4,$5)`, p.BundleID, change.Revision, string(change.Payload), change.Title, change.Actor).Scan(&id); err != nil {
 			return 0, err
 		}
@@ -72,6 +74,10 @@ func (r *Repository) CommitPublication(ctx context.Context, p rb.Publication, pr
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_artifact($1,$2,$3,$4,$5::jsonb,$6::jsonb)`, id, a.Compiler, a.SourceDigest, a.ArtifactDigest, string(a.Requirements), string(a.Artifact)); err != nil {
 		return 0, err
+	}
+	var replaceID *int64
+	if id != p.BundleID {
+		replaceID = &p.BundleID
 	}
 	var eventID int64
 	if err := tx.QueryRowContext(ctx, `SELECT public.routing_publish_bundle($1,$2::uuid,$3)`, id, p.OperationID, replaceID).Scan(&eventID); err != nil {

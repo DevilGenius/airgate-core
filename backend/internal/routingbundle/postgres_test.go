@@ -135,7 +135,7 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if _, err = repo.LoadPublished(ctx, id); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("draft exposed as published: %v", err)
 	}
-	if next, err := repo.SaveDraft(ctx, id, 1, "Main", raw, "editor"); err != nil || next != 2 {
+	if next, err := repo.SaveDraft(ctx, id, 1, "Main", raw, "editor"); err != nil || next.DraftVersion != 2 {
 		t.Fatal("draft version did not advance", next, err)
 	}
 	if draft, err := repo.Draft(ctx, id); err != nil || draft.Revision != 0 || draft.DraftVersion != 2 {
@@ -335,20 +335,20 @@ func testPostgresDraftRevisions(t *testing.T, db *sql.DB, repo *store.Repository
 		t.Fatal("expected unpublished copy at draft version 1", draft, err)
 	}
 	reordered := jsontext.Value(`{ "contracts": [], "requests": [], "models": [] }`)
-	if next, err := repo.SaveDraft(ctx, id, 1, "Copy", reordered, "other"); err != nil || next != 1 {
+	if next, err := repo.SaveDraft(ctx, id, 1, "Copy", reordered, "other"); err != nil || next.DraftVersion != 1 {
 		t.Fatal("equivalent JSON changed draft version", next, err)
 	}
 	var untouched bool
 	if err := db.QueryRowContext(ctx, `SELECT updated_by='creator' AND updated_at=created_at AND draft_payload=$2::jsonb FROM routing_bundles WHERE id=$1`, id, string(payload)).Scan(&untouched); err != nil || !untouched {
 		t.Fatal("no-op changed draft metadata", err)
 	}
-	if next, err := repo.SaveDraft(ctx, id, 1, "Renamed", payload, "editor"); err != nil || next != 2 {
+	if next, err := repo.SaveDraft(ctx, id, 1, "Renamed", payload, "editor"); err != nil || next.DraftVersion != 2 {
 		t.Fatal("rename did not advance once", next, err)
 	}
 	if _, err := repo.SaveDraft(ctx, id, 1, "Renamed", payload, "stale"); err == nil {
 		t.Fatal("stale writer bypassed CAS with identical content")
 	}
-	if next, err := repo.SaveDraft(ctx, id, 2, "Renamed", jsontext.Value(`{"models":[],"requests":[],"contracts":[{"key":"new"}]}`), "editor"); err != nil || next != 3 {
+	if next, err := repo.SaveDraft(ctx, id, 2, "Renamed", jsontext.Value(`{"models":[],"requests":[],"contracts":[{"key":"new"}]}`), "editor"); err != nil || next.DraftVersion != 3 {
 		t.Fatal("content change did not advance once", next, err)
 	}
 	if draft, err := repo.Draft(ctx, id); err != nil || draft.Revision != 0 || draft.DraftVersion != 3 {
@@ -382,9 +382,27 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 		t.Fatal(err)
 	}
 	change := rb.Replacement{Revision: 1, Actor: "test", Title: "updated", Payload: payload}
-	result, err := pub.ReplacePublished(ctx, repo, id, change)
+	draftID, err := repo.CreateUpdateDraft(ctx, id, change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := repo.SaveDraft(ctx, draftID, 1, "updated", payload, "editor")
+	if err != nil || saved.Revision != 1 || saved.BaseBundleID == nil || *saved.BaseBundleID != id {
+		t.Fatal("update draft lost its base", saved, err)
+	}
+	if head, _, err := repo.PublishedConfig(ctx, id); err != nil || head.Revision != 1 || head.Title != "Main" {
+		t.Fatal("saving changed the live configuration", head, err)
+	}
+	if shot, err := pub.Runtime.CaptureGroup(1, id); err != nil || shot != before {
+		t.Fatal("saving changed the live snapshot", err)
+	}
+	op := uuid.NewString()
+	result, err := pub.PublishDraft(ctx, repo, draftID, saved.DraftVersion, op)
 	if err != nil || result.BundleID != id || result.Revision != 2 || result.EventID == 0 {
 		t.Fatal(result, err)
+	}
+	if again, err := pub.PublishDraft(ctx, repo, draftID, saved.DraftVersion, op); err != nil || again != result {
+		t.Fatal("update retry lost the stable bundle ID", again, err)
 	}
 	first, err := pub.Runtime.CaptureGroup(1, id)
 	if err != nil || first.ID() == id {

@@ -251,7 +251,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
       return row;
     }
     const saved = !row ? await routingApi.create(baseBundleID, name, value)
-      : published ? await routingApi.replace({ ...row, title: name }, value)
+      : published ? await routingApi.create(row.id, name, value, row.revision)
       : await routingApi.save({ ...row, title: name }, value);
     setDocument(makeDocument(value, saved.title, saved, baseBundleID));
     if (row && row.revision === saved.revision && row.draft_version === saved.draft_version) return saved;
@@ -260,7 +260,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
       const previous = prev.rows.find((item) => item.id === saved.id);
       const summary: RoutingDraftSummary = {
         id: saved.id, title: saved.title, revision: saved.revision, draft_version: saved.draft_version, state: saved.state,
-        base_bundle_id: published ? previous?.base_bundle_id ?? null : baseBundleID, updated_at: previous?.updated_at ?? '',
+        base_bundle_id: baseBundleID, updated_at: previous?.updated_at ?? '',
       };
       return { ...prev, rows: previous ? prev.rows.map((item) => item.id === saved.id ? summary : item) : [summary, ...prev.rows] };
     });
@@ -277,8 +277,12 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
       const name = (other ? other.title : title).trim() || '未命名配置';
       const details = other ? `将发布服务器草稿 #${other.id}，不影响正在编辑的配置。`
         : `${dirty || !row ? '先保存到服务器，再发布。' : ''}${value?.requests.length ? `将发布 ${value.requests.length} 个请求名。` : '此配置没有请求名，发布后不会公开任何模型。'}`;
+      const draft = other ?? row;
+      const impact = draft && draft.revision > 0 && draft.base_bundle_id
+        ? `将更新配置 #${draft.base_bundle_id}，所有已绑定分组将同步生效。`
+        : '发布后不会自动变更分组绑定。';
       setConfirmation({
-        title: `发布「${name}」？`, message: `${details} 发布后不会自动变更分组绑定。`,
+        title: `发布「${name}」？`, message: `${details} ${impact}`,
         confirmLabel: '确认发布', variant: 'primary',
         onConfirm: () => void run(async () => {
           const saved = other ?? (dirty || !row ? await persist(value) : row);
@@ -288,12 +292,14 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
             op = { draftVersion: saved.draft_version, key: crypto.randomUUID() };
             operations.current.set(saved.id, op);
           }
-          const { revision } = await routingApi.publish(saved, op.key);
+          const { bundle_id: id, revision } = await routingApi.publish(saved, op.key);
           operations.current.delete(saved.id);
-          const head = { state: 'published', revision, draft_version: undefined };
-          if (value) setDocument(makeDocument(value, saved.title, { ...saved, ...head }, saved.id));
-          setIndex((prev) => ({ ...prev, rows: prev.rows.map((item) => item.id === saved.id ? { ...item, ...head } : item) }));
-          setNotice(`配置 #${saved.id} 已发布`);
+          const head = { id, title: saved.title, state: 'published', revision, draft_version: undefined };
+          if (value) setDocument(makeDocument(value, saved.title, head, id));
+          setIndex((prev) => ({ ...prev, rows: prev.rows
+            .filter((item) => item.id !== saved.id || item.id === id)
+            .map((item) => item.id === id ? { ...item, ...head, validation_status: undefined, validation_error: undefined } : item) }));
+          setNotice(`配置 #${id} 已发布`);
           await refresh();
         }),
       });
@@ -336,7 +342,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
     });
   }
 
-  const status = busy ? '处理中…' : published ? (dirty ? '发布后将同步更新所有已绑定分组' : validationLabel)
+  const status = busy ? '处理中…' : published ? (dirty ? '保存为草稿，不影响已绑定分组' : validationLabel)
     : dirty ? '临时草稿 · 关闭后不保留' : row ? '草稿已保存到服务器' : '新配置尚未保存';
   const statusTone = busy ? 'busy' : failed ? 'failed' : dirty ? 'dirty' : pending ? 'pending' : published ? 'published' : 'draft';
 
@@ -351,17 +357,10 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
           <p role="status" className={styles.footerStatus} data-tone={statusTone}>{status}</p>
           <div className={styles.footerActions}>
             <Button variant="ghost" isDisabled={busy} onPress={close}>关闭</Button>
-            {published ? (
-              <Button variant="primary" isDisabled={busy || !dirty} onPress={() => void run(async () => {
-                const saved = await persist(catalogForPublication());
-                setNotice(saved.revision === row?.revision ? '内容未变化' : `配置 #${saved.id} 已更新`);
-              })}>发布更新</Button>
-            ) : (
-              <Button variant="primary" isDisabled={busy || (!!row && !dirty)} onPress={() => void run(async () => {
-                const saved = await persist();
-                setNotice(saved.draft_version === row?.draft_version ? '内容未变化' : '草稿已保存');
-              })}><Save aria-hidden="true" size={16} /> 保存到服务器</Button>
-            )}
+            <Button variant="primary" isDisabled={busy || (!!row && !dirty)} onPress={() => void run(async () => {
+              const saved = await persist();
+              setNotice(saved.draft_version === row?.draft_version ? '内容未变化' : '草稿已保存');
+            })}><Save aria-hidden="true" size={16} /> 保存到服务器</Button>
           </div>
         </div>}
       >

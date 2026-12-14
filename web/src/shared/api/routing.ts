@@ -175,8 +175,8 @@ export const routingApi = {
   drafts: () => get<{ items: RoutingDraftSummary[] }>(`${base}/drafts`),
   draft: (id: number) => get<RoutingDraft>(`${base}/drafts/${id}`),
   removeBundle: (id: number) => del<{ id: number; deleted: boolean }>(`${base}/bundles/${id}`),
-  create: (baseBundle: number | null, title: string, payload: RoutingCatalog) =>
-    post<RoutingDraft>(`${base}/drafts`, { base_bundle_id: baseBundle, title, payload: { ...payload, bundle_id: 0 } }),
+  create: (baseBundle: number | null, title: string, payload: RoutingCatalog, baseRevision?: number) =>
+    post<RoutingDraft>(`${base}/drafts`, { base_bundle_id: baseBundle, base_revision: baseRevision, title, payload: { ...payload, bundle_id: 0 } }),
   save: (draft: RoutingDraft, payload: RoutingCatalog) =>
     put<RoutingDraft>(`${base}/drafts/${draft.id}`, {
       draft_version: draft.draft_version,

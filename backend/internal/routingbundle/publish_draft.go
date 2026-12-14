@@ -16,12 +16,13 @@ import (
 type DraftStore interface {
 	Draft(context.Context, int64) (Draft, error)
 	PublishedDigest(context.Context, int64, int64, string) (int64, string, error)
-	PriorPublication(context.Context, string) (PublishResult, bool, error)
+	PriorPublication(context.Context, int64, string) (PublishResult, bool, error)
 	CommitPublication(context.Context, Publication, func(Catalog) (StoredArtifact, error)) (int64, error)
 }
 
 type Publication struct {
-	BundleID, DraftVersion int64
+	BundleID, BaseRevision int64 // stable configuration, zero revision for first publication
+	DraftID, DraftVersion  int64 // saved candidate, or no ID for an inline replacement
 	OperationID            string
 	Replacement            *Replacement
 }
@@ -32,15 +33,9 @@ func (p *Publisher) PublishDraft(ctx context.Context, r DraftStore, id, draftVer
 	if _, err := uuid.Parse(operationID); err != nil {
 		return PublishResult{}, &DraftError{errors.New("invalid operation_id")}
 	}
-	prior, found, err := r.PriorPublication(ctx, operationID)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	if found {
-		if prior.BundleID != id {
-			return PublishResult{}, &DraftError{errors.New("operation_id reused for another bundle")}
-		}
-		return prior, nil
+	prior, found, err := r.PriorPublication(ctx, id, operationID)
+	if err != nil || found {
+		return prior, err
 	}
 	d, err := r.Draft(ctx, id)
 	if err != nil {
@@ -53,8 +48,22 @@ func (p *Publisher) PublishDraft(ctx context.Context, r DraftStore, id, draftVer
 	if err != nil {
 		return PublishResult{}, err
 	}
-	source.ID = id
-	return p.publish(ctx, r, source, Publication{BundleID: id, DraftVersion: draftVersion, OperationID: operationID})
+	publication := Publication{BundleID: id, DraftID: id, DraftVersion: draftVersion, OperationID: operationID}
+	if d.Revision > 0 {
+		if d.BaseBundleID == nil {
+			return PublishResult{}, &DraftError{errors.New("update draft missing base bundle")}
+		}
+		publication.BundleID, publication.BaseRevision = *d.BaseBundleID, d.Revision
+		same, err := unchangedPublication(ctx, r, publication.BundleID, d.Revision, d.Title, source)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		if same {
+			return PublishResult{}, &DraftError{errors.New("draft is identical to the published configuration")}
+		}
+	}
+	source.ID = publication.BundleID
+	return p.publish(ctx, r, source, publication)
 }
 
 type Replacement struct {
@@ -111,25 +120,27 @@ func (p *Publisher) ReplacePublished(ctx context.Context, r DraftStore, id int64
 			return PublishResult{}, err
 		}
 	}
-	// Compare with the version ID embedded in the receipt, not the stable
-	// configuration ID. An unchanged save needs no discovery, event or swap.
-	version, expected, err := r.PublishedDigest(ctx, id, change.Revision, change.Title)
+	same, err := unchangedPublication(ctx, r, id, change.Revision, change.Title, source)
 	if err != nil {
 		return PublishResult{}, err
 	}
-	if version != 0 {
-		source.ID = version
-		source.NormalizePublication()
-		actual, _, err := digest(source)
-		if err != nil {
-			return PublishResult{}, err
-		}
-		if actual == expected {
-			return PublishResult{BundleID: id, Revision: change.Revision}, nil
-		}
+	if same {
+		return PublishResult{BundleID: id, Revision: change.Revision}, nil
 	}
 	source.ID = id
-	return p.publish(ctx, r, source, Publication{BundleID: id, DraftVersion: 1, OperationID: uuid.NewString(), Replacement: &change})
+	return p.publish(ctx, r, source, Publication{BundleID: id, BaseRevision: change.Revision, DraftVersion: 1, OperationID: uuid.NewString(), Replacement: &change})
+}
+
+// Compare with the version ID embedded in the receipt, not the stable ID.
+func unchangedPublication(ctx context.Context, r DraftStore, id, revision int64, title string, source Catalog) (bool, error) {
+	version, expected, err := r.PublishedDigest(ctx, id, revision, title)
+	if err != nil || version == 0 {
+		return false, err
+	}
+	source.ID = version
+	source.NormalizePublication()
+	actual, _, err := digest(source)
+	return actual == expected, err
 }
 
 func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, publication Publication) (PublishResult, error) {
@@ -166,9 +177,5 @@ func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, p
 	if p.Runtime != nil {
 		p.Runtime.swapPublished(source.ID, snapshot)
 	}
-	revision := int64(1)
-	if change := publication.Replacement; change != nil {
-		revision = change.Revision + 1
-	}
-	return PublishResult{BundleID: source.ID, Revision: revision, EventID: eventID}, nil
+	return PublishResult{BundleID: source.ID, Revision: publication.BaseRevision + 1, EventID: eventID}, nil
 }

@@ -33,8 +33,10 @@ export function DraftsPanel({ rows, bindings, currentId, localTitle, draftTitle,
     const bound = item && counts.has(item.id);
     const removeLabel = discard ? '放弃修改' : `删除配置${suffix}`;
     const removeHint = !discard && bound ? '解除分组绑定后才可删除此配置。' : `${removeLabel}「${name}」`;
+    const origin = item?.state === 'draft' && item.revision > 0 && item.base_bundle_id
+      ? `更新配置 #${item.base_bundle_id} · 基于修订 ${item.revision}` : '未发布';
     return <div className={styles.sidebarActions}>
-      <small>{item ? item.state === 'draft' ? '未发布' : `修订 ${item.revision}` : baseBundleID ? `复制自配置 #${baseBundleID}` : '本地草稿'}</small>
+      <small>{item ? item.state === 'draft' ? origin : `修订 ${item.revision}` : baseBundleID ? `复制自配置 #${baseBundleID}` : '本地草稿'}</small>
       <span title={`复制「${name}」为草稿`}>
         <Button isIconOnly size="sm" variant="ghost" aria-label={`复制为草稿${suffix}`}
           isDisabled={busy || (!item && !dirty)} onPress={() => onCopy(item)}>
