@@ -19,8 +19,6 @@ import (
 	appproxy "github.com/DevilGenius/airgate-core/internal/app/proxy"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
-
-	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 func TestImportIgnoresEnvironmentScopedIDs(t *testing.T) {
@@ -1618,38 +1616,16 @@ func TestPersistRateLimitFromWindows(t *testing.T) {
 	writer := newStubStateWriter()
 	svc := NewService(stubRepository{}, nil, nil, writer)
 
-	accounts := map[string]any{
-		// 7d 100% + 另一个 5h 99%：取 7d 的 reset_seconds 做恢复时间
-		"42": map[string]any{
-			"windows": []any{
-				map[string]any{"key": "5h", "used_percent": 99.0, "reset_seconds": float64(300)},
-				map[string]any{"key": "7d", "used_percent": 100.0, "reset_seconds": float64(34800)}, // 9h 40m
-			},
-		},
-		// 两个窗口都 100%：取两者中较晚的 reset
-		"7": map[string]any{
-			"windows": []any{
-				map[string]any{"key": "5h", "used_percent": 100.0, "reset_seconds": float64(1200)},
-				map[string]any{"key": "7d", "used_percent": 100.0, "reset_seconds": float64(3600)},
-			},
-		},
-		// 全部 <100%：清空
-		"3": map[string]any{
-			"windows": []any{
-				map[string]any{"key": "5h", "used_percent": 42.0, "reset_seconds": float64(600)},
-			},
-		},
-		// 插件显式声明忽略限流：即使用量超过 100%，也不写 rate_limited
-		"9": map[string]any{
-			"windows": []any{
-				map[string]any{"key": "monthly", "used_percent": 180.0, "reset_seconds": float64(3600), "ignore_limit": true},
-			},
-		},
-		// 无 windows：跳过
-		"1": map[string]any{},
+	accounts := map[int][]AccountUsageWindow{
+		42: {{Key: "5h", UsedPercent: 99, ResetSeconds: 300}, {Key: "7d", UsedPercent: 100, ResetSeconds: 34800}},
+		7:  {{Key: "5h", UsedPercent: 100, ResetSeconds: 1200}, {Key: "7d", UsedPercent: 100, ResetSeconds: 3600}},
+		3:  {{Key: "5h", UsedPercent: 42, ResetSeconds: 600}},
+		9:  {{Key: "monthly", UsedPercent: 180, ResetSeconds: 3600, IgnoreLimit: true}},
+		1:  nil,
 	}
-
-	svc.usage.persistRateLimitFromWindows(t.Context(), accounts)
+	for id, windows := range accounts {
+		svc.usage.applyUsageLimits(t.Context(), Account{ID: id}, AccountUsageInfo{Windows: windows})
+	}
 
 	if got, ok := writer.rateLimited[42]; !ok || got == nil {
 		t.Fatalf("expected account 42 to be MarkRateLimited, got %+v", got)
@@ -1804,27 +1780,28 @@ func TestGetStatsUsesResolvedRangeAndRepositoryLogs(t *testing.T) {
 }
 
 func TestParseSingleAccountUsagePluginResponse(t *testing.T) {
-	info, usageErrors, ok := parseSingleAccountUsagePluginResponse(7, []byte(`{
+	probe := decodeSingleUsage(7, []byte(`{
 		"accounts":{"7":{"updated_at":"2026-06-20T00:00:00Z","windows":[{"key":"5h","label":"5h","used_percent":12,"reset_seconds":60}]}},
 		"errors":[{"id":9,"message":"ignored"}]
 	}`))
-	if !ok || len(info.Windows) != 1 || info.Windows[0].Key != "5h" || len(usageErrors) != 1 {
-		t.Fatalf("accounts response info=%+v errors=%+v ok=%v", info, usageErrors, ok)
+	if probe.err(7) != nil || len(probe.info.Windows) != 1 || probe.info.Windows[0].Key != "5h" || len(probe.failures) != 1 {
+		t.Fatalf("accounts response: %+v", probe)
 	}
 
-	_, usageErrors, ok = parseSingleAccountUsagePluginResponse(7, []byte(`{"errors":[{"id":7,"message":"bad token"}]}`))
-	if ok || len(usageErrors) != 1 || usageErrors[0].Message != "bad token" {
-		t.Fatalf("errors-only response errors=%+v ok=%v", usageErrors, ok)
+	probe = decodeSingleUsage(7, []byte(`{"errors":[{"id":7,"message":"bad token"}]}`))
+	if !errors.Is(probe.err(7), ErrUsageRefresh) || len(probe.failures) != 1 || probe.failures[0].Message != "bad token" {
+		t.Fatalf("errors-only response: %+v", probe)
 	}
 
-	info, usageErrors, ok = parseSingleAccountUsagePluginResponse(7, []byte(`{"credits":{"balance":4.5,"unlimited":true}}`))
-	if !ok || info.Credits == nil || !info.Credits.Unlimited || len(usageErrors) != 0 {
-		t.Fatalf("direct response info=%+v errors=%+v ok=%v", info, usageErrors, ok)
+	probe = decodeSingleUsage(7, []byte(`{"credits":{"balance":4.5,"unlimited":true}}`))
+	if probe.err(7) != nil || probe.info.Credits == nil || !probe.info.Credits.Unlimited || len(probe.failures) != 0 {
+		t.Fatalf("direct response: %+v", probe)
 	}
 
 	for _, body := range [][]byte{[]byte(`{bad json`), []byte(`{}`)} {
-		if info, usageErrors, ok := parseSingleAccountUsagePluginResponse(7, body); ok || len(usageErrors) != 0 || accountUsageInfoHasData(info) {
-			t.Fatalf("invalid/empty body %q parsed as info=%+v errors=%+v ok=%v", string(body), info, usageErrors, ok)
+		probe = decodeSingleUsage(7, body)
+		if !errors.Is(probe.err(7), ErrUsageRefresh) || len(probe.failures) != 0 || accountUsageInfoHasData(probe.info) {
+			t.Fatalf("invalid/empty body %q parsed as %+v", body, probe)
 		}
 	}
 }
@@ -1934,34 +1911,22 @@ func TestUsageCacheMemoryHelpers(t *testing.T) {
 	}
 }
 
-func TestUsageWindowNumberAndResetHelpers(t *testing.T) {
+func TestUsageWindowResetPrecedence(t *testing.T) {
 	now := time.Date(2026, 6, 20, 10, 0, 0, 0, time.UTC)
 	resetAt := now.Add(time.Hour).Format(time.RFC3339)
-	if got := parseWindowReset(map[string]any{"reset_at": resetAt}, now); got == nil || got.UTC().Format(time.RFC3339) != resetAt {
-		t.Fatalf("reset_at parse = %v", got)
-	}
-	if got := parseWindowReset(map[string]any{"reset_seconds": int64(30)}, now); got == nil || got.Sub(now) != 30*time.Second {
-		t.Fatalf("reset_seconds parse = %v", got)
-	}
-	if got := parseWindowReset(map[string]any{"reset_after_seconds": int32(45)}, now); got == nil || got.Sub(now) != 45*time.Second {
-		t.Fatalf("reset_after_seconds parse = %v", got)
-	}
-	if got := parseWindowReset(map[string]any{"reset_at": "bad"}, now); got != nil {
-		t.Fatalf("bad reset parse = %v", got)
-	}
-	if !usageWindowIgnoresLimit(map[string]any{"enforce_limit": false}) {
-		t.Fatal("enforce_limit=false should ignore limit")
-	}
-	for _, value := range []any{float64(1.5), float32(2.5), 3, int64(4), int32(5), protocol.JSONNumber("6.5")} {
-		if _, ok := usageNumber(value); !ok {
-			t.Fatalf("usageNumber(%T) returned !ok", value)
+	for _, tc := range []struct {
+		window AccountUsageWindow
+		want   time.Duration
+	}{
+		{AccountUsageWindow{ResetAt: resetAt, ResetSeconds: 30}, time.Hour},
+		{AccountUsageWindow{ResetAt: "bad", ResetSeconds: 30, ResetAfterSeconds: 45}, 30 * time.Second},
+		{AccountUsageWindow{ResetAfterSeconds: 45}, 45 * time.Second},
+		{AccountUsageWindow{ResetAt: "bad"}, 0},
+	} {
+		got, ok := accountUsageWindowResetAt(tc.window, now)
+		if ok != (tc.want != 0) || ok && got.Sub(now) != tc.want {
+			t.Fatalf("window %+v: got %v, %t; want %v", tc.window, got, ok, tc.want)
 		}
-	}
-	if _, ok := usageNumber("7"); ok {
-		t.Fatal("usageNumber string should not be accepted")
-	}
-	if _, ok := usageNumber(protocol.JSONNumber("bad")); ok {
-		t.Fatal("usageNumber bad json.Number should not be accepted")
 	}
 }
 

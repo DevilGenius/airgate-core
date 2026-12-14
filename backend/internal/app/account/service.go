@@ -1155,64 +1155,54 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 			if forwardErr == nil && runCtx.Err() == nil && s.stateWriter != nil {
 				s.stateWriter.ObserveExecution(runCtx, item.ID, item.Platform, item.Type, modelID, item.UpstreamIsPool, outcome.Execution)
 			}
-			// Settle confirmed consumption before cognition checks or downstream cancellation.
+			// Confirmed usage is independent of probe success and client cancellation.
 			if s.testBilling != nil && outcome.Usage != nil {
-				recordCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 10*time.Second)
-				_, recordErr := s.testBilling.Record(recordCtx, billing.UsageRecord{
+				s.recordProbeUsage(runCtx, logger, item.RateMultiplier, outcome.Usage, billing.UsageRecord{
 					UserID: userID, UserEmail: userEmail, AccountID: item.ID,
 					Platform: item.Platform, Model: modelID, Endpoint: outcome.Usage.Metadata["endpoint"],
 					Stream: true, DurationMs: time.Since(started).Milliseconds(),
-				}, outcome.Usage, plugin.ForwardUsageRates{Billing: 1, Sell: 1, Account: item.RateMultiplier})
-				cancel()
-				if recordErr != nil {
-					logger.Error("account_test_record_usage_failed", sdk.LogFieldUserID, userID, sdk.LogFieldAccountID, item.ID, sdk.LogFieldError, recordErr)
-				}
+				})
 			}
 			if forwardErr != nil {
 				s.recordConnectivityTestFailure(runCtx, item, modelID, "probe_execution_error", forwardErr)
 				return timing, forwardErr
 			}
-			// 测试路径严格判定：只有 OutcomeSuccess 算通过；任何其它 Kind 都报告失败。
-			// 这是管理员工具，失败原因要保留真实上游诊断，方便直接排查账号态 / 上游态问题。
-			if outcome.Kind == sdk.OutcomeSuccess {
-				s.resolveAccountMonitorEvents(runCtx, item.ID)
-				// 限流、上游错误和不完整的采集都不能作为降智判据。
-				if !policy.Enabled {
-					return timing, nil
-				}
-				if err := runCtx.Err(); err != nil {
-					return timing, err
-				}
-				if capture.overflow {
-					return timing, errors.New("降智检测回复超过采集上限，未修改检测结果")
-				}
-				degraded := !policy.matcher.MatchString(capture.text())
-				if _, persistErr := s.updateAccount(runCtx, item.ID, UpdateInput{CognitionDegraded: &degraded}); persistErr != nil {
-					return timing, fmt.Errorf("保存降智检测结果失败: %w", persistErr)
-				}
-				timing.CognitionDegraded = &degraded
-				if s.stateWriter != nil {
-					s.stateWriter.RefreshRouteGraphAccount(runCtx, item.ID)
-				}
-				if degraded {
-					return timing, errors.New("降智检测未命中正常回复正则，已标记降智")
-				}
+			if outcome.Kind != sdk.OutcomeSuccess {
+				return timing, s.reportProbeFailure(runCtx, item, modelID, outcome)
+			}
+			s.resolveAccountMonitorEvents(runCtx, item.ID)
+			if !policy.Enabled {
 				return timing, nil
 			}
-			f := outcome.Execution.Failure
-			if f == nil {
-				return timing, fmt.Errorf("unexpected probe result: %s", outcome.Execution.Status)
-			}
-			problem := httperrors.ParseProblem(f.HTTPStatus, outcome.Execution.UpstreamErrorBody())
-			err := errors.New(connectivityTestErrorMessage(f, problem))
-			monitorErr := err
-			if problem.Message != "" {
-				monitorErr = errors.New(problem.Message)
-			}
-			s.recordConnectivityTestFailure(runCtx, item, modelID, outcome.Kind.String(), monitorErr)
+			var err error
+			timing.CognitionDegraded, err = s.evaluateCognition(runCtx, item.ID, policy, capture)
 			return timing, err
 		},
 	}, nil
+}
+
+func (s *Service) recordProbeUsage(ctx context.Context, logger *slog.Logger, rate float64, usage *sdk.Usage, record billing.UsageRecord) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	rates := plugin.ForwardUsageRates{Billing: 1, Sell: 1, Account: rate}
+	if _, err := s.testBilling.Record(ctx, record, usage, rates); err != nil {
+		logger.Error("account_test_record_usage_failed", sdk.LogFieldUserID, record.UserID, sdk.LogFieldAccountID, record.AccountID, sdk.LogFieldError, err)
+	}
+}
+
+func (s *Service) reportProbeFailure(ctx context.Context, item Account, modelID string, outcome plugin.ProbeResult) error {
+	f := outcome.Execution.Failure
+	if f == nil {
+		return fmt.Errorf("unexpected probe result: %s", outcome.Execution.Status)
+	}
+	problem := httperrors.ParseProblem(f.HTTPStatus, outcome.Execution.UpstreamErrorBody())
+	err := errors.New(connectivityTestErrorMessage(f, problem))
+	monitorErr := err
+	if problem.Message != "" {
+		monitorErr = errors.New(problem.Message)
+	}
+	s.recordConnectivityTestFailure(ctx, item, modelID, outcome.Kind.String(), monitorErr)
+	return err
 }
 
 func connectivityTestTiming(outcome plugin.ProbeResult) ConnectivityTestTiming {
@@ -1642,44 +1632,6 @@ func shouldPersistTokenRefreshExtra(key, value string) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-// triggerUsageProbe 调用插件的 usage/probe 路径强制重探测单账号用量窗口。
-// 只更新当前账号用量和明确的限流状态；失败不影响令牌刷新。
-func (s *Service) triggerUsageProbe(ctx context.Context, inst *plugin.PluginInstance, item Account, credentials map[string]string) {
-	id := item.ID
-	if inst == nil || inst.Gateway == nil {
-		return
-	}
-	reqBody, _ := json.Marshal(map[string]any{
-		"id":          id,
-		"credentials": credentials,
-	})
-	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	status, headers, respBody, err := inst.HandleHTTPRequest(probeCtx, "POST", "usage/probe", "", nil, reqBody)
-	if err != nil || status != http.StatusOK && status != http.StatusTooManyRequests {
-		slog.Debug("account_usage_probe_failed",
-			sdk.LogFieldAccountID, id,
-			sdk.LogFieldStatus, status,
-			sdk.LogFieldError, err)
-		return
-	}
-	info, usageErrors, ok := parseUsageProbeResponse(id, status, headers, respBody)
-	if len(usageErrors) > 0 {
-		slog.Debug("account_usage_probe_reported_errors",
-			sdk.LogFieldAccountID, id,
-			"error_count", len(usageErrors))
-	}
-	if !ok {
-		return
-	}
-	if info.RateLimited {
-		s.usage.markUsageRateLimited(ctx, item, info)
-	}
-	if accountUsageInfoHasData(info) {
-		s.usage.updateAccountUsageCache(ctx, item.Platform, id, info)
 	}
 }
 

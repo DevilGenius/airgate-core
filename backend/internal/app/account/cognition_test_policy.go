@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -23,7 +24,30 @@ type cognitionTestPolicy struct {
 
 // ClearCognitionTest restores the untested state without changing other account metadata.
 func (s *Service) ClearCognitionTest(ctx context.Context, id int) error {
-	if _, err := s.updateAccount(ctx, id, UpdateInput{ClearCognitionTest: true}); err != nil {
+	return s.saveCognition(ctx, id, UpdateInput{ClearCognitionTest: true})
+}
+
+// Only a completed probe reaches this point. A nil result means that no
+// conclusion was saved; a regex mismatch is a saved, negative conclusion.
+func (s *Service) evaluateCognition(ctx context.Context, id int, policy cognitionTestPolicy, capture *cognitionResponseWriter) (*bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if capture.overflow {
+		return nil, errors.New("降智检测回复超过采集上限，未修改检测结果")
+	}
+	degraded := !policy.matcher.MatchString(capture.text())
+	if err := s.saveCognition(ctx, id, UpdateInput{CognitionDegraded: &degraded}); err != nil {
+		return nil, fmt.Errorf("保存降智检测结果失败: %w", err)
+	}
+	if degraded {
+		return &degraded, errors.New("降智检测未命中正常回复正则，已标记降智")
+	}
+	return &degraded, nil
+}
+
+func (s *Service) saveCognition(ctx context.Context, id int, update UpdateInput) error {
+	if _, err := s.updateAccount(ctx, id, update); err != nil {
 		return err
 	}
 	if s.stateWriter != nil {

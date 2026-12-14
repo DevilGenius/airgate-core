@@ -978,7 +978,7 @@
     "type_failed": "请求失败",
     "type_rejected": "执行前拒绝",
     "type_canceled": "客户端取消",
-    "request_summary": "请求监控记录 · 最近 1 小时",
+    "request_summary": "请求记录(1h)",
     "metric_requests": "记录数",
     "metric_attempts": "执行次数",
     "metric_recovered": "重试或修复后成功",

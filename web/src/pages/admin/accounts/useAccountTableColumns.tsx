@@ -1,14 +1,11 @@
 import { memo, useMemo, useRef, useSyncExternalStore, type CSSProperties, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQueryClient } from '@tanstack/react-query';
+import { useAccountUsageRefresh } from './useAccountUsageRefresh';
 import { RefreshCw, Server } from 'lucide-react';
 import { getPluginPlatformIcon, getPlatformIconVersion, onPlatformIconChange } from '../../../app/plugin-frontend-registry';
 import { useAccountMemberColumns } from './useAccountMemberColumns';
 import { AccountIdentityCell } from './AccountIdentityCell';
-import { accountsApi } from '../../../shared/api/accounts';
-import { queryKeys } from '../../../shared/queryKeys';
 import type { AccountResp } from '../../../shared/types';
-import { useToast } from '../../../shared/ui';
 import {
   AccountCapacityLiveChip,
   AccountRowActions,
@@ -61,9 +58,6 @@ type AccountUsageMetricLabels = {
   imageCountInlineLabel: string;
   imageCountTooltip: string;
   refreshUsage: string;
-  refreshUsageFailed: string;
-  refreshUsageSuccess: string;
-  refreshUsageLimited: string;
   todayAccessCount: string;
   todayStatsTooltip: string;
   userCostShort: string;
@@ -473,8 +467,7 @@ export function useAccountTableColumns({
   usageData,
 }: UseAccountTableColumnsArgs): UseAccountTableColumnsResult {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
+  const refreshUsage = useAccountUsageRefresh(platformFilter);
   const memberColumns = useAccountMemberColumns(groupID);
   // 图标注册表由整张表订阅一次，避免每个账号都挂载 PlatformIcon 的监听器。
   const platformIconVersion = useSyncExternalStore(onPlatformIconChange, getPlatformIconVersion, getPlatformIconVersion);
@@ -534,9 +527,6 @@ export function useAccountTableColumns({
     imageCountInlineLabel: t('accounts.image_count_inline_label', '图').trim(),
     imageCountTooltip: t('accounts.image_count_tooltip', '生图请求数/总请求数'),
     refreshUsage: t('accounts.refresh_usage', '点击刷新用量'),
-    refreshUsageFailed: t('accounts.refresh_usage_failed', '用量刷新失败'),
-    refreshUsageSuccess: t('accounts.refresh_usage_success', '用量刷新成功'),
-    refreshUsageLimited: t('accounts.refresh_usage_limited', '上游已限流'),
     todayAccessCount: t('accounts.today_access_count', '访问'),
     todayStatsTooltip: t('accounts.today_stats_tooltip', '今日账号消耗（本地时区自然日）'),
     userCostShort: t('accounts.user_cost_short', '消费'),
@@ -673,42 +663,12 @@ export function useAccountTableColumns({
           return <span style={ACCOUNT_USAGE_EMPTY_TEXT_STYLE}>-</span>;
         }
 
-        const handleRefreshClick = async (event: MouseEvent<HTMLElement>) => {
-          event.stopPropagation();
-          const target = event.currentTarget as HTMLElement;
-          target.style.opacity = '0.5';
-          target.style.pointerEvents = 'none';
-          try {
-            const usage = await accountsApi.usageOne(row.id, { refresh: true });
-            const limited = usage?.rate_limited === true;
-            if (usage?.error || (!limited && !usage?.windows?.length && !usage?.credits)) {
-              throw new Error(accountUsageLabels.refreshUsageFailed);
-            }
-            queryClient.setQueriesData<AccountUsageData>(
-              { queryKey: queryKeys.accountUsage(platformFilter) },
-              (current) => ({
-                ...current,
-                accounts: {
-                  ...current?.accounts,
-                  [String(row.id)]: limited
-                    ? { ...current?.accounts?.[String(row.id)], ...usage }
-                    : usage as AccountUsageInfo,
-                },
-              }),
-            );
-            await queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
-            if (limited) toast('warning', accountUsageLabels.refreshUsageLimited);
-            else toast('success', accountUsageLabels.refreshUsageSuccess);
-          } catch (err) {
-            const message = err instanceof Error && err.message ? err.message : accountUsageLabels.refreshUsageFailed;
-            toast('error', message);
-          } finally {
-            target.style.opacity = '1';
-            target.style.pointerEvents = '';
-          }
-        };
+        const refreshProps = prepared.canRefresh ? {
+          title: accountUsageLabels.refreshUsage,
+          onClick: (event: MouseEvent<HTMLElement>) => refreshUsage(event, row.id),
+        } : {};
 
-        if (prepared.missing) {
+        if (prepared.missing || !prepared.hasContent) {
           return (
             <div
               className={
@@ -716,25 +676,7 @@ export function useAccountTableColumns({
                   ? 'flex items-center gap-1 cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-[var(--ag-glass-border)]'
                   : 'flex items-center gap-1 rounded px-1 py-0.5'
               }
-              title={prepared.canRefresh ? accountUsageLabels.refreshUsage : undefined}
-              onClick={prepared.canRefresh ? handleRefreshClick : undefined}
-            >
-              <span style={ACCOUNT_USAGE_EMPTY_TEXT_STYLE}>-</span>
-              {prepared.canRefresh && <RefreshCw size={11} style={ACCOUNT_USAGE_REFRESH_ICON_STYLE} />}
-            </div>
-          );
-        }
-
-        if (!prepared.hasContent) {
-          return (
-            <div
-              className={
-                prepared.canRefresh
-                  ? 'flex items-center gap-1 cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-[var(--ag-glass-border)]'
-                  : 'flex items-center gap-1 rounded px-1 py-0.5'
-              }
-              title={prepared.canRefresh ? accountUsageLabels.refreshUsage : undefined}
-              onClick={prepared.canRefresh ? handleRefreshClick : undefined}
+              {...refreshProps}
             >
               <span style={ACCOUNT_USAGE_EMPTY_TEXT_STYLE}>-</span>
               {prepared.canRefresh && <RefreshCw size={11} style={ACCOUNT_USAGE_REFRESH_ICON_STYLE} />}
@@ -752,8 +694,7 @@ export function useAccountTableColumns({
                 : 'ag-account-usage-cell'
             }
             style={ACCOUNT_USAGE_CELL_STYLE}
-            title={prepared.canRefresh ? accountUsageLabels.refreshUsage : undefined}
-            onClick={prepared.canRefresh ? handleRefreshClick : undefined}
+            {...refreshProps}
           >
             <div className={hasTodayMetricChips ? 'ag-account-usage-layout' : 'ag-account-usage-layout ag-account-usage-layout--centered'}>
               <div className={prepared.windowsClassName}>
@@ -898,14 +839,12 @@ export function useAccountTableColumns({
     onStatsAccount,
     onTestAccount,
     onToggleScheduling,
-    platformFilter,
+    refreshUsage,
     platformName,
     platformIconVersion,
     platformsKey,
-    queryClient,
     memberColumns,
     t,
-    toast,
   ]);
 
   return useMemo(() => ({ columns, rowMetaById }), [columns, rowMetaById]);

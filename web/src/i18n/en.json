@@ -979,7 +979,7 @@
     "type_failed": "Failed",
     "type_rejected": "Rejected before execution",
     "type_canceled": "Client canceled",
-    "request_summary": "Request events · Last hour",
+    "request_summary": "Request records (1h)",
     "metric_requests": "Events",
     "metric_attempts": "Attempts",
     "metric_recovered": "Retry/repair successes",

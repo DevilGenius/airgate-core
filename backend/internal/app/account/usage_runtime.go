@@ -5,16 +5,14 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
-
-	"github.com/DevilGenius/airgate-sdk/protocol"
 
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
@@ -48,11 +46,6 @@ func (s *accountUsageCache) InvalidateUsageCache(platform string) {
 		return
 	}
 	s.deleteUsageCacheKeysForPlatform(platform)
-}
-
-type accountUsageRequest struct {
-	ID          int               `json:"id"`
-	Credentials map[string]string `json:"credentials"`
 }
 
 // GetAccountUsage 查询当前页账号的用量视图。
@@ -114,63 +107,39 @@ func (s *accountUsageService) GetSingleAccountUsage(ctx context.Context, id int,
 	if refresh && item.Type == "apikey" {
 		return nil, ErrUsageRefreshUnsupported
 	}
-	key := strconv.Itoa(item.ID)
-	accountUsage := map[string]any{}
-	// A manual refresh must never substitute a cached view or today's local
-	// counters for a failed upstream probe. Ordinary reads remain best effort.
-	var hasCachedInfo bool
+	// Only ordinary reads can use the cache or fall back to local counters.
+	var info AccountUsageInfo
+	var cached bool
 	if !refresh {
-		if info, ok := s.getUsageInfoForAccount(ctx, item.ID); ok {
-			hasCachedInfo = true
-			accountUsage = accountUsageInfoToMap(info)
+		info, cached = s.getUsageInfoForAccount(ctx, item.ID)
+	}
+	if !cached && item.Type != "apikey" {
+		info, err = s.probeSingleUsage(ctx, item, refresh)
+		if err != nil && refresh {
+			return nil, err
 		}
 	}
-
-	if item.Type != "apikey" && !hasCachedInfo {
-		info, usageErrors, probeErr := s.fetchSingleAccountUsageDedup(ctx, item, refresh)
-		s.handleSingleAccountUsageErrors(ctx, item, usageErrors)
-		if probeErr != nil && refresh {
-			return nil, probeErr
-		}
-		if probeErr == nil {
-			accountUsage = accountUsageInfoToMap(info)
-			if accountUsageInfoHasData(info) {
-				s.updateAccountUsageCache(ctx, item.Platform, item.ID, info)
-			}
-			if info.RateLimited {
-				accountUsage["rate_limited"] = true
-				s.markUsageRateLimited(ctx, item, info)
-			} else if item.State != "disabled" {
-				s.persistRateLimitFromWindows(ctx, map[string]any{key: accountUsage})
-			}
-		}
+	view := accountUsageInfoToMap(info)
+	if info.RateLimited {
+		view["rate_limited"] = true
 	}
-
-	result := map[string]any{key: accountUsage}
-	s.enrichTodayStats(ctx, result)
-	if accountMap, ok := result[key].(map[string]any); ok {
-		return accountMap, nil
-	}
-	return map[string]any{}, nil
+	s.enrichTodayStats(ctx, map[string]any{strconv.Itoa(item.ID): view})
+	return view, nil
 }
 
 func (s *accountUsageService) fetchUpstreamUsageForAccounts(ctx context.Context, accounts []Account) (map[string]AccountUsageInfo, error) {
 	merged := make(map[string]AccountUsageInfo)
-	for _, item := range accounts {
-		if isRefreshableUsageAccount(item) && item.ID > 0 {
-			merged[strconv.Itoa(item.ID)] = AccountUsageInfo{}
-		}
-	}
-	if s.plugins == nil || len(accounts) == 0 {
-		return merged, nil
-	}
-
 	accountsByPlatform := make(map[string][]Account)
 	for _, item := range accounts {
-		if item.Platform == "" || !isRefreshableUsageAccount(item) {
+		if !isRefreshableUsageAccount(item) {
 			continue
 		}
-		accountsByPlatform[item.Platform] = append(accountsByPlatform[item.Platform], item)
+		if item.ID > 0 {
+			merged[strconv.Itoa(item.ID)] = AccountUsageInfo{}
+		}
+		if s.plugins != nil && item.Platform != "" {
+			accountsByPlatform[item.Platform] = append(accountsByPlatform[item.Platform], item)
+		}
 	}
 
 	for platform, platformAccounts := range accountsByPlatform {
@@ -188,16 +157,7 @@ func (s *accountUsageService) fetchUpstreamUsageForAccounts(ctx context.Context,
 				Credentials: accountMaintenanceCredentials(item),
 			})
 		}
-		if len(reqList) == 0 {
-			continue
-		}
-
-		for start := 0; start < len(reqList); start += usageAccountsProbeBatchSize {
-			end := start + usageAccountsProbeBatchSize
-			if end > len(reqList) {
-				end = len(reqList)
-			}
-			batch := reqList[start:end]
+		for batch := range slices.Chunk(reqList, usageAccountsProbeBatchSize) {
 			body, _ := json.Marshal(batch)
 			startedAt := time.Now()
 			status, _, respBody, err := inst.HandleHTTPRequest(ctx, "POST", "usage/accounts", "", nil, body)
@@ -224,44 +184,7 @@ func (s *accountUsageService) fetchUpstreamUsageForAccounts(ctx context.Context,
 				continue
 			}
 
-			for _, failure := range result.Errors {
-				if usageErrorStatus(failure.Message) == http.StatusTooManyRequests {
-					if result.Accounts == nil {
-						result.Accounts = make(map[string]AccountUsageInfo)
-					}
-					key := strconv.Itoa(failure.ID)
-					info := result.Accounts[key]
-					info.RateLimited = true
-					result.Accounts[key] = info
-				}
-			}
-			activeAccounts := make(map[string]any, len(result.Accounts))
-			for key, value := range result.Accounts {
-				item, ok := allowedIDs[key]
-				if !ok {
-					continue
-				}
-				info := normalizeAccountUsageInfo(value)
-				merged[key] = info
-				if info.RateLimited {
-					s.markUsageRateLimited(ctx, *item, info)
-					continue
-				}
-				// A cached batch snapshot must not clear a newer 429.
-				if item.State == "disabled" || item.State == "rate_limited" && item.StateUntil != nil && item.StateUntil.After(s.now()) {
-					continue
-				}
-				activeAccounts[key] = accountUsageInfoToMap(info)
-			}
-			s.persistRateLimitFromWindows(ctx, activeAccounts)
-
-			for _, failure := range result.Errors {
-				item := allowedIDs[strconv.Itoa(failure.ID)]
-				if item == nil || item.UpstreamIsPool || item.State == "disabled" || usageErrorStatus(failure.Message) == http.StatusTooManyRequests {
-					continue
-				}
-				s.markAccountUsageError(ctx, item.ID, failure.Message)
-			}
+			s.applyUsageBatch(ctx, allowedIDs, result, merged)
 		}
 		if ctx.Err() != nil {
 			break
@@ -271,115 +194,40 @@ func (s *accountUsageService) fetchUpstreamUsageForAccounts(ctx context.Context,
 	return merged, nil
 }
 
-// Concurrent single-account reads share one probe. A batch already holding
-// the account reservation is not a completed manual refresh.
-func (s *accountUsageService) fetchSingleAccountUsageDedup(ctx context.Context, item Account, force bool) (AccountUsageInfo, []accountUsageError, error) {
-	type result struct {
-		info        AccountUsageInfo
-		usageErrors []accountUsageError
-	}
-	key := "single:" + usageCachePlatformKey(item.Platform) + ":" + strconv.Itoa(item.ID)
-	v, probeErr, _ := s.probeFlight.Do(key, func() (any, error) {
-		if len(s.reserveUsageProbes([]int{item.ID}, force)) == 0 {
-			return result{}, ErrUsageRefreshing
-		}
-		success := false
-		defer func() { s.finishUsageProbe(item.ID, success) }()
-		queryCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		info, usageErrors, ok := s.fetchSingleAccountUsage(queryCtx, item)
-		// A limit without windows is a successful probe. Keep the missing-data
-		// retry delay so automatic page polling cannot hammer the account.
-		success = ok && accountUsageInfoHasData(info)
-		if !ok {
-			for _, failure := range usageErrors {
-				if failure.ID != item.ID {
-					continue
-				}
-				if status := usageErrorStatus(failure.Message); status != 0 {
-					return result{usageErrors: usageErrors}, fmt.Errorf("%w (HTTP %d)", ErrUsageRefresh, status)
-				}
-			}
-			return result{usageErrors: usageErrors}, ErrUsageRefresh
-		}
-		return result{info: info, usageErrors: usageErrors}, nil
-	})
-	if err := ctx.Err(); err != nil {
-		return AccountUsageInfo{}, nil, err
-	}
-	res := v.(result)
-	return res.info, res.usageErrors, probeErr
-}
-
-func (s *accountUsageService) fetchSingleAccountUsage(ctx context.Context, item Account) (AccountUsageInfo, []accountUsageError, bool) {
-	if s.plugins == nil {
-		return AccountUsageInfo{}, nil, false
-	}
-	inst := s.plugins.GetPluginByPlatform(item.Platform)
-	if inst == nil || inst.Gateway == nil {
-		return AccountUsageInfo{}, nil, false
-	}
-
-	req := accountUsageRequest{
-		ID:          item.ID,
-		Credentials: accountMaintenanceCredentials(item),
-	}
-	body, err := json.Marshal(req)
-	if err != nil {
-		return AccountUsageInfo{}, nil, false
-	}
-
-	status, headers, respBody, err := inst.HandleHTTPRequest(ctx, "POST", "usage/probe", "", nil, body)
-	if err == nil && (status == http.StatusOK || status == http.StatusTooManyRequests) {
-		return parseUsageProbeResponse(item.ID, status, headers, respBody)
-	}
-	// Fall back only for plugins without a single-account endpoint. A failed
-	// probe must not immediately be sent again via the batch endpoint.
-	if err != nil || (status != http.StatusNotFound && status != http.StatusMethodNotAllowed && status != http.StatusNotImplemented) {
-		return AccountUsageInfo{}, nil, false
-	}
-
-	body, err = json.Marshal([]accountUsageRequest{req})
-	if err != nil {
-		return AccountUsageInfo{}, nil, false
-	}
-	status, headers, respBody, err = inst.HandleHTTPRequest(ctx, "POST", "usage/accounts", "", nil, body)
-	if err != nil {
-		return AccountUsageInfo{}, nil, false
-	}
-	return parseUsageProbeResponse(item.ID, status, headers, respBody)
-}
-
-func parseSingleAccountUsagePluginResponse(id int, body []byte) (AccountUsageInfo, []accountUsageError, bool) {
-	var resp struct {
-		accountUsagePluginResponse
-		AccountUsageInfo
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return AccountUsageInfo{}, nil, false
-	}
-	if message := strings.TrimSpace(resp.Error); message != "" {
-		resp.Errors = append(resp.Errors, accountUsageError{ID: id, Message: message})
-	}
-	info := resp.AccountUsageInfo
-	if resp.Accounts != nil {
-		info = resp.Accounts[strconv.Itoa(id)]
-	}
-	for _, failure := range resp.Errors {
-		if failure.ID != id {
+// Fold account-specific 429s into their observations before evaluating any
+// windows. Apply credential errors last, as they take precedence over recovery.
+func (s *accountUsageService) applyUsageBatch(ctx context.Context, allowed map[string]*Account, batch accountUsagePluginResponse, merged map[string]AccountUsageInfo) {
+	for _, failure := range batch.Errors {
+		if usageErrorStatus(failure.Message) != http.StatusTooManyRequests {
 			continue
 		}
-		if usageErrorStatus(failure.Message) != http.StatusTooManyRequests {
-			return AccountUsageInfo{}, resp.Errors, false
+		if batch.Accounts == nil {
+			batch.Accounts = make(map[string]AccountUsageInfo)
 		}
+		key := strconv.Itoa(failure.ID)
+		info := batch.Accounts[key]
 		info.RateLimited = true
+		batch.Accounts[key] = info
 	}
-	info = normalizeAccountUsageInfo(info)
-	if info.RateLimited {
-		return info, nil, true
+	for key, value := range batch.Accounts {
+		item := allowed[key]
+		if item == nil {
+			continue
+		}
+		info := normalizeAccountUsageInfo(value)
+		merged[key] = info
+		// Batch snapshots can predate an active cooldown.
+		if !info.RateLimited && item.State == "rate_limited" && item.StateUntil != nil && item.StateUntil.After(s.now()) {
+			continue
+		}
+		s.applyUsageLimits(ctx, *item, info)
 	}
-	return info, resp.Errors, accountUsageInfoHasData(info)
+	for _, failure := range batch.Errors {
+		item := allowed[strconv.Itoa(failure.ID)]
+		if item != nil && !item.UpstreamIsPool && item.State != "disabled" {
+			s.markAccountUsageError(ctx, item.ID, failure.Message)
+		}
+	}
 }
 
 // Only expose the status code, never raw plugin diagnostics or credentials.
@@ -433,7 +281,7 @@ func (s *accountUsageService) markAccountUsageError(ctx context.Context, account
 
 // updateAccountUsageCache 把单账号最新探测结果写入单账号缓存。
 func (s *accountUsageService) updateAccountUsageCache(ctx context.Context, platform string, accountID int, info AccountUsageInfo) {
-	if accountID <= 0 {
+	if accountID <= 0 || !accountUsageInfoHasData(info) {
 		return
 	}
 	now := s.now()
@@ -667,10 +515,6 @@ func (s *accountUsageCache) getUsageInfoForAccount(ctx context.Context, accountI
 	now := s.now()
 	info, ok := payload.cacheInfo(now)
 	if !ok {
-		_ = s.rdb.Del(ctx, accountcache.UsageKey(accountID)).Err()
-		return AccountUsageInfo{}, false
-	}
-	if !accountUsageInfoHasData(info) {
 		_ = s.rdb.Del(ctx, accountcache.UsageKey(accountID)).Err()
 		return AccountUsageInfo{}, false
 	}
@@ -911,112 +755,6 @@ func (s *accountUsageService) runUsageCacheRefreshAccountIDsLoop(platform string
 	slog.Debug("account_usage_cache_refresh_failed",
 		sdk.LogFieldPlatform, platform,
 		sdk.LogFieldError, err)
-}
-
-// persistRateLimitFromWindows 扫描每个账号的 windows，把"有窗口已 100%"的情况
-// 当作限流态通过状态机写入（与真实 429 走同一入口）。
-// 插件可在 window 上返回 ignore_limit=true，表示该窗口仅用于展示，不参与调度限流。
-//
-//   - 任意窗口 used_percent >= 100 → MarkRateLimited 到所有已满窗口中最晚的 reset_at
-//   - 所有窗口 < 100%              → ClearRateLimited，账号回到 active
-func (s *accountUsageService) persistRateLimitFromWindows(ctx context.Context, accounts map[string]any) {
-	if s.stateWriter == nil {
-		return
-	}
-	now := time.Now()
-	for key, raw := range accounts {
-		accountMap, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		windowsRaw, ok := accountMap["windows"].([]any)
-		if !ok {
-			continue
-		}
-		id, err := strconv.Atoi(key)
-		if err != nil {
-			continue
-		}
-		var latestReset *time.Time
-		anyMaxed := false
-		for _, w := range windowsRaw {
-			wm, ok := w.(map[string]any)
-			if !ok {
-				continue
-			}
-			if usageWindowIgnoresLimit(wm) {
-				continue
-			}
-			pct, _ := usageNumber(wm["used_percent"])
-			if pct < 100 {
-				continue
-			}
-			anyMaxed = true
-			reset := parseWindowReset(wm, now)
-			if reset == nil {
-				continue
-			}
-			if latestReset == nil || reset.After(*latestReset) {
-				latestReset = reset
-			}
-		}
-
-		switch {
-		case anyMaxed && latestReset != nil:
-			s.stateWriter.MarkRateLimited(ctx, id, *latestReset, "quota window saturated")
-		case !anyMaxed:
-			s.stateWriter.ClearRateLimited(ctx, id)
-		}
-	}
-}
-
-func usageWindowIgnoresLimit(w map[string]any) bool {
-	if ignore, ok := w["ignore_limit"].(bool); ok && ignore {
-		return true
-	}
-	if enforce, ok := w["enforce_limit"].(bool); ok && !enforce {
-		return true
-	}
-	return false
-}
-
-// parseWindowReset 从 window map 解析 reset 时间。
-// 优先使用绝对时间 reset_at（RFC3339），回退到相对秒数 reset_seconds。
-func parseWindowReset(w map[string]any, now time.Time) *time.Time {
-	if s, ok := w["reset_at"].(string); ok && s != "" {
-		if t, err := time.Parse(time.RFC3339, s); err == nil {
-			return &t
-		}
-	}
-	if secs, ok := usageNumber(w["reset_seconds"]); ok && secs > 0 {
-		t := now.Add(time.Duration(secs) * time.Second)
-		return &t
-	}
-	if secs, ok := usageNumber(w["reset_after_seconds"]); ok && secs > 0 {
-		t := now.Add(time.Duration(secs) * time.Second)
-		return &t
-	}
-	return nil
-}
-
-func usageNumber(value any) (float64, bool) {
-	switch v := value.(type) {
-	case float64:
-		return v, true
-	case float32:
-		return float64(v), true
-	case int:
-		return float64(v), true
-	case int64:
-		return float64(v), true
-	case int32:
-		return float64(v), true
-	case protocol.JSONNumber:
-		n, err := v.Float64()
-		return n, err == nil
-	default:
-		return 0, false
-	}
 }
 
 // cloneMergedShallow 浅克隆 map[accountID]accountMap 两层结构。

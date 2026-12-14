@@ -542,9 +542,9 @@ func TestUsageProbeThroughGatewayBatchAndFallback(t *testing.T) {
 		t.Fatalf("usage/accounts body = %s", string(seenBodies[0]))
 	}
 
-	info, usageErrors, ok := service.usage.fetchSingleAccountUsage(t.Context(), Account{ID: 4, Platform: "openai", Type: "oauth"})
-	if ok || len(usageErrors) != 1 || info.Credits != nil {
-		t.Fatalf("fetchSingleAccountUsage probe-only errors info=%+v errors=%+v ok=%v", info, usageErrors, ok)
+	probe := service.usage.fetchSingleAccountUsage(t.Context(), Account{ID: 4, Platform: "openai", Type: "oauth"})
+	if !errors.Is(probe.err(4), ErrUsageRefresh) || len(probe.failures) != 1 || probe.info.Credits != nil {
+		t.Fatalf("unexpected probe-only error result: %+v", probe)
 	}
 
 	runtime.cleanup()
@@ -559,9 +559,9 @@ func TestUsageProbeThroughGatewayBatchAndFallback(t *testing.T) {
 	})
 	defer runtime.cleanup()
 	service = NewService(stubRepository{}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, nil)
-	info, usageErrors, ok = service.usage.fetchSingleAccountUsage(t.Context(), Account{ID: 4, Platform: "openai", Type: "oauth"})
-	if !ok || len(usageErrors) != 0 || info.Credits == nil || info.Credits.Balance != 8 {
-		t.Fatalf("fetchSingleAccountUsage fallback info=%+v errors=%+v ok=%v", info, usageErrors, ok)
+	probe = service.usage.fetchSingleAccountUsage(t.Context(), Account{ID: 4, Platform: "openai", Type: "oauth"})
+	if probe.err(4) != nil || len(probe.failures) != 0 || probe.info.Credits == nil || probe.info.Credits.Balance != 8 {
+		t.Fatalf("unexpected batch fallback result: %+v", probe)
 	}
 }
 
