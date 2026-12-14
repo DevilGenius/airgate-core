@@ -1558,7 +1558,7 @@ func (s *Service) refreshToken(ctx context.Context, item Account, probeUsage boo
 		// 顺手触发一次用量强制重探测：账号令牌刷新只负责刷订阅信息（plan_type / 过期时间），
 		// 不动用量窗口缓存。用户点"刷新"时如果账号从没探测过，还是看不到 5h/7d 进度条。
 		// 主动调一次 usage/probe 并写入该账号缓存；失败不阻断主流程。
-		s.triggerUsageProbe(ctx, inst, item.Platform, item.ID, accountMaintenanceCredentials(Account{
+		s.triggerUsageProbe(ctx, inst, item, accountMaintenanceCredentials(Account{
 			Credentials: credentials,
 			Proxy:       probeProxy,
 		}))
@@ -1646,8 +1646,9 @@ func shouldPersistTokenRefreshExtra(key, value string) bool {
 }
 
 // triggerUsageProbe 调用插件的 usage/probe 路径强制重探测单账号用量窗口。
-// 只更新当前账号缓存；失败只记日志，不影响调用方。
-func (s *Service) triggerUsageProbe(ctx context.Context, inst *plugin.PluginInstance, platform string, id int, credentials map[string]string) {
+// 只更新当前账号用量和明确的限流状态；失败不影响令牌刷新。
+func (s *Service) triggerUsageProbe(ctx context.Context, inst *plugin.PluginInstance, item Account, credentials map[string]string) {
+	id := item.ID
 	if inst == nil || inst.Gateway == nil {
 		return
 	}
@@ -1657,15 +1658,15 @@ func (s *Service) triggerUsageProbe(ctx context.Context, inst *plugin.PluginInst
 	})
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	status, _, respBody, err := inst.HandleHTTPRequest(probeCtx, "POST", "usage/probe", "", nil, reqBody)
-	if err != nil || status != http.StatusOK {
+	status, headers, respBody, err := inst.HandleHTTPRequest(probeCtx, "POST", "usage/probe", "", nil, reqBody)
+	if err != nil || status != http.StatusOK && status != http.StatusTooManyRequests {
 		slog.Debug("account_usage_probe_failed",
 			sdk.LogFieldAccountID, id,
 			sdk.LogFieldStatus, status,
 			sdk.LogFieldError, err)
 		return
 	}
-	info, usageErrors, ok := parseSingleAccountUsagePluginResponse(id, respBody)
+	info, usageErrors, ok := parseUsageProbeResponse(id, status, headers, respBody)
 	if len(usageErrors) > 0 {
 		slog.Debug("account_usage_probe_reported_errors",
 			sdk.LogFieldAccountID, id,
@@ -1674,7 +1675,12 @@ func (s *Service) triggerUsageProbe(ctx context.Context, inst *plugin.PluginInst
 	if !ok {
 		return
 	}
-	s.usage.updateAccountUsageCache(ctx, platform, id, info)
+	if info.RateLimited {
+		s.usage.markUsageRateLimited(ctx, item, info)
+	}
+	if accountUsageInfoHasData(info) {
+		s.usage.updateAccountUsageCache(ctx, item.Platform, id, info)
+	}
 }
 
 // GetStats 获取单个账号统计。

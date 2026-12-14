@@ -294,6 +294,51 @@ describe('useAccountTableColumns usage refresh', () => {
     expect(client.getQueryData<AccountUsageData>(usageKey)?.accounts?.['1']?.windows?.[0]?.used_percent).toBe(75);
   });
 
+  it.each([true, false])('warns on a confirmed rate limit and refreshes account state (fresh windows: %s)', async (fresh) => {
+    const client = new QueryClient();
+    const key = queryKeys.accountUsage('openai', '1');
+    const previous = { accounts: { '1': { windows: [{ key: '5h', label: '5h', used_percent: 10 }] } } };
+    client.setQueryData(key, previous);
+    client.setQueryData(queryKeys.accounts(), []);
+    mocks.usageOne.mockResolvedValueOnce({ rate_limited: true, ...(fresh ? { windows: [{ key: '5h', label: '5h', used_percent: 100 }] } : {}) });
+    render(
+      <QueryClientProvider client={client}>
+        <Harness usageData={previous} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTitle('点击刷新用量'));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('warning', '上游已限流'));
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData<AccountUsageData>(key)?.accounts?.['1']?.windows?.[0]?.used_percent).toBe(fresh ? 100 : 10);
+    expect(client.getQueryState(queryKeys.accounts())?.isInvalidated).toBe(true);
+  });
+
+  it.each([
+    ['empty response', {}],
+    ['today stats only', { today_stats: { requests: 7 } }],
+    ['timestamp only', { updated_at: '2026-06-20T10:00:00Z', windows: [] }],
+    ['error with stale data', { error: 'HTTP 503', credits: { balance: 99 } }],
+    ['rejected request', new Error('用量刷新失败 (HTTP 503)')],
+  ] as const)('keeps previous usage and reports failure on %s', async (_, result) => {
+    const client = new QueryClient();
+    const key = queryKeys.accountUsage('openai', '1');
+    const previous = { accounts: { '1': { windows: [{ key: '5h', label: '5h', used_percent: 10 }] } } };
+    client.setQueryData(key, previous);
+    if (result instanceof Error) mocks.usageOne.mockRejectedValueOnce(result);
+    else mocks.usageOne.mockResolvedValueOnce(result);
+    render(
+      <QueryClientProvider client={client}>
+        <Harness usageData={previous} />
+      </QueryClientProvider>,
+    );
+    const button = screen.getByTitle('点击刷新用量');
+    fireEvent.click(button);
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('error', result instanceof Error ? result.message : '用量刷新失败'));
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(key)).toEqual(previous);
+    expect(button.style.pointerEvents).toBe('');
+  });
+
   it('shows daily 5h and 7d growth without the probe timestamp', () => {
     const now = new Date();
     const pad = (part: number) => String(part).padStart(2, '0');

@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -18,7 +19,10 @@ func TestGetSingleAccountUsageSkipsAPIKeyProbe(t *testing.T) {
 		},
 	}, nil, nil, nil)
 
-	got, err := service.GetSingleAccountUsage(t.Context(), 42, true)
+	if _, err := service.GetSingleAccountUsage(t.Context(), 42, true); !errors.Is(err, ErrUsageRefreshUnsupported) {
+		t.Fatalf("unexpected manual API key probe result: %v", err)
+	}
+	got, err := service.GetSingleAccountUsage(t.Context(), 42, false)
 	if err != nil {
 		t.Fatalf("GetSingleAccountUsage() error = %v", err)
 	}
@@ -27,10 +31,20 @@ func TestGetSingleAccountUsageSkipsAPIKeyProbe(t *testing.T) {
 	}
 }
 
-func TestFetchSingleAccountUsageDedupReturnsFalseWithoutPluginCatalog(t *testing.T) {
-	service := NewService(stubRepository{}, nil, nil, nil)
-	info, usageErrors, ok := service.usage.fetchSingleAccountUsageDedup(t.Context(), Account{ID: 7, Platform: "custom"}, false)
-	if ok || len(usageErrors) != 0 || len(info.Windows) != 0 || info.Credits != nil {
-		t.Fatalf("dedup result info=%+v errors=%+v ok=%v", info, usageErrors, ok)
+func TestManualUsageRefreshDoesNotReportBusyOrUnavailableAsSuccess(t *testing.T) {
+	service := NewService(stubRepository{
+		findByID: func(context.Context, int, LoadOptions) (Account, error) {
+			return Account{ID: 7, Platform: "custom", Type: "oauth"}, nil
+		},
+	}, nil, nil, nil)
+	if got, err := service.GetSingleAccountUsage(t.Context(), 7, true); !errors.Is(err, ErrUsageRefresh) || got != nil {
+		t.Fatalf("unavailable plugin returned data=%v err=%v", got, err)
+	}
+	if len(service.usage.reserveUsageProbes([]int{7}, true)) != 1 {
+		t.Fatal("failed to reserve background probe")
+	}
+	defer service.usage.finishUsageProbe(7, false)
+	if got, err := service.GetSingleAccountUsage(t.Context(), 7, true); !errors.Is(err, ErrUsageRefreshing) || got != nil {
+		t.Fatalf("busy probe returned data=%v err=%v", got, err)
 	}
 }

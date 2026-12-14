@@ -359,8 +359,133 @@ func TestUsageProbeRetryDelayKeepsOriginalForbiddenHandling(t *testing.T) {
 	if _, err := service.GetSingleAccountUsage(t.Context(), item.ID, false); err != nil || calls.Load() != 2 {
 		t.Fatal("expected one retry after expiry", calls.Load(), err)
 	}
-	if _, err := service.GetSingleAccountUsage(t.Context(), item.ID, true); err != nil || calls.Load() != 3 {
-		t.Fatal("manual retry must send once", calls.Load(), err)
+	if _, err := service.GetSingleAccountUsage(t.Context(), item.ID, true); !errors.Is(err, ErrUsageRefresh) || !strings.Contains(err.Error(), "HTTP 403") || calls.Load() != 3 {
+		t.Fatal("manual retry must send once and surface the failure", calls.Load(), err)
+	}
+}
+
+func TestManualUsageRefreshRejectsFailedProbesWithoutReplacingCache(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"plugin failure", 500, `{"error":"internal"}`},
+		{"empty", 200, `{}`},
+		{"timestamp only", 200, `{"updated_at":"2026-06-20T10:00:00Z","windows":[]}`},
+		{"missing usage", 200, `{"error":"no rate_limits event"}`},
+		{"server error with data", 200, `{"error":"HTTP 503: sensitive details","credits":{"balance":99}}`},
+		{"batch error with data", 200, `{"accounts":{"7":{"credits":{"balance":99}}},"errors":[{"id":7,"message":"HTTP 502: sensitive details"}]}`},
+		{"empty batch entry", 200, `{"accounts":{"7":{}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{platform: "openai",
+				handle: func(context.Context, string, string, string, http.Header, []byte) (int, http.Header, []byte, error) {
+					calls.Add(1)
+					return tc.status, nil, []byte(tc.body), nil
+				},
+			})
+			defer runtime.cleanup()
+			writer := newStubStateWriter()
+			service := NewService(stubRepository{findByID: func(context.Context, int, LoadOptions) (Account, error) {
+				return Account{ID: 7, Platform: "openai", Type: "oauth", State: "active"}, nil
+			}}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, writer)
+			service.usage.updateAccountUsageCache(t.Context(), "openai", 7, AccountUsageInfo{Credits: &AccountUsageCredits{Balance: 8}})
+			got, err := service.GetSingleAccountUsage(t.Context(), 7, true)
+			if !errors.Is(err, ErrUsageRefresh) || got != nil || strings.Contains(err.Error(), "sensitive") {
+				t.Fatalf("manual refresh returned data=%v err=%v", got, err)
+			}
+			if tc.name == "server error with data" && !strings.Contains(err.Error(), "HTTP 503") {
+				t.Fatal(err)
+			}
+			cached, err := service.GetSingleAccountUsage(t.Context(), 7, false)
+			if err != nil || cached["credits"].(map[string]any)["balance"] != float64(8) || calls.Load() != 1 {
+				t.Fatalf("cached=%v err=%v calls=%d", cached, err, calls.Load())
+			}
+			if len(writer.disabled)+len(writer.degraded) != 0 {
+				t.Fatal("non-credential failure changed account state")
+			}
+		})
+	}
+}
+
+func TestManualUsageRateLimitIsSuccessfulObservation(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	later := now.Add(time.Hour)
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body       string
+		wantDelay  time.Duration
+		wantWindow bool
+	}{
+		{"direct HTTP", 429, `{"error":{"type":"usage_limit_reached"}}`, 90 * time.Second, false},
+		{"plugin error", 200, `{"error":"HTTP 429: usage_limit_reached"}`, time.Minute, false},
+		{"batch error", 200, `{"errors":[{"id":7,"message":"HTTP 429"}]}`, time.Minute, false},
+		{"partial window", 200, `{"rate_limited":true,"retry_after_seconds":300,"windows":[{"key":"5h","used_percent":14}]}`, 5 * time.Minute, true},
+		{"full window", 200, `{"rate_limited":true,"retry_after_seconds":30,"windows":[{"key":"5h","used_percent":100,"reset_after_seconds":600}]}`, 10 * time.Minute, true},
+		{"longer cooldown", 200, `{"rate_limited":true}`, time.Hour, false},
+		{"disabled", 200, `{"rate_limited":true}`, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{platform: "openai",
+				handle: func(context.Context, string, string, string, http.Header, []byte) (int, http.Header, []byte, error) {
+					return tc.status, http.Header{"Retry-After": {"90"}}, []byte(tc.body), nil
+				},
+			})
+			defer runtime.cleanup()
+			writer := newStubStateWriter()
+			item := Account{ID: 7, Platform: "openai", Type: "oauth", State: "active"}
+			if tc.name == "longer cooldown" {
+				item.State, item.StateUntil = "rate_limited", &later
+			}
+			if tc.name == "disabled" {
+				item.State = "disabled"
+			}
+			service := NewService(stubRepository{findByID: func(context.Context, int, LoadOptions) (Account, error) {
+				return item, nil
+			}}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, writer)
+			service.now = func() time.Time { return now }
+			service.usage.updateAccountUsageCache(t.Context(), "openai", 7, AccountUsageInfo{Credits: &AccountUsageCredits{Balance: 8}})
+			got, err := service.GetSingleAccountUsage(t.Context(), 7, true)
+			if err != nil || got["rate_limited"] != true || (got["windows"] != nil) != tc.wantWindow {
+				t.Fatal(got, err)
+			}
+			if writer.cleared[7] || len(writer.disabled)+len(writer.degraded) != 0 {
+				t.Fatal("429 cleared or disabled the account")
+			}
+			until := writer.rateLimited[7]
+			if tc.wantDelay == 0 && until != nil || tc.wantDelay != 0 && (until == nil || !until.Equal(now.Add(tc.wantDelay))) {
+				t.Fatalf("cooldown until %v, want delay %v", until, tc.wantDelay)
+			}
+			cached, ok := service.usage.getUsageInfoForAccount(t.Context(), 7)
+			if !ok || cached.RateLimited || cached.RetryAfterSeconds != 0 || !tc.wantWindow && (cached.Credits == nil || cached.Credits.Balance != 8) || (len(cached.Windows) > 0) != tc.wantWindow {
+				t.Fatalf("unexpected cache: %+v", cached)
+			}
+		})
+	}
+}
+
+func TestBatchUsageLimitOverridesPartialAndCachedWindows(t *testing.T) {
+	runtime := newAccountGatewayRuntime(t, &accountFakeGatewayPlugin{platform: "openai",
+		handle: func(context.Context, string, string, string, http.Header, []byte) (int, http.Header, []byte, error) {
+			return 200, nil, []byte(`{"accounts":{"1":{"rate_limited":true,"retry_after_seconds":120},"2":{"windows":[{"key":"5h","used_percent":5}]},"3":{"windows":[{"key":"5h","used_percent":30}]}},"errors":[{"id":2,"message":"HTTP 429"},{"id":99,"message":"HTTP 429"}]}`), nil
+		},
+	})
+	defer runtime.cleanup()
+	writer := newStubStateWriter()
+	service := NewService(stubRepository{}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, writer)
+	now := time.Now()
+	service.now = func() time.Time { return now }
+	until := now.Add(time.Hour)
+	_, err := service.usage.fetchUpstreamUsageForAccounts(t.Context(), []Account{
+		{ID: 1, Platform: "openai", Type: "oauth"},
+		{ID: 2, Platform: "openai", Type: "oauth"},
+		{ID: 3, Platform: "openai", Type: "oauth", State: "rate_limited", StateUntil: &until},
+	})
+	if err != nil || len(writer.rateLimited) != 2 || writer.rateLimited[1] == nil || !writer.rateLimited[1].Equal(now.Add(2*time.Minute)) || writer.rateLimited[2] == nil || len(writer.cleared) != 0 || len(writer.disabled) != 0 {
+		t.Fatalf("err=%v limited=%v cleared=%v disabled=%v", err, writer.rateLimited, writer.cleared, writer.disabled)
 	}
 }
 

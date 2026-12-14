@@ -211,7 +211,7 @@ func TestTokenRefreshLoopBranchesWithoutPlugin(t *testing.T) {
 	if _, err := service.refreshToken(t.Context(), Account{ID: 4, Platform: "openai"}, false); !errors.Is(err, ErrTokenRefreshUnsupported) {
 		t.Fatalf("refreshToken unsupported error = %v", err)
 	}
-	service.triggerUsageProbe(t.Context(), nil, "openai", 4, map[string]string{"access_token": "tok"})
+	service.triggerUsageProbe(t.Context(), nil, Account{Platform: "openai", ID: 4}, map[string]string{"access_token": "tok"})
 }
 
 func TestToggleSchedulingBranches(t *testing.T) {

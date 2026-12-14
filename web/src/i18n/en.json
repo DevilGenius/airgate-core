@@ -565,6 +565,7 @@
     "expires_at": "Expires",
     "no_proxy": "No Proxy",
     "usage_window": "Usage Window",
+    "refresh_usage_limited": "Upstream rate limit reached",
     "today": "Today",
     "today_access_count": "Req",
     "today_stats_tooltip": "Today's account usage (server local timezone)",

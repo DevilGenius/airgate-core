@@ -216,14 +216,14 @@ func (h *AccountHandler) handleError(logMessage, publicMessage string, err error
 		return 400, err.Error()
 	case errors.Is(err, appaccount.ErrAccountNotFound):
 		return 404, err.Error()
-	case errors.Is(err, appaccount.ErrAccountEmailExists):
+	case errors.Is(err, appaccount.ErrAccountEmailExists), errors.Is(err, appaccount.ErrUsageRefreshing):
 		return 409, err.Error()
 	case errors.Is(err, appproxy.ErrProxyNotFound):
 		return 400, err.Error()
 	case errors.Is(err, appproxy.ErrInvalidProxySlotRange),
 		errors.Is(err, appproxy.ErrProxyAssignmentRequiresGroup):
 		return 400, err.Error()
-	case errors.Is(err, appaccount.ErrUpstreamModels):
+	case errors.Is(err, appaccount.ErrUpstreamModels), errors.Is(err, appaccount.ErrUsageRefresh):
 		return 502, err.Error()
 	case errors.Is(err, appaccount.ErrPluginNotFound):
 		return 500, err.Error()
@@ -234,6 +234,7 @@ func (h *AccountHandler) handleError(logMessage, publicMessage string, err error
 		// 因账号状态无法处理。
 		return 422, err.Error()
 	case errors.Is(err, appaccount.ErrModelRequired),
+		errors.Is(err, appaccount.ErrUsageRefreshUnsupported),
 		errors.Is(err, appaccount.ErrTokenRefreshUnsupported),
 		errors.Is(err, appaccount.ErrInvalidDateRange),
 		errors.Is(err, appaccount.ErrInvalidState),

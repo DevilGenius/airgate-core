@@ -29,9 +29,12 @@ type AccountUsageCredits struct {
 }
 
 type AccountUsageInfo struct {
-	UpdatedAt string               `json:"updated_at,omitempty"`
-	Windows   []AccountUsageWindow `json:"windows,omitempty"`
-	Credits   *AccountUsageCredits `json:"credits,omitzero"`
+	// Probe-only state, not part of a reusable usage snapshot.
+	RateLimited       bool                 `json:"rate_limited,omitzero"`
+	RetryAfterSeconds int64                `json:"retry_after_seconds,omitzero"`
+	UpdatedAt         string               `json:"updated_at,omitempty"`
+	Windows           []AccountUsageWindow `json:"windows,omitempty"`
+	Credits           *AccountUsageCredits `json:"credits,omitzero"`
 }
 
 type accountUsageError struct {

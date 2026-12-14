@@ -63,6 +63,7 @@ type AccountUsageMetricLabels = {
   refreshUsage: string;
   refreshUsageFailed: string;
   refreshUsageSuccess: string;
+  refreshUsageLimited: string;
   todayAccessCount: string;
   todayStatsTooltip: string;
   userCostShort: string;
@@ -535,6 +536,7 @@ export function useAccountTableColumns({
     refreshUsage: t('accounts.refresh_usage', '点击刷新用量'),
     refreshUsageFailed: t('accounts.refresh_usage_failed', '用量刷新失败'),
     refreshUsageSuccess: t('accounts.refresh_usage_success', '用量刷新成功'),
+    refreshUsageLimited: t('accounts.refresh_usage_limited', '上游已限流'),
     todayAccessCount: t('accounts.today_access_count', '访问'),
     todayStatsTooltip: t('accounts.today_stats_tooltip', '今日账号消耗（本地时区自然日）'),
     userCostShort: t('accounts.user_cost_short', '消费'),
@@ -678,24 +680,32 @@ export function useAccountTableColumns({
           target.style.pointerEvents = 'none';
           try {
             const usage = await accountsApi.usageOne(row.id, { refresh: true });
+            const limited = usage?.rate_limited === true;
+            if (usage?.error || (!limited && !usage?.windows?.length && !usage?.credits)) {
+              throw new Error(accountUsageLabels.refreshUsageFailed);
+            }
             queryClient.setQueriesData<AccountUsageData>(
               { queryKey: queryKeys.accountUsage(platformFilter) },
               (current) => ({
                 ...current,
                 accounts: {
                   ...current?.accounts,
-                  [String(row.id)]: usage as AccountUsageInfo,
+                  [String(row.id)]: limited
+                    ? { ...current?.accounts?.[String(row.id)], ...usage }
+                    : usage as AccountUsageInfo,
                 },
               }),
             );
             await queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
-            toast('success', accountUsageLabels.refreshUsageSuccess);
+            if (limited) toast('warning', accountUsageLabels.refreshUsageLimited);
+            else toast('success', accountUsageLabels.refreshUsageSuccess);
           } catch (err) {
             const message = err instanceof Error && err.message ? err.message : accountUsageLabels.refreshUsageFailed;
             toast('error', message);
+          } finally {
+            target.style.opacity = '1';
+            target.style.pointerEvents = '';
           }
-          target.style.opacity = '1';
-          target.style.pointerEvents = '';
         };
 
         if (prepared.missing) {

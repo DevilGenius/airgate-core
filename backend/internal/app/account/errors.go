@@ -22,7 +22,10 @@ var (
 	// ErrPluginNotFound 未找到对应平台插件。
 	ErrPluginNotFound = errors.New("未找到对应平台插件")
 	// ErrUpstreamModels 仅向管理端公开模型查询失败及状态码，不转发上游错误正文。
-	ErrUpstreamModels = errors.New("获取上游模型列表失败")
+	ErrUpstreamModels          = errors.New("获取上游模型列表失败")
+	ErrUsageRefresh            = errors.New("用量刷新失败：未获取到有效的上游用量")
+	ErrUsageRefreshing         = errors.New("用量正在刷新，请稍后重试")
+	ErrUsageRefreshUnsupported = errors.New("该账号不支持刷新上游用量")
 	// ErrModelRequired 缺少测试模型。
 	ErrModelRequired = errors.New("请指定测试模型")
 	// ErrTokenRefreshUnsupported 当前平台不支持令牌刷新。

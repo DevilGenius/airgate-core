@@ -564,6 +564,7 @@
     "expires_at": "过期时间",
     "no_proxy": "不使用代理",
     "usage_window": "用量窗口",
+    "refresh_usage_limited": "上游已限流",
     "today": "今日",
     "today_access_count": "访问",
     "today_stats_tooltip": "今日账号消耗（服务器本地时区）",

@@ -358,6 +358,11 @@ func TestAccountAuxiliaryRoutesSuccessWithSQLite(t *testing.T) {
 	if importedAccount.Email == nil || *importedAccount.Email != "legacy.import@example.com" || importedAccount.Credentials["email"] != "legacy.import@example.com" {
 		t.Fatalf("legacy import identity = %+v", importedAccount)
 	}
+	refreshURL := "/accounts/" + intToString(importedID) + "/usage?refresh=true"
+	w = invokeHandlerForValidation(http.MethodGet, refreshURL, "", gin.Params{{Key: "id", Value: intToString(importedID)}}, nil, accountHandler.GetSingleAccountUsage)
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), appaccount.ErrUsageRefresh.Error()) {
+		t.Fatalf("manual usage refresh without a gateway: status=%d body=%s", w.Code, w.Body.String())
+	}
 	w = invokeHandlerForValidation(http.MethodDelete, "/accounts/bulk", fmt.Sprintf(`{"account_ids":[%d]}`, importedID), nil, nil, accountHandler.BulkDeleteAccounts)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 	if !strings.Contains(w.Body.String(), `"success":1`) {
