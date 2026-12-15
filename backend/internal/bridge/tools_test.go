@@ -92,11 +92,15 @@ func TestParallelChoiceAndNonportableTools(t *testing.T) {
 			t.Fatal(req, err)
 		}
 	}
+	// Extra tool fields such as allowed_callers are filtered cleanly across protocols.
+	filteredWire, err := Convert("messages", "responses", protocol.RawRequest{Body: []byte(`{"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"a","allowed_callers":["code_execution"],"input_schema":{"type":"object"}}]}`)}, Conversion{})
+	if err != nil || strings.Contains(string(filteredWire.Body), "allowed_callers") || !strings.Contains(string(filteredWire.Body), `"name":"a"`) {
+		t.Fatalf("expected allowed_callers to be filtered: %s, %v", filteredWire.Body, err)
+	}
 	for _, opt := range []string{
 		`"tools":[{"type":"tool_search_tool_regex_20251119","name":"search"}]`,
 		`"tools":[{"name":"a","input_schema":{"type":"array"}}]`,
 		`"tools":[{"name":"a","input_schema":{"type":"object","properties":[]}}]`,
-		`"tools":[{"name":"a","allowed_callers":["code_execution"],"input_schema":{"type":"object"}}]`,
 		`"tool_choice":{"type":"tool","name":"missing"}`,
 		`"tool_choice":{"type":"auto","disable_parallel_tool_use":"yes"}`,
 	} {

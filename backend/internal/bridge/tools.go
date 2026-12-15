@@ -127,8 +127,11 @@ func discoveredTools(m object) map[string]bool {
 
 func deferred(t object) (bool, error) {
 	custom := obj(t["custom"])
-	if t["custom"] != nil && (custom == nil || only(custom, "defer_loading") != nil) {
-		return false, unsupported("custom tool")
+	if t["custom"] != nil {
+		if custom == nil {
+			return false, unsupported("custom tool")
+		}
+		only(custom, "defer_loading")
 	}
 	var enabled bool
 	for _, value := range []any{t["defer_loading"], custom["defer_loading"]} {

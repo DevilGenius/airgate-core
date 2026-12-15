@@ -139,6 +139,9 @@ func (r *Response) finishResponses(final object) error {
 		if err := r.mergeText(0, full.text.String()); err != nil {
 			return err
 		}
+		if r.reasoning.Len() == 0 && full.reasoning.Len() > 0 {
+			r.appendReasoning(full.reasoning.String())
+		}
 		for _, v := range list(final["output"]) {
 			item := obj(v)
 			if item["type"] != "function_call" {
@@ -149,7 +152,7 @@ func (r *Response) finishResponses(final object) error {
 				return err
 			}
 		}
-	} else if r.text.Len() == 0 && len(r.responseTools.items) == 0 {
+	} else if r.text.Len() == 0 && r.reasoning.Len() == 0 && len(r.responseTools.items) == 0 {
 		return unsupported("empty response terminal")
 	}
 	slices.SortStableFunc(r.responseTools.items, func(a, b *responseCall) int {

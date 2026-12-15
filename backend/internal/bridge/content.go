@@ -95,20 +95,17 @@ func imageBlock(p object, in, out protocol.ID) (object, error) {
 	var uri, detail string
 	switch in {
 	case "messages":
-		if p["type"] != "image" || only(p, "type", "source") != nil {
+		if p["type"] != "image" {
 			return nil, unsupported("image")
 		}
+		only(p, "type", "source")
 		s := obj(p["source"])
 		switch str(s["type"]) {
 		case "url":
-			if only(s, "type", "url") != nil {
-				return nil, unsupported("image URL")
-			}
+			only(s, "type", "url")
 			uri = str(s["url"])
 		case "base64":
-			if only(s, "type", "media_type", "data") != nil {
-				return nil, unsupported("image data")
-			}
+			only(s, "type", "media_type", "data")
 			uri = "data:" + str(s["media_type"]) + ";base64," + str(s["data"])
 		default:
 			return nil, unsupported("image source")
@@ -116,15 +113,21 @@ func imageBlock(p object, in, out protocol.ID) (object, error) {
 	case "chat", "responses":
 		u := p
 		if in == "chat" {
-			u = obj(p["image_url"])
-			if p["type"] != "image_url" || only(p, "type", "image_url") != nil || only(u, "url", "detail") != nil {
+			if p["type"] != "image_url" {
 				return nil, unsupported("image_url")
 			}
+			only(p, "type", "image_url")
+			u = obj(p["image_url"])
+			if u == nil {
+				return nil, unsupported("image_url")
+			}
+			only(u, "url", "detail")
 			uri = str(u["url"])
 		} else {
-			if p["type"] != "input_image" || only(p, "type", "image_url", "detail") != nil {
+			if p["type"] != "input_image" {
 				return nil, unsupported("input_image")
 			}
+			only(p, "type", "image_url", "detail")
 			uri = str(p["image_url"])
 		}
 		if u["detail"] != nil {
@@ -168,9 +171,10 @@ func imageBlock(p object, in, out protocol.ID) (object, error) {
 }
 
 func referenceText(p object) (string, error) {
-	if str(p["tool_name"]) == "" || only(p, "type", "tool_name") != nil {
+	if str(p["tool_name"]) == "" {
 		return "", unsupported("tool reference")
 	}
+	only(p, "type", "tool_name")
 	data, _ := json.Marshal(p, json.Deterministic(true))
 	return string(data), nil
 }
@@ -203,8 +207,9 @@ func resultContent(result any, failed bool, in, out protocol.ID) (any, error) {
 		p := obj(v)
 		switch p["type"] {
 		case "text", "input_text":
+			only(p, "type", "text")
 			text, ok := p["text"].(string)
-			if !ok || only(p, "type", "text") != nil || (in == "responses") != (p["type"] == "input_text") {
+			if !ok || (in == "responses") != (p["type"] == "input_text") {
 				return nil, unsupported("tool result text")
 			}
 			addText(text)

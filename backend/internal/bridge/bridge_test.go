@@ -184,13 +184,15 @@ func TestResponsesIncludeAcrossProtocols(t *testing.T) {
 	}
 	for _, include := range []string{`["reasoning.encrypted_content","message.output_text.logprobs"]`, `["unknown"]`, `[null]`, `[{}]`, `"reasoning.encrypted_content"`, `false`} {
 		raw := protocol.RawRequest{Body: []byte(`{"input":"hello","include":` + include + `}`)}
-		if _, err := Convert("responses", "messages", raw, Conversion{}); !errors.Is(err, protocol.ErrUnsupportedSemantics) {
-			t.Fatalf("unexpectedly accepted include=%s: %v", include, err)
+		wire, err := Convert("responses", "messages", raw, Conversion{})
+		if err != nil || bytes.Contains(wire.Body, []byte(`"include"`)) || !bytes.Contains(wire.Body, []byte(`"hello"`)) {
+			t.Fatalf("include=%s should be filtered: %s, %v", include, wire.Body, err)
 		}
 	}
 	private := protocol.RawRequest{Body: []byte(`{"input":[{"type":"reasoning","encrypted_content":"private"},{"role":"user","content":"hi"}],"include":["reasoning.encrypted_content"]}`)}
-	if _, err := Convert("responses", "messages", private, Conversion{}); !errors.Is(err, protocol.ErrUnsupportedSemantics) {
-		t.Fatal("accepted private reasoning history", err)
+	wire, err := Convert("responses", "messages", private, Conversion{})
+	if err != nil || bytes.Contains(wire.Body, []byte("private")) || bytes.Contains(wire.Body, []byte("encrypted_content")) || !bytes.Contains(wire.Body, []byte(`"hi"`)) {
+		t.Fatalf("private reasoning history should be dropped cleanly: %s, %v", wire.Body, err)
 	}
 }
 
@@ -226,7 +228,10 @@ func TestEffortOverrideAcrossWireFormats(t *testing.T) {
 		"messages":  `{"model":"alias","messages":[{"role":"user","content":"hi"}],"max_tokens":128,"output_config":{"effort":"ultra"}}`,
 	}
 	for in, body := range bodies {
-		for out, field := range map[protocol.ID]string{"chat": `"reasoning_effort":"high"`, "responses": `"reasoning":{"effort":"high"}`, "messages": `"output_config":{"effort":"high"}`} {
+		for out, field := range map[protocol.ID]string{"chat": `"reasoning_effort":"high"`, "responses": `"reasoning":{"effort":"high","summary":"auto"}`, "messages": `"output_config":{"effort":"high"}`} {
+			if in == "responses" && out == "responses" {
+				field = `"reasoning":{"effort":"high"}`
+			}
 			wire, err := Convert(in, out, protocol.RawRequest{Body: []byte(body)}, Conversion{Effort: "high"})
 			if err != nil || !bytes.Contains(wire.Body, []byte(field)) || bytes.Contains(wire.Body, []byte("ultra")) {
 				t.Fatal(in, out, string(wire.Body), err)

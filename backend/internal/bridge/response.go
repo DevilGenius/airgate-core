@@ -24,14 +24,66 @@ type Response struct {
 	input, output, cached, written            int64
 	reason                                    string
 	text                                      strings.Builder
+	reasoning                                 strings.Builder
 	calls                                     []call
 	started, textStarted, done                bool
+	reasoningStarted, reasoningClosed         bool
+	reasoningPartHasText, reasoningNeedsSep   bool
+	outIndex, reasoningIndex, textIndex       int
 	sequence                                  int
 	arguments                                 [][]byte
 	toolBytes                                 int
 	messageStarted, blockOpen, messageStopped bool
 	blockIndex                                int64
 	blockType                                 string
+}
+
+func chatMessageReasoning(m object) string {
+	for _, key := range []string{"reasoning_content", "reasoning", "reasoning_text"} {
+		if s := str(m[key]); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// responsesReasoningText extracts visible reasoning text from a Responses
+// reasoning item (reasoning_text if present, else summary_text joined by "\n\n").
+// Never exposes encrypted_content.
+func responsesReasoningText(p object) string {
+	var b strings.Builder
+	for _, v := range list(p["content"]) {
+		part := obj(v)
+		if part["type"] == "reasoning_text" {
+			b.WriteString(str(part["text"]))
+		}
+	}
+	if b.Len() > 0 {
+		return b.String()
+	}
+	for _, v := range list(p["summary"]) {
+		part := obj(v)
+		t := str(part["text"])
+		if t == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(t)
+	}
+	return b.String()
+}
+
+func (r *Response) appendReasoning(text string) {
+	if text == "" {
+		return
+	}
+	if r.reasoningNeedsSep && r.reasoning.Len() > 0 {
+		r.reasoning.WriteString("\n\n")
+		r.reasoningNeedsSep = false
+	}
+	r.reasoning.WriteString(text)
 }
 
 func number(v any) int64 { n, _ := v.(protocol.JSONNumber); i, _ := n.Int64(); return i }
@@ -106,6 +158,9 @@ func (r *Response) readDocument(m object) error {
 		if msg["refusal"] != nil || r.reason == "content_filter" {
 			return unsupported("refusal")
 		}
+		if think := chatMessageReasoning(msg); think != "" {
+			r.appendReasoning(think)
+		}
 		r.text.WriteString(str(msg["content"]))
 		for _, v := range list(msg["tool_calls"]) {
 			t := obj(v)
@@ -121,9 +176,16 @@ func (r *Response) readDocument(m object) error {
 			switch p["type"] {
 			case "text":
 				r.text.WriteString(str(p["text"]))
-			case "thinking", "redacted_thinking":
-				// Private Messages blocks are neither assistant text nor a
-				// Responses reasoning summary. Never expose their signatures.
+			case "thinking":
+				// Forward visible thinking text; never expose Anthropic signatures.
+				if t := str(p["thinking"]); t != "" {
+					if r.reasoning.Len() > 0 {
+						r.reasoningNeedsSep = true
+					}
+					r.appendReasoning(t)
+				}
+			case "redacted_thinking":
+				// Redacted blocks are Anthropic-private; never expose their data.
 			case "tool_use":
 				args, _ := json.Marshal(p["input"])
 				r.calls = append(r.calls, call{str(p["id"]), str(p["name"]), string(args)})
@@ -151,7 +213,13 @@ func (r *Response) readDocument(m object) error {
 				}
 			case "function_call":
 				r.calls = append(r.calls, call{str(p["call_id"]), str(p["name"]), str(p["arguments"])})
-			case "reasoning": // Provider-private reasoning is not assistant text.
+			case "reasoning":
+				if t := responsesReasoningText(p); t != "" {
+					if r.reasoning.Len() > 0 {
+						r.reasoningNeedsSep = true
+					}
+					r.appendReasoning(t)
+				}
 			default:
 				return unsupported("output item")
 			}
@@ -166,6 +234,10 @@ func (r *Response) readDocument(m object) error {
 }
 func (r *Response) document() (object, error) {
 	text := r.text.String()
+	reasoning := r.reasoning.String()
+	if r.started && !r.reasoningStarted && r.To != "chat" {
+		reasoning = ""
+	}
 	reason := "stop"
 	if len(r.calls) > 0 {
 		reason = "tool_calls"
@@ -186,6 +258,9 @@ func (r *Response) document() (object, error) {
 	switch r.To {
 	case "chat":
 		msg := object{"role": "assistant", "content": text}
+		if reasoning != "" {
+			msg["reasoning_content"] = reasoning
+		}
 		if tools != nil {
 			msg["tool_calls"] = tools
 		}
@@ -198,7 +273,10 @@ func (r *Response) document() (object, error) {
 		m["stop_sequence"] = nil
 		m["stop_reason"] = map[string]string{"stop": "end_turn", "length": "max_tokens", "tool_calls": "tool_use"}[reason]
 		content := []any{}
-		if text != "" || tools == nil {
+		if reasoning != "" {
+			content = append(content, object{"type": "thinking", "thinking": reasoning})
+		}
+		if text != "" || (tools == nil && reasoning == "") {
 			content = append(content, object{"type": "text", "text": text})
 		}
 		m["content"] = append(content, tools...)
@@ -211,7 +289,10 @@ func (r *Response) document() (object, error) {
 			m["incomplete_details"] = object{"reason": "max_output_tokens"}
 		}
 		output := []any{}
-		if text != "" || tools == nil {
+		if reasoning != "" {
+			output = append(output, r.reasoningItem(reasoning, "completed"))
+		}
+		if text != "" || (tools == nil && reasoning == "") {
 			output = append(output, r.message(text, "completed"))
 		}
 		for _, t := range tools {
@@ -223,6 +304,13 @@ func (r *Response) document() (object, error) {
 		return nil, unsupported("client protocol")
 	}
 	return m, nil
+}
+func (r *Response) reasoningItem(text, status string) object {
+	summary := []any{}
+	if status == "completed" && text != "" {
+		summary = append(summary, object{"type": "summary_text", "text": text})
+	}
+	return object{"type": "reasoning", "id": "rs_" + r.id, "status": status, "summary": summary}
 }
 func (r *Response) message(text, status string) object {
 	parts := []any{}
@@ -269,6 +357,7 @@ func (r *Response) Frame(frame []byte) ([]byte, error) {
 		return nil, unsupported("event after terminal")
 	}
 	before := r.text.Len()
+	beforeReasoning := r.reasoning.Len()
 	terminal := false
 	if string(data) == "[DONE]" {
 		if r.From != "chat" || r.reason == "" {
@@ -294,11 +383,12 @@ func (r *Response) Frame(frame []byte) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if r.text.Len() > protocol.MaxPayloadBytes {
+	if r.text.Len()+r.reasoning.Len() > protocol.MaxPayloadBytes {
 		return nil, unsupported("stream output limit")
 	}
 	delta := r.text.String()[before:]
-	if !terminal && delta == "" {
+	reasoningDelta := r.reasoning.String()[beforeReasoning:]
+	if !terminal && delta == "" && reasoningDelta == "" {
 		return nil, nil
 	}
 	var buf bytes.Buffer
@@ -323,9 +413,11 @@ func (r *Response) Frame(frame []byte) ([]byte, error) {
 		r.start(emit)
 		r.started = true
 	}
-	if delta != "" || (terminal && !r.textStarted && len(r.calls) == 0) {
+	if reasoningDelta != "" {
+		r.emitReasoning(emit, reasoningDelta)
+	}
+	if delta != "" || (terminal && !r.textStarted && !r.reasoningStarted && len(r.calls) == 0) {
 		r.emitText(emit, delta)
-		r.textStarted = true
 	}
 	if terminal {
 		for i, args := range r.arguments {
@@ -386,6 +478,9 @@ func (r *Response) consume(m object) (bool, error) {
 			if d["refusal"] != nil {
 				return false, unsupported("refusal")
 			}
+			if think := chatMessageReasoning(d); think != "" {
+				r.appendReasoning(think)
+			}
 			r.text.WriteString(str(d["content"]))
 			for _, part := range list(d["tool_calls"]) {
 				t := obj(part)
@@ -413,8 +508,13 @@ func (r *Response) consume(m object) (bool, error) {
 			switch p["type"] {
 			case "text":
 				r.text.WriteString(str(p["text"]))
-			case "thinking", "redacted_thinking":
-				// Consume the block for index validation only, as in readDocument.
+			case "thinking":
+				if r.reasoning.Len() > 0 {
+					r.reasoningNeedsSep = true
+				}
+				r.appendReasoning(str(p["thinking"]))
+			case "redacted_thinking":
+				// Consume the block for index validation only; never expose redacted data.
 			case "tool_use":
 				if err := r.appendTool(int64(len(r.calls)), str(p["id"]), str(p["name"]), ""); err != nil {
 					return false, err
@@ -430,8 +530,10 @@ func (r *Response) consume(m object) (bool, error) {
 			switch {
 			case d["type"] == "text_delta" && r.blockType == "text":
 				r.text.WriteString(str(d["text"]))
-			case r.blockType == "thinking" && (d["type"] == "thinking_delta" || d["type"] == "signature_delta"):
-				// Do not turn private reasoning into visible response deltas.
+			case r.blockType == "thinking" && d["type"] == "thinking_delta":
+				r.appendReasoning(str(d["thinking"]))
+			case r.blockType == "thinking" && d["type"] == "signature_delta":
+				// Never expose Anthropic signatures across protocols.
 			case d["type"] == "input_json_delta" && r.blockType == "tool_use":
 				if err := r.appendTool(int64(len(r.calls)-1), "", "", str(d["partial_json"])); err != nil {
 					return false, err
@@ -483,6 +585,24 @@ func (r *Response) consume(m object) (bool, error) {
 				return false, err
 			}
 			r.partStart = r.text.Len()
+		case "response.reasoning_summary_part.added":
+			// Magpie behavior: separate summary parts with "\n\n" once the
+			// previous part has produced text so headings don't run together.
+			if r.reasoningPartHasText {
+				r.reasoningNeedsSep = true
+				r.reasoningPartHasText = false
+			}
+		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+			delta, ok := m["delta"].(string)
+			if !ok {
+				return false, unsupported("response reasoning delta")
+			}
+			if delta != "" {
+				r.appendReasoning(delta)
+				if m["type"] == "response.reasoning_summary_text.delta" {
+					r.reasoningPartHasText = true
+				}
+			}
 		case "response.output_item.added", "response.output_item.done":
 			item := obj(m["item"])
 			switch item["type"] {
@@ -503,7 +623,15 @@ func (r *Response) consume(m object) (bool, error) {
 					}
 					r.itemStart, r.partStart = r.text.Len(), r.text.Len()
 				}
-			case "reasoning": // Neither hidden state nor summaries are assistant text.
+			case "reasoning":
+				if m["type"] == "response.output_item.added" {
+					if r.reasoning.Len() > 0 {
+						r.reasoningNeedsSep = true
+					}
+					r.reasoningPartHasText = false
+				} else if r.reasoning.Len() == 0 {
+					r.appendReasoning(responsesReasoningText(item))
+				}
 			default:
 				return false, unsupported("response output item")
 			}
@@ -540,21 +668,79 @@ func (r *Response) start(emit emitEvent) {
 		emit("response.created", object{"response": object{"object": "response", "status": "in_progress", "id": r.id, "created_at": r.created, "model": r.Model, "output": []any{}}})
 	}
 }
+func (r *Response) emitReasoning(emit emitEvent, text string) {
+	if text == "" {
+		return
+	}
+	switch r.To {
+	case "chat":
+		emit("", r.chat(object{"reasoning_content": text}, nil))
+		r.reasoningStarted = true
+	case "messages":
+		if r.textStarted || r.reasoningClosed {
+			return
+		}
+		if !r.reasoningStarted {
+			r.reasoningIndex = r.outIndex
+			r.outIndex++
+			emit("content_block_start", object{"index": r.reasoningIndex, "content_block": object{"type": "thinking", "thinking": ""}})
+			r.reasoningStarted = true
+		}
+		emit("content_block_delta", object{"index": r.reasoningIndex, "delta": object{"type": "thinking_delta", "thinking": text}})
+	case "responses":
+		if r.textStarted || r.reasoningClosed {
+			return
+		}
+		if !r.reasoningStarted {
+			r.reasoningIndex = r.outIndex
+			r.outIndex++
+			emit("response.output_item.added", object{"output_index": r.reasoningIndex, "item": r.reasoningItem("", "in_progress")})
+			emit("response.reasoning_summary_part.added", object{"item_id": "rs_" + r.id, "output_index": r.reasoningIndex, "summary_index": 0, "part": object{"type": "summary_text", "text": ""}})
+			r.reasoningStarted = true
+		}
+		emit("response.reasoning_summary_text.delta", object{"item_id": "rs_" + r.id, "output_index": r.reasoningIndex, "summary_index": 0, "delta": text})
+	}
+}
+func (r *Response) closeReasoning(emit emitEvent) {
+	if !r.reasoningStarted || r.reasoningClosed {
+		return
+	}
+	r.reasoningClosed = true
+	switch r.To {
+	case "messages":
+		emit("content_block_stop", object{"index": r.reasoningIndex})
+	case "responses":
+		t := r.reasoning.String()
+		id := "rs_" + r.id
+		part := object{"type": "summary_text", "text": t}
+		emit("response.reasoning_summary_text.done", object{"item_id": id, "output_index": r.reasoningIndex, "summary_index": 0, "text": t})
+		emit("response.reasoning_summary_part.done", object{"item_id": id, "output_index": r.reasoningIndex, "summary_index": 0, "part": part})
+		emit("response.output_item.done", object{"output_index": r.reasoningIndex, "item": r.reasoningItem(t, "completed")})
+	}
+}
 func (r *Response) emitText(emit emitEvent, text string) {
+	r.closeReasoning(emit)
 	switch r.To {
 	case "chat":
 		emit("", r.chat(object{"content": text}, nil))
+		r.textStarted = true
 	case "messages":
 		if !r.textStarted {
-			emit("content_block_start", object{"index": 0, "content_block": object{"type": "text", "text": ""}})
+			r.textIndex = r.outIndex
+			r.outIndex++
+			emit("content_block_start", object{"index": r.textIndex, "content_block": object{"type": "text", "text": ""}})
+			r.textStarted = true
 		}
-		emit("content_block_delta", object{"index": 0, "delta": object{"type": "text_delta", "text": text}})
+		emit("content_block_delta", object{"index": r.textIndex, "delta": object{"type": "text_delta", "text": text}})
 	case "responses":
 		if !r.textStarted {
-			emit("response.output_item.added", object{"output_index": 0, "item": r.message("", "in_progress")})
-			emit("response.content_part.added", object{"item_id": "msg_" + r.id, "output_index": 0, "content_index": 0, "part": object{"type": "output_text", "text": "", "annotations": []any{}}})
+			r.textIndex = r.outIndex
+			r.outIndex++
+			emit("response.output_item.added", object{"output_index": r.textIndex, "item": r.message("", "in_progress")})
+			emit("response.content_part.added", object{"item_id": "msg_" + r.id, "output_index": r.textIndex, "content_index": 0, "part": object{"type": "output_text", "text": "", "annotations": []any{}}})
+			r.textStarted = true
 		}
-		emit("response.output_text.delta", object{"item_id": "msg_" + r.id, "output_index": 0, "content_index": 0, "delta": text})
+		emit("response.output_text.delta", object{"item_id": "msg_" + r.id, "output_index": r.textIndex, "content_index": 0, "delta": text})
 	}
 }
 func (r *Response) finish(emit emitEvent, m object) {
@@ -572,34 +758,46 @@ func (r *Response) finish(emit emitEvent, m object) {
 		last["usage"] = r.usage()
 		emit("", last)
 	case "messages":
-		for i, v := range list(m["content"]) {
+		r.closeReasoning(emit)
+		if r.textStarted {
+			emit("content_block_stop", object{"index": r.textIndex})
+		}
+		toolIdx := 0
+		for _, v := range list(m["content"]) {
 			block := obj(v)
-			if block["type"] == "tool_use" {
-				block["input"] = object{}
-				emit("content_block_start", object{"index": i, "content_block": block})
-				idx := i
-				if r.textStarted {
-					idx--
-				}
-				emit("content_block_delta", object{"index": i, "delta": object{"type": "input_json_delta", "partial_json": r.calls[idx].Arguments}})
+			if block["type"] != "tool_use" {
+				continue
 			}
-			emit("content_block_stop", object{"index": i})
+			idx := r.outIndex
+			r.outIndex++
+			block["input"] = object{}
+			emit("content_block_start", object{"index": idx, "content_block": block})
+			emit("content_block_delta", object{"index": idx, "delta": object{"type": "input_json_delta", "partial_json": r.calls[toolIdx].Arguments}})
+			emit("content_block_stop", object{"index": idx})
+			toolIdx++
 		}
 		emit("message_delta", object{"delta": object{"stop_reason": m["stop_reason"], "stop_sequence": nil}, "usage": r.usage()})
 		emit("message_stop", object{})
 	case "responses":
-		for i, v := range list(m["output"]) {
+		r.closeReasoning(emit)
+		for _, v := range list(m["output"]) {
 			item := obj(v)
 			id := item["id"]
-			if item["type"] == "message" {
-				emit("response.output_text.done", object{"output_index": i, "content_index": 0, "item_id": id, "text": r.text.String()})
-				emit("response.content_part.done", object{"output_index": i, "content_index": 0, "item_id": id, "part": list(item["content"])[0]})
-			} else {
-				emit("response.output_item.added", object{"output_index": i, "item": object{"id": id, "type": "function_call", "status": "in_progress", "name": item["name"], "call_id": item["call_id"], "arguments": ""}})
-				emit("response.function_call_arguments.delta", object{"output_index": i, "item_id": id, "delta": item["arguments"]})
-				emit("response.function_call_arguments.done", object{"output_index": i, "item_id": id, "arguments": item["arguments"]})
+			switch item["type"] {
+			case "reasoning":
+				continue
+			case "message":
+				emit("response.output_text.done", object{"output_index": r.textIndex, "content_index": 0, "item_id": id, "text": r.text.String()})
+				emit("response.content_part.done", object{"output_index": r.textIndex, "content_index": 0, "item_id": id, "part": list(item["content"])[0]})
+				emit("response.output_item.done", object{"output_index": r.textIndex, "item": item})
+			default:
+				idx := r.outIndex
+				r.outIndex++
+				emit("response.output_item.added", object{"output_index": idx, "item": object{"id": id, "type": "function_call", "status": "in_progress", "name": item["name"], "call_id": item["call_id"], "arguments": ""}})
+				emit("response.function_call_arguments.delta", object{"output_index": idx, "item_id": id, "delta": item["arguments"]})
+				emit("response.function_call_arguments.done", object{"output_index": idx, "item_id": id, "arguments": item["arguments"]})
+				emit("response.output_item.done", object{"output_index": idx, "item": item})
 			}
-			emit("response.output_item.done", object{"output_index": i, "item": item})
 		}
 		emit("response."+str(m["status"]), object{"response": m})
 	}

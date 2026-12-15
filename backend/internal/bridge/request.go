@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -28,23 +29,16 @@ func decode(data []byte) (object, error) {
 	}
 	return m, nil
 }
-func only(m object, keys ...string) error {
+// only filters m in place to keep only the allowed keys (and drops nulls).
+func only(m object, keys ...string) {
+	if m == nil {
+		return
+	}
 	for k, v := range m {
-		if v == nil {
-			continue
-		}
-		ok := false
-		for _, key := range keys {
-			if key == k {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return unsupported(k)
+		if v == nil || !slices.Contains(keys, k) {
+			delete(m, k)
 		}
 	}
-	return nil
 }
 
 // Normalize is also run on same-protocol requests. Reuse the ingress parse;
@@ -149,40 +143,6 @@ type Conversion struct {
 	Effort    string
 }
 
-// Responses output projections are not input state. A translated response
-// has no OpenAI ciphertext or cache identity. Never pass those hints to a
-// different provider, and leave explicit retention and non-default output
-// requirements for the normal validation below.
-func bridgeResponsesOptions(m object) error {
-	if v := m["include"]; v != nil {
-		selectors, ok := v.([]any)
-		if !ok {
-			return unsupported("include")
-		}
-		for _, selector := range selectors {
-			switch str(selector) {
-			case "reasoning.encrypted_content", "output.encrypted_content":
-			default:
-				return unsupported("include")
-			}
-		}
-		delete(m, "include")
-	}
-	if _, ok := m["prompt_cache_key"].(string); ok {
-		delete(m, "prompt_cache_key")
-	}
-	if reasoning := obj(m["reasoning"]); reasoning["summary"] == "auto" {
-		delete(reasoning, "summary")
-	}
-	if text := obj(m["text"]); text != nil && only(text, "format") == nil {
-		format := obj(text["format"])
-		if text["format"] == nil || format["type"] == "text" && only(format, "type") == nil {
-			delete(m, "text")
-		}
-	}
-	return nil
-}
-
 // Convert keeps the original bytes for unchanged same-protocol requests.
 // Bridged requests apply the candidate effort during the existing conversion.
 func Convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion) (Prepared, error) {
@@ -208,14 +168,11 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 	if err != nil {
 		return protocol.RawRequest{}, err
 	}
+	if m["previous_response_id"] != nil {
+		return protocol.RawRequest{}, unsupported("previous_response_id")
+	}
 	if (in == "responses" && (m["messages"] != nil || m["system"] != nil)) || (in != "responses" && (m["input"] != nil || m["instructions"] != nil)) {
 		return protocol.RawRequest{}, unsupported("ambiguous input")
-	}
-	if (in != "chat" && m["reasoning_effort"] != nil) || (in != "responses" && m["reasoning"] != nil) || (in != "messages" && m["output_config"] != nil) {
-		return protocol.RawRequest{}, unsupported("incompatible reasoning controls")
-	}
-	if in == "messages" && m["parallel_tool_calls"] != nil {
-		return protocol.RawRequest{}, unsupported("parallel_tool_calls")
 	}
 	target := object{}
 	for _, key := range []string{"model", "stream", "temperature", "top_p"} {
@@ -232,23 +189,7 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 			}
 		}
 	}
-	if in == "responses" {
-		if err := bridgeResponsesOptions(m); err != nil {
-			return protocol.RawRequest{}, err
-		}
-	}
-	if m["store"] == false {
-		delete(m, "store")
-	}
-	if m["n"] == protocol.JSONNumber("1") {
-		delete(m, "n")
-	}
-	if opts := obj(m["stream_options"]); opts != nil && only(opts, "include_usage") == nil {
-		delete(m, "stream_options")
-	}
-	if err = only(m, "messages", "instructions", "system", "input", "max_tokens", "max_completion_tokens", "max_output_tokens", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "reasoning_effort", "output_config"); err != nil {
-		return protocol.RawRequest{}, err
-	}
+	only(m, "messages", "instructions", "system", "input", "max_tokens", "max_completion_tokens", "max_output_tokens", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "reasoning_effort", "output_config", "thinking")
 	limit := map[protocol.ID]string{"chat": "max_completion_tokens", "responses": "max_output_tokens", "messages": "max_tokens"}[out]
 	if limit == "" {
 		return protocol.RawRequest{}, unsupported("protocol")
@@ -266,12 +207,26 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 		target[limit] = maxOutput
 	}
 	effort := m["reasoning_effort"]
+	wantReasoning := false
+	if th := obj(m["thinking"]); th != nil {
+		switch str(th["type"]) {
+		case "enabled", "adaptive":
+			wantReasoning = true
+		}
+	}
 	for _, key := range []string{"reasoning", "output_config"} {
 		if v := m[key]; v != nil {
-			if obj(v) == nil || only(obj(v), "effort") != nil {
-				return protocol.RawRequest{}, unsupported(key)
+			o := obj(v)
+			if o == nil {
+				continue
 			}
-			effort = obj(v)["effort"]
+			if key == "reasoning" {
+				wantReasoning = true
+			}
+			only(o, "effort")
+			if o["effort"] != nil && effort == nil {
+				effort = o["effort"]
+			}
 		}
 	}
 	if opts.Effort != "" {
@@ -282,10 +237,16 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 		case "chat":
 			target["reasoning_effort"] = effort
 		case "responses":
-			target["reasoning"] = object{"effort": effort}
+			if str(effort) != "" && str(effort) != "none" {
+				target["reasoning"] = object{"effort": effort, "summary": "auto"}
+			} else {
+				target["reasoning"] = object{"effort": effort}
+			}
 		case "messages":
 			target["output_config"] = object{"effort": effort}
 		}
+	} else if wantReasoning && out == "responses" {
+		target["reasoning"] = object{"summary": "auto"}
 	}
 	if err = convertTools(m, target, in, out); err != nil {
 		return protocol.RawRequest{}, err
@@ -352,14 +313,16 @@ func convertTools(m, dst object, in, out protocol.ID) error {
 			}
 		}
 		if in == "chat" {
-			if t["type"] != "function" || only(t, "type", "function") != nil {
+			if t["type"] != "function" {
 				return unsupported("tool type")
 			}
+			only(t, "type", "function")
 			t = obj(t["function"])
 		}
-		if in == "responses" && t["type"] != "function" || in == "messages" && t["type"] != nil && t["type"] != "custom" || str(t["name"]) == "" || only(t, "type", "name", "description", "parameters", "input_schema", "strict") != nil {
+		if in == "responses" && t["type"] != "function" || in == "messages" && t["type"] != nil && t["type"] != "custom" || str(t["name"]) == "" {
 			return unsupported("tool definition")
 		}
+		only(t, "type", "name", "description", "parameters", "input_schema", "strict")
 		if _, ok := t["strict"].(bool); !ok && t["strict"] != nil {
 			return unsupported("tool strict")
 		}
@@ -409,15 +372,17 @@ func convertTools(m, dst object, in, out protocol.ID) error {
 	if v := m["tool_choice"]; v != nil {
 		choice, name := str(v), ""
 		if t := obj(v); t != nil {
-			if only(t, "type", "name", "function", "disable_parallel_tool_use") != nil || in != "messages" && t["disable_parallel_tool_use"] != nil {
-				return unsupported("tool_choice options")
+			if in != "messages" {
+				delete(t, "disable_parallel_tool_use")
 			}
+			only(t, "type", "name", "function", "disable_parallel_tool_use")
 			choice = str(t["type"])
 			name = str(t["name"])
 			if f := obj(t["function"]); f != nil {
-				if only(f, "name") != nil || name != "" {
+				if name != "" {
 					return unsupported("tool_choice function")
 				}
+				only(f, "name")
 				name = str(f["name"])
 			}
 		}
@@ -536,9 +501,10 @@ func convertHistory(m, dst object, in, out protocol.ID) error {
 		} else if list(system) != nil {
 			for _, v := range list(system) {
 				p := obj(v)
-				if p["type"] != "text" || only(p, "type", "text") != nil {
+				if p["type"] != "text" {
 					return unsupported("system block")
 				}
+				only(p, "type", "text")
 				text, ok := p["text"].(string)
 				if !ok {
 					return unsupported("system text")
@@ -603,13 +569,15 @@ func convertHistory(m, dst object, in, out protocol.ID) error {
 				return err
 			}
 			continue
+		case "reasoning":
+			// Responses reasoning items (encrypted_content / summary) cannot be
+			// forwarded across protocols; drop them cleanly like Magpie.
+			continue
 		case "message", "":
 		default:
 			return unsupported("input item")
 		}
-		if err := only(item, "role", "content", "type", "tool_call_id", "tool_calls", "status", "id"); err != nil {
-			return err
-		}
+		only(item, "role", "content", "type", "tool_call_id", "tool_calls", "status", "id")
 		if role == "tool" {
 			if err := appendResult(str(item["tool_call_id"]), item["content"], false); err != nil {
 				return err
@@ -625,16 +593,7 @@ func convertHistory(m, dst object, in, out protocol.ID) error {
 				p := obj(b)
 				switch p["type"] {
 				case "input_text", "output_text", "text":
-					if in == "responses" && p["type"] == "output_text" {
-						for _, k := range []string{"annotations", "logprobs"} {
-							if entries, ok := p[k].([]any); ok && len(entries) == 0 {
-								delete(p, k)
-							}
-						}
-					}
-					if err := only(p, "type", "text"); err != nil {
-						return err
-					}
+					only(p, "type", "text")
 					text, ok := p["text"].(string)
 					if !ok {
 						return unsupported("text block")
@@ -642,6 +601,8 @@ func convertHistory(m, dst object, in, out protocol.ID) error {
 					if err := appendText(role, text); err != nil {
 						return err
 					}
+				case "thinking", "redacted_thinking":
+					// Anthropic thinking blocks cannot be replayed unsigned to other protocols.
 				case "image", "image_url", "input_image":
 					if role != "user" {
 						return unsupported("image role")
@@ -666,17 +627,13 @@ func convertHistory(m, dst object, in, out protocol.ID) error {
 					if role != "assistant" || obj(p["input"]) == nil {
 						return unsupported("tool input")
 					}
-					if err := only(p, "type", "id", "name", "input"); err != nil {
-						return err
-					}
+					only(p, "type", "id", "name", "input")
 					args, _ := json.Marshal(p["input"], json.Deterministic(true))
 					if err := appendCall(call{str(p["id"]), str(p["name"]), string(args)}); err != nil {
 						return err
 					}
 				case "tool_result":
-					if err := only(p, "type", "tool_use_id", "content", "is_error"); err != nil {
-						return err
-					}
+					only(p, "type", "tool_use_id", "content", "is_error")
 					failed, ok := p["is_error"].(bool)
 					if in != "messages" || role != "user" || !ok && p["is_error"] != nil {
 						return unsupported("tool_result")
