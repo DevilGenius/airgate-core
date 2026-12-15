@@ -222,9 +222,6 @@ const UnifiedRow = memo(function UnifiedRow({
           </time>
           <SourceTag bucket="requests" label={sourceLabel} mini />
         </td>
-        <td data-slot="td" className="mc-col-source">
-          <SourceTag bucket="requests" label={sourceLabel} />
-        </td>
         <td data-slot="td" className="mc-col-owner">
           <div className="mc-cell-stack" title={[monitorRequestSubject(row), monitorRequestSubjectContext(row)].filter(Boolean).join('\n')}>
             {keyText ? (
@@ -252,6 +249,9 @@ const UnifiedRow = memo(function UnifiedRow({
         </td>
         <td data-slot="td" className="mc-col-related">
           <RequestChain row={row} events onOpen={onOpenRequest} />
+        </td>
+        <td data-slot="td" className="mc-col-source">
+          <SourceTag bucket="requests" label={sourceLabel} />
         </td>
         <td data-slot="td" className="mc-col-spent">
           <div className="mc-cell-stack mc-cell-stack--end" title={[t(`monitor.type_${row.type}`, row.type), row.error_code, row.type !== 'succeeded' && row.message].filter(Boolean).join(' · ')}>
@@ -302,9 +302,6 @@ const UnifiedRow = memo(function UnifiedRow({
         </time>
         <SourceTag bucket={item.sourceBucket} label={sourceLabel} mini />
       </td>
-      <td data-slot="td" className="mc-col-source">
-        <SourceTag bucket={item.sourceBucket} label={sourceLabel} />
-      </td>
       <td data-slot="td" className="mc-col-owner">
         <span className="mc-none">—</span>
       </td>
@@ -324,6 +321,9 @@ const UnifiedRow = memo(function UnifiedRow({
       </td>
       <td data-slot="td" className="mc-col-related">
         <span className="mc-none" aria-label={t('monitor.chain_event_none')}>—</span>
+      </td>
+      <td data-slot="td" className="mc-col-source">
+        <SourceTag bucket={item.sourceBucket} label={sourceLabel} />
       </td>
       <td data-slot="td" className="mc-col-spent">
         <div className="mc-cell-stack mc-cell-stack--end">
@@ -395,11 +395,11 @@ export const MonitorTable = memo(function MonitorTable({
                   <ArrowDown size={12} />
                 </span>
               </th>
-              <th data-slot="th" scope="col" className="mc-col-source">{t('monitor.source')}</th>
               <th data-slot="th" scope="col" className="mc-col-owner">{t('monitor.key_group')}</th>
               <th data-slot="th" scope="col" className="mc-col-subject">{t('monitor.model_task')}</th>
               <th data-slot="th" scope="col" className="mc-col-trace">{t('monitor.chain_diagnostic')}</th>
               <th data-slot="th" scope="col" className="mc-col-related">{t('monitor.related_events')}</th>
+              <th data-slot="th" scope="col" className="mc-col-source">{t('monitor.source')}</th>
               <th data-slot="th" scope="col" className="mc-col-spent">{t('monitor.result_status')}</th>
             </tr>
           </thead>

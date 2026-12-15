@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import '../../../i18n';
 import type { MonitorEventResp, MonitorRequestEventResp } from '../../../shared/types';
@@ -65,8 +65,9 @@ describe('monitor table columns', () => {
       </>,
     );
     expect(container.querySelectorAll('thead th')).toHaveLength(7);
-    expect(screen.getByText('usage_probe_authentication')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('usage_probe_authentication'));
+    const errorCodeCell = within(container).getByText('usage_probe_authentication');
+    expect(errorCodeCell).toBeInTheDocument();
+    fireEvent.click(errorCodeCell);
     expect(openIncident).toHaveBeenCalledWith(row);
     fireEvent.click(screen.getByRole('button', { name: '标记恢复' }));
     expect(resolve).toHaveBeenCalledWith(row.id);
