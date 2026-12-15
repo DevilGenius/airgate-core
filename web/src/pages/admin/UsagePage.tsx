@@ -42,7 +42,7 @@ interface ColumnVisibilityOption {
   label: string;
 }
 
-function StatCard({
+const StatCard = memo(function StatCard({
   icon,
   tone,
   title,
@@ -71,7 +71,7 @@ function StatCard({
       </Card.Content>
     </Card>
   );
-}
+});
 
 function StatsSkeleton() {
   return (
@@ -279,14 +279,29 @@ export default function UsagePage() {
 
   const handleModelChange = useCallback((model: string) => {
     const nextModel = model || undefined;
-    resetCursorPagination();
-    setFilters((prev) => (prev.model === nextModel ? prev : { ...prev, model: nextModel }));
+    startTransition(() => {
+      resetCursorPagination();
+      setFilters((prev) => (prev.model === nextModel ? prev : { ...prev, model: nextModel }));
+    });
   }, [resetCursorPagination]);
 
   const handleAccountChange = useCallback((account: string) => {
     const nextAccount = account.trim() || undefined;
-    resetCursorPagination();
-    setFilters((prev) => (prev.account === nextAccount ? prev : { ...prev, account: nextAccount }));
+    startTransition(() => {
+      resetCursorPagination();
+      setFilters((prev) => (prev.account === nextAccount ? prev : { ...prev, account: nextAccount }));
+    });
+  }, [resetCursorPagination]);
+
+  const handleDateRangeChange = useCallback((startDate: string, endDate: string) => {
+    startTransition(() => {
+      resetCursorPagination();
+      setFilters((prev) => (
+        prev.start_date === startDate && prev.end_date === endDate
+          ? prev
+          : { ...prev, start_date: startDate, end_date: endDate }
+      ));
+    });
   }, [resetCursorPagination]);
 
   // 构建查询参数
@@ -415,13 +430,21 @@ export default function UsagePage() {
 
   const { allColumns } = useUsageTableColumns('admin');
 
-  const platformOptions = [
-    { id: '', label: t('common.all') },
-    ...platforms.map((p) => ({ id: p, label: platformName(p) })),
-  ];
-  const selectedPlatformLabel = filters.platform
-    ? (platformOptions.find((item) => item.id === filters.platform)?.label ?? platformName(filters.platform))
-    : t('common.all');
+  const handlePlatformChange = useCallback((key: string) => {
+    updateFilter('platform', key);
+  }, [updateFilter]);
+
+  const platformSelectItems = useMemo(() => [
+    { key: '', label: t('common.all') },
+    ...platforms.map((p) => ({ key: p, label: platformName(p) })),
+  ], [platformName, platforms, t]);
+
+  const selectedPlatformLabel = useMemo(() => {
+    if (!filters.platform) {
+      return <span className="text-text-tertiary">{t('usage.platform')}</span>;
+    }
+    return platformSelectItems.find((item) => item.key === filters.platform)?.label ?? platformName(filters.platform);
+  }, [filters.platform, platformName, platformSelectItems, t]);
 
   const columnOptions = useMemo(() => {
     return allColumns
@@ -496,6 +519,9 @@ export default function UsagePage() {
     () => JSON.stringify({ ...filters, page, pageSize }),
     [filters, page, pageSize],
   );
+  const handleSetPage = useCallback((nextPage: number) => {
+    setPage(nextPage, canUseCursor ? data?.next_cursor : undefined, pageInfo);
+  }, [canUseCursor, data?.next_cursor, pageInfo, setPage]);
 
   return (
     <div>
@@ -541,7 +567,7 @@ export default function UsagePage() {
             page={page}
             pageSize={pageSize}
             pageSizeOptions={PAGE_SIZE_OPTIONS}
-            setPage={(nextPage) => setPage(nextPage, canUseCursor ? data?.next_cursor : undefined, pageInfo)}
+            setPage={handleSetPage}
             setPageSize={setPageSize}
             summaryTotal={summaryTotal}
             summaryTotalExact={summaryTotal != null ? true : undefined}
@@ -568,22 +594,17 @@ export default function UsagePage() {
                 endDate={filters.end_date}
                 label={t('usage.time_range')}
                 startDate={filters.start_date}
-                onChange={(startDate, endDate) => {
-                  resetCursorPagination();
-                  setFilters((prev) => ({ ...prev, start_date: startDate, end_date: endDate }));
-                }}
+                onChange={handleDateRangeChange}
               />
             </div>
             <div className="ag-toolbar-control">
               <SimpleSelect
                 ariaLabel={t('usage.platform')}
                 fullWidth
-                items={platformOptions.map((item) => ({ key: item.id, label: item.label }))}
+                items={platformSelectItems}
                 selectedKey={filters.platform || ''}
-                selectedLabel={filters.platform ? selectedPlatformLabel : (
-                  <span className="text-text-tertiary">{t('usage.platform')}</span>
-                )}
-                onSelectionChange={(key) => updateFilter('platform', key)}
+                selectedLabel={selectedPlatformLabel}
+                onSelectionChange={handlePlatformChange}
               />
             </div>
             <div className="ag-toolbar-control">
@@ -656,7 +677,7 @@ export default function UsagePage() {
           page={page}
           pageSize={pageSize}
           rows={data?.list ?? EMPTY_USAGE_ROWS}
-          setPage={(nextPage) => setPage(nextPage, canUseCursor ? data?.next_cursor : undefined, pageInfo)}
+          setPage={handleSetPage}
           setPageSize={setPageSize}
           summaryTotal={summaryTotal}
           summaryTotalExact={summaryTotal != null ? true : undefined}

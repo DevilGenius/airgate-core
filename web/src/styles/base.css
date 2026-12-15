@@ -70,6 +70,11 @@ body::selection {
   color: var(--accent-soft-foreground);
 }
 
+:where(#root, .ag-elevation-modal) :where(a, button, summary, [tabindex]):focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
+}
+
 .ag-native-soft-chip {
   display: inline-flex;
   box-sizing: border-box;
@@ -204,8 +209,8 @@ body::selection {
 }
 
 .ag-native-switch-input:focus-visible + .ag-native-switch-track {
-  outline: 1.5px solid var(--focus);
-  outline-offset: 2px;
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
 }
 
 .ag-native-switch-content {
@@ -303,8 +308,8 @@ body::selection {
 }
 
 .ag-native-checkbox-input:focus-visible + .ag-native-checkbox-content .ag-native-checkbox-control {
-  outline: 1.5px solid var(--focus);
-  outline-offset: 2px;
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
 }
 
 .ag-native-checkbox[data-disabled="true"] {

@@ -50,7 +50,7 @@ html[data-theme="dark"] {
   --border-width: 1px;
   --field-border-width: 1px;
   --disabled-opacity: 0.5;
-  --ring-offset-width: 2px;
+  --ring-offset-width: 1px;
   /* Shared application geometry; semantic colors still come from the SDK. */
   --ag-panel-radius: 0.875rem;
   --ag-panel-border: color-mix(in oklab, var(--ag-border) 72%, transparent);
@@ -113,7 +113,8 @@ html[data-theme="dark"] {
 
   --border: var(--ag-border);
   --separator: var(--ag-border-subtle);
-  --focus: var(--accent);
+  --focus: color-mix(in oklab, var(--muted) 56%, var(--border) 44%);
+  --ag-focus-ring: color-mix(in oklab, var(--muted) 15%, transparent);
   --link: var(--foreground);
   --scrollbar: var(--ag-scrollbar);
   --segment: var(--ag-segment);

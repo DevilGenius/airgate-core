@@ -18,16 +18,27 @@ export function useFloatingPopover<T extends HTMLElement>({
 }) {
   const triggerRef = useRef<HTMLElement | null>(null);
   const popoverRef = useRef<T | null>(null);
+  const lastPopoverRef = useRef<T | null>(null);
+  const lastLayoutRef = useRef<{ left?: string; top?: string; triggerWidth?: string }>({});
 
   const updatePosition = useCallback(() => {
     const trigger = anchorRef?.current ?? triggerRef.current;
     const popover = popoverRef.current;
     if (!trigger || !popover) return;
 
+    if (lastPopoverRef.current !== popover) {
+      lastPopoverRef.current = popover;
+      lastLayoutRef.current = {};
+    }
+
     const triggerRect = trigger.getBoundingClientRect();
+    const triggerWidthValue = `${triggerRect.width}px`;
     // Publish width before measuring: right-edge alignment must use the newly
     // sized panel, not its previous/default width. Preserve fractional pixels.
-    popover.style.setProperty('--ag-floating-trigger-width', `${triggerRect.width}px`);
+    if (lastLayoutRef.current.triggerWidth !== triggerWidthValue) {
+      popover.style.setProperty('--ag-floating-trigger-width', triggerWidthValue);
+      lastLayoutRef.current.triggerWidth = triggerWidthValue;
+    }
     const popoverRect = popover.getBoundingClientRect();
     const popoverWidth = popoverRect.width || triggerRect.width;
     const popoverHeight = popoverRect.height;
@@ -46,8 +57,16 @@ export function useFloatingPopover<T extends HTMLElement>({
       ? below
       : triggerRect.top - popoverHeight - gap;
 
-    popover.style.setProperty('--ag-floating-left', `${left}px`);
-    popover.style.setProperty('--ag-floating-top', `${Math.round(Math.max(viewportPadding, top))}px`);
+    const leftValue = `${left}px`;
+    const topValue = `${Math.round(Math.max(viewportPadding, top))}px`;
+    if (lastLayoutRef.current.left !== leftValue) {
+      popover.style.setProperty('--ag-floating-left', leftValue);
+      lastLayoutRef.current.left = leftValue;
+    }
+    if (lastLayoutRef.current.top !== topValue) {
+      popover.style.setProperty('--ag-floating-top', topValue);
+      lastLayoutRef.current.top = topValue;
+    }
   }, [align, anchorRef]);
 
   useLayoutEffect(() => {
@@ -71,7 +90,6 @@ export function useFloatingPopover<T extends HTMLElement>({
           updatePosition();
         });
       };
-      scheduleUpdate();
       const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleUpdate);
       if (triggerRef.current) observer?.observe(triggerRef.current);
       if (anchorRef?.current) observer?.observe(anchorRef.current);
@@ -83,9 +101,11 @@ export function useFloatingPopover<T extends HTMLElement>({
         observer?.disconnect();
         window.removeEventListener('resize', scheduleUpdate);
         window.removeEventListener('scroll', scheduleUpdate, true);
+        lastLayoutRef.current = {};
       };
     }
 
+    lastLayoutRef.current = {};
     if (typeof popover.hidePopover === 'function' && popover.matches(':popover-open')) {
       try {
         popover.hidePopover();

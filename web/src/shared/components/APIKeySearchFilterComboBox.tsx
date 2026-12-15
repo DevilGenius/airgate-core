@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { apikeysApi } from '../api/apikeys';
 import { queryKeys } from '../queryKeys';
 import type { APIKeyResp } from '../types';
@@ -18,6 +19,14 @@ interface APIKeySearchFilterComboBoxProps {
   selectedLabel?: string;
 }
 
+function buildAdminAPIKeyQueryKey(keyword: string) {
+  return queryKeys.apikeys('admin-remote-search', 'api_key', keyword);
+}
+
+function buildUserAPIKeyQueryKey(keyword: string) {
+  return queryKeys.userKeys('remote-search', 'api_key', keyword);
+}
+
 function mapAPIKeyToOption(key: APIKeyResp) {
   const keyHint = formatAPIKeyHint(key.key_prefix);
   return {
@@ -32,26 +41,26 @@ function mapAPIKeyToOption(key: APIKeyResp) {
   };
 }
 
-export function APIKeySearchFilterComboBox({
+function queryAdminAPIKeys(keyword: string, signal: AbortSignal) {
+  const params = { page: 1, page_size: 20, keyword, search_scope: 'api_key' as const };
+  return apikeysApi.adminList(params, { signal }).then((data) => data.list ?? []);
+}
+
+function queryUserAPIKeys(keyword: string, signal: AbortSignal) {
+  const params = { page: 1, page_size: 20, keyword, search_scope: 'api_key' as const };
+  return apikeysApi.list(params, { signal }).then((data) => data.list ?? []);
+}
+
+export const APIKeySearchFilterComboBox = memo(function APIKeySearchFilterComboBox({
   scope = 'admin',
   ...props
 }: APIKeySearchFilterComboBoxProps) {
   return (
     <RemoteSearchFilterComboBox
       {...props}
-      buildQueryKey={(keyword) => (
-        scope === 'admin'
-          ? queryKeys.apikeys('admin-remote-search', 'api_key', keyword)
-          : queryKeys.userKeys('remote-search', 'api_key', keyword)
-      )}
+      buildQueryKey={scope === 'admin' ? buildAdminAPIKeyQueryKey : buildUserAPIKeyQueryKey}
       mapItemToOption={mapAPIKeyToOption}
-      queryItems={(keyword, signal) => {
-        const params = { page: 1, page_size: 20, keyword, search_scope: 'api_key' as const };
-        return (scope === 'admin'
-          ? apikeysApi.adminList(params, { signal })
-          : apikeysApi.list(params, { signal })
-        ).then((data) => data.list ?? []);
-      }}
+      queryItems={scope === 'admin' ? queryAdminAPIKeys : queryUserAPIKeys}
     />
   );
-}
+});

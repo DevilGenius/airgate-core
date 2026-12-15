@@ -1,7 +1,7 @@
 import { Button, DateField, DateRangePicker, Label, RangeCalendar } from '@heroui/react';
 import type { DateValue } from '@internationalized/date';
 import { parseDate } from '@internationalized/date';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { X } from 'lucide-react';
 
 interface UsageDateRangeFilterProps {
@@ -27,7 +27,7 @@ function toDateValue(value?: string): DateValue | null {
   }
 }
 
-export function UsageDateRangeFilter({
+export const UsageDateRangeFilter = memo(function UsageDateRangeFilter({
   clearLabel = 'Clear',
   className = 'w-full sm:w-72',
   endDate,
@@ -109,4 +109,4 @@ export function UsageDateRangeFilter({
       </DateRangePicker.Popover>
     </DateRangePicker>
   );
-}
+});

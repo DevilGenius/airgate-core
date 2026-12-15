@@ -85,8 +85,18 @@
   .ag-simple-select-trigger[data-open="true"]) {
   background-color: color-mix(in oklab, var(--field-background) 72%, var(--surface) 28%) !important;
   border-color: var(--focus) !important;
-  box-shadow: var(--field-shadow), 0 0 0 1px var(--focus) !important;
+  box-shadow: var(--field-shadow), 0 0 0 2px var(--ag-focus-ring) !important;
   outline: none !important;
+}
+
+/* Toolbar filter controls sit directly above dense tables; disable 150ms box-shadow/background
+   transitions so clicking and focusing respond in a single frame without repeated repaints. */
+.ag-page-toolbar :where(.input,
+  .date-input-group,
+  .select__trigger,
+  .ag-simple-select-trigger),
+.ag-search-combobox :where(.input) {
+  transition: none !important;
 }
 
 /* Editable dropdown arrows stay inside the field on every page. */
@@ -152,7 +162,7 @@
 }
 
 .combo-box .combo-box__trigger[data-focus-visible='true'] {
-  box-shadow: inset 0 0 0 2px var(--focus);
+  box-shadow: inset 0 0 0 1px var(--focus);
 }
 
 .combo-box .combo-box__trigger:disabled {
@@ -433,7 +443,7 @@
 .ag-combobox-preview-trigger.combo-box__trigger[data-focus-visible="true"] {
   background-color: color-mix(in oklab, var(--field-background) 72%, var(--surface) 28%) !important;
   border-color: transparent !important;
-  box-shadow: 0 0 0 1px var(--focus) !important;
+  box-shadow: 0 0 0 2px var(--ag-focus-ring) !important;
 }
 
 .ag-common-date-picker {

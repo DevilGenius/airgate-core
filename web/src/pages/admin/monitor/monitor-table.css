@@ -45,7 +45,7 @@
 .mc-query-group:focus-within {
   background-color: color-mix(in oklab, var(--field-background) 72%, var(--surface) 28%);
   border-color: var(--focus);
-  box-shadow: var(--field-shadow), 0 0 0 1px var(--focus);
+  box-shadow: var(--field-shadow), 0 0 0 2px var(--ag-focus-ring);
 }
 .mc-query-group:focus-within .mc-query-icon {
   color: var(--mc-blue);

@@ -26,8 +26,8 @@
 }
 
 .ag-accounts-table .ag-table-selection-checkbox:focus-visible {
-  outline: 1.5px solid var(--focus);
-  outline-offset: 2px;
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
 }
 
 .ag-accounts-table .ag-account-row-action-button {
@@ -64,8 +64,8 @@
 }
 
 .ag-accounts-table .ag-account-row-action-button:focus-visible {
-  outline: 1.5px solid var(--focus);
-  outline-offset: 2px;
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
 }
 
 .ag-accounts-table .ag-account-row-action-label {

@@ -1,3 +1,4 @@
+import { memo, useCallback } from 'react';
 import { apikeysApi } from '../api/apikeys';
 import { usersApi } from '../api/users';
 import { queryKeys } from '../queryKeys';
@@ -77,7 +78,32 @@ function mapAPIKeyToSearchItem(key: APIKeyResp): UserOrAPIKeySearchItem {
   };
 }
 
-export function UserOrAPIKeySearchFilterComboBox({
+function buildUserOrAPIKeyQueryKey(keyword: string) {
+  return isUserSearch(keyword)
+    ? queryKeys.users('identity-search', keyword)
+    : queryKeys.apikeys('admin-identity-search', keyword);
+}
+
+function mapSearchItemToOption(item: UserOrAPIKeySearchItem) {
+  return {
+    description: item.description,
+    id: encodeItemID(item.kind, item.id),
+    label: item.label,
+    textValue: item.textValue,
+  };
+}
+
+function queryUserOrAPIKeyItems(keyword: string, signal: AbortSignal) {
+  if (isUserSearch(keyword)) {
+    return usersApi.list({ page: 1, page_size: 20, keyword }, { signal })
+      .then((data) => (data.list ?? []).map(mapUserToSearchItem));
+  }
+  const params = { page: 1, page_size: 20, keyword, search_scope: 'api_key' as const };
+  return apikeysApi.adminList(params, { signal })
+    .then((data) => (data.list ?? []).map(mapAPIKeyToSearchItem));
+}
+
+export const UserOrAPIKeySearchFilterComboBox = memo(function UserOrAPIKeySearchFilterComboBox({
   selectedKey,
   selectedKind,
   onSelectionChange,
@@ -87,42 +113,27 @@ export function UserOrAPIKeySearchFilterComboBox({
     ? encodeItemID(selectedKind, selectedKey)
     : null;
 
+  const handleSelectionChange = useCallback((value: string, label: string) => {
+    if (!value) {
+      onSelectionChange(null);
+      return;
+    }
+    const selection = decodeItemID(value);
+    if (!selection) {
+      onSelectionChange(null);
+      return;
+    }
+    onSelectionChange({ ...selection, label });
+  }, [onSelectionChange]);
+
   return (
     <RemoteSearchFilterComboBox<UserOrAPIKeySearchItem>
       {...props}
-      buildQueryKey={(keyword) => (
-        isUserSearch(keyword)
-          ? queryKeys.users('identity-search', keyword)
-          : queryKeys.apikeys('admin-identity-search', keyword)
-      )}
-      mapItemToOption={(item) => ({
-        description: item.description,
-        id: encodeItemID(item.kind, item.id),
-        label: item.label,
-        textValue: item.textValue,
-      })}
-      queryItems={(keyword, signal) => {
-        if (isUserSearch(keyword)) {
-          return usersApi.list({ page: 1, page_size: 20, keyword }, { signal })
-            .then((data) => (data.list ?? []).map(mapUserToSearchItem));
-        }
-        const params = { page: 1, page_size: 20, keyword, search_scope: 'api_key' as const };
-        return apikeysApi.adminList(params, { signal })
-          .then((data) => (data.list ?? []).map(mapAPIKeyToSearchItem));
-      }}
+      buildQueryKey={buildUserOrAPIKeyQueryKey}
+      mapItemToOption={mapSearchItemToOption}
+      queryItems={queryUserOrAPIKeyItems}
       selectedKey={encodedSelectedKey}
-      onSelectionChange={(value, label) => {
-        if (!value) {
-          onSelectionChange(null);
-          return;
-        }
-        const selection = decodeItemID(value);
-        if (!selection) {
-          onSelectionChange(null);
-          return;
-        }
-        onSelectionChange({ ...selection, label });
-      }}
+      onSelectionChange={handleSelectionChange}
     />
   );
-}
+});

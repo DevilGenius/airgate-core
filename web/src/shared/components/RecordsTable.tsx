@@ -98,7 +98,7 @@ const RecordsTableRow = memo(function RecordsTableRow({
   );
 });
 
-export function RecordsTable<T extends RecordRow>({
+function RecordsTableInner<T extends RecordRow>({
   ariaLabel,
   columns,
   dataVersion,
@@ -360,3 +360,5 @@ export function RecordsTable<T extends RecordRow>({
     </div>
   );
 }
+
+export const RecordsTable = memo(RecordsTableInner) as typeof RecordsTableInner;

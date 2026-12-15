@@ -1,5 +1,4 @@
 import { memo } from 'react';
-import { Input, TextField as HeroTextField } from '@heroui/react';
 import { Search } from 'lucide-react';
 import { REMOTE_SEARCH_DEBOUNCE_MS } from '../constants';
 import { useSmoothSearchInput } from '../hooks/useSmoothSearchInput';
@@ -30,17 +29,22 @@ export const SearchFilterInput = memo(function SearchFilterInput({
   });
 
   return (
-    <HeroTextField fullWidth className={className} aria-label={ariaLabel}>
+    <div
+      className={['textfield textfield--full-width', className].filter(Boolean).join(' ')}
+      data-slot="textfield"
+    >
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
-        <Input
+        <input
+          type="text"
           aria-label={ariaLabel}
-          className={inputClassName}
+          className={['input input--primary', inputClassName].filter(Boolean).join(' ')}
+          data-slot="input"
           placeholder={placeholder}
           value={inputValue}
           onChange={(event) => setInputValue(event.target.value)}
         />
       </div>
-    </HeroTextField>
+    </div>
   );
 });

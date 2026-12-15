@@ -98,8 +98,8 @@
 
 .ag-table-row-actions > .button:focus-visible,
 .ag-table-row-more-trigger.dropdown__trigger:focus-visible {
-  outline: 1.5px solid var(--focus) !important;
-  outline-offset: 2px !important;
+  outline: 1px solid var(--focus) !important;
+  outline-offset: 1px !important;
 }
 
 .ag-table-row-actions > .button > svg,
@@ -164,8 +164,8 @@
 }
 
 .ag-table-row-actions > .ag-table-row-native-action:focus-visible {
-  outline: 1.5px solid var(--focus);
-  outline-offset: 2px;
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
 }
 
 .ag-table-row-actions > .ag-table-row-native-action:disabled,
