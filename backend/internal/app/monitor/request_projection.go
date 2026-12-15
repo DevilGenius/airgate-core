@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 )
 
@@ -132,4 +133,49 @@ func projectRequestDetail(in *rm.EventInput) map[string]any {
 	detail["retry_count"], detail["repair_count"] = retries, repairs
 	detail["total_attempts"], detail["total_retries"] = len(refs), retries
 	return detail
+}
+
+// Compact labels are dispatch observations, never the root HTTP status.
+// IDs, metering and route details remain in the on-demand journal view.
+type chainStep struct {
+	Kind       string `json:"kind"`
+	Status     string `json:"status"`
+	HTTPStatus int    `json:"upstream_status,omitzero"`
+	DurationMS int64  `json:"duration_ms"`
+	AccountID  string `json:"account_id"`
+	Name       string `json:"account_name,omitempty"`
+}
+
+func projectChain(out *RequestEvent, in *rm.EventInput) {
+	r := &in.Report
+	out.Events = []monitoring.ChainEvent{}
+	steps := make([]chainStep, 0, r.Count())
+	add := func(d rm.Dispatch) {
+		status := d.Status
+		if d.Completed {
+			status = "succeeded"
+		} else if status == "" || status == "completed" {
+			status = "failed"
+		}
+		if d.Kind == "retry" {
+			out.RetryCount++
+		}
+		steps = append(steps, chainStep{Kind: d.Kind, Status: status, HTTPStatus: d.HTTPStatus, DurationMS: d.DurationMS, AccountID: d.AccountID, Name: truncateString(scrubText(d.AccountName), maxSnapshotLength)})
+		if !d.DisabledAt.IsZero() {
+			out.Events = append(out.Events, monitoring.ChainEvent{Kind: monitoring.AccountDisabled, At: d.DisabledAt, Attempt: len(steps), AccountID: d.AccountID})
+		}
+	}
+	if r.Count() > 0 {
+		for _, d := range r.Prior {
+			add(d)
+		}
+		add(r.Last)
+	}
+	out.Detail["steps"] = steps
+	if r.NoUpstream && in.Type == rm.TypeFailed {
+		out.Events = append(out.Events, monitoring.ChainEvent{Kind: monitoring.NoUpstream, At: out.CreatedAt})
+	}
+	if in.PendingReconciliation || r.NeedsReconciliation {
+		out.Events = append(out.Events, monitoring.ChainEvent{Kind: monitoring.PendingReconciliation, At: out.CreatedAt})
+	}
 }

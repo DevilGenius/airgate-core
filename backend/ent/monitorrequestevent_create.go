@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
 	"github.com/DevilGenius/airgate-core/ent/monitorrequestevent"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 )
 
 // MonitorRequestEventCreate is the builder for creating a MonitorRequestEvent entity.
@@ -362,6 +363,20 @@ func (mrec *MonitorRequestEventCreate) SetNillableDurationMs(i *int64) *MonitorR
 	return mrec
 }
 
+// SetStartedAt sets the "started_at" field.
+func (mrec *MonitorRequestEventCreate) SetStartedAt(t time.Time) *MonitorRequestEventCreate {
+	mrec.mutation.SetStartedAt(t)
+	return mrec
+}
+
+// SetNillableStartedAt sets the "started_at" field if the given value is not nil.
+func (mrec *MonitorRequestEventCreate) SetNillableStartedAt(t *time.Time) *MonitorRequestEventCreate {
+	if t != nil {
+		mrec.SetStartedAt(*t)
+	}
+	return mrec
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (mrec *MonitorRequestEventCreate) SetCreatedAt(t time.Time) *MonitorRequestEventCreate {
 	mrec.mutation.SetCreatedAt(t)
@@ -373,6 +388,40 @@ func (mrec *MonitorRequestEventCreate) SetNillableCreatedAt(t *time.Time) *Monit
 	if t != nil {
 		mrec.SetCreatedAt(*t)
 	}
+	return mrec
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (mrec *MonitorRequestEventCreate) SetUpdatedAt(t time.Time) *MonitorRequestEventCreate {
+	mrec.mutation.SetUpdatedAt(t)
+	return mrec
+}
+
+// SetNillableUpdatedAt sets the "updated_at" field if the given value is not nil.
+func (mrec *MonitorRequestEventCreate) SetNillableUpdatedAt(t *time.Time) *MonitorRequestEventCreate {
+	if t != nil {
+		mrec.SetUpdatedAt(*t)
+	}
+	return mrec
+}
+
+// SetRetryCount sets the "retry_count" field.
+func (mrec *MonitorRequestEventCreate) SetRetryCount(i int) *MonitorRequestEventCreate {
+	mrec.mutation.SetRetryCount(i)
+	return mrec
+}
+
+// SetNillableRetryCount sets the "retry_count" field if the given value is not nil.
+func (mrec *MonitorRequestEventCreate) SetNillableRetryCount(i *int) *MonitorRequestEventCreate {
+	if i != nil {
+		mrec.SetRetryCount(*i)
+	}
+	return mrec
+}
+
+// SetEvents sets the "events" field.
+func (mrec *MonitorRequestEventCreate) SetEvents(me []monitoring.ChainEvent) *MonitorRequestEventCreate {
+	mrec.mutation.SetEvents(me)
 	return mrec
 }
 
@@ -503,9 +552,25 @@ func (mrec *MonitorRequestEventCreate) defaults() {
 		v := monitorrequestevent.DefaultDurationMs
 		mrec.mutation.SetDurationMs(v)
 	}
+	if _, ok := mrec.mutation.StartedAt(); !ok {
+		v := monitorrequestevent.DefaultStartedAt()
+		mrec.mutation.SetStartedAt(v)
+	}
 	if _, ok := mrec.mutation.CreatedAt(); !ok {
 		v := monitorrequestevent.DefaultCreatedAt()
 		mrec.mutation.SetCreatedAt(v)
+	}
+	if _, ok := mrec.mutation.UpdatedAt(); !ok {
+		v := monitorrequestevent.DefaultUpdatedAt()
+		mrec.mutation.SetUpdatedAt(v)
+	}
+	if _, ok := mrec.mutation.RetryCount(); !ok {
+		v := monitorrequestevent.DefaultRetryCount
+		mrec.mutation.SetRetryCount(v)
+	}
+	if _, ok := mrec.mutation.Events(); !ok {
+		v := monitorrequestevent.DefaultEvents
+		mrec.mutation.SetEvents(v)
 	}
 	if _, ok := mrec.mutation.ExpiresAt(); !ok {
 		v := monitorrequestevent.DefaultExpiresAt()
@@ -666,8 +731,20 @@ func (mrec *MonitorRequestEventCreate) check() error {
 	if _, ok := mrec.mutation.DurationMs(); !ok {
 		return &ValidationError{Name: "duration_ms", err: errors.New(`ent: missing required field "MonitorRequestEvent.duration_ms"`)}
 	}
+	if _, ok := mrec.mutation.StartedAt(); !ok {
+		return &ValidationError{Name: "started_at", err: errors.New(`ent: missing required field "MonitorRequestEvent.started_at"`)}
+	}
 	if _, ok := mrec.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "MonitorRequestEvent.created_at"`)}
+	}
+	if _, ok := mrec.mutation.UpdatedAt(); !ok {
+		return &ValidationError{Name: "updated_at", err: errors.New(`ent: missing required field "MonitorRequestEvent.updated_at"`)}
+	}
+	if _, ok := mrec.mutation.RetryCount(); !ok {
+		return &ValidationError{Name: "retry_count", err: errors.New(`ent: missing required field "MonitorRequestEvent.retry_count"`)}
+	}
+	if _, ok := mrec.mutation.Events(); !ok {
+		return &ValidationError{Name: "events", err: errors.New(`ent: missing required field "MonitorRequestEvent.events"`)}
 	}
 	if _, ok := mrec.mutation.ExpiresAt(); !ok {
 		return &ValidationError{Name: "expires_at", err: errors.New(`ent: missing required field "MonitorRequestEvent.expires_at"`)}
@@ -798,9 +875,25 @@ func (mrec *MonitorRequestEventCreate) createSpec() (*MonitorRequestEvent, *sqlg
 		_spec.SetField(monitorrequestevent.FieldDurationMs, field.TypeInt64, value)
 		_node.DurationMs = value
 	}
+	if value, ok := mrec.mutation.StartedAt(); ok {
+		_spec.SetField(monitorrequestevent.FieldStartedAt, field.TypeTime, value)
+		_node.StartedAt = value
+	}
 	if value, ok := mrec.mutation.CreatedAt(); ok {
 		_spec.SetField(monitorrequestevent.FieldCreatedAt, field.TypeTime, value)
 		_node.CreatedAt = value
+	}
+	if value, ok := mrec.mutation.UpdatedAt(); ok {
+		_spec.SetField(monitorrequestevent.FieldUpdatedAt, field.TypeTime, value)
+		_node.UpdatedAt = value
+	}
+	if value, ok := mrec.mutation.RetryCount(); ok {
+		_spec.SetField(monitorrequestevent.FieldRetryCount, field.TypeInt, value)
+		_node.RetryCount = value
+	}
+	if value, ok := mrec.mutation.Events(); ok {
+		_spec.SetField(monitorrequestevent.FieldEvents, field.TypeJSON, value)
+		_node.Events = value
 	}
 	if value, ok := mrec.mutation.ExpiresAt(); ok {
 		_spec.SetField(monitorrequestevent.FieldExpiresAt, field.TypeTime, value)

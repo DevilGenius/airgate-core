@@ -4,10 +4,12 @@ import (
 	"encoding/json/jsontext"
 
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 )
 
 // MonitorListQuery describes admin monitor event list filters.
 type MonitorListQuery struct {
+	Search          string `form:"q" binding:"max=128"`
 	Status          string `form:"status"`
 	Severity        string `form:"severity"`
 	Type            string `form:"type"`
@@ -28,6 +30,7 @@ type MonitorListQuery struct {
 
 // MonitorEventResp is one monitor event response row.
 type MonitorEventResp struct {
+	Occurrences         int64                  `json:"occurrences"`
 	ID                  int                    `json:"id"`
 	Type                string                 `json:"type"`
 	Severity            string                 `json:"severity"`
@@ -68,6 +71,11 @@ type MonitorListResp struct {
 
 // MonitorRequestListQuery describes admin request monitor event list filters.
 type MonitorRequestListQuery struct {
+	EventKind       string `form:"event" binding:"omitempty,oneof=account_disabled no_available_upstream pending_reconciliation trace_written none"`
+	Sort            string `form:"sort" binding:"omitempty,oneof=started_at finished_at"`
+	Search          string `form:"q" binding:"max=128"`
+	Execution       string `form:"execution" binding:"omitempty,oneof=retried not_retried no_upstream"`
+	Retried         bool   `form:"retried"`
 	ID              int    `form:"id" binding:"omitempty,gt=0"`
 	Compact         bool   `form:"compact"`
 	RequestID       string `form:"request_id"`
@@ -96,6 +104,10 @@ type MonitorRequestListQuery struct {
 
 // MonitorRequestEventResp is one request monitor event response row.
 type MonitorRequestEventResp struct {
+	StartedAt           string                        `json:"started_at"`
+	FinishedAt          string                        `json:"finished_at"`
+	UpdatedAt           string                        `json:"updated_at"`
+	Events              []monitoring.ChainEvent       `json:"events"`
 	Attempts            []appmonitor.ExecutionAttempt `json:"attempts,omitempty"`
 	Settlement          string                        `json:"settlement,omitempty"`
 	ID                  int                           `json:"id"`
@@ -190,6 +202,8 @@ type MonitorSubjectCountResp struct {
 
 // MonitorSummaryResp is the admin monitor overview.
 type MonitorSummaryResp struct {
+	ChecksActive        int64                     `json:"checks_active"`
+	ServiceActive       int64                     `json:"service_active"`
 	ActiveTotal         int64                     `json:"active_total"`
 	CriticalTotal       int64                     `json:"critical_total"`
 	CriticalActiveTotal int64                     `json:"critical_active_total"`

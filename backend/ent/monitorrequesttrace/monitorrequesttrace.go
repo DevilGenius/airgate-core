@@ -32,7 +32,7 @@ const (
 	// FieldLastSeenAt holds the string denoting the last_seen_at field in the database.
 	FieldLastSeenAt = "last_seen_at"
 	// Table holds the table name of the monitorrequesttrace in the database.
-	Table = "monitor_request_trace"
+	Table = "monitor_traces"
 )
 
 // Columns holds all SQL columns for monitorrequesttrace fields.

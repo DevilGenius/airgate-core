@@ -95,9 +95,15 @@ func (j *DurableJournal) FinishRequest(ctx context.Context, record billing.Reque
 	}
 	digest := sha256.Sum256(intent)
 	finish := func(pendingOnly bool) error {
+		var committedState string
 		usage, err := j.Store.Settle(ctx, record, identity, digest, func(history RequestHistory) (Posting, error) {
-			return projectRequest(record, j.LogContext, history, delivered, completed, failure, pendingOnly)
+			post, err := projectRequest(record, j.LogContext, history, delivered, completed, failure, pendingOnly)
+			committedState = post.State
+			return post, err
 		})
+		if err == nil && committedState != "" && j.OnSettlement != nil {
+			j.OnSettlement(committedState)
+		}
 		if err == nil && usage != nil {
 			j.Recorder.RoutingUsageCommitted(ctx, *usage)
 		}
@@ -131,7 +137,7 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 	var chain SettlementChain
 	summary := newUsageSummary(record, meta, history.Started)
 	summary.record.DurationMs = history.DurationMS
-	selected, notExecuted := 0, 0
+	selected, nonBillable := 0, 0
 	var logUsage, uncertain, lastCompleted, provisional bool
 	selectedCosts := make(map[string]routingbundle.BaseCost, len(delivered))
 	for _, row := range history.Attempts {
@@ -144,7 +150,7 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 			return Posting{}, ErrJournalConflict
 		}
 		if row.State == "not_executed" {
-			notExecuted++
+			nonBillable++
 			uncertain = uncertain || wanted[id]
 			continue
 		}
@@ -153,6 +159,11 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 			if err := json.Unmarshal(row.Outcome, &outcome); err != nil {
 				return Posting{}, err
 			}
+		}
+		// A fully measured failure or abandoned continuation has no missing
+		// cost and no completed generation to charge. Keep the upstream cost.
+		if row.State == "priced" && (outcome.Status == execution.Failed || outcome.Status == execution.RepairRequired) {
+			nonBillable++
 		}
 		success := outcome.Status == execution.Completed && outcome.Evidence == execution.Executed
 		if wanted[id] || success {
@@ -180,13 +191,6 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 			}
 			provisional = provisional || row.State == "pending_reconciliation"
 		} else if row.State == "pending_reconciliation" && outcome.Evidence != execution.Executed {
-			// An unmetered upstream outage remains pending on its own attempt.
-			// It must neither charge the user nor suppress a later confirmed sale.
-			if len(row.Cost) == 0 && retryableServiceFailure(execution.Result{
-				Status: outcome.Status, Evidence: outcome.Evidence, Failure: outcome.Failure, Timing: outcome.Timing, Usage: outcome.Usage,
-			}) {
-				continue
-			}
 			uncertain = true
 		}
 		// Unknown execution cannot authorize a debit. Missing counters on a
@@ -242,7 +246,7 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 		}
 	}
 	post := Posting{State: "pending_reconciliation", Failure: failure}
-	if len(history.Attempts) == notExecuted && !completed {
+	if len(history.Attempts) == nonBillable && !completed {
 		post.State = "not_executed"
 	}
 	if completed && !logUsage {

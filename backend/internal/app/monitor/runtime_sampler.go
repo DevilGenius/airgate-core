@@ -355,8 +355,8 @@ SELECT
 FROM usage_logs u
 WHERE u.created_at >= $1 AND u.billing_event_id LIKE 'routing:%'
   AND NOT EXISTS (
-    SELECT 1 FROM monitor_request_events e
-    WHERE e.created_at >= $1 AND e.type IN ('failed','rejected','canceled')
+    SELECT 1 FROM monitor_chains e
+    WHERE e.finished_at >= $1 AND e.type IN ('failed','rejected','canceled')
       AND 'routing:' || e.request_id = u.billing_event_id
   )
 `, longSince, shortSince, imageModelPattern).Scan(
@@ -388,14 +388,14 @@ func (s *RuntimeSampler) queryLatencyErrorWindows(
 
 	return s.sqlDB.QueryRowContext(ctx, `
 SELECT
-	COUNT(*) FILTER (WHERE created_at >= $2)::bigint,
-	COUNT(*) FILTER (WHERE created_at >= $2 AND model NOT LIKE $3)::bigint,
-	COUNT(*) FILTER (WHERE created_at >= $2 AND model LIKE $3)::bigint,
+	COUNT(*) FILTER (WHERE finished_at >= $2)::bigint,
+	COUNT(*) FILTER (WHERE finished_at >= $2 AND model NOT LIKE $3)::bigint,
+	COUNT(*) FILTER (WHERE finished_at >= $2 AND model LIKE $3)::bigint,
 	COUNT(*)::bigint,
 	COUNT(*) FILTER (WHERE model NOT LIKE $3)::bigint,
 	COUNT(*) FILTER (WHERE model LIKE $3)::bigint
-FROM monitor_request_events
-WHERE created_at >= $1 AND type IN ('failed','rejected')
+FROM monitor_chains
+WHERE finished_at >= $1 AND type IN ('failed','rejected')
 `, longSince, shortSince, imageModelPattern).Scan(
 		&short.errorCount,
 		&short.textErrorCount,

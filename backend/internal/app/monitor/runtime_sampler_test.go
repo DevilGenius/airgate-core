@@ -201,7 +201,7 @@ func (c *runtimeLatencyTestConn) QueryContext(_ context.Context, query string, a
 				210.4, []byte("{200.4,299.6,499.5}"), []byte("{2000.4,6000.5,10000.6}"),
 			},
 		}, nil
-	case strings.Contains(query, "FROM monitor_request_events"):
+	case strings.Contains(query, "FROM monitor_chains"):
 		return &runtimeLatencyTestRows{
 			columns: []string{
 				"error_count", "text_error_count", "image_error_count",

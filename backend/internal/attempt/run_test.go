@@ -133,6 +133,30 @@ func runnerUsage() *metering.Measurement {
 	return &metering.Measurement{Scheme: "test", Version: 1, Complete: true, Items: []metering.Item{{Dimensions: map[string]string{"input": "2"}}}}
 }
 
+type emptyChainResolver struct{ *runnerResolver }
+
+func (*emptyChainResolver) Select(context.Context, []routingbundle.Binding, []string) (Selection, error) {
+	return Selection{}, ErrNoCandidate
+}
+
+func TestRunnerDistinguishesNoUpstreamFromBudgetExhaustion(t *testing.T) {
+	for _, empty := range []bool{true, false} {
+		provider := &runnerProvider{run: func(execution.Request) execution.Result {
+			return execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.RateLimited, HTTPStatus: 429}}
+		}}
+		r, _, resolver, plan, req := runnerFixture(t, provider)
+		if empty {
+			r.Resolver = &emptyChainResolver{resolver}
+		}
+		req.MaxAttempts, req.MaxRepairs = 1, 0
+		var report rm.Report
+		_, err := r.Run(t.Context(), plan, req, fakeSink{}, &report)
+		if !errors.Is(err, ErrNoCandidate) || report.NoUpstream != empty || (report.Count() == 0) != empty {
+			t.Fatalf("empty=%t, report=%+v, err=%v", empty, report, err)
+		}
+	}
+}
+
 func TestEndpointParameterFallbackPreservesFinalRejection(t *testing.T) {
 	for _, compatibleBackup := range []bool{false, true} {
 		provider := &runnerProvider{run: func(req execution.Request) execution.Result {
@@ -407,9 +431,10 @@ func TestRunnerReleasesSuccessOnlyAfterUsageCommit(t *testing.T) {
 		if fail {
 			r.Journal = failingFinishJournal{j}
 		}
-		_, err := r.Run(t.Context(), plan, req, sink, nil)
-		if (err != nil) != fail || sink.released == fail {
-			t.Fatal(err, sink.released)
+		var report rm.Report
+		_, err := r.Run(t.Context(), plan, req, sink, &report)
+		if (err != nil) != fail || sink.released == fail || report.NeedsReconciliation != fail {
+			t.Fatal(err, sink.released, report.NeedsReconciliation)
 		}
 	}
 }
@@ -426,8 +451,9 @@ func TestRunnerRecordsSuccessfulDeliveryEvenWhenUnpriceable(t *testing.T) {
 		}}
 		r, j, _, plan, req := runnerFixture(t, provider)
 		sink := &gatedSink{journal: j}
-		result, err := r.Run(t.Context(), plan, req, sink, nil)
-		if !errors.Is(err, ErrPendingSettlement) || !sink.released || result.Status != execution.Completed || calls != 1 || !j.completed || len(j.delivered) != 1 || j.delivered[0] != j.records[0].AttemptID || j.costs[0] != nil || j.records[0].Platform != "test" {
+		var report rm.Report
+		result, err := r.Run(t.Context(), plan, req, sink, &report)
+		if !report.NeedsReconciliation || !errors.Is(err, ErrPendingSettlement) || !sink.released || result.Status != execution.Completed || calls != 1 || !j.completed || len(j.delivered) != 1 || j.delivered[0] != j.records[0].AttemptID || j.costs[0] != nil || j.records[0].Platform != "test" {
 			t.Fatalf("lost delivery or replayed: %+v %v", j, err)
 		}
 	}

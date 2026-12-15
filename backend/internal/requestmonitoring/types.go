@@ -35,13 +35,15 @@ type Dispatch struct {
 	AccountID   string
 	AccountName string
 	HTTPStatus  int
+	DisabledAt  time.Time
+	Status      string
 }
 
 // Report keeps the common single dispatch inline. Heap storage for history is
 // needed only when another Execute actually starts. Only the last model and
 // timing are projected; the authoritative history stays in the journal.
 type Report struct {
-	Started, Provisional                                   bool
+	Started, Provisional, NeedsReconciliation, NoUpstream  bool
 	Blocked                                                int
 	Prior                                                  []Dispatch
 	Errors                                                 []AttemptError `json:"-"`
@@ -72,6 +74,7 @@ func (r *Report) Append(d Dispatch) {
 // EventInput is transferred by value. Zero IDs and statuses mean absent.
 // The producer relinquishes all writes to history and detail on submission.
 type EventInput struct {
+	StartedAt                                                time.Time
 	Stage, Protocol, Operation                               string
 	BundleID                                                 int64
 	Stream, OutputWritten, PendingReconciliation             bool

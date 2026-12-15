@@ -1,17 +1,13 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import '../../../i18n';
 import type { MonitorEventResp, MonitorRequestEventResp } from '../../../shared/types';
-import { useMonitorColumns, useMonitorRequestColumns } from './useMonitorColumns';
-
-function RenderSystemEvent({ row }: { row: MonitorEventResp }) {
-  const columns = useMonitorColumns({ onResolve: vi.fn(), resolvePending: false });
-  const eventColumn = columns.find((col) => col.key === 'event');
-  return <div>{eventColumn?.render(row)}</div>;
-}
+import { useMonitorRequestColumns } from './useMonitorColumns';
+import { MonitorTable } from './MonitorTable';
+import { IncidentDetailModal } from './IncidentDetailModal';
 
 function RenderRequestRow({ row }: { row: MonitorRequestEventResp }) {
-  const columns = useMonitorRequestColumns();
+  const columns = useMonitorRequestColumns(vi.fn());
   return (
     <div>
       {columns.map((col) => (
@@ -23,30 +19,57 @@ function RenderRequestRow({ row }: { row: MonitorRequestEventResp }) {
   );
 }
 
-describe('monitor table columns (v0.2.123 layout)', () => {
-  it('renders system event title and error message in StackCell', () => {
+describe('monitor table columns', () => {
+  it('renders incident rows inside the unified seven-column table and opens details', () => {
     const row: MonitorEventResp = {
       id: 1,
+      occurrences: 3,
       type: 'upstream_account_error',
       severity: 'warning',
       status: 'active',
       recovery_mode: 'manual',
-      source: 'scheduler',
+      source: 'account_checker',
       subject_type: 'account',
       subject_id: '7',
       hash: 'h1',
       title: 'Upstream account rate_limited',
       message: 'The usage limit has been reached',
+      error_code: 'usage_probe_authentication',
       created_at: '2026-01-01T00:00:00Z',
       updated_at: '2026-01-01T00:00:00Z',
       expires_at: '2026-01-02T00:00:00Z',
     };
-    render(<RenderSystemEvent row={row} />);
-    expect(screen.getByText('Upstream account rate_limited')).toBeInTheDocument();
-    expect(screen.getByText('The usage limit has been reached')).toHaveAttribute(
-      'title',
-      'The usage limit has been reached',
+    const openIncident = vi.fn();
+    const resolve = vi.fn();
+    const { container } = render(
+      <>
+        <MonitorTable
+          label="统一监控记录"
+          rows={[{
+            kind: 'incident',
+            rowKey: 'inc:1',
+            sortTime: row.updated_at,
+            sortMs: Date.parse(row.updated_at),
+            sourceBucket: 'checks',
+            row,
+          }]}
+          dataVersion={1}
+          highlight={false}
+          resetKey=""
+          loading={false}
+          placeholder={false}
+          onOpenRequest={vi.fn()}
+          onOpenIncident={openIncident}
+        />
+        <IncidentDetailModal row={row} onClose={vi.fn()} onResolve={resolve} resolvePending={false} />
+      </>,
     );
+    expect(container.querySelectorAll('thead th')).toHaveLength(7);
+    expect(screen.getByText('usage_probe_authentication')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('usage_probe_authentication'));
+    expect(openIncident).toHaveBeenCalledWith(row);
+    fireEvent.click(screen.getByRole('button', { name: '标记恢复' }));
+    expect(resolve).toHaveBeenCalledWith(row.id);
   });
 
   it.each([
@@ -54,7 +77,7 @@ describe('monitor table columns (v0.2.123 layout)', () => {
     ['model-a', 'model-a', 'model-a'],
     ['model-a', undefined, 'model-a'],
     [undefined, 'model-b', 'model-b'],
-  ])('shows the endpoint model mapping for %s and %s without a tooltip', (model, actual, expected) => {
+  ])('shows the model first and endpoint second for %s and %s', (model, actual, expected) => {
     const row: MonitorRequestEventResp = {
       id: 3, type: 'succeeded', severity: 'info', source: 'http', hash: 'h3', title: '', message: '',
       method: 'POST', endpoint: '/v1/responses', plugin_id: 'openai', model,
@@ -63,8 +86,8 @@ describe('monitor table columns (v0.2.123 layout)', () => {
     render(<RenderRequestRow row={row} />);
     const endpoint = screen.getByTestId('col-locator');
     expect(endpoint).toHaveTextContent('POST /v1/responses');
-    expect(endpoint).toContainElement(screen.getByText(expected));
-    expect(screen.getByText(expected)).not.toHaveAttribute('title');
+    expect(endpoint.firstChild).toHaveTextContent(expected);
+    expect(endpoint.lastChild).toHaveTextContent('POST /v1/responses');
   });
 
   it('renders request event title, error message, detail entries, and subject snapshots', () => {
@@ -95,7 +118,13 @@ describe('monitor table columns (v0.2.123 layout)', () => {
       duration_ms: 420,
       created_at: '2026-01-01T00:00:00Z',
       expires_at: '2026-01-02T00:00:00Z',
+      started_at: '2026-01-01T00:00:00.100Z', finished_at: '2026-01-01T00:00:00.520Z',
+      events: [{ kind: 'account_disabled', attempt: 1, account_id: '12', at: '2026-01-01T00:00:00Z' }],
       detail: {
+        steps: [
+          { kind: 'initial', account_id: '12', duration_ms: 100, status: 'failed', upstream_status: 401 },
+          { kind: 'retry', account_id: '7', duration_ms: 320, status: 'failed', upstream_status: 429 },
+        ],
         total_attempts: 2,
         total_retries: 1,
         stage: 'execution',
@@ -105,22 +134,16 @@ describe('monitor table columns (v0.2.123 layout)', () => {
       },
     };
     render(<RenderRequestRow row={row} />);
-    expect(screen.getByTestId('col-event')).toHaveTextContent('Request failed');
-    expect(screen.getByTestId('col-event')).toHaveTextContent('The usage limit has been reached');
-    expect(screen.getByTestId('col-detail')).toHaveTextContent('attempt=#2 › retry=#1');
-    expect(screen.getByTestId('col-detail')).toHaveTextContent('fingerprint=fp_123');
-    expect(screen.getByTestId('col-detail')).toHaveTextContent('upstream_status=429');
-    expect(screen.getByTestId('col-detail')).toHaveTextContent('stage=execution');
-    expect(screen.getByTestId('col-detail')).toHaveTextContent('outcome_kind=rate_limited');
-    expect(screen.getByTestId('col-detail')).toHaveTextContent(
-      'reason=HTTP 429: usage_limit_reached: The usage limit has been reached',
-    );
-    expect(screen.getByTestId('col-subject')).toHaveTextContent('prod-key #11 › user@example.com');
-    expect(screen.getByTestId('col-subject')).toHaveTextContent(
-      'acct-main #7 › default-group #13 › openai',
-    );
-    expect(screen.getByTestId('col-status_error_code')).toHaveTextContent('502 / 429');
-    expect(screen.getByTestId('col-status_error_code')).toHaveTextContent('rate_limited');
-    expect(screen.getByTestId('col-duration_ms')).toHaveTextContent('420ms');
+    expect(screen.getByTestId('col-event')).toHaveTextContent('1# 401');
+    expect(screen.getByTestId('col-event')).toHaveTextContent('2# 429');
+    expect(screen.getByTestId('col-detail')).toHaveTextContent('账号禁用');
+    expect(screen.getByTestId('col-time').firstChild).toHaveAttribute('title', expect.stringContaining('.520'));
+    const owner = screen.getByTestId('col-subject');
+    expect(owner.firstChild).toHaveTextContent(/^prod-key #11$/);
+    expect(owner.firstChild).toHaveAttribute('title', 'prod-key #11 › user@example.com');
+    expect(owner.lastChild).toHaveTextContent(/^default-group #13$/);
+    expect(owner.lastChild).toHaveAttribute('title', 'acct-main #7 › default-group #13 › openai');
+    expect(screen.getByTestId('col-status_error_code')).toHaveTextContent('失败 502');
+    expect(screen.getByTestId('col-status_error_code')).toHaveTextContent('420ms');
   });
 });

@@ -248,6 +248,7 @@ func monitorListFilterFromQuery(c *gin.Context, query dto.MonitorListQuery) (app
 	}
 
 	return appmonitor.ListFilter{
+		Search:      strings.TrimSpace(query.Search),
 		Status:      query.Status,
 		Severity:    query.Severity,
 		Type:        query.Type,
@@ -296,6 +297,7 @@ func monitorRequestListFilterFromQuery(c *gin.Context, query dto.MonitorRequestL
 
 	return appmonitor.RequestListFilter{
 		ID: query.ID, Compact: query.Compact,
+		EventKind: query.EventKind, Sort: query.Sort, Search: strings.TrimSpace(query.Search), Execution: query.Execution, Retried: query.Retried,
 		RequestID: strings.TrimSpace(query.RequestID), Severity: query.Severity,
 		Type:           query.Type,
 		Source:         query.Source,

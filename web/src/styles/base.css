@@ -70,28 +70,6 @@ body::selection {
   color: var(--accent-soft-foreground);
 }
 
-#root :focus-visible,
-.ag-elevation-modal :focus-visible,
-:where(.select__popover, .combo-box__popover, .date-picker__popover, .date-range-picker__popover, .dropdown__popover, .popover) :focus-visible {
-  outline: var(--ag-focus-outline-width, 1.5px) solid var(--focus);
-  outline-offset: var(--ring-offset-width);
-}
-
-#root :where(.input,
-    .textarea,
-    .date-input-group,
-    .select__trigger,
-    .combo-box__trigger,
-    .search-field__input):focus-visible,
-.ag-elevation-modal :where(.input,
-    .textarea,
-    .date-input-group,
-    .select__trigger,
-    .combo-box__trigger,
-    .search-field__input):focus-visible {
-  outline: none;
-}
-
 .ag-native-soft-chip {
   display: inline-flex;
   box-sizing: border-box;

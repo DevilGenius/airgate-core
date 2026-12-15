@@ -23,7 +23,7 @@ func (s *Store) PruneExpired(ctx context.Context, limit int) (attempt.PruneResul
  ORDER BY expires_at,request_id LIMIT $1 FOR UPDATE SKIP LOCKED
 ), checked AS MATERIALIZED (
  SELECT r.request_id, COALESCE(
-  (SELECT max(m.expires_at) FROM public.monitor_request_events m WHERE m.request_id=r.request_id AND m.expires_at>now()),
+  (SELECT max(m.expires_at) FROM public.monitor_chains m WHERE m.request_id=r.request_id AND m.expires_at>now()),
   CASE WHEN (r.state='settled' AND NOT EXISTS (
    SELECT 1 FROM public.usage_logs u WHERE u.billing_event_id='routing:' || r.request_id
     AND u.routing_receipt=r.completion_digest AND u.usage_metadata->>'routing.billing_state'='settled'))
@@ -31,7 +31,9 @@ func (s *Store) PruneExpired(ctx context.Context, limit int) (attempt.PruneResul
    SELECT 1 FROM public.routing_task_receipts t WHERE t.request_id=r.request_id AND t.receipt=r.completion_digest))
   OR EXISTS (
    SELECT 1 FROM public.routing_execution_attempts a WHERE a.request_id=r.request_id AND (
-    a.state='started' OR (r.state='not_executed' AND a.state<>'not_executed') OR
+    a.state='started' OR
+    (r.state='not_executed' AND a.state<>'not_executed' AND NOT
+     (a.state='priced' AND coalesce(a.outcome->>'status','') IN ('failed','repair_required'))) OR
     (a.state='pending_reconciliation' AND NOT EXISTS (
      SELECT 1 FROM public.routing_adjustments c WHERE c.request_id=a.request_id
       AND (c.original_settlement->'delivered_attempts') ? a.attempt_id))))

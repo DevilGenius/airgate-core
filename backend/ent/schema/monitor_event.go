@@ -2,6 +2,8 @@ package schema
 
 import (
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
+	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 )
@@ -9,6 +11,10 @@ import (
 // MonitorEvent records short-lived operational monitoring events.
 type MonitorEvent struct {
 	ent.Schema
+}
+
+func (MonitorEvent) Annotations() []schema.Annotation {
+	return []schema.Annotation{entsql.Table("monitor_incidents")}
 }
 
 func (MonitorEvent) Fields() []ent.Field {
@@ -36,6 +42,7 @@ func (MonitorEvent) Fields() []ent.Field {
 		field.String("plugin_id").Default("").MaxLen(128),
 		field.String("task_type").Default("").MaxLen(128),
 		field.String("error_code").Default("").MaxLen(64),
+		field.Int64("occurrences").Default(1),
 		field.Time("created_at").Default(timeNow),
 		field.Time("updated_at").Default(timeNow),
 		field.Time("resolved_at").Optional().Nillable(),
@@ -47,22 +54,14 @@ func (MonitorEvent) Fields() []ent.Field {
 	}
 }
 
-// Indexes are kept to what admin listing, summary and the worker loops actually
-// scan. Every repeated event updates updated_at, so each extra index on that
-// column is paid on the aggregator flush path. Filtering by type alone proved
-// unused in production, so those two indexes are intentionally absent.
-//
-// The narrow (status, severity) summary index is intentionally absent here.
-// It is created by the versioned SQL upgrade with CREATE INDEX CONCURRENTLY so
-// startup auto-migration cannot take a blocking index build on monitor_events.
+// Only background incidents are mutable. Repeated observations retain first_seen.
 func (MonitorEvent) Indexes() []ent.Index {
 	return []ent.Index{
-		index.Fields("updated_at"),
-		index.Fields("status", "updated_at"),
-		index.Fields("severity", "updated_at"),
-		index.Fields("status", "severity", "updated_at"),
-		index.Fields("hash"),
-		index.Fields("status", "auto_resolve_at"),
-		index.Fields("expires_at"),
+		index.Fields("updated_at", "id").StorageKey("incident_recent"),
+		index.Fields("status", "severity").StorageKey("incident_status_severity"),
+		index.Fields("source", "updated_at").StorageKey("incident_source_recent"),
+		index.Fields("hash").Unique().StorageKey("incident_active_hash").Annotations(entsql.IndexWhere("status = 'active'")),
+		index.Fields("status", "auto_resolve_at").StorageKey("incident_recovery"),
+		index.Fields("expires_at").StorageKey("incident_expiry"),
 	}
 }

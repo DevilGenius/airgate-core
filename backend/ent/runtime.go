@@ -22,6 +22,7 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/user"
 	"github.com/DevilGenius/airgate-core/ent/usersubscription"
 	"github.com/DevilGenius/airgate-core/internal/accountusage"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 )
 
 // The init function reads all schema descriptors with runtime code
@@ -380,20 +381,24 @@ func init() {
 	monitorevent.DefaultErrorCode = monitoreventDescErrorCode.Default.(string)
 	// monitorevent.ErrorCodeValidator is a validator for the "error_code" field. It is called by the builders before save.
 	monitorevent.ErrorCodeValidator = monitoreventDescErrorCode.Validators[0].(func(string) error)
+	// monitoreventDescOccurrences is the schema descriptor for occurrences field.
+	monitoreventDescOccurrences := monitoreventFields[16].Descriptor()
+	// monitorevent.DefaultOccurrences holds the default value on creation for the occurrences field.
+	monitorevent.DefaultOccurrences = monitoreventDescOccurrences.Default.(int64)
 	// monitoreventDescCreatedAt is the schema descriptor for created_at field.
-	monitoreventDescCreatedAt := monitoreventFields[16].Descriptor()
+	monitoreventDescCreatedAt := monitoreventFields[17].Descriptor()
 	// monitorevent.DefaultCreatedAt holds the default value on creation for the created_at field.
 	monitorevent.DefaultCreatedAt = monitoreventDescCreatedAt.Default.(func() time.Time)
 	// monitoreventDescUpdatedAt is the schema descriptor for updated_at field.
-	monitoreventDescUpdatedAt := monitoreventFields[17].Descriptor()
+	monitoreventDescUpdatedAt := monitoreventFields[18].Descriptor()
 	// monitorevent.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	monitorevent.DefaultUpdatedAt = monitoreventDescUpdatedAt.Default.(func() time.Time)
 	// monitoreventDescExpiresAt is the schema descriptor for expires_at field.
-	monitoreventDescExpiresAt := monitoreventFields[20].Descriptor()
+	monitoreventDescExpiresAt := monitoreventFields[21].Descriptor()
 	// monitorevent.DefaultExpiresAt holds the default value on creation for the expires_at field.
 	monitorevent.DefaultExpiresAt = monitoreventDescExpiresAt.Default.(func() time.Time)
 	// monitoreventDescDetail is the schema descriptor for detail field.
-	monitoreventDescDetail := monitoreventFields[21].Descriptor()
+	monitoreventDescDetail := monitoreventFields[22].Descriptor()
 	// monitorevent.DefaultDetail holds the default value on creation for the detail field.
 	monitorevent.DefaultDetail = monitoreventDescDetail.Default.(map[string]interface{})
 	monitorrequesteventFields := schema.MonitorRequestEvent{}.Fields()
@@ -516,16 +521,32 @@ func init() {
 	monitorrequesteventDescDurationMs := monitorrequesteventFields[24].Descriptor()
 	// monitorrequestevent.DefaultDurationMs holds the default value on creation for the duration_ms field.
 	monitorrequestevent.DefaultDurationMs = monitorrequesteventDescDurationMs.Default.(int64)
+	// monitorrequesteventDescStartedAt is the schema descriptor for started_at field.
+	monitorrequesteventDescStartedAt := monitorrequesteventFields[25].Descriptor()
+	// monitorrequestevent.DefaultStartedAt holds the default value on creation for the started_at field.
+	monitorrequestevent.DefaultStartedAt = monitorrequesteventDescStartedAt.Default.(func() time.Time)
 	// monitorrequesteventDescCreatedAt is the schema descriptor for created_at field.
-	monitorrequesteventDescCreatedAt := monitorrequesteventFields[25].Descriptor()
+	monitorrequesteventDescCreatedAt := monitorrequesteventFields[26].Descriptor()
 	// monitorrequestevent.DefaultCreatedAt holds the default value on creation for the created_at field.
 	monitorrequestevent.DefaultCreatedAt = monitorrequesteventDescCreatedAt.Default.(func() time.Time)
+	// monitorrequesteventDescUpdatedAt is the schema descriptor for updated_at field.
+	monitorrequesteventDescUpdatedAt := monitorrequesteventFields[27].Descriptor()
+	// monitorrequestevent.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	monitorrequestevent.DefaultUpdatedAt = monitorrequesteventDescUpdatedAt.Default.(func() time.Time)
+	// monitorrequesteventDescRetryCount is the schema descriptor for retry_count field.
+	monitorrequesteventDescRetryCount := monitorrequesteventFields[28].Descriptor()
+	// monitorrequestevent.DefaultRetryCount holds the default value on creation for the retry_count field.
+	monitorrequestevent.DefaultRetryCount = monitorrequesteventDescRetryCount.Default.(int)
+	// monitorrequesteventDescEvents is the schema descriptor for events field.
+	monitorrequesteventDescEvents := monitorrequesteventFields[29].Descriptor()
+	// monitorrequestevent.DefaultEvents holds the default value on creation for the events field.
+	monitorrequestevent.DefaultEvents = monitorrequesteventDescEvents.Default.([]monitoring.ChainEvent)
 	// monitorrequesteventDescExpiresAt is the schema descriptor for expires_at field.
-	monitorrequesteventDescExpiresAt := monitorrequesteventFields[26].Descriptor()
+	monitorrequesteventDescExpiresAt := monitorrequesteventFields[30].Descriptor()
 	// monitorrequestevent.DefaultExpiresAt holds the default value on creation for the expires_at field.
 	monitorrequestevent.DefaultExpiresAt = monitorrequesteventDescExpiresAt.Default.(func() time.Time)
 	// monitorrequesteventDescDetail is the schema descriptor for detail field.
-	monitorrequesteventDescDetail := monitorrequesteventFields[27].Descriptor()
+	monitorrequesteventDescDetail := monitorrequesteventFields[31].Descriptor()
 	// monitorrequestevent.DefaultDetail holds the default value on creation for the detail field.
 	monitorrequestevent.DefaultDetail = monitorrequesteventDescDetail.Default.(map[string]interface{})
 	monitorrequesttraceFields := schema.MonitorRequestTrace{}.Fields()

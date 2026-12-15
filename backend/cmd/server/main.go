@@ -109,7 +109,8 @@ func main() {
 		return
 	}
 
-	// 启动正常服务
+	// Flush after startMainServer's deferred database and Redis cleanup logs.
+	defer sdk.FlushLogs()
 	startMainServer(cfg)
 }
 
@@ -283,6 +284,10 @@ func startMainServer(cfg *config.Config) {
 		slog.Error("server_init_failed", sdk.LogFieldError, err)
 		os.Exit(1)
 	}
+
+	// Keep startup failures synchronous (os.Exit skips defers). Once serving,
+	// never wait for redirected stdout on the request path.
+	sdk.InitAsyncLogger("core", cfg.Log.Level, cfg.Log.Format)
 
 	// 启动插件系统（非阻塞，失败不影响核心服务）
 	srv.StartPlugins(context.Background())

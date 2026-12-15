@@ -55,6 +55,7 @@ func (s *Service) runAggregatorLoop(ctx context.Context) {
 		}
 		// Repository calls are synchronous and must not retain the batch.
 		if err := s.flushRequestBatch(flushCtx, pendingRequests); err != nil {
+			s.workerFault("chain_write_failed", "Request chain persistence failed")
 			slog.Warn("monitor_request_aggregator_flush_failed", "events", len(pendingRequests), "error", err)
 		}
 		clear(pendingRequests)
@@ -68,10 +69,12 @@ func (s *Service) runAggregatorLoop(ctx context.Context) {
 	var drops, traceDrops int64
 	logDrops := func() {
 		if n := s.droppedEvents.Load(); n != drops {
+			s.workerFault("monitor_queue_full", "Monitoring queue dropped records")
 			s.logDrop(n)
 			drops = n
 		}
 		if n := s.traceDrops.Load(); n != traceDrops {
+			s.workerFault("trace_queue_full", "Trace queue dropped diagnostics")
 			s.logTraceDrop(n)
 			traceDrops = n
 		}
@@ -122,6 +125,17 @@ func (s *Service) runAggregatorLoop(ctx context.Context) {
 			flushAll(ctx)
 			logDrops()
 		}
+	}
+}
+
+// Do not block or recursively generate more drops while the queue is full.
+// A failed incident flush must not recursively report itself.
+func (s *Service) workerFault(code, title string) {
+	e := s.normalizeInput(monitoring.EventInput{Type: monitoring.TypeSystemError, Source: monitoring.SourceMonitorWorker, SubjectType: monitoring.SubjectSystem, SubjectID: "monitor", Severity: monitoring.SeverityError, ErrorCode: code, Title: title})
+	select {
+	case s.queue <- queuedOperation{Kind: queuedOperationRecord, Event: e}:
+		s.queuedEvents.Add(1)
+	default:
 	}
 }
 

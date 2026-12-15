@@ -591,7 +591,14 @@ func (sm *StateMachine) transition(ctx context.Context, accountID int, newState 
 		upd = upd.SetExtra(extra)
 	}
 
+	feedback := monitoring.Dispatch(ctx)
+	if feedback != nil && newState == account.StateDisabled {
+		upd.Where(account.StateNEQ(account.StateDisabled))
+	}
 	if err := upd.Exec(dbCtx); err != nil {
+		if feedback != nil && ent.IsNotFound(err) {
+			return
+		}
 		slog.Error("scheduler_state_transition_failed",
 			sdk.LogFieldAccountID, accountID,
 			"target_state", newState,
@@ -612,6 +619,9 @@ func (sm *StateMachine) transition(ctx context.Context, accountID int, newState 
 		"until", stateUntil,
 		sdk.LogFieldReason, reason,
 	)
+	if feedback != nil && newState == account.StateDisabled {
+		feedback.DisabledAt = time.Now()
+	}
 	sm.recordAccountStateEvent(ctx, accountID, existing, newState, stateUntil, reason, j)
 
 	// Disabled 是关键转移：RouteGraph 里还挂着 active 快照会让调度器反复选它、白白浪费 failover。
@@ -622,6 +632,9 @@ func (sm *StateMachine) transition(ctx context.Context, accountID int, newState 
 }
 
 func (sm *StateMachine) recordAccountStateEvent(ctx context.Context, accountID int, snapshot *ent.Account, state account.State, stateUntil *time.Time, reason string, j Judgment) {
+	if monitoring.Dispatch(ctx) != nil {
+		return
+	}
 	if sm == nil || sm.monitor == nil || accountID <= 0 {
 		return
 	}
@@ -678,6 +691,9 @@ type familyCooldownEvent struct {
 }
 
 func (sm *StateMachine) recordFamilyCooldownEvent(ctx context.Context, accountID int, snapshot *ent.Account, j Judgment, event familyCooldownEvent) {
+	if monitoring.Dispatch(ctx) != nil {
+		return
+	}
 	if sm == nil || sm.monitor == nil || accountID <= 0 {
 		return
 	}

@@ -2,14 +2,21 @@ package schema
 
 import (
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
+	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 )
 
 // MonitorRequestEvent records request-level monitoring events. It is append-only
 // and intentionally independent from system monitor resolve/notification state.
 type MonitorRequestEvent struct {
 	ent.Schema
+}
+
+func (MonitorRequestEvent) Annotations() []schema.Annotation {
+	return []schema.Annotation{entsql.Table("monitor_chains")}
 }
 
 func (MonitorRequestEvent) Fields() []ent.Field {
@@ -41,7 +48,11 @@ func (MonitorRequestEvent) Fields() []ent.Field {
 		field.Int("upstream_status").Optional().Nillable(),
 		field.String("error_code").Default("").MaxLen(64),
 		field.Int64("duration_ms").Default(0),
-		field.Time("created_at").Default(timeNow),
+		field.Time("started_at").Default(timeNow),
+		field.Time("created_at").StorageKey("finished_at").Default(timeNow),
+		field.Time("updated_at").Default(timeNow),
+		field.Int("retry_count").Default(0),
+		field.JSON("events", []monitoring.ChainEvent{}).Default([]monitoring.ChainEvent{}),
 		field.Time("expires_at").Default(timeNow),
 		field.JSON("detail", map[string]interface{}{}).
 			Optional().
@@ -54,16 +65,14 @@ func (MonitorRequestEvent) Fields() []ent.Field {
 // actually exercised keep an index; the rest fall back to a sequential scan,
 // which is acceptable for infrequent admin queries.
 //
-// hash and trace_hash carry no index on purpose: rows here are append-only and
-// never coalesced by hash, and traces are looked up from monitor_request_trace
-// by its own unique hash rather than from this side.
+// Payloads are looked up by hash in monitor_traces. Each chain is one
+// immutable observation; even reused task request IDs are not unique.
 func (MonitorRequestEvent) Indexes() []ent.Index {
 	return []ent.Index{
-		index.Fields("created_at"),
-		index.Fields("expires_at"),
-		index.Fields("type", "created_at"),
-		index.Fields("api_key_id", "created_at"),
-		index.Fields("http_status", "created_at"),
-		index.Fields("request_id"),
+		index.Fields("created_at", "id").StorageKey("chain_finished_id"),
+		index.Fields("started_at", "id").StorageKey("chain_started_id"),
+		index.Fields("expires_at").StorageKey("chain_expiry"),
+		index.Fields("request_id").StorageKey("chain_request_id"),
+		index.Fields("api_key_id", "created_at").StorageKey("chain_key_finished"),
 	}
 }

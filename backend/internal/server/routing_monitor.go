@@ -66,13 +66,19 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 		}
 	}()
 	e := &o.event
+	e.StartedAt = o.started
+	e.PendingReconciliation = e.PendingReconciliation || e.Report.NeedsReconciliation
 	// Keep retried, repaired or unsettled successes without retaining a raw trace.
 	switch {
 	case status == 0 || status >= 200 && status < 300:
 		if recovery, ok := o.recorder.(monitoring.RecoveryRecorder); ok && e.Report.Last.Completed {
+			model, platform := e.Model, ""
+			if model == "" {
+				model, platform = e.Report.ExecutionModel, e.Report.Platform
+			}
 			recovery.RecordRecoverySuccess(ctx, monitoring.RecoverySuccess{
 				Type: monitoring.TypeSchedulerError, SubjectType: monitoring.SubjectScheduler,
-				GroupID: e.GroupID, Platform: e.Report.Platform, PluginID: e.PluginID, Model: e.Report.ExecutionModel,
+				GroupID: e.GroupID, Platform: platform, PluginID: e.PluginID, Model: model,
 			})
 		}
 		if !e.PendingReconciliation && !e.Report.RetriedOrRepaired() {
@@ -100,6 +106,18 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 	e.Model = boundedLabel(e.Model, 128)
 	e.Method = boundedLabel(e.Method, 64)
 	e.Platform = e.Report.Platform
+	// Aggregate outages by requested model + group, not the last physical
+	// route: a successful fallback on a different provider also proves recovery.
+	if e.Report.NoUpstream && e.Type == rm.TypeFailed && e.GroupID > 0 && e.Model != "" {
+		if alerts, ok := o.recorder.(monitoring.Recorder); ok {
+			alerts.Record(context.Background(), monitoring.EventInput{
+				Type: monitoring.TypeSchedulerError, Source: monitoring.SourceScheduler, Severity: monitoring.SeverityError,
+				SubjectType: monitoring.SubjectScheduler, SubjectID: strconv.Itoa(e.GroupID), ErrorCode: "no_available_account",
+				Title: "No available upstream", Message: "No available upstream for this model and group", ObservedAt: e.ObservedAt,
+				Detail: map[string]any{"model": e.Model, "group_id": e.GroupID, "group_name": e.GroupNameSnapshot},
+			})
+		}
+	}
 	e.HTTPStatus = status
 	// No map construction, sanitization, hashing, logging or I/O in the normal
 	// path. The service accepts terminal observations even after cancellation.

@@ -169,8 +169,8 @@ var (
 		Columns:    GroupsColumns,
 		PrimaryKey: []*schema.Column{GroupsColumns[0]},
 	}
-	// MonitorEventsColumns holds the columns for the "monitor_events" table.
-	MonitorEventsColumns = []*schema.Column{
+	// MonitorIncidentsColumns holds the columns for the "monitor_incidents" table.
+	MonitorIncidentsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "type", Type: field.TypeEnum, Enums: []string{"scheduler_error", "upstream_account_error", "plugin_error", "task_error", "system_error"}},
 		{Name: "severity", Type: field.TypeEnum, Enums: []string{"info", "warning", "error", "critical"}, Default: "warning"},
@@ -188,6 +188,7 @@ var (
 		{Name: "plugin_id", Type: field.TypeString, Size: 128, Default: ""},
 		{Name: "task_type", Type: field.TypeString, Size: 128, Default: ""},
 		{Name: "error_code", Type: field.TypeString, Size: 64, Default: ""},
+		{Name: "occurrences", Type: field.TypeInt64, Default: 1},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},
 		{Name: "resolved_at", Type: field.TypeTime, Nullable: true},
@@ -195,51 +196,49 @@ var (
 		{Name: "expires_at", Type: field.TypeTime},
 		{Name: "detail", Type: field.TypeJSON, Nullable: true},
 	}
-	// MonitorEventsTable holds the schema information for the "monitor_events" table.
-	MonitorEventsTable = &schema.Table{
-		Name:       "monitor_events",
-		Columns:    MonitorEventsColumns,
-		PrimaryKey: []*schema.Column{MonitorEventsColumns[0]},
+	// MonitorIncidentsTable holds the schema information for the "monitor_incidents" table.
+	MonitorIncidentsTable = &schema.Table{
+		Name:       "monitor_incidents",
+		Columns:    MonitorIncidentsColumns,
+		PrimaryKey: []*schema.Column{MonitorIncidentsColumns[0]},
 		Indexes: []*schema.Index{
 			{
-				Name:    "monitorevent_updated_at",
+				Name:    "incident_recent",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorEventsColumns[18]},
+				Columns: []*schema.Column{MonitorIncidentsColumns[19], MonitorIncidentsColumns[0]},
 			},
 			{
-				Name:    "monitorevent_status_updated_at",
+				Name:    "incident_status_severity",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorEventsColumns[3], MonitorEventsColumns[18]},
+				Columns: []*schema.Column{MonitorIncidentsColumns[3], MonitorIncidentsColumns[2]},
 			},
 			{
-				Name:    "monitorevent_severity_updated_at",
+				Name:    "incident_source_recent",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorEventsColumns[2], MonitorEventsColumns[18]},
+				Columns: []*schema.Column{MonitorIncidentsColumns[5], MonitorIncidentsColumns[19]},
 			},
 			{
-				Name:    "monitorevent_status_severity_updated_at",
-				Unique:  false,
-				Columns: []*schema.Column{MonitorEventsColumns[3], MonitorEventsColumns[2], MonitorEventsColumns[18]},
+				Name:    "incident_active_hash",
+				Unique:  true,
+				Columns: []*schema.Column{MonitorIncidentsColumns[8]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "status = 'active'",
+				},
 			},
 			{
-				Name:    "monitorevent_hash",
+				Name:    "incident_recovery",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorEventsColumns[8]},
+				Columns: []*schema.Column{MonitorIncidentsColumns[3], MonitorIncidentsColumns[21]},
 			},
 			{
-				Name:    "monitorevent_status_auto_resolve_at",
+				Name:    "incident_expiry",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorEventsColumns[3], MonitorEventsColumns[20]},
-			},
-			{
-				Name:    "monitorevent_expires_at",
-				Unique:  false,
-				Columns: []*schema.Column{MonitorEventsColumns[21]},
+				Columns: []*schema.Column{MonitorIncidentsColumns[22]},
 			},
 		},
 	}
-	// MonitorRequestEventsColumns holds the columns for the "monitor_request_events" table.
-	MonitorRequestEventsColumns = []*schema.Column{
+	// MonitorChainsColumns holds the columns for the "monitor_chains" table.
+	MonitorChainsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "type", Type: field.TypeString, Size: 64, Default: ""},
 		{Name: "severity", Type: field.TypeEnum, Enums: []string{"info", "warning"}, Default: "info"},
@@ -266,50 +265,49 @@ var (
 		{Name: "upstream_status", Type: field.TypeInt, Nullable: true},
 		{Name: "error_code", Type: field.TypeString, Size: 64, Default: ""},
 		{Name: "duration_ms", Type: field.TypeInt64, Default: 0},
-		{Name: "created_at", Type: field.TypeTime},
+		{Name: "started_at", Type: field.TypeTime},
+		{Name: "finished_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+		{Name: "retry_count", Type: field.TypeInt, Default: 0},
+		{Name: "events", Type: field.TypeJSON},
 		{Name: "expires_at", Type: field.TypeTime},
 		{Name: "detail", Type: field.TypeJSON, Nullable: true},
 	}
-	// MonitorRequestEventsTable holds the schema information for the "monitor_request_events" table.
-	MonitorRequestEventsTable = &schema.Table{
-		Name:       "monitor_request_events",
-		Columns:    MonitorRequestEventsColumns,
-		PrimaryKey: []*schema.Column{MonitorRequestEventsColumns[0]},
+	// MonitorChainsTable holds the schema information for the "monitor_chains" table.
+	MonitorChainsTable = &schema.Table{
+		Name:       "monitor_chains",
+		Columns:    MonitorChainsColumns,
+		PrimaryKey: []*schema.Column{MonitorChainsColumns[0]},
 		Indexes: []*schema.Index{
 			{
-				Name:    "monitorrequestevent_created_at",
+				Name:    "chain_finished_id",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorRequestEventsColumns[26]},
+				Columns: []*schema.Column{MonitorChainsColumns[27], MonitorChainsColumns[0]},
 			},
 			{
-				Name:    "monitorrequestevent_expires_at",
+				Name:    "chain_started_id",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorRequestEventsColumns[27]},
+				Columns: []*schema.Column{MonitorChainsColumns[26], MonitorChainsColumns[0]},
 			},
 			{
-				Name:    "monitorrequestevent_type_created_at",
+				Name:    "chain_expiry",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorRequestEventsColumns[1], MonitorRequestEventsColumns[26]},
+				Columns: []*schema.Column{MonitorChainsColumns[31]},
 			},
 			{
-				Name:    "monitorrequestevent_api_key_id_created_at",
+				Name:    "chain_request_id",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorRequestEventsColumns[10], MonitorRequestEventsColumns[26]},
+				Columns: []*schema.Column{MonitorChainsColumns[9]},
 			},
 			{
-				Name:    "monitorrequestevent_http_status_created_at",
+				Name:    "chain_key_finished",
 				Unique:  false,
-				Columns: []*schema.Column{MonitorRequestEventsColumns[22], MonitorRequestEventsColumns[26]},
-			},
-			{
-				Name:    "monitorrequestevent_request_id",
-				Unique:  false,
-				Columns: []*schema.Column{MonitorRequestEventsColumns[9]},
+				Columns: []*schema.Column{MonitorChainsColumns[10], MonitorChainsColumns[27]},
 			},
 		},
 	}
-	// MonitorRequestTraceColumns holds the columns for the "monitor_request_trace" table.
-	MonitorRequestTraceColumns = []*schema.Column{
+	// MonitorTracesColumns holds the columns for the "monitor_traces" table.
+	MonitorTracesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "hash", Type: field.TypeString, Unique: true, Size: 64},
 		{Name: "schema_version", Type: field.TypeInt, Default: 1},
@@ -321,11 +319,11 @@ var (
 		{Name: "first_seen_at", Type: field.TypeTime},
 		{Name: "last_seen_at", Type: field.TypeTime},
 	}
-	// MonitorRequestTraceTable holds the schema information for the "monitor_request_trace" table.
-	MonitorRequestTraceTable = &schema.Table{
-		Name:       "monitor_request_trace",
-		Columns:    MonitorRequestTraceColumns,
-		PrimaryKey: []*schema.Column{MonitorRequestTraceColumns[0]},
+	// MonitorTracesTable holds the schema information for the "monitor_traces" table.
+	MonitorTracesTable = &schema.Table{
+		Name:       "monitor_traces",
+		Columns:    MonitorTracesColumns,
+		PrimaryKey: []*schema.Column{MonitorTracesColumns[0]},
 	}
 	// PluginsColumns holds the columns for the "plugins" table.
 	PluginsColumns = []*schema.Column{
@@ -696,9 +694,9 @@ var (
 		AccountsTable,
 		BalanceLogsTable,
 		GroupsTable,
-		MonitorEventsTable,
-		MonitorRequestEventsTable,
-		MonitorRequestTraceTable,
+		MonitorIncidentsTable,
+		MonitorChainsTable,
+		MonitorTracesTable,
 		PluginsTable,
 		PluginSourcesTable,
 		ProxiesTable,
@@ -717,8 +715,14 @@ func init() {
 	APIKeysTable.ForeignKeys[1].RefTable = UsersTable
 	AccountsTable.ForeignKeys[0].RefTable = ProxiesTable
 	BalanceLogsTable.ForeignKeys[0].RefTable = UsersTable
-	MonitorRequestTraceTable.Annotation = &entsql.Annotation{
-		Table: "monitor_request_trace",
+	MonitorIncidentsTable.Annotation = &entsql.Annotation{
+		Table: "monitor_incidents",
+	}
+	MonitorChainsTable.Annotation = &entsql.Annotation{
+		Table: "monitor_chains",
+	}
+	MonitorTracesTable.Annotation = &entsql.Annotation{
+		Table: "monitor_traces",
 	}
 	UsageLogsTable.ForeignKeys[0].RefTable = APIKeysTable
 	UsageLogsTable.ForeignKeys[1].RefTable = AccountsTable

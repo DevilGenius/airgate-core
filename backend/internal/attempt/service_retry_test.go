@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/DevilGenius/airgate-core/internal/billing"
-	"github.com/DevilGenius/airgate-core/internal/pricing"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -43,6 +42,9 @@ func TestServiceFailureFollowsRouteBudgets(t *testing.T) {
 					t.Fatalf("lost evidence or did not rotate accounts: %+v %+v", diagnostic, j.records)
 				}
 			}
+			if report.NeedsReconciliation || report.Provisional || errors.Is(err, ErrPendingSettlement) {
+				t.Fatalf("unmetered service failure flagged for reconciliation: %+v", report)
+			}
 			if budget == 2 {
 				if !errors.Is(err, ErrNoCandidate) || j.completed || len(j.delivered) != 0 {
 					t.Fatal("exhausted budget delivered or charged", err, j)
@@ -52,20 +54,15 @@ func TestServiceFailureFollowsRouteBudgets(t *testing.T) {
 			if err != nil || !j.completed || j.records[2].Layer != 1 || !slices.Equal(j.delivered, []string{j.records[2].AttemptID}) {
 				t.Fatal("did not deliver only the fallback", err, j)
 			}
-			// Exercise the durable projection too: a pending earlier attempt must
-			// not suppress the sale or cause a second charge for the same request.
+			// Earlier failures must neither suppress the sale nor charge twice.
 			var history RequestHistory
 			for i, record := range j.records {
 				identity, err := identityJSON(record)
 				if err != nil {
 					t.Fatal(err)
 				}
-				var cause error
-				if i < 2 {
-					cause = pricing.ErrIncompleteUsage
-				}
-				c, err := prepareCompletion(record, resolver.observed[i], j.costs[i], cause)
-				if err != nil || i < 2 && c.State != "pending_reconciliation" {
+				c, err := prepareCompletion(record, resolver.observed[i], j.costs[i], nil)
+				if err != nil || i < 2 && c.State != "not_executed" {
 					t.Fatal("incorrect attempt journal", i, c.State, err)
 				}
 				history.Attempts = append(history.Attempts, RecordedAttempt{ID: record.AttemptID, State: c.State, Identity: identity, Outcome: c.Outcome, Cost: c.Cost})
@@ -78,6 +75,26 @@ func TestServiceFailureFollowsRouteBudgets(t *testing.T) {
 				t.Fatalf("incorrect fallback settlement: %+v %v", post, err)
 			}
 		}
+	}
+}
+
+func TestOverloadThenHandshakeFailureHasNoMissingCharge(t *testing.T) {
+	provider := &runnerProvider{run: func(req execution.Request) execution.Result {
+		if req.Model == "first" {
+			return execution.Result{Status: execution.Failed, Evidence: execution.PossiblyExecuted,
+				Timing:  execution.Timing{WSDialMs: 1676, FirstEventMs: 2521},
+				Failure: &execution.Failure{Class: execution.Transient, Scope: execution.ScopeModelFamily, Message: "server_is_overloaded"}}
+		}
+		return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient, Message: "OAuth handshake failed"}}
+	}}
+	r, j, _, plan, req := runnerFixture(t, provider)
+	var report rm.Report
+	_, err := r.Run(t.Context(), plan, req, fakeSink{}, &report)
+	if !errors.Is(err, ErrNoCandidate) || report.Count() != 2 || report.NeedsReconciliation || j.completed || len(j.delivered) != 0 {
+		t.Fatalf("expected two failures without a sale: %+v %v", report, err)
+	}
+	if len(report.Errors) != 2 || report.Errors[0].Evidence != "possibly_executed" || report.Errors[1].Evidence != "not_sent" {
+		t.Fatalf("lost dispatch evidence: %+v", report.Errors)
 	}
 }
 

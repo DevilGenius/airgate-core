@@ -852,9 +852,23 @@
   }
 }
 
+/* Match one monitor metric card ("请求记录(1h)"), including the gap-3 gutters. */
+.ag-monitor-page .ag-page-toolbar {
+  overflow: visible;
+}
+
+.ag-monitor-page .ag-page-toolbar-filters {
+  flex: none;
+  width: 100%;
+}
+
 @container ag-main-shell (min-width: 40rem) {
   .ag-overview-metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ag-monitor-page .ag-page-toolbar-filters {
+    width: calc((100% - 0.75rem) / 2);
   }
 }
 
@@ -979,6 +993,10 @@
 @container ag-main-shell (min-width: 91rem) {
   .ag-overview-metrics-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .ag-monitor-page .ag-page-toolbar-filters {
+    width: calc((100% - 3 * 0.75rem) / 4);
   }
 
   .ag-overview-metrics-grid--three {

@@ -192,7 +192,7 @@ func (s *Service) Record(ctx context.Context, input monitoring.EventInput) {
 // RecordRequest skips normal first-pass successes, but preserves retry,
 // repair and pending settlement diagnostics.
 func (s *Service) RecordRequest(ctx context.Context, input requestmonitoring.EventInput) {
-	if s == nil || (strings.TrimSpace(input.Type) == requestmonitoring.TypeSucceeded && !input.PendingReconciliation && !input.Report.RetriedOrRepaired()) {
+	if s == nil || (strings.TrimSpace(input.Type) == requestmonitoring.TypeSucceeded && !input.PendingReconciliation && !input.Report.NeedsReconciliation && !input.Report.RetriedOrRepaired()) {
 		return
 	}
 	s.enqueueRequestEvent(input)
@@ -461,6 +461,14 @@ func (s *Service) normalizeInput(input monitoring.EventInput) QueuedEvent {
 	subjectType := truncateString(defaultString(input.SubjectType, monitoring.SubjectSystem), maxSubjectTypeLength)
 	eventType := normalizeType(input.Type)
 	severity := normalizeEventSeverity(eventType, subjectType, input.Severity)
+	// Maintenance and worker failures have an incident lifecycle. Do not
+	// downgrade them to non-recoverable scheduler diagnostics.
+	if input.Source == monitoring.SourceAccountChecker || input.Source == monitoring.SourceTokenRefresh || input.Source == monitoring.SourceMonitorWorker {
+		severity = normalizeSeverity(input.Severity)
+		if severity == monitoring.SeverityWarning {
+			severity = monitoring.SeverityError
+		}
+	}
 	source := truncateString(defaultString(input.Source, monitoring.SourceMonitorWorker), maxSourceLength)
 	subjectID := inferSubjectID(input, subjectType)
 	detail := sanitizeDetail(input.Detail)
@@ -560,11 +568,21 @@ func (s *Service) normalizeRequestInput(input requestmonitoring.EventInput) Queu
 		HTTPStatus:          optionalPositive(input.HTTPStatus),
 		UpstreamStatus:      optionalPositive(input.UpstreamStatus),
 		ErrorCode:           truncateString(input.ErrorCode, maxCodeLength),
+		StartedAt:           input.StartedAt,
+		UpdatedAt:           observedAt,
 		DurationMS:          maxInt64(input.DurationMS, 0),
 		CreatedAt:           observedAt,
 		ExpiresAt:           observedAt.Add(s.retention),
 		Detail:              detail,
 	}
+	if event.StartedAt.IsZero() {
+		event.StartedAt = observedAt.Add(-time.Duration(event.DurationMS) * time.Millisecond)
+	}
+	// Persist a consistent time basis for both cursor orders.
+	event.StartedAt = event.StartedAt.UTC()
+	event.CreatedAt = event.CreatedAt.UTC()
+	event.UpdatedAt = event.UpdatedAt.UTC()
+	projectChain(&event, &input)
 	event.Hash = requestHashFor(input.HashMaterial, event)
 	return QueuedRequestEvent{RequestEvent: event}
 }
@@ -699,7 +717,7 @@ func hashFor(material string, event Event) string {
 func defaultHashMaterial(event Event) string {
 	switch event.Type {
 	case monitoring.TypeUpstreamAccountError:
-		return joinHashParts(event.Type, intPtrValue(event.AccountID), event.ErrorCode)
+		return joinHashParts(event.Type, event.Source, intPtrValue(event.AccountID), event.ErrorCode)
 	case monitoring.TypeSchedulerError:
 		return joinHashParts(event.Type, event.Platform, event.SubjectID, event.ErrorCode, monitorDetailString(event.Detail, "model"))
 	case monitoring.TypePluginError:

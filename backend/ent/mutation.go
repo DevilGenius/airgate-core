@@ -29,6 +29,7 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/usersubscription"
 	"github.com/DevilGenius/airgate-core/internal/accountusage"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 )
 
 const (
@@ -6554,6 +6555,8 @@ type MonitorEventMutation struct {
 	plugin_id             *string
 	task_type             *string
 	error_code            *string
+	occurrences           *int64
+	addoccurrences        *int64
 	created_at            *time.Time
 	updated_at            *time.Time
 	resolved_at           *time.Time
@@ -7274,6 +7277,62 @@ func (m *MonitorEventMutation) ResetErrorCode() {
 	m.error_code = nil
 }
 
+// SetOccurrences sets the "occurrences" field.
+func (m *MonitorEventMutation) SetOccurrences(i int64) {
+	m.occurrences = &i
+	m.addoccurrences = nil
+}
+
+// Occurrences returns the value of the "occurrences" field in the mutation.
+func (m *MonitorEventMutation) Occurrences() (r int64, exists bool) {
+	v := m.occurrences
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOccurrences returns the old "occurrences" field's value of the MonitorEvent entity.
+// If the MonitorEvent object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MonitorEventMutation) OldOccurrences(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOccurrences is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOccurrences requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOccurrences: %w", err)
+	}
+	return oldValue.Occurrences, nil
+}
+
+// AddOccurrences adds i to the "occurrences" field.
+func (m *MonitorEventMutation) AddOccurrences(i int64) {
+	if m.addoccurrences != nil {
+		*m.addoccurrences += i
+	} else {
+		m.addoccurrences = &i
+	}
+}
+
+// AddedOccurrences returns the value that was added to the "occurrences" field in this mutation.
+func (m *MonitorEventMutation) AddedOccurrences() (r int64, exists bool) {
+	v := m.addoccurrences
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOccurrences resets all changes to the "occurrences" field.
+func (m *MonitorEventMutation) ResetOccurrences() {
+	m.occurrences = nil
+	m.addoccurrences = nil
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *MonitorEventMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -7563,7 +7622,7 @@ func (m *MonitorEventMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *MonitorEventMutation) Fields() []string {
-	fields := make([]string, 0, 22)
+	fields := make([]string, 0, 23)
 	if m._type != nil {
 		fields = append(fields, monitorevent.FieldType)
 	}
@@ -7611,6 +7670,9 @@ func (m *MonitorEventMutation) Fields() []string {
 	}
 	if m.error_code != nil {
 		fields = append(fields, monitorevent.FieldErrorCode)
+	}
+	if m.occurrences != nil {
+		fields = append(fields, monitorevent.FieldOccurrences)
 	}
 	if m.created_at != nil {
 		fields = append(fields, monitorevent.FieldCreatedAt)
@@ -7670,6 +7732,8 @@ func (m *MonitorEventMutation) Field(name string) (ent.Value, bool) {
 		return m.TaskType()
 	case monitorevent.FieldErrorCode:
 		return m.ErrorCode()
+	case monitorevent.FieldOccurrences:
+		return m.Occurrences()
 	case monitorevent.FieldCreatedAt:
 		return m.CreatedAt()
 	case monitorevent.FieldUpdatedAt:
@@ -7723,6 +7787,8 @@ func (m *MonitorEventMutation) OldField(ctx context.Context, name string) (ent.V
 		return m.OldTaskType(ctx)
 	case monitorevent.FieldErrorCode:
 		return m.OldErrorCode(ctx)
+	case monitorevent.FieldOccurrences:
+		return m.OldOccurrences(ctx)
 	case monitorevent.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	case monitorevent.FieldUpdatedAt:
@@ -7856,6 +7922,13 @@ func (m *MonitorEventMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetErrorCode(v)
 		return nil
+	case monitorevent.FieldOccurrences:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOccurrences(v)
+		return nil
 	case monitorevent.FieldCreatedAt:
 		v, ok := value.(time.Time)
 		if !ok {
@@ -7909,6 +7982,9 @@ func (m *MonitorEventMutation) AddedFields() []string {
 	if m.addaccount_id != nil {
 		fields = append(fields, monitorevent.FieldAccountID)
 	}
+	if m.addoccurrences != nil {
+		fields = append(fields, monitorevent.FieldOccurrences)
+	}
 	return fields
 }
 
@@ -7919,6 +7995,8 @@ func (m *MonitorEventMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case monitorevent.FieldAccountID:
 		return m.AddedAccountID()
+	case monitorevent.FieldOccurrences:
+		return m.AddedOccurrences()
 	}
 	return nil, false
 }
@@ -7934,6 +8012,13 @@ func (m *MonitorEventMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddAccountID(v)
+		return nil
+	case monitorevent.FieldOccurrences:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOccurrences(v)
 		return nil
 	}
 	return fmt.Errorf("unknown MonitorEvent numeric field %s", name)
@@ -8036,6 +8121,9 @@ func (m *MonitorEventMutation) ResetField(name string) error {
 		return nil
 	case monitorevent.FieldErrorCode:
 		m.ResetErrorCode()
+		return nil
+	case monitorevent.FieldOccurrences:
+		m.ResetOccurrences()
 		return nil
 	case monitorevent.FieldCreatedAt:
 		m.ResetCreatedAt()
@@ -8145,7 +8233,13 @@ type MonitorRequestEventMutation struct {
 	error_code            *string
 	duration_ms           *int64
 	addduration_ms        *int64
+	started_at            *time.Time
 	created_at            *time.Time
+	updated_at            *time.Time
+	retry_count           *int
+	addretry_count        *int
+	events                *[]monitoring.ChainEvent
+	appendevents          []monitoring.ChainEvent
 	expires_at            *time.Time
 	detail                *map[string]interface{}
 	clearedFields         map[string]struct{}
@@ -9376,6 +9470,42 @@ func (m *MonitorRequestEventMutation) ResetDurationMs() {
 	m.addduration_ms = nil
 }
 
+// SetStartedAt sets the "started_at" field.
+func (m *MonitorRequestEventMutation) SetStartedAt(t time.Time) {
+	m.started_at = &t
+}
+
+// StartedAt returns the value of the "started_at" field in the mutation.
+func (m *MonitorRequestEventMutation) StartedAt() (r time.Time, exists bool) {
+	v := m.started_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStartedAt returns the old "started_at" field's value of the MonitorRequestEvent entity.
+// If the MonitorRequestEvent object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MonitorRequestEventMutation) OldStartedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStartedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStartedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStartedAt: %w", err)
+	}
+	return oldValue.StartedAt, nil
+}
+
+// ResetStartedAt resets all changes to the "started_at" field.
+func (m *MonitorRequestEventMutation) ResetStartedAt() {
+	m.started_at = nil
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *MonitorRequestEventMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -9410,6 +9540,149 @@ func (m *MonitorRequestEventMutation) OldCreatedAt(ctx context.Context) (v time.
 // ResetCreatedAt resets all changes to the "created_at" field.
 func (m *MonitorRequestEventMutation) ResetCreatedAt() {
 	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *MonitorRequestEventMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *MonitorRequestEventMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the MonitorRequestEvent entity.
+// If the MonitorRequestEvent object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MonitorRequestEventMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *MonitorRequestEventMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// SetRetryCount sets the "retry_count" field.
+func (m *MonitorRequestEventMutation) SetRetryCount(i int) {
+	m.retry_count = &i
+	m.addretry_count = nil
+}
+
+// RetryCount returns the value of the "retry_count" field in the mutation.
+func (m *MonitorRequestEventMutation) RetryCount() (r int, exists bool) {
+	v := m.retry_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRetryCount returns the old "retry_count" field's value of the MonitorRequestEvent entity.
+// If the MonitorRequestEvent object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MonitorRequestEventMutation) OldRetryCount(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRetryCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRetryCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRetryCount: %w", err)
+	}
+	return oldValue.RetryCount, nil
+}
+
+// AddRetryCount adds i to the "retry_count" field.
+func (m *MonitorRequestEventMutation) AddRetryCount(i int) {
+	if m.addretry_count != nil {
+		*m.addretry_count += i
+	} else {
+		m.addretry_count = &i
+	}
+}
+
+// AddedRetryCount returns the value that was added to the "retry_count" field in this mutation.
+func (m *MonitorRequestEventMutation) AddedRetryCount() (r int, exists bool) {
+	v := m.addretry_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRetryCount resets all changes to the "retry_count" field.
+func (m *MonitorRequestEventMutation) ResetRetryCount() {
+	m.retry_count = nil
+	m.addretry_count = nil
+}
+
+// SetEvents sets the "events" field.
+func (m *MonitorRequestEventMutation) SetEvents(me []monitoring.ChainEvent) {
+	m.events = &me
+	m.appendevents = nil
+}
+
+// Events returns the value of the "events" field in the mutation.
+func (m *MonitorRequestEventMutation) Events() (r []monitoring.ChainEvent, exists bool) {
+	v := m.events
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEvents returns the old "events" field's value of the MonitorRequestEvent entity.
+// If the MonitorRequestEvent object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MonitorRequestEventMutation) OldEvents(ctx context.Context) (v []monitoring.ChainEvent, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEvents is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEvents requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEvents: %w", err)
+	}
+	return oldValue.Events, nil
+}
+
+// AppendEvents adds me to the "events" field.
+func (m *MonitorRequestEventMutation) AppendEvents(me []monitoring.ChainEvent) {
+	m.appendevents = append(m.appendevents, me...)
+}
+
+// AppendedEvents returns the list of values that were appended to the "events" field in this mutation.
+func (m *MonitorRequestEventMutation) AppendedEvents() ([]monitoring.ChainEvent, bool) {
+	if len(m.appendevents) == 0 {
+		return nil, false
+	}
+	return m.appendevents, true
+}
+
+// ResetEvents resets all changes to the "events" field.
+func (m *MonitorRequestEventMutation) ResetEvents() {
+	m.events = nil
+	m.appendevents = nil
 }
 
 // SetExpiresAt sets the "expires_at" field.
@@ -9531,7 +9804,7 @@ func (m *MonitorRequestEventMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *MonitorRequestEventMutation) Fields() []string {
-	fields := make([]string, 0, 28)
+	fields := make([]string, 0, 32)
 	if m._type != nil {
 		fields = append(fields, monitorrequestevent.FieldType)
 	}
@@ -9607,8 +9880,20 @@ func (m *MonitorRequestEventMutation) Fields() []string {
 	if m.duration_ms != nil {
 		fields = append(fields, monitorrequestevent.FieldDurationMs)
 	}
+	if m.started_at != nil {
+		fields = append(fields, monitorrequestevent.FieldStartedAt)
+	}
 	if m.created_at != nil {
 		fields = append(fields, monitorrequestevent.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, monitorrequestevent.FieldUpdatedAt)
+	}
+	if m.retry_count != nil {
+		fields = append(fields, monitorrequestevent.FieldRetryCount)
+	}
+	if m.events != nil {
+		fields = append(fields, monitorrequestevent.FieldEvents)
 	}
 	if m.expires_at != nil {
 		fields = append(fields, monitorrequestevent.FieldExpiresAt)
@@ -9674,8 +9959,16 @@ func (m *MonitorRequestEventMutation) Field(name string) (ent.Value, bool) {
 		return m.ErrorCode()
 	case monitorrequestevent.FieldDurationMs:
 		return m.DurationMs()
+	case monitorrequestevent.FieldStartedAt:
+		return m.StartedAt()
 	case monitorrequestevent.FieldCreatedAt:
 		return m.CreatedAt()
+	case monitorrequestevent.FieldUpdatedAt:
+		return m.UpdatedAt()
+	case monitorrequestevent.FieldRetryCount:
+		return m.RetryCount()
+	case monitorrequestevent.FieldEvents:
+		return m.Events()
 	case monitorrequestevent.FieldExpiresAt:
 		return m.ExpiresAt()
 	case monitorrequestevent.FieldDetail:
@@ -9739,8 +10032,16 @@ func (m *MonitorRequestEventMutation) OldField(ctx context.Context, name string)
 		return m.OldErrorCode(ctx)
 	case monitorrequestevent.FieldDurationMs:
 		return m.OldDurationMs(ctx)
+	case monitorrequestevent.FieldStartedAt:
+		return m.OldStartedAt(ctx)
 	case monitorrequestevent.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
+	case monitorrequestevent.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	case monitorrequestevent.FieldRetryCount:
+		return m.OldRetryCount(ctx)
+	case monitorrequestevent.FieldEvents:
+		return m.OldEvents(ctx)
 	case monitorrequestevent.FieldExpiresAt:
 		return m.OldExpiresAt(ctx)
 	case monitorrequestevent.FieldDetail:
@@ -9929,12 +10230,40 @@ func (m *MonitorRequestEventMutation) SetField(name string, value ent.Value) err
 		}
 		m.SetDurationMs(v)
 		return nil
+	case monitorrequestevent.FieldStartedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStartedAt(v)
+		return nil
 	case monitorrequestevent.FieldCreatedAt:
 		v, ok := value.(time.Time)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetCreatedAt(v)
+		return nil
+	case monitorrequestevent.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	case monitorrequestevent.FieldRetryCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRetryCount(v)
+		return nil
+	case monitorrequestevent.FieldEvents:
+		v, ok := value.([]monitoring.ChainEvent)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEvents(v)
 		return nil
 	case monitorrequestevent.FieldExpiresAt:
 		v, ok := value.(time.Time)
@@ -9979,6 +10308,9 @@ func (m *MonitorRequestEventMutation) AddedFields() []string {
 	if m.addduration_ms != nil {
 		fields = append(fields, monitorrequestevent.FieldDurationMs)
 	}
+	if m.addretry_count != nil {
+		fields = append(fields, monitorrequestevent.FieldRetryCount)
+	}
 	return fields
 }
 
@@ -10001,6 +10333,8 @@ func (m *MonitorRequestEventMutation) AddedField(name string) (ent.Value, bool) 
 		return m.AddedUpstreamStatus()
 	case monitorrequestevent.FieldDurationMs:
 		return m.AddedDurationMs()
+	case monitorrequestevent.FieldRetryCount:
+		return m.AddedRetryCount()
 	}
 	return nil, false
 }
@@ -10058,6 +10392,13 @@ func (m *MonitorRequestEventMutation) AddField(name string, value ent.Value) err
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddDurationMs(v)
+		return nil
+	case monitorrequestevent.FieldRetryCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRetryCount(v)
 		return nil
 	}
 	return fmt.Errorf("unknown MonitorRequestEvent numeric field %s", name)
@@ -10206,8 +10547,20 @@ func (m *MonitorRequestEventMutation) ResetField(name string) error {
 	case monitorrequestevent.FieldDurationMs:
 		m.ResetDurationMs()
 		return nil
+	case monitorrequestevent.FieldStartedAt:
+		m.ResetStartedAt()
+		return nil
 	case monitorrequestevent.FieldCreatedAt:
 		m.ResetCreatedAt()
+		return nil
+	case monitorrequestevent.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	case monitorrequestevent.FieldRetryCount:
+		m.ResetRetryCount()
+		return nil
+	case monitorrequestevent.FieldEvents:
+		m.ResetEvents()
 		return nil
 	case monitorrequestevent.FieldExpiresAt:
 		m.ResetExpiresAt()

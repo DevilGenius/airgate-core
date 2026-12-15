@@ -274,6 +274,7 @@ func (s *Service) runAsync(target string, asset *Asset) {
 			"target", target,
 			"rollback_hint", "如反复重启，运行 `mv "+bakPath+" "+exe+"` 回滚",
 		)
+		sdk.FlushLogs()
 		upgradeExit(0)
 	}()
 }

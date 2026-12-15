@@ -1,364 +1,144 @@
-import { PageToolbarFrame } from '../../shared/components/PageToolbar';
 import { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@heroui/react';
 import { Trash2 } from 'lucide-react';
-import { accountsApi } from '../../shared/api/accounts';
-import { groupsApi } from '../../shared/api/groups';
 import { monitorApi } from '../../shared/api/monitor';
 import { subscribeAdminEvents } from '../../shared/api/adminEvents';
 import { queryKeys } from '../../shared/queryKeys';
-import {
-  UserOrAPIKeySearchFilterComboBox,
-  type UserOrAPIKeySearchSelection,
-} from '../../shared/components/UserOrAPIKeySearchFilterComboBox';
+import { PageToolbarFrame } from '../../shared/components/PageToolbar';
 import { RefreshControl } from '../../shared/components/RefreshControl';
 import { NativeSwitch } from '../../shared/components/NativeSwitch';
-import { RecordsTable } from '../../shared/components/RecordsTable';
-import { RemoteSearchFilterComboBox } from '../../shared/components/RemoteSearchFilterComboBox';
 import { TablePage } from '../../shared/components/TablePage';
 import { TablePaginationFooter } from '../../shared/components/TablePaginationFooter';
 import { PAGE_SIZE_OPTIONS } from '../../shared/constants';
 import { usePersistentAutoRefresh } from '../../shared/hooks/usePersistentAutoRefresh';
 import { usePagination } from '../../shared/hooks/usePagination';
 import { STORAGE_KEYS } from '../../shared/storageKeys';
+import type { MonitorEventResp, MonitorRequestEventResp, MonitorRuntimeFeatureUpdateReq } from '../../shared/types';
 import { getTotalPages } from '../../shared/utils/pagination';
 import { useToast } from '../../shared/ui';
-import { DEFAULT_PAGE_SIZE, MONITOR_TIME_RANGE_PRESETS } from './monitor/constants';
-import { MonitorCustomTimeRangeModal } from './monitor/MonitorCustomTimeRangeModal';
-import {
-  MonitorFilterSelect as FilterSelect,
-  MonitorMultiFilterSelect as MultiFilterSelect,
-} from './monitor/MonitorFilterSelect';
+import { DEFAULT_PAGE_SIZE } from './monitor/constants';
+import { IncidentDetailModal } from './monitor/IncidentDetailModal';
+import { MonitorQueryBar } from './monitor/MonitorQueryBar';
 import { MonitorRuntimeStats } from './monitor/MonitorRuntimeStats';
+import { MonitorTable } from './monitor/MonitorTable';
+import { RequestTimeline } from './monitor/RequestTimeline';
 import { totalForCursorPage } from './monitor/pagination';
-import { monitorRangeLabel, presetTimeRange } from './monitor/timeRange';
-import { useMonitorColumns, useMonitorRequestColumns } from './monitor/useMonitorColumns';
-import type {
-  AccountResp,
-  GroupResp,
-  MonitorCursorResp,
-  MonitorListQuery,
-  MonitorRequestCursorResp,
-  MonitorRequestListQuery,
-  MonitorRuntimeFeatureUpdateReq,
-} from '../../shared/types';
-import type {
-  MonitorTableColumnConfig,
-  MonitorTableKey,
-  MonitorTableRow,
-  MonitorTimeRangePreset,
-  SelectOption,
-} from './monitor/types';
+import { buildMonitorQuery, type MonitorSearchTerm } from './monitor/monitorSearch';
+import { incidentSourceBucket, type UnifiedMonitorRow } from './monitor/types';
 
-const MONITOR_TOOLBAR_CONTROL_CLASS = 'ag-toolbar-control';
-const MONITOR_EVENTS_PAGE_SIZE_SCOPE = 'admin.monitor.events';
-const MONITOR_REQUESTS_PAGE_SIZE_SCOPE = 'admin.monitor.requests';
-const MONITOR_FILTER_STORAGE_KEY = STORAGE_KEYS.ui.adminMonitorFilters;
-const MONITOR_AUTO_REFRESH_STORAGE_KEY = STORAGE_KEYS.ui.adminMonitorAutoRefresh;
 const MONITOR_AUTO_REFRESH_OPTIONS = [0, 5, 15, 30] as const;
-const MONITOR_REQUEST_TYPE_IDS = [
-  'succeeded', 'failed', 'rejected', 'canceled',
-];
-const MONITOR_EVENT_STATUS_IDS: readonly string[] = ['active', 'resolved'];
-const MONITOR_EVENT_SOURCE_IDS: readonly string[] = [
-  'scheduler',
-  'account_checker',
-  'token_refresh',
-  'task_runner',
-  'plugin_manager',
-  'monitor_worker',
-];
-const MONITOR_EVENT_SEVERITY_IDS: readonly string[] = ['critical', 'error', 'warning', 'info'];
-const MONITOR_REQUEST_SOURCES = ['http', 'host'];
-const MONITOR_EVENT_TYPE_IDS: readonly string[] = [
-  'scheduler_error',
-  'upstream_account_error',
-  'plugin_error',
-  'task_error',
-  'system_error',
-];
 
-const MONITOR_FILTER_KEYS = {
-  activeTable: `${MONITOR_FILTER_STORAGE_KEY}:active_table`,
-  events: {
-    from: `${MONITOR_FILTER_STORAGE_KEY}:events:from`,
-    severity: `${MONITOR_FILTER_STORAGE_KEY}:events:severity`,
-    status: `${MONITOR_FILTER_STORAGE_KEY}:events:status`,
-    source: `${MONITOR_FILTER_STORAGE_KEY}:events:source`,
-    timeRange: `${MONITOR_FILTER_STORAGE_KEY}:events:time_range`,
-    to: `${MONITOR_FILTER_STORAGE_KEY}:events:to`,
-    type: `${MONITOR_FILTER_STORAGE_KEY}:events:type`,
-  },
-  requests: {
-    accountID: `${MONITOR_FILTER_STORAGE_KEY}:requests:account_id`,
-    accountLabel: `${MONITOR_FILTER_STORAGE_KEY}:requests:account_label`,
-    apiKeyID: `${MONITOR_FILTER_STORAGE_KEY}:requests:api_key_id`,
-    apiKeyLabel: `${MONITOR_FILTER_STORAGE_KEY}:requests:api_key_label`,
-    from: `${MONITOR_FILTER_STORAGE_KEY}:requests:from`,
-    groupID: `${MONITOR_FILTER_STORAGE_KEY}:requests:group_id`,
-    groupLabel: `${MONITOR_FILTER_STORAGE_KEY}:requests:group_label`,
-    httpStatus: `${MONITOR_FILTER_STORAGE_KEY}:requests:http_status`,
-    source: `${MONITOR_FILTER_STORAGE_KEY}:requests:source`,
-    timeRange: `${MONITOR_FILTER_STORAGE_KEY}:requests:time_range`,
-    to: `${MONITOR_FILTER_STORAGE_KEY}:requests:to`,
-    type: `${MONITOR_FILTER_STORAGE_KEY}:requests:type`,
-    userID: `${MONITOR_FILTER_STORAGE_KEY}:requests:user_id`,
-    userLabel: `${MONITOR_FILTER_STORAGE_KEY}:requests:user_label`,
-  },
-} as const;
-
-const MONITOR_EVENT_FILTER_STORAGE_KEYS: Partial<Record<keyof MonitorListQuery, string>> = {
-  severity: MONITOR_FILTER_KEYS.events.severity,
-  status: MONITOR_FILTER_KEYS.events.status,
-  source: MONITOR_FILTER_KEYS.events.source,
-  type: MONITOR_FILTER_KEYS.events.type,
+type CursorPoint = { cursor: string; cursor_id: number };
+type PageCursorState = {
+  req?: CursorPoint;
+  reqDone?: boolean;
+  inc?: CursorPoint;
+  incDone?: boolean;
 };
 
-const MONITOR_REQUEST_FILTER_STORAGE_KEYS: Partial<Record<keyof MonitorRequestListQuery, string>> = {
-  account_id: MONITOR_FILTER_KEYS.requests.accountID,
-  api_key_id: MONITOR_FILTER_KEYS.requests.apiKeyID,
-  group_id: MONITOR_FILTER_KEYS.requests.groupID,
-  http_status: MONITOR_FILTER_KEYS.requests.httpStatus,
-  source: MONITOR_FILTER_KEYS.requests.source,
-  type: MONITOR_FILTER_KEYS.requests.type,
-  user_id: MONITOR_FILTER_KEYS.requests.userID,
-};
-
-function readStoredString(key: string) {
-  if (typeof window === 'undefined') return '';
-  try {
-    return window.localStorage.getItem(key) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function writeStoredString(key: string | undefined, value: string | number | undefined) {
-  if (!key || typeof window === 'undefined') return;
-  try {
-    const text = value == null ? '' : String(value);
-    if (text) {
-      window.localStorage.setItem(key, text);
-    } else {
-      window.localStorage.removeItem(key);
-    }
-  } catch {
-    // localStorage may be unavailable; filters should still work for this session.
-  }
-}
-
-function readStoredPositiveNumber(key: string) {
-  const value = Number(readStoredString(key));
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
-}
-
-function filterValues(value: string | undefined, allowedValues: readonly string[]) {
-  const selectedValues = new Set((value ?? '').split(/\s+/).filter(Boolean));
-  return allowedValues.filter((item) => selectedValues.has(item));
-}
-
-function readStoredOptions(key: string, allowedValues: readonly string[]) {
-  const values = filterValues(readStoredString(key), allowedValues);
-  return values.length > 0 ? values.join(' ') : undefined;
-}
-
-function toggleFilterValue(value: string | undefined, item: string, allowedValues: readonly string[]) {
-  const selectedValues = new Set(filterValues(value, allowedValues));
-  if (selectedValues.has(item)) {
-    selectedValues.delete(item);
-  } else {
-    selectedValues.add(item);
-  }
-  const nextValues = allowedValues.filter((candidate) => selectedValues.has(candidate));
-  return nextValues.length > 0 ? nextValues.join(' ') : undefined;
-}
-
-function storedIDLabel(id: number | undefined, label: string) {
-  return id != null ? label || `#${id}` : '';
-}
-
-function normalizeStoredMonitorTable(value: string): MonitorTableKey {
-  return value === 'requests' ? 'requests' : 'events';
-}
-
-function normalizeStoredTimeRangePreset(value: string): MonitorTimeRangePreset {
-  return MONITOR_TIME_RANGE_PRESETS.some((item) => item.id === value)
-    ? value as MonitorTimeRangePreset
-    : 'all';
-}
-
-function readStoredTimeRange(keys: { from: string; timeRange: string; to: string }) {
-  const preset = normalizeStoredTimeRangePreset(readStoredString(keys.timeRange));
-  if (preset === 'custom') {
-    const from = readStoredString(keys.from) || undefined;
-    const to = readStoredString(keys.to) || undefined;
-    if (!from && !to) {
-      return { ...presetTimeRange('all'), preset: 'all' as MonitorTimeRangePreset };
-    }
-    return {
-      from,
-      preset,
-      to,
-    };
-  }
-  return { ...presetTimeRange(preset), preset };
-}
-
-function writeStoredTimeRange(keys: { from: string; timeRange: string; to: string }, preset: MonitorTimeRangePreset, from?: string, to?: string) {
-  writeStoredString(keys.timeRange, preset === 'all' ? '' : preset);
-  writeStoredString(keys.from, preset === 'custom' ? from : undefined);
-  writeStoredString(keys.to, preset === 'custom' ? to : undefined);
-}
-
-function readInitialMonitorState() {
-  const eventsTimeRange = readStoredTimeRange(MONITOR_FILTER_KEYS.events);
-  const requestsTimeRange = readStoredTimeRange(MONITOR_FILTER_KEYS.requests);
-  const apiKeyID = readStoredPositiveNumber(MONITOR_FILTER_KEYS.requests.apiKeyID);
-  const accountID = readStoredPositiveNumber(MONITOR_FILTER_KEYS.requests.accountID);
-  const groupID = readStoredPositiveNumber(MONITOR_FILTER_KEYS.requests.groupID);
-  const userID = readStoredPositiveNumber(MONITOR_FILTER_KEYS.requests.userID);
-  const filters: Partial<MonitorListQuery> = {
-    from: eventsTimeRange.from,
-    severity: readStoredOptions(MONITOR_FILTER_KEYS.events.severity, MONITOR_EVENT_SEVERITY_IDS),
-    status: readStoredOptions(MONITOR_FILTER_KEYS.events.status, MONITOR_EVENT_STATUS_IDS),
-    source: readStoredOptions(MONITOR_FILTER_KEYS.events.source, MONITOR_EVENT_SOURCE_IDS),
-    to: eventsTimeRange.to,
-    type: readStoredOptions(MONITOR_FILTER_KEYS.events.type, MONITOR_EVENT_TYPE_IDS),
-  };
-  const requestFilters: Partial<MonitorRequestListQuery> = {
-    account_id: accountID,
-    api_key_id: apiKeyID,
-    from: requestsTimeRange.from,
-    group_id: groupID,
-    http_status: readStoredString(MONITOR_FILTER_KEYS.requests.httpStatus) || undefined,
-    source: readStoredOptions(MONITOR_FILTER_KEYS.requests.source, MONITOR_REQUEST_SOURCES),
-    to: requestsTimeRange.to,
-    type: readStoredOptions(MONITOR_FILTER_KEYS.requests.type, MONITOR_REQUEST_TYPE_IDS),
-    user_id: userID,
-  };
-
-  return {
-    activeTable: normalizeStoredMonitorTable(readStoredString(MONITOR_FILTER_KEYS.activeTable)),
-    filters,
-    requestFilters,
-    requestTimeRangePreset: requestsTimeRange.preset,
-    selectedAPIKeyLabel: storedIDLabel(apiKeyID, readStoredString(MONITOR_FILTER_KEYS.requests.apiKeyLabel)),
-    selectedAccountLabel: storedIDLabel(accountID, readStoredString(MONITOR_FILTER_KEYS.requests.accountLabel)),
-    selectedGroupLabel: storedIDLabel(groupID, readStoredString(MONITOR_FILTER_KEYS.requests.groupLabel)),
-    selectedUserLabel: storedIDLabel(userID, readStoredString(MONITOR_FILTER_KEYS.requests.userLabel)),
-    timeRangePreset: eventsTimeRange.preset,
-  };
+function parseTimestampMs(value?: string): number {
+  if (!value) return 0;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 export default function MonitorPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [autoRefresh, setAutoRefresh] = usePersistentAutoRefresh(MONITOR_AUTO_REFRESH_STORAGE_KEY, 0, MONITOR_AUTO_REFRESH_OPTIONS);
-  const autoRefreshEnabled = autoRefresh > 0;
-  const [initialMonitorState] = useState(readInitialMonitorState);
-  const [activeTable, setActiveTableState] = useState<MonitorTableKey>(initialMonitorState.activeTable);
-  const {
-    page,
-    pageSize,
-    setPage: setMonitorPageState,
-    setPageSize: setMonitorPageSizeState,
-  } = usePagination(DEFAULT_PAGE_SIZE, MONITOR_EVENTS_PAGE_SIZE_SCOPE);
-  const [cursors, setCursors] = useState<Record<number, MonitorCursorResp | undefined>>({});
-  const [filters, setFilters] = useState<Partial<MonitorListQuery>>(initialMonitorState.filters);
-  const cursor = page > 1 ? cursors[page] : undefined;
-  const {
-    page: requestPage,
-    pageSize: requestPageSize,
-    setPage: setRequestPageState,
-    setPageSize: setRequestPageSizeState,
-  } = usePagination(DEFAULT_PAGE_SIZE, MONITOR_REQUESTS_PAGE_SIZE_SCOPE);
-  const [requestCursors, setRequestCursors] = useState<Record<number, MonitorRequestCursorResp | undefined>>({});
-  const requestCursor = requestPage > 1 ? requestCursors[requestPage] : undefined;
-  const [requestFilters, setRequestFilters] = useState<Partial<MonitorRequestListQuery>>(initialMonitorState.requestFilters);
-  const [selectedAPIKeyLabel, setSelectedAPIKeyLabel] = useState(initialMonitorState.selectedAPIKeyLabel);
-  const [selectedAccountLabel, setSelectedAccountLabel] = useState(initialMonitorState.selectedAccountLabel);
-  const [selectedGroupLabel, setSelectedGroupLabel] = useState(initialMonitorState.selectedGroupLabel);
-  const [selectedUserLabel, setSelectedUserLabel] = useState(initialMonitorState.selectedUserLabel);
-  const [timeRangePreset, setTimeRangePreset] = useState<MonitorTimeRangePreset>(initialMonitorState.timeRangePreset);
-  const [requestTimeRangePreset, setRequestTimeRangePreset] = useState<MonitorTimeRangePreset>(initialMonitorState.requestTimeRangePreset);
-  const [customTimeRangeTarget, setCustomTimeRangeTarget] = useState<MonitorTableKey>('events');
-  const [customTimeRangeOpen, setCustomTimeRangeOpen] = useState(false);
+  const [autoRefresh, setAutoRefresh] = usePersistentAutoRefresh(STORAGE_KEYS.ui.adminMonitorAutoRefresh, 0, MONITOR_AUTO_REFRESH_OPTIONS);
+  const [timelineRow, setTimelineRow] = useState<MonitorRequestEventResp>();
+  const [incidentRow, setIncidentRow] = useState<MonitorEventResp>();
+  const [terms, setTerms] = useState<MonitorSearchTerm[]>([]);
+  const [draftQuery, setDraftQuery] = useState('');
+  const [timeAnchor, setTimeAnchor] = useState(() => Date.now());
+  const [cursors, setCursors] = useState<Record<number, PageCursorState>>({});
+  const { page, pageSize, setPage, setPageSize } = usePagination(DEFAULT_PAGE_SIZE, 'admin.monitor.requests');
 
-  const listParams = useMemo<MonitorListQuery>(() => ({
-    ...filters,
-    cursor: cursor?.updated_at,
-    cursor_id: cursor?.id,
-    limit: pageSize,
-  }), [cursor?.id, cursor?.updated_at, filters, pageSize]);
-  const requestListParams = useMemo<MonitorRequestListQuery>(() => ({
-    ...requestFilters,
-    compact: true,
-    cursor: requestCursor?.created_at,
-    cursor_id: requestCursor?.id,
-    limit: requestPageSize,
-  }), [requestCursor?.created_at, requestCursor?.id, requestFilters, requestPageSize]);
+  const resetPagination = useCallback(() => {
+    setCursors({});
+    setPage(1);
+  }, [setPage]);
+
+  const handleDraftChange = useCallback((value: string) => {
+    startTransition(() => {
+      setDraftQuery(value);
+      setTimeAnchor(Date.now());
+      resetPagination();
+    });
+  }, [resetPagination]);
+
+  const handleTermsChange = useCallback((next: MonitorSearchTerm[]) => {
+    startTransition(() => {
+      setTerms(next);
+      setTimeAnchor(Date.now());
+      resetPagination();
+    });
+  }, [resetPagination]);
+
+  const handleClearFilters = useCallback(() => {
+    startTransition(() => {
+      setTerms([]);
+      setDraftQuery('');
+      setTimeAnchor(Date.now());
+      resetPagination();
+    });
+  }, [resetPagination]);
+
+  const parsed = useMemo(
+    () => buildMonitorQuery(terms, draftQuery, timeAnchor),
+    [terms, draftQuery, timeAnchor],
+  );
+  const { showRequests, showIncidents, sourceScope, requestFilters, incidentFilters } = parsed;
+  const sort = requestFilters.sort ?? 'finished_at';
+  const pageCursor = cursors[page] ?? {};
+  const fetchRequests = showRequests && !pageCursor.reqDone;
+  const fetchIncidents = showIncidents && !pageCursor.incDone;
+  const requestListParams = { ...requestFilters, ...pageCursor.req, limit: pageSize, compact: true };
+  const incidentListParams = { ...incidentFilters, ...pageCursor.inc, limit: pageSize };
+  const hasActiveFilter = terms.length > 0 || draftQuery.trim().length > 0;
+  const resetKey = useMemo(() => JSON.stringify({ terms, draftQuery, page, pageSize }), [terms, draftQuery, page, pageSize]);
+  const showRequestStats = showRequests || !showIncidents;
 
   const runtimeQuery = useQuery({
     queryKey: queryKeys.monitorRuntime(),
     queryFn: ({ signal }) => monitorApi.runtime({ signal }),
     meta: { globalLoading: false },
-    refetchOnReconnect: autoRefreshEnabled,
-    refetchOnWindowFocus: autoRefreshEnabled,
+    refetchOnReconnect: autoRefresh > 0,
+    refetchOnWindowFocus: autoRefresh > 0,
     placeholderData: keepPreviousData,
   });
-  const refetchRuntime = runtimeQuery.refetch;
-
   const summaryQuery = useQuery({
     queryKey: queryKeys.monitorSummary(),
     queryFn: ({ signal }) => monitorApi.summary({ signal }),
+    enabled: showIncidents,
     meta: { globalLoading: false },
-    placeholderData: keepPreviousData,
   });
-  const refetchSummary = summaryQuery.refetch;
-
   const requestSummaryQuery = useQuery({
     queryKey: queryKeys.monitorRequests('summary'),
     queryFn: ({ signal }) => monitorApi.requestSummary({ signal }),
+    enabled: showRequests,
     meta: { globalLoading: false },
-    placeholderData: keepPreviousData,
   });
-  const refetchRequestSummary = requestSummaryQuery.refetch;
-
   const runtimeFeaturesQuery = useQuery({
     queryKey: queryKeys.monitorRuntimeFeatures(),
     queryFn: ({ signal }) => monitorApi.runtimeFeatures({ signal }),
-    enabled: activeTable === 'events',
+    enabled: showRequests,
     meta: { globalLoading: false },
   });
-
-  const {
-    data,
-    dataUpdatedAt,
-    isFetching,
-    isLoading,
-    isPlaceholderData,
-    refetch,
-  } = useQuery({
-    queryKey: queryKeys.monitor('list', listParams),
-    queryFn: ({ signal }) => monitorApi.list(listParams, { signal }),
+  const incidents = useQuery({
+    queryKey: queryKeys.monitor('list', incidentListParams),
+    enabled: fetchIncidents,
+    queryFn: ({ signal }) => monitorApi.list(incidentListParams, { signal }),
     meta: { globalLoading: false },
     refetchOnReconnect: false,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
   });
-
-  const {
-    data: requestData,
-    dataUpdatedAt: requestDataUpdatedAt,
-    isFetching: isRequestFetching,
-    isLoading: isRequestLoading,
-    isPlaceholderData: isRequestPlaceholderData,
-    refetch: refetchRequests,
-  } = useQuery({
+  const requests = useQuery({
     queryKey: queryKeys.monitorRequests('list', requestListParams),
+    enabled: fetchRequests,
     queryFn: ({ signal }) => monitorApi.requestList(requestListParams, { signal }),
     meta: { globalLoading: false },
     refetchOnReconnect: false,
@@ -366,35 +146,25 @@ export default function MonitorPage() {
     placeholderData: keepPreviousData,
   });
 
-  const invalidateMonitor = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.monitor() });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.monitorSummary() });
-  }, [queryClient]);
-
-  const invalidateRequestMonitor = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.monitorRequests() });
-  }, [queryClient]);
-
   const resolveMutation = useMutation({
     mutationFn: monitorApi.resolve,
     onSuccess: () => {
       toast('success', t('monitor.resolve_success'));
-      invalidateMonitor();
+      setIncidentRow(undefined);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.monitor() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.monitorSummary() });
     },
     onError: (err: Error) => toast('error', err.message),
   });
-
   const clearRequestsMutation = useMutation({
     mutationFn: () => monitorApi.clearRequests(),
     onSuccess: (result) => {
       toast('success', t('monitor.request_clear_success', { count: result.deleted }));
-      setRequestCursors({});
-      setRequestPageState(1);
-      invalidateRequestMonitor();
+      resetPagination();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.monitorRequests() });
     },
     onError: (err: Error) => toast('error', err.message),
   });
-
   const clearRequestTracesMutation = useMutation({
     mutationFn: () => monitorApi.clearRequestTraces(),
     onSuccess: (result) => {
@@ -402,7 +172,6 @@ export default function MonitorPage() {
     },
     onError: (err: Error) => toast('error', err.message),
   });
-
   const runtimeFeaturesMutation = useMutation({
     mutationFn: monitorApi.updateRuntimeFeatures,
     onSuccess: (result, input: MonitorRuntimeFeatureUpdateReq) => {
@@ -418,347 +187,35 @@ export default function MonitorPage() {
     onError: (err: Error) => toast('error', err.message),
   });
 
-  const resetPagination = useCallback(() => {
-    setCursors({});
-    setMonitorPageState(1);
-  }, [setMonitorPageState]);
+  const { refetch: refetchRequests } = requests;
+  const { refetch: refetchIncidents } = incidents;
+  const { refetch: refetchRequestSummary } = requestSummaryQuery;
+  const { refetch: refetchSummary } = summaryQuery;
+  const { refetch: refetchRuntime } = runtimeQuery;
 
-  const setActiveTable = useCallback((value: MonitorTableKey) => {
-    setActiveTableState(value);
-    writeStoredString(MONITOR_FILTER_KEYS.activeTable, value === 'events' ? undefined : value);
-  }, []);
-
-  const updateFilter = useCallback((key: keyof MonitorListQuery, value: string | number | undefined) => {
-    const nextValue = value === '' ? undefined : value;
-    writeStoredString(MONITOR_EVENT_FILTER_STORAGE_KEYS[key], nextValue);
-    setFilters((prev) => ({ ...prev, [key]: nextValue }));
-    resetPagination();
-  }, [resetPagination]);
-
-  const updateEventClassificationFilters = useCallback((type?: string, severity?: string) => {
-    writeStoredString(MONITOR_FILTER_KEYS.events.type, type);
-    writeStoredString(MONITOR_FILTER_KEYS.events.severity, severity);
-    setFilters((prev) => ({ ...prev, type, severity }));
-    resetPagination();
-  }, [resetPagination]);
-
-  const toggleEventClassificationFilter = useCallback((groupID: string, value: string) => {
-    if (groupID === 'severity') {
-      updateEventClassificationFilters(
-        filters.type,
-        toggleFilterValue(filters.severity, value, MONITOR_EVENT_SEVERITY_IDS),
-      );
-      return;
+  const refresh = useCallback((manual = false) => {
+    if (manual && parsed.windowMinutes) {
+      setTimeAnchor(Date.now());
     }
-    updateEventClassificationFilters(
-      toggleFilterValue(filters.type, value, MONITOR_EVENT_TYPE_IDS),
-      filters.severity,
-    );
-  }, [filters.severity, filters.type, updateEventClassificationFilters]);
-
-  const applyMonitorTimeRange = useCallback((preset: MonitorTimeRangePreset, from?: string, to?: string) => {
-    setTimeRangePreset(preset);
-    writeStoredTimeRange(MONITOR_FILTER_KEYS.events, preset, from, to);
-    startTransition(() => {
-      setFilters((prev) => ({ ...prev, from, to }));
-      resetPagination();
-    });
-  }, [resetPagination]);
-
-  const handleTimeRangeSelection = useCallback((value: string) => {
-    const preset = value as MonitorTimeRangePreset;
-    if (preset === 'custom') {
-      setCustomTimeRangeTarget('events');
-      setCustomTimeRangeOpen(true);
-      return;
+    if (manual || page === 1) {
+      if (fetchRequests) void refetchRequests({ cancelRefetch: false });
+      if (fetchIncidents) void refetchIncidents({ cancelRefetch: false });
     }
-    const range = presetTimeRange(preset);
-    applyMonitorTimeRange(preset, range.from, range.to);
-  }, [applyMonitorTimeRange]);
-
-  const toggleEventStatusFilter = useCallback((value: string) => {
-    updateFilter(
-      'status',
-      toggleFilterValue(filters.status, value, MONITOR_EVENT_STATUS_IDS),
-    );
-  }, [filters.status, updateFilter]);
-
-  const toggleEventSourceFilter = useCallback((groupID: string, value: string) => {
-    if (groupID !== 'source') return;
-    updateFilter(
-      'source',
-      toggleFilterValue(filters.source, value, MONITOR_EVENT_SOURCE_IDS),
-    );
-  }, [filters.source, updateFilter]);
-
-  const clearEventSourceFilter = useCallback(() => {
-    updateFilter('source', undefined);
-  }, [updateFilter]);
-
-  const toggleEventFilter = useCallback((groupID: string, value: string) => {
-    if (groupID === 'time_range') {
-      handleTimeRangeSelection(value);
-      return;
-    }
-    if (groupID === 'status') {
-      toggleEventStatusFilter(value);
-      return;
-    }
-    toggleEventClassificationFilter(groupID, value);
-  }, [handleTimeRangeSelection, toggleEventClassificationFilter, toggleEventStatusFilter]);
-
-  const clearEventFilters = useCallback(() => {
-    setTimeRangePreset('all');
-    writeStoredString(MONITOR_FILTER_KEYS.events.type, undefined);
-    writeStoredString(MONITOR_FILTER_KEYS.events.severity, undefined);
-    writeStoredString(MONITOR_FILTER_KEYS.events.status, undefined);
-    writeStoredString(MONITOR_FILTER_KEYS.events.source, undefined);
-    writeStoredTimeRange(MONITOR_FILTER_KEYS.events, 'all');
-    startTransition(() => {
-      setFilters((prev) => ({
-        ...prev,
-        from: undefined,
-        severity: undefined,
-        status: undefined,
-        source: undefined,
-        to: undefined,
-        type: undefined,
-      }));
-      resetPagination();
-    });
-  }, [resetPagination]);
-
-  const resetRequestPagination = useCallback(() => {
-    setRequestCursors({});
-    setRequestPageState(1);
-  }, [setRequestPageState]);
-
-  const applyRequestTimeRange = useCallback((preset: MonitorTimeRangePreset, from?: string, to?: string) => {
-    setRequestTimeRangePreset(preset);
-    writeStoredTimeRange(MONITOR_FILTER_KEYS.requests, preset, from, to);
-    startTransition(() => {
-      setRequestFilters((prev) => ({ ...prev, from, to }));
-      resetRequestPagination();
-    });
-  }, [resetRequestPagination]);
-
-  const handleRequestTimeRangeSelection = useCallback((value: string) => {
-    const preset = value as MonitorTimeRangePreset;
-    if (preset === 'custom') {
-      setCustomTimeRangeTarget('requests');
-      setCustomTimeRangeOpen(true);
-      return;
-    }
-    const range = presetTimeRange(preset);
-    applyRequestTimeRange(preset, range.from, range.to);
-  }, [applyRequestTimeRange]);
-
-  const clearRequestFilters = useCallback(() => {
-    setRequestTimeRangePreset('all');
-    writeStoredString(MONITOR_FILTER_KEYS.requests.type, undefined);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.source, undefined);
-    writeStoredTimeRange(MONITOR_FILTER_KEYS.requests, 'all');
-    startTransition(() => {
-      setRequestFilters((prev) => ({
-        ...prev,
-        from: undefined,
-        source: undefined,
-        to: undefined,
-        type: undefined,
-      }));
-      resetRequestPagination();
-    });
-  }, [resetRequestPagination]);
-
-  const handleCustomTimeRangeApply = useCallback((from?: string, to?: string) => {
-    if (customTimeRangeTarget === 'requests') {
-      applyRequestTimeRange(from || to ? 'custom' : 'all', from, to);
-    } else {
-      applyMonitorTimeRange(from || to ? 'custom' : 'all', from, to);
-    }
-    setCustomTimeRangeOpen(false);
-  }, [applyMonitorTimeRange, applyRequestTimeRange, customTimeRangeTarget]);
-
-  const handleCustomTimeRangeClear = useCallback(() => {
-    if (customTimeRangeTarget === 'requests') {
-      applyRequestTimeRange('all');
-    } else {
-      applyMonitorTimeRange('all');
-    }
-    setCustomTimeRangeOpen(false);
-  }, [applyMonitorTimeRange, applyRequestTimeRange, customTimeRangeTarget]);
-
-  const updateRequestFilter = useCallback((key: keyof MonitorRequestListQuery, value: string | number | undefined) => {
-    const nextValue = value === '' ? undefined : value;
-    writeStoredString(MONITOR_REQUEST_FILTER_STORAGE_KEYS[key], nextValue);
-    startTransition(() => {
-      setRequestFilters((prev) => ({ ...prev, [key]: nextValue }));
-      resetRequestPagination();
-    });
-  }, [resetRequestPagination]);
-
-  const toggleRequestClassificationFilter = useCallback((groupID: string, value: string) => {
-    if (groupID === 'source') {
-      updateRequestFilter('source', toggleFilterValue(requestFilters.source, value, MONITOR_REQUEST_SOURCES));
-    } else {
-      updateRequestFilter('type', toggleFilterValue(requestFilters.type, value, MONITOR_REQUEST_TYPE_IDS));
-    }
-  }, [requestFilters.source, requestFilters.type, updateRequestFilter]);
-
-  const toggleRequestFilter = useCallback((groupID: string, value: string) => {
-    if (groupID === 'time_range') {
-      handleRequestTimeRangeSelection(value);
-      return;
-    }
-    toggleRequestClassificationFilter(groupID, value);
-  }, [handleRequestTimeRangeSelection, toggleRequestClassificationFilter]);
-
-  const updateRequestHTTPStatusFilter = useCallback((value: string) => {
-    const nextValue = value === '' ? undefined : value;
-    writeStoredString(MONITOR_FILTER_KEYS.requests.httpStatus, nextValue);
-    setRequestFilters((prev) => ({ ...prev, http_status: nextValue }));
-    resetRequestPagination();
-  }, [resetRequestPagination]);
-
-  const handleUserOrAPIKeySelectionChange = useCallback((selection: UserOrAPIKeySearchSelection | null) => {
-    const userID = selection?.kind === 'user' ? Number(selection.id) : undefined;
-    const apiKeyID = selection?.kind === 'api_key' ? Number(selection.id) : undefined;
-    const userLabel = selection?.kind === 'user' ? selection.label : '';
-    const apiKeyLabel = selection?.kind === 'api_key' ? selection.label : '';
-    setSelectedUserLabel(userLabel);
-    setSelectedAPIKeyLabel(apiKeyLabel);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.userLabel, userLabel);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.apiKeyLabel, apiKeyLabel);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.userID, userID);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.apiKeyID, apiKeyID);
-    startTransition(() => {
-      setRequestFilters((prev) => ({ ...prev, api_key_id: apiKeyID, user_id: userID }));
-      resetRequestPagination();
-    });
-  }, [resetRequestPagination]);
-
-  const handleAccountSelectionChange = useCallback((value: string, label: string) => {
-    const nextLabel = value ? label : '';
-    setSelectedAccountLabel(nextLabel);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.accountLabel, nextLabel);
-    updateRequestFilter('account_id', value ? Number(value) : undefined);
-  }, [updateRequestFilter]);
-
-  const handleGroupSelectionChange = useCallback((value: string, label: string) => {
-    const nextLabel = value ? label : '';
-    setSelectedGroupLabel(nextLabel);
-    writeStoredString(MONITOR_FILTER_KEYS.requests.groupLabel, nextLabel);
-    updateRequestFilter('group_id', value ? Number(value) : undefined);
-  }, [updateRequestFilter]);
-
-  const queryAccountFilterItems = useCallback(async (keyword: string) => {
-    const result = await accountsApi.list({ page: 1, page_size: 20, keyword });
-    return result.list;
-  }, []);
-
-  const queryGroupFilterItems = useCallback(async (keyword: string) => {
-    const result = await groupsApi.list({ page: 1, page_size: 20, keyword });
-    return result.list;
-  }, []);
-
-  const accountFilterOption = useCallback((account: AccountResp) => {
-    const label = account.name || `#${account.id}`;
-    const description = [account.email, account.platform].filter(Boolean).join(' · ');
-    return {
-      id: String(account.id),
-      label,
-      textValue: `${label} ${account.email ?? ''} ${account.platform}`.trim(),
-      description,
-    };
-  }, []);
-
-  const groupFilterOption = useCallback((group: GroupResp) => {
-    const label = group.name || `#${group.id}`;
-    return {
-      id: String(group.id),
-      label,
-      textValue: label,
-      description: `#${group.id}`,
-    };
-  }, []);
-
-  const selectedSearchKind = requestFilters.user_id != null
-    ? 'user'
-    : requestFilters.api_key_id != null
-      ? 'api_key'
-      : undefined;
-  const selectedSearchKey = selectedSearchKind === 'user'
-    ? String(requestFilters.user_id)
-    : selectedSearchKind === 'api_key'
-      ? String(requestFilters.api_key_id)
-      : null;
-  const selectedSearchLabel = selectedSearchKind === 'user'
-    ? selectedUserLabel
-    : selectedSearchKind === 'api_key'
-      ? selectedAPIKeyLabel
-      : '';
-
-  const setPage = useCallback((nextPage: number) => {
-    if (nextPage <= 1) {
-      setMonitorPageState(1);
-      return;
-    }
-    if (nextPage === page + 1) {
-      if (!data?.next_cursor) return;
-      setCursors((current) => ({ ...current, [nextPage]: data.next_cursor }));
-      setMonitorPageState(nextPage);
-      return;
-    }
-    if (nextPage < page || cursors[nextPage]) {
-      setMonitorPageState(nextPage);
-    }
-  }, [cursors, data?.next_cursor, page, setMonitorPageState]);
-
-  const setPageSize = useCallback((nextPageSize: number) => {
-    setCursors({});
-    setMonitorPageState(1);
-    setMonitorPageSizeState(nextPageSize);
-  }, [setMonitorPageSizeState, setMonitorPageState]);
-
-  const setRequestPage = useCallback((nextPage: number) => {
-    if (nextPage <= 1) {
-      setRequestPageState(1);
-      return;
-    }
-    if (nextPage === requestPage + 1) {
-      if (!requestData?.next_cursor) return;
-      setRequestCursors((current) => ({ ...current, [nextPage]: requestData.next_cursor }));
-      setRequestPageState(nextPage);
-      return;
-    }
-    if (nextPage < requestPage || requestCursors[nextPage]) {
-      setRequestPageState(nextPage);
-    }
-  }, [requestCursors, requestData?.next_cursor, requestPage, setRequestPageState]);
-
-  const setRequestPageSize = useCallback((nextPageSize: number) => {
-    setRequestCursors({});
-    setRequestPageState(1);
-    setRequestPageSizeState(nextPageSize);
-  }, [setRequestPageSizeState, setRequestPageState]);
+    if (showRequests) void refetchRequestSummary({ cancelRefetch: false });
+    if (showIncidents) void refetchSummary({ cancelRefetch: false });
+  }, [fetchIncidents, fetchRequests, page, parsed.windowMinutes, refetchIncidents, refetchRequestSummary, refetchRequests, refetchSummary, showIncidents, showRequests]);
 
   const handleManualRefresh = useCallback(() => {
     void refetchRuntime({ cancelRefetch: false });
-    void refetch({ cancelRefetch: false });
-    void refetchSummary({ cancelRefetch: false });
-    void refetchRequests({ cancelRefetch: false });
-    void refetchRequestSummary({ cancelRefetch: false });
-  }, [refetch, refetchRequestSummary, refetchRequests, refetchRuntime, refetchSummary]);
+    refresh(true);
+  }, [refresh, refetchRuntime]);
 
   const handleRuntimeAutoRefresh = useCallback(() => {
     void refetchRuntime({ cancelRefetch: false });
-  }, [refetchRuntime]);
+    refresh();
+  }, [refresh, refetchRuntime]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
-      return undefined;
-    }
-
     let timeoutId: number | undefined;
     let pendingWhileHidden = false;
     const refreshFromEvent = () => {
@@ -767,412 +224,271 @@ export default function MonitorPage() {
         pendingWhileHidden = true;
         return;
       }
-      void refetch({ cancelRefetch: false });
-      void refetchSummary({ cancelRefetch: false });
-      void refetchRequests({ cancelRefetch: false });
-      void refetchRequestSummary({ cancelRefetch: false });
+      refresh();
     };
     const handleVisibilityChange = () => {
       if (document.hidden || !pendingWhileHidden) return;
       pendingWhileHidden = false;
-      if (timeoutId !== undefined) {
-        window.clearTimeout(timeoutId);
-        timeoutId = undefined;
-      }
+      window.clearTimeout(timeoutId);
       refreshFromEvent();
     };
-
     const unsubscribe = subscribeAdminEvents((event) => {
       if ((event.type !== 'monitor.changed' && event.type !== 'admin_events.reconnected' && event.type !== 'admin_events.gap') || timeoutId !== undefined) return;
       timeoutId = window.setTimeout(refreshFromEvent, 250);
     });
     document.addEventListener('visibilitychange', handleVisibilityChange);
-
     return () => {
       unsubscribe();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (timeoutId !== undefined) {
-        window.clearTimeout(timeoutId);
-      }
+      window.clearTimeout(timeoutId);
     };
-  }, [refetch, refetchRequestSummary, refetchRequests, refetchSummary]);
+  }, [refresh]);
 
-  const statusOptions: SelectOption[] = [
-    ...MONITOR_EVENT_STATUS_IDS.map((id) => ({ id, label: t(`monitor.status_${id}`, id) })),
-  ];
-  const sourceOptions: SelectOption[] = [
-    ...MONITOR_EVENT_SOURCE_IDS.map((id) => ({ id, label: t(`monitor.source_${id}`, id) })),
-  ];
-  const severityOptions: SelectOption[] = [
-    ...MONITOR_EVENT_SEVERITY_IDS.map((id) => ({ id, label: t(`monitor.severity_${id}`, id) })),
-  ];
-  const requestSourceOptions = MONITOR_REQUEST_SOURCES.map((id) => ({ id, label: id.toUpperCase() }));
-  const typeOptions: SelectOption[] = [
-    ...MONITOR_EVENT_TYPE_IDS.map((id) => ({ id, label: t(`monitor.type_${id}`, id) })),
-  ];
-  const requestTypeOptions: SelectOption[] = [
-    ...MONITOR_REQUEST_TYPE_IDS.map((id) => ({ id, label: t(`monitor.type_${id}`, id) })),
-  ];
-  const selectedEventTypes = filterValues(filters.type, MONITOR_EVENT_TYPE_IDS);
-  const selectedEventSeverities = filterValues(filters.severity, MONITOR_EVENT_SEVERITY_IDS);
-  const selectedEventStatuses = filterValues(filters.status, MONITOR_EVENT_STATUS_IDS);
-  const selectedEventSources = filterValues(filters.source, MONITOR_EVENT_SOURCE_IDS);
-  const selectedRequestTypes = filterValues(requestFilters.type, MONITOR_REQUEST_TYPE_IDS);
-  const selectedRequestSources = filterValues(requestFilters.source, MONITOR_REQUEST_SOURCES);
+  const mergedPage = useMemo(() => {
+    const reqList = fetchRequests ? (requests.data?.list ?? []) : [];
+    const incList = fetchIncidents ? (incidents.data?.list ?? []) : [];
 
-  const columns = useMonitorColumns({
-    onResolve: resolveMutation.mutate,
-    resolvePending: resolveMutation.isPending,
-  });
-  const requestColumns = useMonitorRequestColumns();
+    const combined: UnifiedMonitorRow[] = [];
+    for (const row of reqList) {
+      const sortTime = row[sort] || row.created_at;
+      combined.push({
+        kind: 'request',
+        rowKey: `req:${row.id}`,
+        sortTime,
+        sortMs: parseTimestampMs(sortTime),
+        sourceBucket: 'requests',
+        row,
+      });
+    }
+    for (const row of incList) {
+      const sortTime = row.updated_at;
+      combined.push({
+        kind: 'incident',
+        rowKey: `inc:${row.id}`,
+        sortTime,
+        sortMs: parseTimestampMs(sortTime),
+        sourceBucket: incidentSourceBucket(row.source),
+        row,
+      });
+    }
+    combined.sort((a, b) => {
+      if (b.sortMs !== a.sortMs) return b.sortMs - a.sortMs;
+      if (b.sortTime !== a.sortTime) return b.sortTime.localeCompare(a.sortTime);
+      if (a.kind !== b.kind) return a.kind === 'request' ? -1 : 1;
+      return b.row.id - a.row.id;
+    });
 
-  const rows = data?.list ?? [];
-  const hasRows = rows.length > 0;
-  const showInitialLoading = isLoading && !data;
-  const total = totalForCursorPage(page, pageSize, rows.length, data?.has_more);
-  const totalPages = getTotalPages(total, pageSize);
-  const requestRows = requestData?.list ?? [];
-  const hasRequestRows = requestRows.length > 0;
-  const showRequestInitialLoading = isRequestLoading && !requestData;
-  const requestTotal = totalForCursorPage(requestPage, requestPageSize, requestRows.length, requestData?.has_more);
-  const requestTotalPages = getTotalPages(requestTotal, requestPageSize);
-  const isRequestTable = activeTable === 'requests';
-  const tableOptions = [
-    { id: 'events', label: t('monitor.title') },
-    { id: 'requests', label: t('monitor.request_events') },
-  ];
-  const timeRangeOptions: SelectOption[] = MONITOR_TIME_RANGE_PRESETS.map((item) => ({
-    id: item.id,
-    label: t(item.labelKey),
-  }));
-  const customRangeLabel = monitorRangeLabel(filters.from, filters.to);
-  const selectedTimeRange = timeRangeOptions.find((item) => item.id === timeRangePreset)?.label ?? t('monitor.time_range_all');
-  const timeRangeSelectedLabel = timeRangePreset === 'custom' && customRangeLabel
-    ? `${t('monitor.time_range')}: ${customRangeLabel}`
-    : `${t('monitor.time_range')}: ${selectedTimeRange}`;
-  const requestCustomRangeLabel = monitorRangeLabel(requestFilters.from, requestFilters.to);
-  const selectedRequestTimeRange = timeRangeOptions.find((item) => item.id === requestTimeRangePreset)?.label ?? t('monitor.time_range_all');
-  const requestTimeRangeSelectedLabel = requestTimeRangePreset === 'custom' && requestCustomRangeLabel
-    ? `${t('monitor.time_range')}: ${requestCustomRangeLabel}`
-    : `${t('monitor.time_range')}: ${selectedRequestTimeRange}`;
-  const activeTableLabel = tableOptions.find((item) => item.id === activeTable)?.label ?? t('monitor.title');
-  const activeColumns = (isRequestTable ? requestColumns : columns) as MonitorTableColumnConfig[];
-  const activeRows = (isRequestTable ? requestRows : rows) as MonitorTableRow[];
-  const activePage = isRequestTable ? requestPage : page;
-  const activePageSize = isRequestTable ? requestPageSize : pageSize;
-  const activeSetPage = isRequestTable ? setRequestPage : setPage;
-  const activeSetPageSize = isRequestTable ? setRequestPageSize : setPageSize;
-  const activeTotal = isRequestTable ? requestTotal : total;
-  const activeHasMore = isRequestTable ? requestData?.has_more : data?.has_more;
-  const activeTotalPages = isRequestTable ? requestTotalPages : totalPages;
-  const activeHasRows = isRequestTable ? hasRequestRows : hasRows;
-  const activeDataVersion = isRequestTable ? requestDataUpdatedAt : dataUpdatedAt;
-  const activeIsLoading = isRequestTable ? showRequestInitialLoading : showInitialLoading;
-  const activeIsPlaceholderData = isRequestTable ? isRequestPlaceholderData : isPlaceholderData;
-  const activeHighlightResetKey = isRequestTable
-    ? JSON.stringify({ requestFilters, requestPage, requestPageSize })
-    : JSON.stringify({ filters, page, pageSize });
-  const activeIsTableFetching = isRequestTable
-    ? hasRequestRows && isRequestPlaceholderData && isRequestFetching && !showRequestInitialLoading
-    : hasRows && isPlaceholderData && isFetching && !showInitialLoading;
-  const activeRefreshBusy = isRequestTable
-    ? isRequestFetching || requestSummaryQuery.isFetching
-    : isFetching || summaryQuery.isFetching;
-  const pendingRuntimeFeatures = runtimeFeaturesMutation.isPending
-    ? runtimeFeaturesMutation.variables
-    : undefined;
-  const textHashEnabled = pendingRuntimeFeatures?.text_hash_enabled
-    ?? runtimeFeaturesQuery.data?.text_hash_enabled
-    ?? true;
-  const imageHashEnabled = pendingRuntimeFeatures?.image_hash_enabled
-    ?? runtimeFeaturesQuery.data?.image_hash_enabled
-    ?? true;
-  const requestTraceEnabled = pendingRuntimeFeatures?.request_trace_enabled
-    ?? runtimeFeaturesQuery.data?.request_trace_enabled
-    ?? false;
+    const visible = combined.slice(0, pageSize);
+    let usedReq = 0;
+    let usedInc = 0;
+    let lastReq: Extract<UnifiedMonitorRow, { kind: 'request' }> | undefined;
+    let lastInc: Extract<UnifiedMonitorRow, { kind: 'incident' }> | undefined;
+    for (const item of visible) {
+      if (item.kind === 'request') {
+        usedReq += 1;
+        lastReq = item;
+      } else {
+        usedInc += 1;
+        lastInc = item;
+      }
+    }
+
+    const nextReqDone = !fetchRequests || (!requests.data?.has_more && usedReq >= reqList.length);
+    const nextIncDone = !fetchIncidents || (!incidents.data?.has_more && usedInc >= incList.length);
+    const nextCursor: PageCursorState = {
+      reqDone: nextReqDone,
+      req: nextReqDone ? undefined : (lastReq ? { cursor: lastReq.sortTime, cursor_id: lastReq.row.id } : pageCursor.req),
+      incDone: nextIncDone,
+      inc: nextIncDone ? undefined : (lastInc ? { cursor: lastInc.row.updated_at, cursor_id: lastInc.row.id } : pageCursor.inc),
+    };
+
+    return {
+      rows: visible,
+      hasMore: !nextReqDone || !nextIncDone,
+      nextCursor,
+    };
+  }, [fetchIncidents, fetchRequests, incidents.data, pageCursor.inc, pageCursor.req, pageSize, requests.data, sort]);
+
+  const isPlaceholderData = (fetchRequests && requests.isPlaceholderData) || (fetchIncidents && incidents.isPlaceholderData);
+  const isFetching = (fetchRequests && requests.isFetching) || (fetchIncidents && incidents.isFetching);
+  const isLoading = (fetchRequests && requests.isLoading && !requests.data) || (fetchIncidents && incidents.isLoading && !incidents.data);
+  const dataUpdatedAt = Math.max(
+    fetchRequests ? requests.dataUpdatedAt : 0,
+    fetchIncidents ? incidents.dataUpdatedAt : 0,
+  );
+
+  const changePage = (nextPage: number) => {
+    if (nextPage === page + 1) {
+      if (!mergedPage.hasMore || isPlaceholderData) return;
+      setCursors(current => ({ ...current, [nextPage]: mergedPage.nextCursor }));
+    } else if (nextPage > 1 && !cursors[nextPage]) {
+      return;
+    }
+    setPage(nextPage);
+  };
+
+  const rowCount = mergedPage.rows.length;
+  const total = totalForCursorPage(page, pageSize, rowCount, mergedPage.hasMore);
+  const pendingFeatures = runtimeFeaturesMutation.isPending ? runtimeFeaturesMutation.variables : undefined;
+  const features = runtimeFeaturesQuery.data;
+  const featuresBusy = runtimeFeaturesQuery.isLoading || runtimeFeaturesMutation.isPending;
+  const tableLabel = sourceScope === 'requests'
+    ? t('monitor.chains')
+    : sourceScope === 'checks'
+      ? t('monitor.checks')
+      : sourceScope === 'service'
+        ? t('monitor.service_faults')
+        : t('monitor.unified_records');
+  const failedRequestCount = requestSummaryQuery.data?.failed ?? 0;
+  const openFaultCount = summaryQuery.data?.active_total ?? 0;
 
   return (
     <div>
-      <MonitorRuntimeStats requestTable={isRequestTable} requestSummary={requestSummaryQuery.data} snapshot={runtimeQuery.data} summary={summaryQuery.data} />
+      <MonitorRuntimeStats
+        requestTable={showRequestStats}
+        requestSummary={requestSummaryQuery.data}
+        snapshot={runtimeQuery.data}
+        summary={summaryQuery.data}
+      />
       <TablePage
         className="ag-monitor-page ag-toolbar-standard-page"
         footer={(
           <TablePaginationFooter
-            page={activePage}
-            pageSize={activePageSize}
+            page={page}
+            pageSize={pageSize}
             pageSizeOptions={PAGE_SIZE_OPTIONS}
-            setPage={activeSetPage}
-            setPageSize={activeSetPageSize}
-            total={activeTotal}
-            hasMore={activeHasMore}
+            setPage={changePage}
+            setPageSize={size => { resetPagination(); setPageSize(size); }}
+            total={total}
+            hasMore={mergedPage.hasMore}
             totalExact={false}
-            totalPages={activeTotalPages}
+            totalPages={getTotalPages(total, pageSize)}
           />
         )}
-        isFetching={activeIsTableFetching}
+        isFetching={rowCount > 0 && isPlaceholderData && isFetching}
       >
         <PageToolbarFrame>
           <div className="ag-page-toolbar-filters">
             <div className="ag-page-toolbar-filter-row">
-              <FilterSelect
-                ariaLabel={t('monitor.title')}
-                className={MONITOR_TOOLBAR_CONTROL_CLASS}
-                options={tableOptions}
-                value={activeTable}
-                onChange={(value) => setActiveTable(value as MonitorTableKey)}
+              <MonitorQueryBar
+                terms={terms}
+                draft={draftQuery}
+                matchCount={hasActiveFilter ? rowCount : undefined}
+                hasMore={mergedPage.hasMore}
+                onTermsChange={handleTermsChange}
+                onDraftChange={handleDraftChange}
+                onClear={handleClearFilters}
               />
-              {isRequestTable ? (
+            </div>
+          </div>
+          {(showRequests || showIncidents) && (
+            <div className="mc-inline-summary">
+              {showRequests && (
                 <>
-                  <MultiFilterSelect
-                    allLabel={t('common.all')}
-                    ariaLabel={t('monitor.type')}
-                    className={MONITOR_TOOLBAR_CONTROL_CLASS}
-                    label={t('monitor.type')}
-                    groups={[
-                      {
-                        id: 'type',
-                        label: t('monitor.type'),
-                        options: requestTypeOptions,
-                        selectedValues: selectedRequestTypes,
-                      },
-                      {
-                        id: 'source',
-                        label: t('monitor.source'),
-                        options: requestSourceOptions,
-                        selectedValues: selectedRequestSources,
-                      },
-                      {
-                        defaultValue: 'all',
-                        id: 'time_range',
-                        label: t('monitor.time_range'),
-                        options: timeRangeOptions,
-                        selectionMode: 'single',
-                        selectedValues: [requestTimeRangePreset],
-                        showInSummary: false,
-                        summaryLabel: requestTimeRangeSelectedLabel,
-                      },
-                    ]}
-                    onClear={clearRequestFilters}
-                    onToggle={toggleRequestFilter}
-                  />
-                  <div className={MONITOR_TOOLBAR_CONTROL_CLASS}>
-                    <input
-                      aria-label={t('monitor.http_status_filter_placeholder')}
-                      autoComplete="off"
-                      className="input input--sm w-full"
-                      placeholder={t('monitor.http_status_filter_placeholder')}
-                      spellCheck={false}
-                      title={t('monitor.http_status_filter_hint')}
-                      value={requestFilters.http_status ?? ''}
-                      onChange={(event) => updateRequestHTTPStatusFilter(event.target.value)}
-                    />
-                  </div>
-                  <div className={MONITOR_TOOLBAR_CONTROL_CLASS}>
-                    <RemoteSearchFilterComboBox
-                      ariaLabel={t('monitor.search_group')}
-                      buildQueryKey={(keyword) => queryKeys.groups('monitor-filter', keyword)}
-                      emptyPrompt={t('monitor.search_group')}
-                      loadingLabel={t('common.loading')}
-                      mapItemToOption={groupFilterOption}
-                      noDataLabel={t('common.no_data')}
-                      placeholder={t('monitor.group_placeholder')}
-                      queryItems={queryGroupFilterItems}
-                      selectedKey={requestFilters.group_id ? String(requestFilters.group_id) : null}
-                      selectedLabel={selectedGroupLabel}
-                      onSelectionChange={handleGroupSelectionChange}
-                    />
-                  </div>
-                  <div className={MONITOR_TOOLBAR_CONTROL_CLASS}>
-                    <RemoteSearchFilterComboBox
-                      ariaLabel={t('monitor.search_account')}
-                      buildQueryKey={(keyword) => queryKeys.accounts('monitor-filter', keyword)}
-                      emptyPrompt={t('monitor.search_account')}
-                      loadingLabel={t('common.loading')}
-                      mapItemToOption={accountFilterOption}
-                      noDataLabel={t('common.no_data')}
-                      placeholder={t('monitor.account_placeholder')}
-                      queryItems={queryAccountFilterItems}
-                      selectedKey={requestFilters.account_id ? String(requestFilters.account_id) : null}
-                      selectedLabel={selectedAccountLabel}
-                      onSelectionChange={handleAccountSelectionChange}
-                    />
-                  </div>
-                  <div className={MONITOR_TOOLBAR_CONTROL_CLASS}>
-                    <UserOrAPIKeySearchFilterComboBox
-                      ariaLabel={t('monitor.search_user_or_api_key')}
-                      emptyPrompt={t('monitor.search_user_or_api_key')}
-                      loadingLabel={t('common.loading')}
-                      noDataLabel={t('common.no_data')}
-                      placeholder={t('monitor.api_key_placeholder')}
-                      selectedKey={selectedSearchKey}
-                      selectedKind={selectedSearchKind}
-                      selectedLabel={selectedSearchLabel}
-                      onSelectionChange={handleUserOrAPIKeySelectionChange}
-                    />
-                  </div>
+                  <span>{t('monitor.summary_request_failed')}</span>
+                  <b>{failedRequestCount}</b>
                 </>
-              ) : (
+              )}
+              {showRequests && showIncidents && <i aria-hidden />}
+              {showIncidents && (
                 <>
-                  <MultiFilterSelect
-                    allLabel={t('common.all')}
-                    ariaLabel={t('monitor.type')}
-                    className={MONITOR_TOOLBAR_CONTROL_CLASS}
-                    label={t('monitor.type')}
-                    groups={[
-                      {
-                        id: 'type',
-                        label: t('monitor.type'),
-                        options: typeOptions,
-                        selectedValues: selectedEventTypes,
-                      },
-                      {
-                        id: 'severity',
-                        label: t('monitor.severity'),
-                        options: severityOptions,
-                        selectedValues: selectedEventSeverities,
-                      },
-                      {
-                        id: 'status',
-                        label: t('monitor.status'),
-                        options: statusOptions,
-                        selectionMode: 'multiple',
-                        selectedValues: selectedEventStatuses,
-                      },
-                      {
-                        defaultValue: 'all',
-                        id: 'time_range',
-                        label: t('monitor.time_range'),
-                        options: timeRangeOptions,
-                        selectionMode: 'single',
-                        selectedValues: [timeRangePreset],
-                        showInSummary: false,
-                        summaryLabel: timeRangeSelectedLabel,
-                      },
-                    ]}
-                    onClear={clearEventFilters}
-                    onToggle={toggleEventFilter}
-                  />
-                  <MultiFilterSelect
-                    allLabel={t('common.all')}
-                    ariaLabel={t('monitor.source')}
-                    className={MONITOR_TOOLBAR_CONTROL_CLASS}
-                    label={t('monitor.source')}
-                    groups={[{
-                      id: 'source',
-                      label: t('monitor.source'),
-                      options: sourceOptions,
-                      selectionMode: 'multiple',
-                      selectedValues: selectedEventSources,
-                    }]}
-                    onClear={clearEventSourceFilter}
-                    onToggle={toggleEventSourceFilter}
-                  />
+                  <span>{t('monitor.summary_open_faults')}</span>
+                  <b className={openFaultCount > 0 ? 'mc-alert' : undefined}>{openFaultCount}</b>
                 </>
               )}
             </div>
-          </div>
+          )}
           <div className="ag-page-toolbar-actions">
             <RefreshControl
-              beforeRefresh={!isRequestTable ? (
+              beforeRefresh={showRequests ? (
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <NativeSwitch
                     ariaLabel={t('monitor.text_hash')}
                     className="ag-page-toolbar-switch"
-                    isDisabled={runtimeFeaturesQuery.isLoading || runtimeFeaturesMutation.isPending}
-                    isSelected={textHashEnabled}
+                    isDisabled={featuresBusy}
+                    isSelected={pendingFeatures?.text_hash_enabled ?? features?.text_hash_enabled ?? true}
                     label={t('monitor.text_hash')}
-                    onChange={(enabled) => runtimeFeaturesMutation.mutate({ text_hash_enabled: enabled })}
+                    onChange={enabled => runtimeFeaturesMutation.mutate({ text_hash_enabled: enabled })}
                   />
                   <NativeSwitch
                     ariaLabel={t('monitor.image_hash')}
                     className="ag-page-toolbar-switch"
-                    isDisabled={runtimeFeaturesQuery.isLoading || runtimeFeaturesMutation.isPending}
-                    isSelected={imageHashEnabled}
+                    isDisabled={featuresBusy}
+                    isSelected={pendingFeatures?.image_hash_enabled ?? features?.image_hash_enabled ?? true}
                     label={t('monitor.image_hash')}
-                    onChange={(enabled) => runtimeFeaturesMutation.mutate({ image_hash_enabled: enabled })}
+                    onChange={enabled => runtimeFeaturesMutation.mutate({ image_hash_enabled: enabled })}
                   />
                   <NativeSwitch
                     ariaLabel={t('monitor.request_trace')}
                     className="ag-page-toolbar-switch"
-                    isDisabled={runtimeFeaturesQuery.isLoading || runtimeFeaturesMutation.isPending}
-                    isSelected={requestTraceEnabled}
+                    isDisabled={featuresBusy}
+                    isSelected={pendingFeatures?.request_trace_enabled ?? features?.request_trace_enabled ?? false}
                     label={t('monitor.request_trace')}
-                    onChange={(enabled) => runtimeFeaturesMutation.mutate({ request_trace_enabled: enabled })}
+                    onChange={enabled => runtimeFeaturesMutation.mutate({ request_trace_enabled: enabled })}
                   />
                 </div>
               ) : null}
               value={autoRefresh}
               options={MONITOR_AUTO_REFRESH_OPTIONS}
-
-
-
-
               ariaLabel={t('monitor.auto_update')}
               refreshAriaLabel={t('common.refresh', 'Refresh')}
               onChange={setAutoRefresh}
               onAutoRefresh={handleRuntimeAutoRefresh}
               onRefresh={handleManualRefresh}
               isAutoRefreshing={runtimeQuery.isFetching}
-              isRefreshing={activeRefreshBusy || runtimeQuery.isFetching}
-              afterAutoRefresh={!isRequestTable ? (
-                <Button
-                  isIconOnly
+              isRefreshing={isFetching || requestSummaryQuery.isFetching || summaryQuery.isFetching || runtimeQuery.isFetching}
+              afterAutoRefresh={showRequests ? (
+                <button
+                  type="button"
                   aria-label={t('monitor.clear_request_traces')}
-                  className="h-8 w-8 min-w-8"
-                  isDisabled={clearRequestTracesMutation.isPending}
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => clearRequestTracesMutation.mutate()}
+                  className="mc-toolbar-btn mc-toolbar-btn--danger"
+                  disabled={clearRequestTracesMutation.isPending}
+                  onClick={() => { if (window.confirm(`${t('monitor.clear_request_traces')} — ${t('monitor.confirm_clear')}`)) clearRequestTracesMutation.mutate(); }}
                 >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+                  <span>{t('monitor.clear_request_traces')}</span>
+                </button>
               ) : null}
             />
-            {isRequestTable ? (
-              <Button
-                isIconOnly
+            {showRequests && (
+              <button
+                type="button"
                 aria-label={t('monitor.clear_request_events')}
-                className="h-8 w-8 min-w-8"
-                isDisabled={clearRequestsMutation.isPending || isRequestFetching}
-                size="sm"
-                variant="ghost"
-                onPress={() => clearRequestsMutation.mutate()}
+                title={t('monitor.clear_request_events')}
+                className="mc-toolbar-btn mc-toolbar-btn--danger"
+                disabled={clearRequestsMutation.isPending || requests.isFetching}
+                onClick={() => { if (window.confirm(`${t('monitor.clear_request_events')} — ${t('monitor.confirm_clear')}`)) clearRequestsMutation.mutate(); }}
               >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            ) : null}
+                <Trash2 className="h-4 w-4 shrink-0" />
+                <span>{t('monitor.clear_request_events_short')}</span>
+              </button>
+            )}
           </div>
         </PageToolbarFrame>
 
-        <RecordsTable
-          ariaLabel={activeTableLabel}
-          columns={activeColumns}
-          dataVersion={activeHasRows ? activeDataVersion : 0}
-          emptyDescription={t('monitor.empty_description')}
-          emptyTitle={t('common.no_data')}
-          footer={false}
-          highlightNewRows={activeHasRows && activePage === 1}
-          highlightResetKey={activeHighlightResetKey}
-          hasMore={activeHasMore}
-          isLoading={activeIsLoading}
-          page={activePage}
-          pageSize={activePageSize}
-          rows={activeRows}
-          setPage={activeSetPage}
-          setPageSize={activeSetPageSize}
-          suppressHighlight={activeIsPlaceholderData}
-          total={activeTotal}
-          totalExact={false}
+        <MonitorTable
+          label={tableLabel}
+          rows={mergedPage.rows}
+          sort={sort}
+          dataVersion={rowCount ? dataUpdatedAt : 0}
+          highlight={rowCount > 0 && page === 1}
+          resetKey={resetKey}
+          loading={isLoading}
+          placeholder={isPlaceholderData}
+          hasActiveFilter={hasActiveFilter}
+          onClearFilter={handleClearFilters}
+          onOpenRequest={setTimelineRow}
+          onOpenIncident={setIncidentRow}
         />
       </TablePage>
-      <MonitorCustomTimeRangeModal
-        from={customTimeRangeTarget === 'requests' ? requestFilters.from : filters.from}
-        isOpen={customTimeRangeOpen}
-        to={customTimeRangeTarget === 'requests' ? requestFilters.to : filters.to}
-        onApply={handleCustomTimeRangeApply}
-        onClear={handleCustomTimeRangeClear}
-        onClose={() => setCustomTimeRangeOpen(false)}
-      />
+      {timelineRow && <RequestTimeline summary={timelineRow} onClose={() => setTimelineRow(undefined)} />}
+      {incidentRow && (
+        <IncidentDetailModal
+          row={incidentRow}
+          onClose={() => setIncidentRow(undefined)}
+          onResolve={resolveMutation.mutate}
+          resolvePending={resolveMutation.isPending}
+        />
+      )}
     </div>
   );
 }

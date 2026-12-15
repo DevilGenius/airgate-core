@@ -343,8 +343,8 @@ func TestMonitorStoreEventsLifecycleAndRequests(t *testing.T) {
 		SetMessage("duplicate").
 		SetUpdatedAt(now.Add(-time.Minute)).
 		SetExpiresAt(now.Add(24 * time.Hour)).
-		Save(ctx); err != nil {
-		t.Fatalf("create duplicate monitor event: %v", err)
+		Save(ctx); !ent.IsConstraintError(err) {
+		t.Fatalf("expected active incident hash uniqueness, got: %v", err)
 	}
 	updatedEvent := event
 	updatedEvent.Message = "updated message"
@@ -365,15 +365,15 @@ func TestMonitorStoreEventsLifecycleAndRequests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count resolved monitor events: %v", err)
 	}
-	if activeCount != 1 || resolvedCount != 1 {
-		t.Fatalf("duplicate resolution active=%d resolved=%d, want 1/1", activeCount, resolvedCount)
+	if activeCount != 1 || resolvedCount != 0 {
+		t.Fatalf("unexpected duplicate rows active=%d resolved=%d, want 1/0", activeCount, resolvedCount)
 	}
 
 	got, err := store.Get(ctx, active.ID)
 	if err != nil {
 		t.Fatalf("Get returned error: %v", err)
 	}
-	if got.Hash != "monitor-hash" || got.Detail["attempt"] != float64(1) {
+	if got.Occurrences != 2 || got.Hash != "monitor-hash" || got.Detail["attempt"] != float64(1) {
 		t.Fatalf("Get = %+v", got)
 	}
 	if _, err := store.Get(ctx, 0); !errors.Is(err, appmonitor.ErrEventNotFound) {

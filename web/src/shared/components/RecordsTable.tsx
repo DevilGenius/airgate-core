@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, type AnimationEvent, type CSSProperties, type ReactNode } from 'react';
+import { useNewRowMarkers } from '../hooks/useNewRowMarkers';
 import { Inbox } from 'lucide-react';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { DEFAULT_PAGINATION_PAGE_SIZE_OPTIONS, getTotalPages } from '../utils/pagination';
@@ -41,74 +42,6 @@ function ColumnHeader({ children }: { children: ReactNode }) {
 
 function getColumnClassName(key: string) {
   return `ag-usage-col-${key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-}
-
-function useNewRowMarkers<T extends RecordRow>({
-  dataVersion,
-  enabled,
-  paused,
-  resetKey,
-  rows,
-}: {
-  dataVersion?: number;
-  enabled: boolean;
-  paused: boolean;
-  resetKey?: string;
-  rows: T[];
-}) {
-  const rowIds = useMemo(() => rows.map((row) => String(row.id)), [rows]);
-  const previousRowIdsRef = useRef<Set<string> | null>(null);
-  const previousResetKeyRef = useRef<string | undefined>(undefined);
-  const [markedRowIds, setMarkedRowIds] = useState<Set<string>>(() => new Set());
-
-  const clearMarkedRowId = useCallback((rowId: string) => {
-    setMarkedRowIds((current) => {
-      if (!current.has(rowId)) {
-        return current;
-      }
-      const next = new Set(current);
-      next.delete(rowId);
-      return next;
-    });
-  }, []);
-
-  useEffect(() => {
-    const clearActiveBatch = () => {
-      setMarkedRowIds((current) => (current.size === 0 ? current : new Set()));
-    };
-
-    if (paused) {
-      clearActiveBatch();
-      return;
-    }
-
-    const currentIds = new Set(rowIds);
-    const resetChanged = previousResetKeyRef.current !== resetKey;
-
-    if (resetChanged || !enabled || rowIds.length === 0) {
-      previousResetKeyRef.current = resetKey;
-      previousRowIdsRef.current = currentIds;
-      clearActiveBatch();
-      return;
-    }
-
-    const previousIds = previousRowIdsRef.current;
-    previousResetKeyRef.current = resetKey;
-    previousRowIdsRef.current = currentIds;
-
-    if (!previousIds) {
-      return;
-    }
-
-    const addedIds = rowIds.filter((id) => !previousIds.has(id));
-    if (addedIds.length === 0) {
-      return;
-    }
-
-    setMarkedRowIds(new Set(addedIds));
-  }, [dataVersion, enabled, paused, resetKey, rowIds]);
-
-  return { clearMarkedRowId, markedRowIds };
 }
 
 const RecordsTableRow = memo(function RecordsTableRow({

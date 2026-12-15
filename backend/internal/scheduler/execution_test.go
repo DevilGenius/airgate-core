@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DevilGenius/airgate-core/ent/account"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
@@ -129,6 +130,26 @@ func TestExecutionBackoffBlocksExistingRoutingPool(t *testing.T) {
 	}
 	if rate, n := s.CurrentRate(a.ID, "wire"); n != 5 || rate != .4 {
 		t.Fatal(rate, n)
+	}
+}
+
+func TestChainSeesOnlyCommittedDisableTransition(t *testing.T) {
+	ctx := t.Context()
+	db := openStateMachineTestDB(t, "chain_disable_feedback")
+	s := NewScheduler(db, nil)
+	s.state.onCriticalTransition = nil
+	recorder := &captureMonitorRecorder{}
+	s.SetMonitorRecorder(recorder)
+	a := createStateMachineAccount(ctx, db, "chain account", false)
+	for i, code := range []int{429, 401, 401} {
+		var f monitoring.DispatchFeedback
+		s.ObserveExecution(monitoring.WithDispatch(ctx, &f), a.ID, a.Platform, a.Type, "wire", false, execution.HTTPFailure(code, nil))
+		if (i == 1) != !f.DisabledAt.IsZero() {
+			t.Fatalf("observation %d: %+v", i, f)
+		}
+	}
+	if len(recorder.events) != 0 {
+		t.Fatalf("request observations leaked to background: %+v", recorder.events)
 	}
 }
 

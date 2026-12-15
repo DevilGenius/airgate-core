@@ -175,6 +175,53 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	assert(`SELECT used_quota=0 AND used_quota_actual=0.00618 FROM api_keys`)
 	assert(`SELECT model='qwen3.8-flash-next' AND account_usage_logs=656 AND stream AND endpoint='/v1/responses' AND usage_metadata->>'routing.billing_state'='settled' FROM usage_logs`)
 	assert(`SELECT last_used_at IS NOT NULL FROM accounts WHERE id=656`)
+	t.Run("failed chain without missing billing data", func(t *testing.T) {
+		local := j
+		var state string
+		local.OnSettlement = func(s string) { state = s }
+		for _, id := range []string{"overload-handshake", "fully-metered-failure"} {
+			r := root
+			r.RequestID = id
+			state = ""
+			if err := local.BeginRequest(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			results := []execution.Result{
+				{Status: execution.Failed, Evidence: execution.PossiblyExecuted, Timing: execution.Timing{FirstEventMs: 2521}, Failure: &execution.Failure{Class: execution.Transient, Scope: execution.ScopeModelFamily}},
+				{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient, Message: "OAuth handshake failed"}},
+			}
+			var baseCost *routingbundle.BaseCost
+			if id == "fully-metered-failure" {
+				results = results[:1]
+				results[0].Usage = usage
+				baseCost = cost
+			}
+			for i, result := range results {
+				a := attempt.AttemptRecord{RequestID: id, AttemptID: id + strconv.Itoa(i), BundleID: r.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: r.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+				if err := local.Begin(ctx, a); err != nil {
+					t.Fatal(err)
+				}
+				if err := local.Finish(ctx, a, result, baseCost, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := local.FinishRequest(ctx, r, nil, false, attempt.ErrNoCandidate); err != nil || state != "not_executed" {
+				t.Fatal(state, err)
+			}
+		}
+		assertStored(t, `SELECT count(*)=2 AND bool_and(state='not_executed' AND expires_at IS NOT NULL AND settlement IS NULL AND pending_debit IS NULL) FROM routing_execution_requests WHERE request_id IN ('overload-handshake','fully-metered-failure')`)
+		assertStored(t, `SELECT state='not_executed' AND outcome->>'evidence'='possibly_executed' AND failure IS NULL FROM routing_execution_attempts WHERE attempt_id='overload-handshake0'`)
+		assertStored(t, `SELECT state='priced' AND base_cost IS NOT NULL FROM routing_execution_attempts WHERE attempt_id='fully-metered-failure0'`)
+		assertStored(t, `SELECT count(*)=0 FROM usage_logs WHERE billing_event_id IN ('routing:overload-handshake','routing:fully-metered-failure')`)
+		pending, err := local.Pending(ctx, time.Now().Add(time.Minute), 100, attempt.PendingCursor{})
+		if err != nil || len(pending) != 0 {
+			t.Fatal(pending, err)
+		}
+		stats, err := local.PendingStats(ctx)
+		if err != nil || stats.Requests != 0 {
+			t.Fatal(stats, err)
+		}
+	})
 	ids = begin("missing", nil, nil)
 	if err := j.FinishRequest(ctx, root, ids, true, pricing.ErrIncompleteUsage); err != nil {
 		t.Fatal(err)
@@ -601,7 +648,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		if err := lock.Rollback(); err != nil {
 			t.Fatal(err)
 		}
-		exec(`UPDATE monitor_request_events SET expires_at=now()-interval '1 minute' WHERE request_id='host'`)
+		exec(`UPDATE monitor_chains SET expires_at=now()-interval '1 minute' WHERE request_id='host'`)
 		exec(`UPDATE usage_logs SET routing_receipt=(SELECT receipt FROM routing_task_receipts WHERE request_id='task:902') WHERE billing_event_id='routing:task:902'`)
 		exec(`UPDATE routing_execution_requests SET expires_at=now()-interval '1 minute' WHERE request_id IN ('host','task:902')`)
 		if n, err := store.PruneExpired(ctx, 100); err != nil || n != (attempt.PruneResult{Removed: 3}) {

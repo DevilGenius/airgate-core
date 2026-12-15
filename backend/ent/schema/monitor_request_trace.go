@@ -8,7 +8,7 @@ import (
 )
 
 // MonitorRequestTrace is a content-addressed store for compressed final-error
-// request diagnostics. Occurrences remain in monitor_request_events and refer
+// request diagnostics. Occurrences remain in monitor_chains and refer
 // to rows here by trace_hash. Payloads persist until manually cleared.
 type MonitorRequestTrace struct {
 	ent.Schema
@@ -29,5 +29,5 @@ func (MonitorRequestTrace) Fields() []ent.Field {
 }
 
 func (MonitorRequestTrace) Annotations() []schema.Annotation {
-	return []schema.Annotation{entsql.Table("monitor_request_trace")}
+	return []schema.Annotation{entsql.Table("monitor_traces")}
 }

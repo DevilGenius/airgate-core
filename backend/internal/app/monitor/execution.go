@@ -8,6 +8,7 @@ import (
 // RequestSummary covers recorded terminal events in the last hour, not all
 // ingress calls. Repairs are not fresh retries.
 type RequestSummary struct {
+	Events    int64 `json:"events"`
 	Requests  int64 `json:"requests"`
 	Succeeded int64 `json:"succeeded"`
 	Failed    int64 `json:"failed"`

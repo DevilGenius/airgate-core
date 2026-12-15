@@ -1006,6 +1006,7 @@ export type MonitorStatus = 'active' | 'resolved';
 export type MonitorRecoveryMode = 'none' | 'manual' | 'success' | 'external';
 
 export interface MonitorEventResp {
+  occurrences?: number;
   id: number;
   type: string;
   severity: MonitorSeverity;
@@ -1043,6 +1044,8 @@ export interface MonitorSubjectCountResp {
 }
 
 export interface MonitorSummaryResp {
+  checks_active?: number;
+  service_active?: number;
   active_total: number;
   critical_total: number;
   critical_active_total: number;
@@ -1073,6 +1076,7 @@ export interface MonitorListResp {
 }
 
 export interface MonitorListQuery {
+  q?: string;
   status?: string;
   severity?: string;
   type?: string;
@@ -1091,6 +1095,7 @@ export interface MonitorListQuery {
 }
 
 export interface MonitorRequestSummary {
+  events: number;
   requests: number;
   succeeded: number;
   failed: number;
@@ -1127,7 +1132,41 @@ export interface MonitorAttempt {
   usage?: Record<string, string>[];
 }
 
+export interface MonitorAttemptError {
+  attempt: number;
+  attempt_id: string;
+  account_id: string;
+  duration_ms: number;
+  platform?: string;
+  model?: string;
+  class: string;
+  status?: number;
+  type?: string;
+  code?: string;
+  message?: string;
+}
+
+export const chainEventKinds = ['account_disabled', 'no_available_upstream', 'pending_reconciliation', 'trace_written'] as const;
+export type ChainEventKind = typeof chainEventKinds[number];
+export interface ChainEvent {
+  kind: ChainEventKind;
+  at: string;
+  attempt?: number;
+  account_id?: string;
+}
+export interface ChainStep {
+  kind: MonitorAttempt['kind'];
+  status: string;
+  account_id: string;
+  account_name?: string;
+  duration_ms: number;
+  upstream_status?: number;
+}
 export interface MonitorRequestEventResp {
+  started_at?: string;
+  finished_at?: string;
+  updated_at?: string;
+  events?: ChainEvent[];
   attempts?: MonitorAttempt[];
   settlement?: string;
   trace_hash?: string;
@@ -1158,7 +1197,7 @@ export interface MonitorRequestEventResp {
   duration_ms?: number;
   created_at: string;
   expires_at: string;
-  detail?: Record<string, unknown>;
+  detail?: Record<string, unknown> & { errors?: MonitorAttemptError[] | null; steps?: ChainStep[] };
 }
 
 export interface MonitorRequestCursorResp {
@@ -1173,6 +1212,11 @@ export interface MonitorRequestListResp {
 }
 
 export interface MonitorRequestListQuery {
+  event?: ChainEventKind | 'none';
+  sort?: 'started_at' | 'finished_at';
+  execution?: 'retried' | 'not_retried' | 'no_upstream';
+  retried?: boolean;
+  q?: string;
   id?: number;
   compact?: boolean;
   request_id?: string;

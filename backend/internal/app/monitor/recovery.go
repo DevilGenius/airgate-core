@@ -14,7 +14,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/monitoring"
 )
 
-const monitorRecoveryZSetKey = "monitor:recovery:keys"
+const monitorRecoveryZSetKey = "monitor:chains:recovery:keys"
 const successRecoveryFallbackWindow = time.Hour
 
 var recoverySchedulerErrorCodes = []string{

@@ -174,9 +174,24 @@ func DurationMs(v int64) predicate.MonitorRequestEvent {
 	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldDurationMs, v))
 }
 
+// StartedAt applies equality check predicate on the "started_at" field. It's identical to StartedAtEQ.
+func StartedAt(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldStartedAt, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.MonitorRequestEvent {
 	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldCreatedAt, v))
+}
+
+// UpdatedAt applies equality check predicate on the "updated_at" field. It's identical to UpdatedAtEQ.
+func UpdatedAt(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldUpdatedAt, v))
+}
+
+// RetryCount applies equality check predicate on the "retry_count" field. It's identical to RetryCountEQ.
+func RetryCount(v int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldRetryCount, v))
 }
 
 // ExpiresAt applies equality check predicate on the "expires_at" field. It's identical to ExpiresAtEQ.
@@ -1649,6 +1664,46 @@ func DurationMsLTE(v int64) predicate.MonitorRequestEvent {
 	return predicate.MonitorRequestEvent(sql.FieldLTE(FieldDurationMs, v))
 }
 
+// StartedAtEQ applies the EQ predicate on the "started_at" field.
+func StartedAtEQ(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldStartedAt, v))
+}
+
+// StartedAtNEQ applies the NEQ predicate on the "started_at" field.
+func StartedAtNEQ(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldNEQ(FieldStartedAt, v))
+}
+
+// StartedAtIn applies the In predicate on the "started_at" field.
+func StartedAtIn(vs ...time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldIn(FieldStartedAt, vs...))
+}
+
+// StartedAtNotIn applies the NotIn predicate on the "started_at" field.
+func StartedAtNotIn(vs ...time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldNotIn(FieldStartedAt, vs...))
+}
+
+// StartedAtGT applies the GT predicate on the "started_at" field.
+func StartedAtGT(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldGT(FieldStartedAt, v))
+}
+
+// StartedAtGTE applies the GTE predicate on the "started_at" field.
+func StartedAtGTE(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldGTE(FieldStartedAt, v))
+}
+
+// StartedAtLT applies the LT predicate on the "started_at" field.
+func StartedAtLT(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldLT(FieldStartedAt, v))
+}
+
+// StartedAtLTE applies the LTE predicate on the "started_at" field.
+func StartedAtLTE(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldLTE(FieldStartedAt, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.MonitorRequestEvent {
 	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldCreatedAt, v))
@@ -1687,6 +1742,86 @@ func CreatedAtLT(v time.Time) predicate.MonitorRequestEvent {
 // CreatedAtLTE applies the LTE predicate on the "created_at" field.
 func CreatedAtLTE(v time.Time) predicate.MonitorRequestEvent {
 	return predicate.MonitorRequestEvent(sql.FieldLTE(FieldCreatedAt, v))
+}
+
+// UpdatedAtEQ applies the EQ predicate on the "updated_at" field.
+func UpdatedAtEQ(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldUpdatedAt, v))
+}
+
+// UpdatedAtNEQ applies the NEQ predicate on the "updated_at" field.
+func UpdatedAtNEQ(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldNEQ(FieldUpdatedAt, v))
+}
+
+// UpdatedAtIn applies the In predicate on the "updated_at" field.
+func UpdatedAtIn(vs ...time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldIn(FieldUpdatedAt, vs...))
+}
+
+// UpdatedAtNotIn applies the NotIn predicate on the "updated_at" field.
+func UpdatedAtNotIn(vs ...time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldNotIn(FieldUpdatedAt, vs...))
+}
+
+// UpdatedAtGT applies the GT predicate on the "updated_at" field.
+func UpdatedAtGT(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldGT(FieldUpdatedAt, v))
+}
+
+// UpdatedAtGTE applies the GTE predicate on the "updated_at" field.
+func UpdatedAtGTE(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldGTE(FieldUpdatedAt, v))
+}
+
+// UpdatedAtLT applies the LT predicate on the "updated_at" field.
+func UpdatedAtLT(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldLT(FieldUpdatedAt, v))
+}
+
+// UpdatedAtLTE applies the LTE predicate on the "updated_at" field.
+func UpdatedAtLTE(v time.Time) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldLTE(FieldUpdatedAt, v))
+}
+
+// RetryCountEQ applies the EQ predicate on the "retry_count" field.
+func RetryCountEQ(v int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldEQ(FieldRetryCount, v))
+}
+
+// RetryCountNEQ applies the NEQ predicate on the "retry_count" field.
+func RetryCountNEQ(v int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldNEQ(FieldRetryCount, v))
+}
+
+// RetryCountIn applies the In predicate on the "retry_count" field.
+func RetryCountIn(vs ...int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldIn(FieldRetryCount, vs...))
+}
+
+// RetryCountNotIn applies the NotIn predicate on the "retry_count" field.
+func RetryCountNotIn(vs ...int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldNotIn(FieldRetryCount, vs...))
+}
+
+// RetryCountGT applies the GT predicate on the "retry_count" field.
+func RetryCountGT(v int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldGT(FieldRetryCount, v))
+}
+
+// RetryCountGTE applies the GTE predicate on the "retry_count" field.
+func RetryCountGTE(v int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldGTE(FieldRetryCount, v))
+}
+
+// RetryCountLT applies the LT predicate on the "retry_count" field.
+func RetryCountLT(v int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldLT(FieldRetryCount, v))
+}
+
+// RetryCountLTE applies the LTE predicate on the "retry_count" field.
+func RetryCountLTE(v int) predicate.MonitorRequestEvent {
+	return predicate.MonitorRequestEvent(sql.FieldLTE(FieldRetryCount, v))
 }
 
 // ExpiresAtEQ applies the EQ predicate on the "expires_at" field.

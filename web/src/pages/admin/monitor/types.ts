@@ -6,30 +6,34 @@ export type SelectOption = {
   label: string;
 };
 
-export type MonitorColumnConfig = {
-  key: string;
-  title: ReactNode;
-  width?: string;
-  hideOnMobile?: boolean;
-  render: (row: MonitorEventResp) => ReactNode;
-};
-
 export type MonitorRequestColumnConfig = {
   key: string;
   title: ReactNode;
-  width?: string;
-  hideOnMobile?: boolean;
   render: (row: MonitorRequestEventResp) => ReactNode;
 };
 
-export type MonitorTableKey = 'events' | 'requests';
-export type MonitorTableRow = MonitorEventResp | MonitorRequestEventResp;
+export type MonitorTableKey = 'all' | 'events' | 'service' | 'requests';
+export type MonitorSourceBucket = 'requests' | 'checks' | 'service';
 export type MonitorTimeRangePreset = 'all' | '5m' | '30m' | '1h' | '6h' | '24h' | 'custom';
 
-export type MonitorTableColumnConfig = {
-  key: string;
-  title: ReactNode;
-  width?: string;
-  hideOnMobile?: boolean;
-  render: (row: MonitorTableRow) => ReactNode;
-};
+export type UnifiedMonitorRow =
+  | {
+      kind: 'request';
+      rowKey: string;
+      sortTime: string;
+      sortMs: number;
+      sourceBucket: 'requests';
+      row: MonitorRequestEventResp;
+    }
+  | {
+      kind: 'incident';
+      rowKey: string;
+      sortTime: string;
+      sortMs: number;
+      sourceBucket: 'checks' | 'service';
+      row: MonitorEventResp;
+    };
+
+export function incidentSourceBucket(source: string): 'checks' | 'service' {
+  return source === 'monitor_worker' ? 'service' : 'checks';
+}

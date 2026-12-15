@@ -72,7 +72,7 @@ func TestUpstreamDiagnosticDoesNotAffectJournalOrReplay(t *testing.T) {
 	}
 }
 
-func TestAttemptJournalUnknownConsumptionIsNotFree(t *testing.T) {
+func TestAttemptJournalRequiresEvidenceOfMissingBillingData(t *testing.T) {
 	r, _, _ := journalFixture()
 	for _, evidence := range []execution.Evidence{execution.NotSent, execution.Rejected, execution.Executed, execution.PossiblyExecuted} {
 		c, err := prepareCompletion(r, execution.Result{Status: execution.Failed, Evidence: evidence}, nil, errors.New("failed"))
@@ -80,11 +80,25 @@ func TestAttemptJournalUnknownConsumptionIsNotFree(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := "pending_reconciliation"
-		if evidence == execution.NotSent || evidence == execution.Rejected {
+		if evidence != execution.Executed {
 			want = "not_executed"
 		}
 		if c.State != want || c.Cost != nil {
 			t.Fatal(evidence, c)
+		}
+	}
+	for _, tc := range []struct {
+		result execution.Result
+		want   string
+	}{
+		{execution.Result{Status: execution.Failed, Evidence: execution.PossiblyExecuted, Timing: execution.Timing{FirstEventMs: 2521}}, "not_executed"},
+		{execution.Result{Status: execution.Failed, Evidence: execution.PossiblyExecuted, Timing: execution.Timing{FirstTokenMs: 2521}}, "pending_reconciliation"},
+		{execution.Result{Status: execution.Failed, Evidence: execution.PossiblyExecuted, Usage: runnerUsage()}, "pending_reconciliation"},
+		{execution.Result{Status: execution.Completed, Evidence: execution.Executed}, "pending_reconciliation"},
+	} {
+		c, err := prepareCompletion(r, tc.result, nil, nil)
+		if err != nil || c.State != tc.want {
+			t.Fatalf("%+v: state=%s err=%v", tc.result, c.State, err)
 		}
 	}
 }

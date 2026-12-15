@@ -50,6 +50,8 @@ type MonitorEvent struct {
 	TaskType string `json:"task_type,omitempty"`
 	// ErrorCode holds the value of the "error_code" field.
 	ErrorCode string `json:"error_code,omitempty"`
+	// Occurrences holds the value of the "occurrences" field.
+	Occurrences int64 `json:"occurrences,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// UpdatedAt holds the value of the "updated_at" field.
@@ -72,7 +74,7 @@ func (*MonitorEvent) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case monitorevent.FieldDetail:
 			values[i] = new([]byte)
-		case monitorevent.FieldID, monitorevent.FieldAccountID:
+		case monitorevent.FieldID, monitorevent.FieldAccountID, monitorevent.FieldOccurrences:
 			values[i] = new(sql.NullInt64)
 		case monitorevent.FieldType, monitorevent.FieldSeverity, monitorevent.FieldStatus, monitorevent.FieldRecoveryMode, monitorevent.FieldSource, monitorevent.FieldSubjectType, monitorevent.FieldSubjectID, monitorevent.FieldHash, monitorevent.FieldTitle, monitorevent.FieldMessage, monitorevent.FieldAccountNameSnapshot, monitorevent.FieldPlatform, monitorevent.FieldPluginID, monitorevent.FieldTaskType, monitorevent.FieldErrorCode:
 			values[i] = new(sql.NullString)
@@ -195,6 +197,12 @@ func (me *MonitorEvent) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field error_code", values[i])
 			} else if value.Valid {
 				me.ErrorCode = value.String
+			}
+		case monitorevent.FieldOccurrences:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field occurrences", values[i])
+			} else if value.Valid {
+				me.Occurrences = value.Int64
 			}
 		case monitorevent.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -321,6 +329,9 @@ func (me *MonitorEvent) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("error_code=")
 	builder.WriteString(me.ErrorCode)
+	builder.WriteString(", ")
+	builder.WriteString("occurrences=")
+	builder.WriteString(fmt.Sprintf("%v", me.Occurrences))
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(me.CreatedAt.Format(time.ANSIC))

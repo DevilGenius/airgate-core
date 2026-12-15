@@ -55,10 +55,14 @@ func (s *MonitorStore) InsertRequestBatch(ctx context.Context, events []appmonit
 var requestColumns = []string{
 	"type", "severity", "source", "hash", "trace_hash", "fingerprint", "title", "message", "request_id",
 	"api_key_id", "api_key_name_snapshot", "user_id", "user_email_snapshot", "group_id", "account_id", "account_name_snapshot",
-	"platform", "plugin_id", "method", "endpoint", "model", "http_status", "upstream_status", "error_code", "duration_ms", "created_at", "expires_at", "detail"}
+	"platform", "plugin_id", "method", "endpoint", "model", "http_status", "upstream_status", "error_code", "duration_ms", "started_at", "finished_at", "updated_at", "retry_count", "events", "expires_at", "detail"}
 
 func requestValues(e *appmonitor.QueuedRequestEvent) ([]any, error) {
 	if err := entmonitorrequestevent.SeverityValidator(entmonitorrequestevent.Severity(e.Severity)); err != nil {
+		return nil, err
+	}
+	events, err := json.Marshal(e.Events)
+	if err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(e.Detail)
@@ -67,7 +71,7 @@ func requestValues(e *appmonitor.QueuedRequestEvent) ([]any, error) {
 	}
 	return []any{e.Type, e.Severity, e.Source, e.Hash, e.TraceHash, e.Fingerprint, e.Title, e.Message, e.RequestID,
 		e.APIKeyID, e.APIKeyNameSnapshot, e.UserID, e.UserEmailSnapshot, e.GroupID, e.AccountID, e.AccountNameSnapshot,
-		e.Platform, e.PluginID, e.Method, e.Endpoint, e.Model, e.HTTPStatus, e.UpstreamStatus, e.ErrorCode, e.DurationMS, e.CreatedAt, e.ExpiresAt, string(raw)}, nil
+		e.Platform, e.PluginID, e.Method, e.Endpoint, e.Model, e.HTTPStatus, e.UpstreamStatus, e.ErrorCode, e.DurationMS, e.StartedAt, e.CreatedAt, e.UpdatedAt, e.RetryCount, string(events), e.ExpiresAt, string(raw)}, nil
 }
 
 func copyMonitorRequests(ctx context.Context, db *stdsql.DB, events []appmonitor.QueuedRequestEvent) error {
@@ -102,7 +106,7 @@ func copyMonitorRequests(ctx context.Context, db *stdsql.DB, events []appmonitor
 	return tx.Commit()
 }
 
-// ListRequests returns a stable cursor page ordered by created_at desc, id desc.
+// ListRequests orders by chain finish (or start) and breaks ties by ID.
 func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.RequestListFilter) (appmonitor.RequestListResult, error) {
 	if s == nil || s.db == nil {
 		return appmonitor.RequestListResult{}, nil
@@ -122,20 +126,22 @@ func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.Reque
 		query = query.Where(entmonitorrequestevent.RequestIDEQ(filter.RequestID))
 	}
 	query = applyMonitorRequestListFilter(query, filter)
+	orderField := entmonitorrequestevent.FieldCreatedAt
+	if filter.Sort == "started_at" {
+		orderField = entmonitorrequestevent.FieldStartedAt
+	}
 	if filter.Cursor != nil && !filter.Cursor.CreatedAt.IsZero() && filter.Cursor.ID > 0 {
-		query = query.Where(entmonitorrequestevent.Or(
-			entmonitorrequestevent.CreatedAtLT(filter.Cursor.CreatedAt),
-			entmonitorrequestevent.And(
-				entmonitorrequestevent.CreatedAtEQ(filter.Cursor.CreatedAt),
-				entmonitorrequestevent.IDLT(filter.Cursor.ID),
-			),
-		))
+		stamp, id := filter.Cursor.CreatedAt, filter.Cursor.ID
+		query = query.Where(func(s *sql.Selector) {
+			col := s.C(orderField)
+			s.Where(sql.Or(sql.LT(col, stamp), sql.And(sql.EQ(col, stamp), sql.LT(s.C("id"), id))))
+		})
 	}
 	if filter.Compact {
 		// Select the columns rendered by the monitor request table without loading the execution journal.
-		query.Select("type", "severity", "source", "trace_hash", "fingerprint", "title", "message", "request_id", "api_key_id", "api_key_name_snapshot", "user_id", "user_email_snapshot", "group_id", "account_id", "account_name_snapshot", "platform", "plugin_id", "method", "endpoint", "model", "http_status", "upstream_status", "error_code", "duration_ms", "created_at", "expires_at")
+		query.Select("type", "severity", "source", "trace_hash", "fingerprint", "title", "message", "request_id", "api_key_id", "api_key_name_snapshot", "user_id", "user_email_snapshot", "group_id", "account_id", "account_name_snapshot", "platform", "plugin_id", "method", "endpoint", "model", "http_status", "upstream_status", "error_code", "duration_ms", "started_at", "finished_at", "updated_at", "retry_count", "events", "expires_at")
 		query.Order(func(sel *sql.Selector) {
-			const fields = `('attempt_count',detail->'attempt_count','retry_count',detail->'retry_count','total_attempts',coalesce(detail->'total_attempts',detail->'attempt_count'),'total_retries',coalesce(detail->'total_retries',detail->'retry_count'),'stage',detail->'stage','protocol',detail->'protocol','execution_model',detail->'execution_model','outcome_kind',detail->'outcome_kind','reason',detail->'reason','group_name',detail->'group_name','errors',detail->'errors')`
+			const fields = `('attempt_count',detail->'attempt_count','retry_count',detail->'retry_count','total_attempts',coalesce(detail->'total_attempts',detail->'attempt_count'),'total_retries',coalesce(detail->'total_retries',detail->'retry_count'),'stage',detail->'stage','protocol',detail->'protocol','execution_model',detail->'execution_model','outcome_kind',detail->'outcome_kind','reason',detail->'reason','group_name',detail->'group_name','errors',detail->'errors','steps',detail->'steps','trace_dropped',detail->'trace_dropped')`
 			detail := `json_object` + fields
 			if sel.Dialect() == dialect.Postgres {
 				detail = `json_build_object` + fields
@@ -144,7 +150,7 @@ func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.Reque
 		})
 	}
 	rows, err := query.
-		Order(ent.Desc(entmonitorrequestevent.FieldCreatedAt), ent.Desc(entmonitorrequestevent.FieldID)).
+		Order(ent.Desc(orderField), ent.Desc(entmonitorrequestevent.FieldID)).
 		Limit(limit + 1).
 		All(ctx)
 	if err != nil {
@@ -166,8 +172,12 @@ func (s *MonitorStore) ListRequests(ctx context.Context, filter appmonitor.Reque
 	var next *appmonitor.RequestListCursor
 	if hasMore && len(rows) > 0 {
 		last := rows[len(rows)-1]
+		stamp := last.CreatedAt
+		if filter.Sort == "started_at" {
+			stamp = last.StartedAt
+		}
 		next = &appmonitor.RequestListCursor{
-			CreatedAt: last.CreatedAt,
+			CreatedAt: stamp,
 			ID:        last.ID,
 		}
 	}
@@ -276,10 +286,11 @@ func applyMonitorRequestListFilter(query *ent.MonitorRequestEventQuery, filter a
 	if filter.ErrorCode != "" {
 		query = query.Where(entmonitorrequestevent.ErrorCodeEQ(filter.ErrorCode))
 	}
-	if filter.From != nil {
+	query = filterChains(query, filter)
+	if filter.From != nil && filter.Sort != "started_at" {
 		query = query.Where(entmonitorrequestevent.CreatedAtGTE(*filter.From))
 	}
-	if filter.To != nil {
+	if filter.To != nil && filter.Sort != "started_at" {
 		query = query.Where(entmonitorrequestevent.CreatedAtLTE(*filter.To))
 	}
 	return query
@@ -312,6 +323,10 @@ func setMonitorRequestCreateFields(create *ent.MonitorRequestEventCreate, event 
 		SetNillableUpstreamStatus(event.UpstreamStatus).
 		SetErrorCode(event.ErrorCode).
 		SetDurationMs(event.DurationMS).
+		SetStartedAt(event.StartedAt).
+		SetUpdatedAt(event.UpdatedAt).
+		SetRetryCount(event.RetryCount).
+		SetEvents(event.Events).
 		SetCreatedAt(event.CreatedAt).
 		SetExpiresAt(event.ExpiresAt).
 		SetDetail(event.Detail)
@@ -326,6 +341,7 @@ func mapMonitorRequestEvent(row *ent.MonitorRequestEvent) appmonitor.RequestEven
 		detail = map[string]interface{}{}
 	}
 	return appmonitor.RequestEvent{
+		StartedAt: row.StartedAt, UpdatedAt: row.UpdatedAt, RetryCount: row.RetryCount, Events: row.Events,
 		ID:                  row.ID,
 		Type:                row.Type,
 		Severity:            string(row.Severity),

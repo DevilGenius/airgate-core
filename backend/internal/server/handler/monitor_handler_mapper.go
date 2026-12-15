@@ -9,6 +9,7 @@ import (
 
 func toMonitorEventResp(item appmonitor.Event) dto.MonitorEventResp {
 	return dto.MonitorEventResp{
+		Occurrences:         item.Occurrences,
 		ID:                  item.ID,
 		Type:                item.Type,
 		Severity:            item.Severity,
@@ -64,6 +65,7 @@ func toMonitorListResp(result appmonitor.ListResult) dto.MonitorListResp {
 
 func toMonitorSummaryResp(item appmonitor.Summary) dto.MonitorSummaryResp {
 	return dto.MonitorSummaryResp{
+		ChecksActive: item.ChecksActive, ServiceActive: item.ServiceActive,
 		ActiveTotal:         item.ActiveTotal,
 		CriticalTotal:       item.CriticalTotal,
 		CriticalActiveTotal: item.CriticalActiveTotal,
@@ -85,6 +87,7 @@ func toMonitorSummaryResp(item appmonitor.Summary) dto.MonitorSummaryResp {
 
 func toMonitorRequestEventResp(item appmonitor.RequestEvent) dto.MonitorRequestEventResp {
 	return dto.MonitorRequestEventResp{
+		StartedAt: monitorTimeString(item.StartedAt), FinishedAt: monitorTimeString(item.CreatedAt), UpdatedAt: monitorTimeString(item.UpdatedAt), Events: item.Events,
 		ID:          item.ID,
 		Type:        item.Type,
 		Severity:    item.Severity,
@@ -185,7 +188,7 @@ func monitorTimeString(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339)
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 func monitorTimePtrString(t *time.Time) *string {

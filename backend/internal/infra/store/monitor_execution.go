@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
@@ -20,22 +21,27 @@ func (s *MonitorStore) RequestSummary(ctx context.Context) (out appmonitor.Reque
 	if s == nil || s.db == nil {
 		return out, nil
 	}
-	const query = `SELECT count(*),
+	arrayLength := "jsonb_array_length"
+	if s.db.Driver().Dialect() == dialect.SQLite {
+		arrayLength = "json_array_length"
+	}
+	query := `SELECT count(*),
  count(*) FILTER (WHERE type='succeeded'), count(*) FILTER (WHERE type='failed'),
  count(*) FILTER (WHERE type='rejected'), count(*) FILTER (WHERE type='canceled'),
  coalesce(sum(CAST(detail->>'attempt_count' AS bigint)),0),
  coalesce(sum(CAST(detail->>'completed_count' AS bigint)),0),
  coalesce(sum(CAST(detail->>'retry_count' AS bigint)),0),
  coalesce(sum(CAST(detail->>'repair_count' AS bigint)),0),
- coalesce(sum(CAST(detail->>'blocked_count' AS bigint)),0)
- FROM monitor_request_events WHERE created_at >= $1 AND type IN ('succeeded','failed','rejected','canceled')`
+ coalesce(sum(CAST(detail->>'blocked_count' AS bigint)),0),
+ coalesce(sum(` + arrayLength + `(events)),0)
+ FROM monitor_chains WHERE finished_at >= $1 AND type IN ('succeeded','failed','rejected','canceled')`
 	var rows entsql.Rows
-	if err = s.db.Driver().Query(ctx, query, []any{time.Now().Add(-time.Hour)}, &rows); err != nil {
+	if err = s.db.Driver().Query(ctx, query, []any{time.Now().UTC().Add(-time.Hour)}, &rows); err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	if rows.Next() {
-		err = rows.Scan(&out.Requests, &out.Succeeded, &out.Failed, &out.Rejected, &out.Canceled, &out.Attempts, &out.Completed, &out.Retries, &out.Repairs, &out.Blocked)
+		err = rows.Scan(&out.Requests, &out.Succeeded, &out.Failed, &out.Rejected, &out.Canceled, &out.Attempts, &out.Completed, &out.Retries, &out.Repairs, &out.Blocked, &out.Events)
 	}
 	if err != nil {
 		return out, err

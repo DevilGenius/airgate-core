@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	"github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 )
 
@@ -34,7 +36,17 @@ func (s *Service) runRequestTraceLoop(ctx context.Context) {
 			cancel()
 			return
 		case item := <-s.traceQueue:
-			s.persistRequestTrace(ctx, item)
+			// The dequeued item is no longer visible to the shutdown drain.
+			// Give its transaction a bounded chance to finish across cancellation.
+			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tailFlushTimeout)
+			s.persistRequestTrace(writeCtx, item)
+			cancel()
+			if ctx.Err() != nil {
+				tailCtx, stop := context.WithTimeout(context.Background(), tailFlushTimeout)
+				s.flushRequestTraceTail(tailCtx)
+				stop()
+				return
+			}
 		}
 	}
 }
@@ -76,16 +88,22 @@ func (s *Service) persistRequestTrace(ctx context.Context, item queuedRequestTra
 	stored, err := encodeRequestTrace(item.Trace)
 	if err != nil {
 		slog.Warn("monitor_request_trace_encode_failed", "error", err)
+		s.workerFault("trace_encode_failed", "Trace encoding failed")
 		event.Detail["trace_dropped"] = "encode_failed"
 		if flushErr := s.flushRequestBatch(ctx, []QueuedRequestEvent{event}); flushErr != nil {
 			slog.Warn("monitor_request_trace_event_fallback_failed", "error", flushErr)
 		}
 		return
 	}
-	event.TraceHash = stored.Hash
-	if err := repo.UpsertRequestTrace(ctx, stored, event); err != nil {
+	// The trace and chain commit together. Keep a pristine fallback for a
+	// failed transaction; a queued or encoded trace is not a written trace.
+	written := event
+	written.TraceHash = stored.Hash
+	written.UpdatedAt = time.Now().UTC()
+	written.Events = append(event.Events, monitoring.ChainEvent{Kind: monitoring.TraceWritten, At: written.UpdatedAt})
+	if err := repo.UpsertRequestTrace(ctx, stored, written); err != nil {
 		slog.Warn("monitor_request_trace_persist_failed", "trace_hash", stored.Hash, "error", err)
-		event.TraceHash = ""
+		s.workerFault("trace_persist_failed", "Trace persistence failed")
 		event.Detail["trace_dropped"] = "persist_failed"
 		if flushErr := s.flushRequestBatch(ctx, []QueuedRequestEvent{event}); flushErr != nil {
 			slog.Warn("monitor_request_trace_event_fallback_failed", "error", flushErr)

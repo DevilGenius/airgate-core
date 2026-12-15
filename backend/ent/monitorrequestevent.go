@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"github.com/DevilGenius/airgate-core/ent/monitorrequestevent"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 )
 
 // MonitorRequestEvent is the model entity for the MonitorRequestEvent schema.
@@ -68,8 +69,16 @@ type MonitorRequestEvent struct {
 	ErrorCode string `json:"error_code,omitempty"`
 	// DurationMs holds the value of the "duration_ms" field.
 	DurationMs int64 `json:"duration_ms,omitempty"`
+	// StartedAt holds the value of the "started_at" field.
+	StartedAt time.Time `json:"started_at,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
+	// UpdatedAt holds the value of the "updated_at" field.
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+	// RetryCount holds the value of the "retry_count" field.
+	RetryCount int `json:"retry_count,omitempty"`
+	// Events holds the value of the "events" field.
+	Events []monitoring.ChainEvent `json:"events,omitempty"`
 	// ExpiresAt holds the value of the "expires_at" field.
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 	// Detail holds the value of the "detail" field.
@@ -82,13 +91,13 @@ func (*MonitorRequestEvent) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case monitorrequestevent.FieldDetail:
+		case monitorrequestevent.FieldEvents, monitorrequestevent.FieldDetail:
 			values[i] = new([]byte)
-		case monitorrequestevent.FieldID, monitorrequestevent.FieldAPIKeyID, monitorrequestevent.FieldUserID, monitorrequestevent.FieldGroupID, monitorrequestevent.FieldAccountID, monitorrequestevent.FieldHTTPStatus, monitorrequestevent.FieldUpstreamStatus, monitorrequestevent.FieldDurationMs:
+		case monitorrequestevent.FieldID, monitorrequestevent.FieldAPIKeyID, monitorrequestevent.FieldUserID, monitorrequestevent.FieldGroupID, monitorrequestevent.FieldAccountID, monitorrequestevent.FieldHTTPStatus, monitorrequestevent.FieldUpstreamStatus, monitorrequestevent.FieldDurationMs, monitorrequestevent.FieldRetryCount:
 			values[i] = new(sql.NullInt64)
 		case monitorrequestevent.FieldType, monitorrequestevent.FieldSeverity, monitorrequestevent.FieldSource, monitorrequestevent.FieldHash, monitorrequestevent.FieldTraceHash, monitorrequestevent.FieldFingerprint, monitorrequestevent.FieldTitle, monitorrequestevent.FieldMessage, monitorrequestevent.FieldRequestID, monitorrequestevent.FieldAPIKeyNameSnapshot, monitorrequestevent.FieldUserEmailSnapshot, monitorrequestevent.FieldAccountNameSnapshot, monitorrequestevent.FieldPlatform, monitorrequestevent.FieldPluginID, monitorrequestevent.FieldMethod, monitorrequestevent.FieldEndpoint, monitorrequestevent.FieldModel, monitorrequestevent.FieldErrorCode:
 			values[i] = new(sql.NullString)
-		case monitorrequestevent.FieldCreatedAt, monitorrequestevent.FieldExpiresAt:
+		case monitorrequestevent.FieldStartedAt, monitorrequestevent.FieldCreatedAt, monitorrequestevent.FieldUpdatedAt, monitorrequestevent.FieldExpiresAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -267,11 +276,37 @@ func (mre *MonitorRequestEvent) assignValues(columns []string, values []any) err
 			} else if value.Valid {
 				mre.DurationMs = value.Int64
 			}
+		case monitorrequestevent.FieldStartedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field started_at", values[i])
+			} else if value.Valid {
+				mre.StartedAt = value.Time
+			}
 		case monitorrequestevent.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field created_at", values[i])
 			} else if value.Valid {
 				mre.CreatedAt = value.Time
+			}
+		case monitorrequestevent.FieldUpdatedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field updated_at", values[i])
+			} else if value.Valid {
+				mre.UpdatedAt = value.Time
+			}
+		case monitorrequestevent.FieldRetryCount:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field retry_count", values[i])
+			} else if value.Valid {
+				mre.RetryCount = int(value.Int64)
+			}
+		case monitorrequestevent.FieldEvents:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field events", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &mre.Events); err != nil {
+					return fmt.Errorf("unmarshal field events: %w", err)
+				}
 			}
 		case monitorrequestevent.FieldExpiresAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -410,8 +445,20 @@ func (mre *MonitorRequestEvent) String() string {
 	builder.WriteString("duration_ms=")
 	builder.WriteString(fmt.Sprintf("%v", mre.DurationMs))
 	builder.WriteString(", ")
+	builder.WriteString("started_at=")
+	builder.WriteString(mre.StartedAt.Format(time.ANSIC))
+	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(mre.CreatedAt.Format(time.ANSIC))
+	builder.WriteString(", ")
+	builder.WriteString("updated_at=")
+	builder.WriteString(mre.UpdatedAt.Format(time.ANSIC))
+	builder.WriteString(", ")
+	builder.WriteString("retry_count=")
+	builder.WriteString(fmt.Sprintf("%v", mre.RetryCount))
+	builder.WriteString(", ")
+	builder.WriteString("events=")
+	builder.WriteString(fmt.Sprintf("%v", mre.Events))
 	builder.WriteString(", ")
 	builder.WriteString("expires_at=")
 	builder.WriteString(mre.ExpiresAt.Format(time.ANSIC))

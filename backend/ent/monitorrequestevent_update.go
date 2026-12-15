@@ -10,9 +10,11 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/DevilGenius/airgate-core/ent/monitorrequestevent"
 	"github.com/DevilGenius/airgate-core/ent/predicate"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 )
 
 // MonitorRequestEventUpdate is the builder for updating MonitorRequestEvent entities.
@@ -463,6 +465,20 @@ func (mreu *MonitorRequestEventUpdate) AddDurationMs(i int64) *MonitorRequestEve
 	return mreu
 }
 
+// SetStartedAt sets the "started_at" field.
+func (mreu *MonitorRequestEventUpdate) SetStartedAt(t time.Time) *MonitorRequestEventUpdate {
+	mreu.mutation.SetStartedAt(t)
+	return mreu
+}
+
+// SetNillableStartedAt sets the "started_at" field if the given value is not nil.
+func (mreu *MonitorRequestEventUpdate) SetNillableStartedAt(t *time.Time) *MonitorRequestEventUpdate {
+	if t != nil {
+		mreu.SetStartedAt(*t)
+	}
+	return mreu
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (mreu *MonitorRequestEventUpdate) SetCreatedAt(t time.Time) *MonitorRequestEventUpdate {
 	mreu.mutation.SetCreatedAt(t)
@@ -474,6 +490,53 @@ func (mreu *MonitorRequestEventUpdate) SetNillableCreatedAt(t *time.Time) *Monit
 	if t != nil {
 		mreu.SetCreatedAt(*t)
 	}
+	return mreu
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (mreu *MonitorRequestEventUpdate) SetUpdatedAt(t time.Time) *MonitorRequestEventUpdate {
+	mreu.mutation.SetUpdatedAt(t)
+	return mreu
+}
+
+// SetNillableUpdatedAt sets the "updated_at" field if the given value is not nil.
+func (mreu *MonitorRequestEventUpdate) SetNillableUpdatedAt(t *time.Time) *MonitorRequestEventUpdate {
+	if t != nil {
+		mreu.SetUpdatedAt(*t)
+	}
+	return mreu
+}
+
+// SetRetryCount sets the "retry_count" field.
+func (mreu *MonitorRequestEventUpdate) SetRetryCount(i int) *MonitorRequestEventUpdate {
+	mreu.mutation.ResetRetryCount()
+	mreu.mutation.SetRetryCount(i)
+	return mreu
+}
+
+// SetNillableRetryCount sets the "retry_count" field if the given value is not nil.
+func (mreu *MonitorRequestEventUpdate) SetNillableRetryCount(i *int) *MonitorRequestEventUpdate {
+	if i != nil {
+		mreu.SetRetryCount(*i)
+	}
+	return mreu
+}
+
+// AddRetryCount adds i to the "retry_count" field.
+func (mreu *MonitorRequestEventUpdate) AddRetryCount(i int) *MonitorRequestEventUpdate {
+	mreu.mutation.AddRetryCount(i)
+	return mreu
+}
+
+// SetEvents sets the "events" field.
+func (mreu *MonitorRequestEventUpdate) SetEvents(me []monitoring.ChainEvent) *MonitorRequestEventUpdate {
+	mreu.mutation.SetEvents(me)
+	return mreu
+}
+
+// AppendEvents appends me to the "events" field.
+func (mreu *MonitorRequestEventUpdate) AppendEvents(me []monitoring.ChainEvent) *MonitorRequestEventUpdate {
+	mreu.mutation.AppendEvents(me)
 	return mreu
 }
 
@@ -756,8 +819,28 @@ func (mreu *MonitorRequestEventUpdate) sqlSave(ctx context.Context) (n int, err 
 	if value, ok := mreu.mutation.AddedDurationMs(); ok {
 		_spec.AddField(monitorrequestevent.FieldDurationMs, field.TypeInt64, value)
 	}
+	if value, ok := mreu.mutation.StartedAt(); ok {
+		_spec.SetField(monitorrequestevent.FieldStartedAt, field.TypeTime, value)
+	}
 	if value, ok := mreu.mutation.CreatedAt(); ok {
 		_spec.SetField(monitorrequestevent.FieldCreatedAt, field.TypeTime, value)
+	}
+	if value, ok := mreu.mutation.UpdatedAt(); ok {
+		_spec.SetField(monitorrequestevent.FieldUpdatedAt, field.TypeTime, value)
+	}
+	if value, ok := mreu.mutation.RetryCount(); ok {
+		_spec.SetField(monitorrequestevent.FieldRetryCount, field.TypeInt, value)
+	}
+	if value, ok := mreu.mutation.AddedRetryCount(); ok {
+		_spec.AddField(monitorrequestevent.FieldRetryCount, field.TypeInt, value)
+	}
+	if value, ok := mreu.mutation.Events(); ok {
+		_spec.SetField(monitorrequestevent.FieldEvents, field.TypeJSON, value)
+	}
+	if value, ok := mreu.mutation.AppendedEvents(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, monitorrequestevent.FieldEvents, value)
+		})
 	}
 	if value, ok := mreu.mutation.ExpiresAt(); ok {
 		_spec.SetField(monitorrequestevent.FieldExpiresAt, field.TypeTime, value)
@@ -1223,6 +1306,20 @@ func (mreuo *MonitorRequestEventUpdateOne) AddDurationMs(i int64) *MonitorReques
 	return mreuo
 }
 
+// SetStartedAt sets the "started_at" field.
+func (mreuo *MonitorRequestEventUpdateOne) SetStartedAt(t time.Time) *MonitorRequestEventUpdateOne {
+	mreuo.mutation.SetStartedAt(t)
+	return mreuo
+}
+
+// SetNillableStartedAt sets the "started_at" field if the given value is not nil.
+func (mreuo *MonitorRequestEventUpdateOne) SetNillableStartedAt(t *time.Time) *MonitorRequestEventUpdateOne {
+	if t != nil {
+		mreuo.SetStartedAt(*t)
+	}
+	return mreuo
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (mreuo *MonitorRequestEventUpdateOne) SetCreatedAt(t time.Time) *MonitorRequestEventUpdateOne {
 	mreuo.mutation.SetCreatedAt(t)
@@ -1234,6 +1331,53 @@ func (mreuo *MonitorRequestEventUpdateOne) SetNillableCreatedAt(t *time.Time) *M
 	if t != nil {
 		mreuo.SetCreatedAt(*t)
 	}
+	return mreuo
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (mreuo *MonitorRequestEventUpdateOne) SetUpdatedAt(t time.Time) *MonitorRequestEventUpdateOne {
+	mreuo.mutation.SetUpdatedAt(t)
+	return mreuo
+}
+
+// SetNillableUpdatedAt sets the "updated_at" field if the given value is not nil.
+func (mreuo *MonitorRequestEventUpdateOne) SetNillableUpdatedAt(t *time.Time) *MonitorRequestEventUpdateOne {
+	if t != nil {
+		mreuo.SetUpdatedAt(*t)
+	}
+	return mreuo
+}
+
+// SetRetryCount sets the "retry_count" field.
+func (mreuo *MonitorRequestEventUpdateOne) SetRetryCount(i int) *MonitorRequestEventUpdateOne {
+	mreuo.mutation.ResetRetryCount()
+	mreuo.mutation.SetRetryCount(i)
+	return mreuo
+}
+
+// SetNillableRetryCount sets the "retry_count" field if the given value is not nil.
+func (mreuo *MonitorRequestEventUpdateOne) SetNillableRetryCount(i *int) *MonitorRequestEventUpdateOne {
+	if i != nil {
+		mreuo.SetRetryCount(*i)
+	}
+	return mreuo
+}
+
+// AddRetryCount adds i to the "retry_count" field.
+func (mreuo *MonitorRequestEventUpdateOne) AddRetryCount(i int) *MonitorRequestEventUpdateOne {
+	mreuo.mutation.AddRetryCount(i)
+	return mreuo
+}
+
+// SetEvents sets the "events" field.
+func (mreuo *MonitorRequestEventUpdateOne) SetEvents(me []monitoring.ChainEvent) *MonitorRequestEventUpdateOne {
+	mreuo.mutation.SetEvents(me)
+	return mreuo
+}
+
+// AppendEvents appends me to the "events" field.
+func (mreuo *MonitorRequestEventUpdateOne) AppendEvents(me []monitoring.ChainEvent) *MonitorRequestEventUpdateOne {
+	mreuo.mutation.AppendEvents(me)
 	return mreuo
 }
 
@@ -1546,8 +1690,28 @@ func (mreuo *MonitorRequestEventUpdateOne) sqlSave(ctx context.Context) (_node *
 	if value, ok := mreuo.mutation.AddedDurationMs(); ok {
 		_spec.AddField(monitorrequestevent.FieldDurationMs, field.TypeInt64, value)
 	}
+	if value, ok := mreuo.mutation.StartedAt(); ok {
+		_spec.SetField(monitorrequestevent.FieldStartedAt, field.TypeTime, value)
+	}
 	if value, ok := mreuo.mutation.CreatedAt(); ok {
 		_spec.SetField(monitorrequestevent.FieldCreatedAt, field.TypeTime, value)
+	}
+	if value, ok := mreuo.mutation.UpdatedAt(); ok {
+		_spec.SetField(monitorrequestevent.FieldUpdatedAt, field.TypeTime, value)
+	}
+	if value, ok := mreuo.mutation.RetryCount(); ok {
+		_spec.SetField(monitorrequestevent.FieldRetryCount, field.TypeInt, value)
+	}
+	if value, ok := mreuo.mutation.AddedRetryCount(); ok {
+		_spec.AddField(monitorrequestevent.FieldRetryCount, field.TypeInt, value)
+	}
+	if value, ok := mreuo.mutation.Events(); ok {
+		_spec.SetField(monitorrequestevent.FieldEvents, field.TypeJSON, value)
+	}
+	if value, ok := mreuo.mutation.AppendedEvents(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, monitorrequestevent.FieldEvents, value)
+		})
 	}
 	if value, ok := mreuo.mutation.ExpiresAt(); ok {
 		_spec.SetField(monitorrequestevent.FieldExpiresAt, field.TypeTime, value)

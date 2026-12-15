@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, memo, type ReactNode } from 'react';
 import { Card } from '../../../shared/components/Card';
 import { useTranslation } from 'react-i18next';
 import { Activity, AlertTriangle, Cpu, Database } from 'lucide-react';
@@ -431,7 +431,7 @@ function MonitorSummaryCard({ summary }: { summary?: MonitorSummaryResp }) {
   );
 }
 
-export function MonitorRuntimeStats({
+export const MonitorRuntimeStats = memo(function MonitorRuntimeStats({
   requestTable,
   requestSummary,
   snapshot,
@@ -552,4 +552,4 @@ export function MonitorRuntimeStats({
       />
     </div>
   );
-}
+});

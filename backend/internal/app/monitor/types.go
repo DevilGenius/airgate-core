@@ -21,6 +21,7 @@ const (
 
 // Event is the monitor event domain model.
 type Event struct {
+	Occurrences         int64
 	ID                  int
 	Type                string
 	Severity            string
@@ -53,37 +54,40 @@ type QueuedEvent struct {
 
 // RequestEvent is the request-level monitor event domain model.
 type RequestEvent struct {
-	Attempts            []ExecutionAttempt
-	Settlement          string
-	ID                  int
-	Type                string
-	Severity            string
-	Source              string
-	Hash                string
-	TraceHash           string
-	Fingerprint         string
-	Title               string
-	Message             string
-	RequestID           string
-	APIKeyID            *int
-	APIKeyNameSnapshot  string
-	UserID              *int
-	UserEmailSnapshot   string
-	GroupID             *int
-	AccountID           *int
-	AccountNameSnapshot string
-	Platform            string
-	PluginID            string
-	Method              string
-	Endpoint            string
-	Model               string
-	HTTPStatus          *int
-	UpstreamStatus      *int
-	ErrorCode           string
-	DurationMS          int64
-	CreatedAt           time.Time
-	ExpiresAt           time.Time
-	Detail              map[string]interface{}
+	StartedAt, UpdatedAt time.Time
+	RetryCount           int
+	Events               []monitoring.ChainEvent
+	Attempts             []ExecutionAttempt
+	Settlement           string
+	ID                   int
+	Type                 string
+	Severity             string
+	Source               string
+	Hash                 string
+	TraceHash            string
+	Fingerprint          string
+	Title                string
+	Message              string
+	RequestID            string
+	APIKeyID             *int
+	APIKeyNameSnapshot   string
+	UserID               *int
+	UserEmailSnapshot    string
+	GroupID              *int
+	AccountID            *int
+	AccountNameSnapshot  string
+	Platform             string
+	PluginID             string
+	Method               string
+	Endpoint             string
+	Model                string
+	HTTPStatus           *int
+	UpstreamStatus       *int
+	ErrorCode            string
+	DurationMS           int64
+	CreatedAt            time.Time
+	ExpiresAt            time.Time
+	Detail               map[string]interface{}
 }
 
 // StoredRequestTrace is one compressed content-addressed diagnostic payload.
@@ -141,6 +145,7 @@ type queuedOperation struct {
 
 // ListFilter filters monitor events.
 type ListFilter struct {
+	Search      string
 	Status      string
 	Severity    string
 	Type        string
@@ -172,31 +177,33 @@ type ListResult struct {
 
 // RequestListFilter filters request monitor events.
 type RequestListFilter struct {
-	ID             int
-	Compact        bool
-	RequestID      string
-	Severity       string
-	Type           string
-	Source         string
-	APIKeyID       *int
-	UserID         *int
-	GroupID        *int
-	AccountID      *int
-	Platform       string
-	PluginID       string
-	Method         string
-	Endpoint       string
-	Model          string
-	HTTPStatus     string
-	UpstreamStatus *int
-	ErrorCode      string
-	From           *time.Time
-	To             *time.Time
-	Limit          int
-	Cursor         *RequestListCursor
+	EventKind, Sort, Search, Execution string
+	Retried                            bool
+	ID                      int
+	Compact                 bool
+	RequestID               string
+	Severity                string
+	Type                    string
+	Source                  string
+	APIKeyID                *int
+	UserID                  *int
+	GroupID                 *int
+	AccountID               *int
+	Platform                string
+	PluginID                string
+	Method                  string
+	Endpoint                string
+	Model                   string
+	HTTPStatus              string
+	UpstreamStatus          *int
+	ErrorCode               string
+	From                    *time.Time
+	To                      *time.Time
+	Limit                   int
+	Cursor                  *RequestListCursor
 }
 
-// RequestListCursor is a stable cursor for created_at desc, id desc ordering.
+// RequestListCursor.CreatedAt carries the selected timestamp (finish by default).
 type RequestListCursor struct {
 	CreatedAt time.Time `json:"created_at"`
 	ID        int       `json:"id"`
@@ -224,22 +231,23 @@ type SubjectCount struct {
 
 // Summary is the overview aggregate for monitor events.
 type Summary struct {
-	ActiveTotal         int64
-	CriticalTotal       int64
-	CriticalActiveTotal int64
-	ErrorTotal          int64
-	ErrorActiveTotal    int64
-	WarningTotal        int64
-	WarningActiveTotal  int64
-	Warning5MTotal      int64
-	Warning1HTotal      int64
-	InfoTotal           int64
-	InfoActiveTotal     int64
-	Info5MTotal         int64
-	Info1HTotal         int64
-	ByType              []TypeCount
-	TopAccounts         []SubjectCount
-	Recent              []Event
+	ChecksActive, ServiceActive int64
+	ActiveTotal                 int64
+	CriticalTotal               int64
+	CriticalActiveTotal         int64
+	ErrorTotal                  int64
+	ErrorActiveTotal            int64
+	WarningTotal                int64
+	WarningActiveTotal          int64
+	Warning5MTotal              int64
+	Warning1HTotal              int64
+	InfoTotal                   int64
+	InfoActiveTotal             int64
+	Info5MTotal                 int64
+	Info1HTotal                 int64
+	ByType                      []TypeCount
+	TopAccounts                 []SubjectCount
+	Recent                      []Event
 }
 
 // RuntimeStats exposes in-memory monitor queue counters for runtime sampling.

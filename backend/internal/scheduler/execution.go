@@ -14,7 +14,7 @@ import (
 // ObserveExecution runs once per validated physical result, independent of
 // replay eligibility, priceability and the final outcome of the root request.
 func (s *Scheduler) ObserveExecution(ctx context.Context, accountID int, platform, accountType, model string, isPool bool, result execution.Result) {
-	if accountType == "oauth" && result.Status == execution.Failed && result.Evidence == execution.NotSent {
+	if monitoring.Dispatch(ctx) == nil && accountType == "oauth" && result.Status == execution.Failed && result.Evidence == execution.NotSent {
 		s.recordOAuthFailure(ctx, accountID, platform, model, result)
 	}
 	j, ok := ExecutionJudgment(result, ModelFamily(platform, model))

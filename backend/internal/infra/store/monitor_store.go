@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"encoding/json/v2"
 	"sort"
 	"time"
+
+	"entgo.io/ent/dialect/sql"
 
 	"github.com/DevilGenius/airgate-core/ent"
 	entmonitorevent "github.com/DevilGenius/airgate-core/ent/monitorevent"
@@ -39,59 +42,30 @@ func (s *MonitorStore) InsertBatch(ctx context.Context, events []appmonitor.Queu
 		if event.Hash == "" {
 			continue
 		}
-		active, err := s.db.MonitorEvent.Query().
-			Where(
-				entmonitorevent.StatusEQ(entmonitorevent.StatusActive),
-				entmonitorevent.HashEQ(event.Hash),
-			).
-			Order(ent.Desc(entmonitorevent.FieldUpdatedAt), ent.Desc(entmonitorevent.FieldID)).
-			First(ctx)
-		if err != nil && !ent.IsNotFound(err) {
+		// The partial unique index serializes concurrent writers across nodes.
+		// A recovery closes that occurrence; the next failure opens a new one.
+		const upsert = `INSERT INTO monitor_incidents AS i
+ (type,severity,status,recovery_mode,source,subject_type,subject_id,hash,title,message,account_id,account_name_snapshot,platform,plugin_id,task_type,error_code,created_at,updated_at,auto_resolve_at,expires_at,detail)
+ VALUES ($1,$2,'active',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+ ON CONFLICT (hash) WHERE status='active' DO UPDATE SET
+ occurrences=i.occurrences+1,
+ created_at=CASE WHEN excluded.created_at<i.created_at THEN excluded.created_at ELSE i.created_at END,
+ updated_at=CASE WHEN excluded.updated_at>i.updated_at THEN excluded.updated_at ELSE i.updated_at END,
+ expires_at=CASE WHEN excluded.expires_at>i.expires_at THEN excluded.expires_at ELSE i.expires_at END,
+ severity=excluded.severity,recovery_mode=excluded.recovery_mode,title=excluded.title,
+ message=excluded.message,account_name_snapshot=excluded.account_name_snapshot,
+ auto_resolve_at=excluded.auto_resolve_at,detail=excluded.detail`
+		detail, err := json.Marshal(event.Detail)
+		if err != nil {
 			return err
 		}
-		if active != nil {
-			err = setMonitorUpdateFields(s.db.MonitorEvent.UpdateOneID(active.ID).
-				Where(entmonitorevent.StatusEQ(entmonitorevent.StatusActive)), event).
-				Exec(ctx)
-			if ent.IsNotFound(err) {
-				if _, createErr := setMonitorCreateFields(s.db.MonitorEvent.Create(), event).Save(ctx); createErr != nil {
-					return createErr
-				}
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if err := s.resolveDuplicateActiveMonitorEvents(ctx, active.ID, event.Hash, event.UpdatedAt); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := setMonitorCreateFields(s.db.MonitorEvent.Create(), event).Save(ctx); err != nil {
+		args := []any{event.Type, event.Severity, defaultMonitorRecoveryMode(event.RecoveryMode), event.Source, event.SubjectType, event.SubjectID, event.Hash, event.Title, event.Message, event.AccountID, event.AccountNameSnapshot, event.Platform, event.PluginID, event.TaskType, event.ErrorCode, event.CreatedAt, event.UpdatedAt, event.AutoResolveAt, event.ExpiresAt, string(detail)}
+		var result sql.Result
+		if err := s.db.Driver().Exec(ctx, upsert, args, &result); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (s *MonitorStore) resolveDuplicateActiveMonitorEvents(ctx context.Context, keepID int, hash string, resolvedAt time.Time) error {
-	if s == nil || s.db == nil || keepID <= 0 || hash == "" {
-		return nil
-	}
-	if resolvedAt.IsZero() {
-		resolvedAt = time.Now()
-	}
-	_, err := s.db.MonitorEvent.Update().
-		Where(
-			entmonitorevent.StatusEQ(entmonitorevent.StatusActive),
-			entmonitorevent.HashEQ(hash),
-			entmonitorevent.IDNEQ(keepID),
-		).
-		SetStatus(entmonitorevent.StatusResolved).
-		SetResolvedAt(resolvedAt).
-		ClearAutoResolveAt().
-		Save(ctx)
-	return err
 }
 
 // ResolveBySubject marks matching active events as resolved.
@@ -323,7 +297,16 @@ func (s *MonitorStore) Summary(ctx context.Context) (appmonitor.Summary, error) 
 		recent = append(recent, mapMonitorEvent(row))
 	}
 
+	checks, err := activeBase.Clone().Where(entmonitorevent.SourceIn(monitoring.SourceAccountChecker, monitoring.SourceTokenRefresh)).Count(ctx)
+	if err != nil {
+		return appmonitor.Summary{}, err
+	}
+	service, err := activeBase.Clone().Where(entmonitorevent.SourceEQ(monitoring.SourceMonitorWorker)).Count(ctx)
+	if err != nil {
+		return appmonitor.Summary{}, err
+	}
 	return appmonitor.Summary{
+		ChecksActive: int64(checks), ServiceActive: int64(service),
 		ActiveTotal:         severityCounts.ActiveTotal,
 		CriticalTotal:       severityCounts.CriticalTotal,
 		CriticalActiveTotal: severityCounts.CriticalActiveTotal,
@@ -497,6 +480,18 @@ func applyMonitorListFilter(query *ent.MonitorEventQuery, filter appmonitor.List
 	if filter.ErrorCode != "" {
 		query = query.Where(entmonitorevent.ErrorCodeEQ(filter.ErrorCode))
 	}
+	if text := filter.Search; text != "" {
+		query = query.Where(entmonitorevent.Or(
+			entmonitorevent.TitleContainsFold(text),
+			entmonitorevent.MessageContainsFold(text),
+			entmonitorevent.ErrorCodeContainsFold(text),
+			entmonitorevent.AccountNameSnapshotContainsFold(text),
+			entmonitorevent.PlatformContainsFold(text),
+			entmonitorevent.PluginIDContainsFold(text),
+			entmonitorevent.TaskTypeContainsFold(text),
+			entmonitorevent.SubjectIDContainsFold(text),
+		))
+	}
 	if filter.From != nil {
 		query = query.Where(entmonitorevent.UpdatedAtGTE(*filter.From))
 	}
@@ -535,68 +530,6 @@ func monitorResolvePredicates(query monitoring.ResolveQuery) []predicate.Monitor
 	return preds
 }
 
-func setMonitorCreateFields(create *ent.MonitorEventCreate, event appmonitor.QueuedEvent) *ent.MonitorEventCreate {
-	recoveryMode := defaultMonitorRecoveryMode(event.RecoveryMode)
-	create = create.
-		SetType(entmonitorevent.Type(event.Type)).
-		SetSeverity(entmonitorevent.Severity(event.Severity)).
-		SetStatus(entmonitorevent.StatusActive).
-		SetRecoveryMode(entmonitorevent.RecoveryMode(recoveryMode)).
-		SetSource(event.Source).
-		SetSubjectType(event.SubjectType).
-		SetSubjectID(event.SubjectID).
-		SetHash(event.Hash).
-		SetTitle(event.Title).
-		SetMessage(event.Message).
-		SetNillableAccountID(event.AccountID).
-		SetAccountNameSnapshot(event.AccountNameSnapshot).
-		SetPlatform(event.Platform).
-		SetPluginID(event.PluginID).
-		SetTaskType(event.TaskType).
-		SetErrorCode(event.ErrorCode).
-		SetCreatedAt(event.CreatedAt).
-		SetUpdatedAt(event.UpdatedAt).
-		SetNillableAutoResolveAt(event.AutoResolveAt).
-		SetExpiresAt(event.ExpiresAt).
-		SetDetail(event.Detail)
-	return create
-}
-
-func setMonitorUpdateFields(update *ent.MonitorEventUpdateOne, event appmonitor.QueuedEvent) *ent.MonitorEventUpdateOne {
-	recoveryMode := defaultMonitorRecoveryMode(event.RecoveryMode)
-	update = update.
-		SetType(entmonitorevent.Type(event.Type)).
-		SetSeverity(entmonitorevent.Severity(event.Severity)).
-		SetStatus(entmonitorevent.StatusActive).
-		SetRecoveryMode(entmonitorevent.RecoveryMode(recoveryMode)).
-		SetSource(event.Source).
-		SetSubjectType(event.SubjectType).
-		SetSubjectID(event.SubjectID).
-		SetHash(event.Hash).
-		SetTitle(event.Title).
-		SetMessage(event.Message).
-		SetAccountNameSnapshot(event.AccountNameSnapshot).
-		SetPlatform(event.Platform).
-		SetPluginID(event.PluginID).
-		SetTaskType(event.TaskType).
-		SetErrorCode(event.ErrorCode).
-		SetUpdatedAt(event.UpdatedAt).
-		SetExpiresAt(event.ExpiresAt).
-		SetDetail(event.Detail).
-		ClearResolvedAt()
-	if event.AccountID == nil {
-		update.ClearAccountID()
-	} else {
-		update.SetAccountID(*event.AccountID)
-	}
-	if event.AutoResolveAt == nil || event.AutoResolveAt.IsZero() {
-		update.ClearAutoResolveAt()
-	} else {
-		update.SetAutoResolveAt(*event.AutoResolveAt)
-	}
-	return update
-}
-
 func defaultMonitorRecoveryMode(value string) string {
 	if value == "" {
 		return monitoring.RecoveryModeNone
@@ -613,6 +546,7 @@ func mapMonitorEvent(row *ent.MonitorEvent) appmonitor.Event {
 		detail = map[string]interface{}{}
 	}
 	return appmonitor.Event{
+		Occurrences:         row.Occurrences,
 		ID:                  row.ID,
 		Type:                string(row.Type),
 		Severity:            string(row.Severity),

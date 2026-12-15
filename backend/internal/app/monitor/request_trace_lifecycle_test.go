@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -30,6 +31,33 @@ func (*traceLifecycleRepo) ClearRequestTraces(context.Context, *time.Time) (int,
 func (r *traceLifecycleRepo) CleanupExpiredRequestTraces(context.Context, time.Time, int) (int, error) {
 	r.traceCleanupCalls++
 	return 0, nil
+}
+
+type failedTraceWriter struct{ traceLifecycleRepo }
+
+func (*failedTraceWriter) UpsertRequestTrace(context.Context, StoredRequestTrace, QueuedRequestEvent) error {
+	return errors.New("rollback")
+}
+
+func TestTraceRollbackDoesNotAdvertiseTrace(t *testing.T) {
+	repo := &failedTraceWriter{}
+	s := NewService(repo, WithRequestTrace(true))
+	in := terminalFixture()
+	in.Type, in.HTTPStatus, in.PendingReconciliation = requestmonitoring.TypeFailed, 502, true
+	if !s.RecordRequestTrace(t.Context(), in, requestmonitoring.TraceInput{RequestID: in.RequestID, RequestBody: []byte(`{}`)}) {
+		t.Fatal("not queued")
+	}
+	s.persistRequestTrace(t.Context(), <-s.traceQueue)
+	if len(repo.insertedRequests) != 1 || len(repo.insertedRequests[0]) != 1 {
+		t.Fatal("missing fallback")
+	}
+	fallback := repo.insertedRequests[0][0]
+	if fallback.TraceHash != "" || fallback.Detail["trace_dropped"] != "persist_failed" || len(fallback.Events) != 1 || fallback.Events[0].Kind != "pending_reconciliation" {
+		t.Fatalf("wrong fallback %+v", fallback)
+	}
+	if len(s.queue) != 1 || (<-s.queue).Event.ErrorCode != "trace_persist_failed" {
+		t.Fatal("missing monitor fault")
+	}
 }
 
 func TestTraceCapacityFallsBackToOneTerminalRow(t *testing.T) {

@@ -22,9 +22,16 @@ import (
 // after HTTP starts. Copy descriptors so generated schema globals stay intact.
 func DeferUsageIndexes(next schema.Creator) schema.Creator {
 	return schema.CreateFunc(func(ctx context.Context, tables ...*schema.Table) error {
-		planned := append([]*schema.Table(nil), tables...)
-		for i, table := range planned {
-			if table.Name != "usage_logs" {
+		// Monitor tables are created as part of the versioned, atomic reset.
+		// Do not let Ent pre-create them outside the migration transaction.
+		planned := make([]*schema.Table, 0, len(tables))
+		for _, table := range tables {
+			switch table.Name {
+			case "monitor_chains", "monitor_traces", "monitor_incidents":
+				continue
+			case "usage_logs":
+			default:
+				planned = append(planned, table)
 				continue
 			}
 			copy := *table
@@ -34,7 +41,7 @@ func DeferUsageIndexes(next schema.Creator) schema.Creator {
 					copy.Indexes = append(copy.Indexes, index)
 				}
 			}
-			planned[i] = &copy
+			planned = append(planned, &copy)
 		}
 		return next.Create(ctx, planned...)
 	})
@@ -49,6 +56,11 @@ func optionalUsageDataUpgrade(upgrade systemUpgrade) bool {
 }
 
 func maintenanceUpgradeSQL(upgrade systemUpgrade) string {
+	// The atomic chain upgrade supersedes this deferred cleanup. The old
+	// checksum is still verified; its target tables no longer exist.
+	if upgrade.ID == "20260726180000_monitor_schema_cleanup" {
+		return ""
+	}
 	if upgrade.ID != "20260731170000_account_request_times" {
 		return upgrade.SQL
 	}

@@ -228,6 +228,20 @@ func (mec *MonitorEventCreate) SetNillableErrorCode(s *string) *MonitorEventCrea
 	return mec
 }
 
+// SetOccurrences sets the "occurrences" field.
+func (mec *MonitorEventCreate) SetOccurrences(i int64) *MonitorEventCreate {
+	mec.mutation.SetOccurrences(i)
+	return mec
+}
+
+// SetNillableOccurrences sets the "occurrences" field if the given value is not nil.
+func (mec *MonitorEventCreate) SetNillableOccurrences(i *int64) *MonitorEventCreate {
+	if i != nil {
+		mec.SetOccurrences(*i)
+	}
+	return mec
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (mec *MonitorEventCreate) SetCreatedAt(t time.Time) *MonitorEventCreate {
 	mec.mutation.SetCreatedAt(t)
@@ -391,6 +405,10 @@ func (mec *MonitorEventCreate) defaults() {
 		v := monitorevent.DefaultErrorCode
 		mec.mutation.SetErrorCode(v)
 	}
+	if _, ok := mec.mutation.Occurrences(); !ok {
+		v := monitorevent.DefaultOccurrences
+		mec.mutation.SetOccurrences(v)
+	}
 	if _, ok := mec.mutation.CreatedAt(); !ok {
 		v := monitorevent.DefaultCreatedAt()
 		mec.mutation.SetCreatedAt(v)
@@ -531,6 +549,9 @@ func (mec *MonitorEventCreate) check() error {
 			return &ValidationError{Name: "error_code", err: fmt.Errorf(`ent: validator failed for field "MonitorEvent.error_code": %w`, err)}
 		}
 	}
+	if _, ok := mec.mutation.Occurrences(); !ok {
+		return &ValidationError{Name: "occurrences", err: errors.New(`ent: missing required field "MonitorEvent.occurrences"`)}
+	}
 	if _, ok := mec.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "MonitorEvent.created_at"`)}
 	}
@@ -629,6 +650,10 @@ func (mec *MonitorEventCreate) createSpec() (*MonitorEvent, *sqlgraph.CreateSpec
 	if value, ok := mec.mutation.ErrorCode(); ok {
 		_spec.SetField(monitorevent.FieldErrorCode, field.TypeString, value)
 		_node.ErrorCode = value
+	}
+	if value, ok := mec.mutation.Occurrences(); ok {
+		_spec.SetField(monitorevent.FieldOccurrences, field.TypeInt64, value)
+		_node.Occurrences = value
 	}
 	if value, ok := mec.mutation.CreatedAt(); ok {
 		_spec.SetField(monitorevent.FieldCreatedAt, field.TypeTime, value)

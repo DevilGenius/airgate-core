@@ -34,9 +34,12 @@ type JournalStore interface {
 }
 
 type DurableJournal struct {
-	Store      JournalStore
-	Recorder   *billing.Recorder
-	LogContext UsageContext
+	Store    JournalStore
+	Recorder *billing.Recorder
+	// Request-local only. This is written after a successful settlement commit,
+	// never used as input to pricing, charging or delivery.
+	OnSettlement func(string)
+	LogContext   UsageContext
 }
 
 var _ Journal = (*DurableJournal)(nil)
@@ -140,8 +143,22 @@ func encodeOutcome(result execution.Result) ([]byte, error) {
 	return data, err
 }
 
+// This is a billing state, not authority to replay. A handshake, first event
+// or possibly_executed alone does not establish that a meter is missing.
+// Preserve execution evidence independently in the recorded outcome.
+func measurementState(result execution.Result, cost *routingbundle.BaseCost) string {
+	if cost != nil && !cost.Charge.Provisional {
+		return "priced"
+	}
+	if result.Usage == nil && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected ||
+		(result.Status == execution.Failed && result.Evidence == execution.PossiblyExecuted && result.Timing.FirstTokenMs == 0)) {
+		return "not_executed"
+	}
+	return "pending_reconciliation"
+}
+
 func prepareCompletion(record AttemptRecord, result execution.Result, cost *routingbundle.BaseCost, cause error) (AttemptCompletion, error) {
-	c := AttemptCompletion{State: "pending_reconciliation"}
+	c := AttemptCompletion{State: measurementState(result, cost)}
 	if cause != nil {
 		c.Failure = cause.Error()
 	}
@@ -179,11 +196,6 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 		if err != nil {
 			return c, err
 		}
-		if !cost.Charge.Provisional {
-			c.State = "priced"
-		}
-	} else if result.Usage == nil && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
-		c.State = "not_executed"
 	}
 	data, err := json.Marshal(struct {
 		State         string

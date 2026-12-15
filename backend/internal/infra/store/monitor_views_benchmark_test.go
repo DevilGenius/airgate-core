@@ -42,7 +42,7 @@ func BenchmarkMonitorViews(b *testing.B) {
 		b.Fatal("invalid detail accepted")
 	}
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM pg_temp.monitor_request_events WHERE hash='bad-batch'`).Scan(&n); err != nil || n != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM pg_temp.monitor_chains WHERE hash='bad-batch'`).Scan(&n); err != nil || n != 0 {
 		b.Fatalf("partial write: %d, %v", n, err)
 	}
 }

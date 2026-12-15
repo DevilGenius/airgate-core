@@ -265,6 +265,27 @@ func (meu *MonitorEventUpdate) SetNillableErrorCode(s *string) *MonitorEventUpda
 	return meu
 }
 
+// SetOccurrences sets the "occurrences" field.
+func (meu *MonitorEventUpdate) SetOccurrences(i int64) *MonitorEventUpdate {
+	meu.mutation.ResetOccurrences()
+	meu.mutation.SetOccurrences(i)
+	return meu
+}
+
+// SetNillableOccurrences sets the "occurrences" field if the given value is not nil.
+func (meu *MonitorEventUpdate) SetNillableOccurrences(i *int64) *MonitorEventUpdate {
+	if i != nil {
+		meu.SetOccurrences(*i)
+	}
+	return meu
+}
+
+// AddOccurrences adds i to the "occurrences" field.
+func (meu *MonitorEventUpdate) AddOccurrences(i int64) *MonitorEventUpdate {
+	meu.mutation.AddOccurrences(i)
+	return meu
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (meu *MonitorEventUpdate) SetCreatedAt(t time.Time) *MonitorEventUpdate {
 	meu.mutation.SetCreatedAt(t)
@@ -536,6 +557,12 @@ func (meu *MonitorEventUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	}
 	if value, ok := meu.mutation.ErrorCode(); ok {
 		_spec.SetField(monitorevent.FieldErrorCode, field.TypeString, value)
+	}
+	if value, ok := meu.mutation.Occurrences(); ok {
+		_spec.SetField(monitorevent.FieldOccurrences, field.TypeInt64, value)
+	}
+	if value, ok := meu.mutation.AddedOccurrences(); ok {
+		_spec.AddField(monitorevent.FieldOccurrences, field.TypeInt64, value)
 	}
 	if value, ok := meu.mutation.CreatedAt(); ok {
 		_spec.SetField(monitorevent.FieldCreatedAt, field.TypeTime, value)
@@ -818,6 +845,27 @@ func (meuo *MonitorEventUpdateOne) SetNillableErrorCode(s *string) *MonitorEvent
 	if s != nil {
 		meuo.SetErrorCode(*s)
 	}
+	return meuo
+}
+
+// SetOccurrences sets the "occurrences" field.
+func (meuo *MonitorEventUpdateOne) SetOccurrences(i int64) *MonitorEventUpdateOne {
+	meuo.mutation.ResetOccurrences()
+	meuo.mutation.SetOccurrences(i)
+	return meuo
+}
+
+// SetNillableOccurrences sets the "occurrences" field if the given value is not nil.
+func (meuo *MonitorEventUpdateOne) SetNillableOccurrences(i *int64) *MonitorEventUpdateOne {
+	if i != nil {
+		meuo.SetOccurrences(*i)
+	}
+	return meuo
+}
+
+// AddOccurrences adds i to the "occurrences" field.
+func (meuo *MonitorEventUpdateOne) AddOccurrences(i int64) *MonitorEventUpdateOne {
+	meuo.mutation.AddOccurrences(i)
 	return meuo
 }
 
@@ -1122,6 +1170,12 @@ func (meuo *MonitorEventUpdateOne) sqlSave(ctx context.Context) (_node *MonitorE
 	}
 	if value, ok := meuo.mutation.ErrorCode(); ok {
 		_spec.SetField(monitorevent.FieldErrorCode, field.TypeString, value)
+	}
+	if value, ok := meuo.mutation.Occurrences(); ok {
+		_spec.SetField(monitorevent.FieldOccurrences, field.TypeInt64, value)
+	}
+	if value, ok := meuo.mutation.AddedOccurrences(); ok {
+		_spec.AddField(monitorevent.FieldOccurrences, field.TypeInt64, value)
 	}
 	if value, ok := meuo.mutation.CreatedAt(); ok {
 		_spec.SetField(monitorevent.FieldCreatedAt, field.TypeTime, value)

@@ -248,12 +248,18 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	}
 	resolver := &attempt.NativeResolver{Affinity: affinity, Filter: s.UpstreamFilter, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
 	o.event.Stage = "execution"
+	journal := s.executionJournal.WithUsage(attempt.UsageContext{
+		UserEmail: info.UserEmail, Stream: stream, Endpoint: call.path, Effort: effort,
+		UserAgent: call.headers.Get("User-Agent"), IPAddress: call.ip,
+	})
+	journal.OnSettlement = func(state string) {
+		if state == "pending_reconciliation" {
+			o.event.Report.NeedsReconciliation = true
+		}
+	}
 	runner := attempt.Runner{Resolver: resolver,
 		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
-		Journal: s.executionJournal.WithUsage(attempt.UsageContext{
-			UserEmail: info.UserEmail, Stream: stream, Endpoint: call.path, Effort: effort,
-			UserAgent: call.headers.Get("User-Agent"), IPAddress: call.ip,
-		})}
+		Journal:    journal}
 	call.writer.Header().Set("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	call.writer.Header().Set("X-Request-ID", id)
 	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
@@ -262,6 +268,10 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		if bindErr := resolver.Delivered(ctx, sink.anchor.ID()); bindErr != nil {
 			slog.WarnContext(ctx, "native_affinity_write_failed", "request_id", id)
 		}
+	}
+	// A missing continuation anchor or unsupported protocol is not a model outage.
+	if affinity.Required() || resolver.BridgeError != nil {
+		o.event.Report.NoUpstream = false
 	}
 	o.event.PendingReconciliation = o.event.Report.Provisional || errors.Is(err, attempt.ErrPendingSettlement)
 	if errors.Is(err, attempt.ErrDelivery) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DevilGenius/airgate-core/internal/billing"
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	"github.com/DevilGenius/airgate-core/internal/pricing"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
@@ -116,6 +117,9 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		defer stop()
 		finishErr := r.Journal.FinishRequest(persistCtx, root, delivered, completed, runErr)
 		if finishErr != nil {
+			if completed && report != nil {
+				report.NeedsReconciliation = true
+			}
 			runErr = errors.Join(runErr, finishErr)
 			if !errors.Is(finishErr, ErrPendingSettlement) {
 				return
@@ -138,6 +142,8 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	var selected Selection
 	var err error
 	var lastErr error
+	// Selection exhaustion and spending an attempt budget are distinct.
+	selectionEmpty := false
 	var excluded []string
 	start, index, repairs, layerAttempts := 0, 0, 0, 0
 	continuing, refresh := false, false
@@ -163,7 +169,8 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 				continue
 			}
 			selected, err = r.Resolver.Select(ctx, plan.Candidates[start:end], excluded)
-			if errors.Is(err, ErrNoCandidate) {
+			selectionEmpty = errors.Is(err, ErrNoCandidate)
+			if selectionEmpty {
 				start, layerAttempts, excluded = end, 0, nil
 				continue
 			}
@@ -230,7 +237,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 				} else if report.Count() != 0 {
 					kind = "retry"
 				}
-				d := rm.Dispatch{AccountID: record.AccountID, AccountName: selected.AccountName, AttemptRef: rm.AttemptRef{
+				d := rm.Dispatch{AccountID: record.AccountID, AccountName: selected.AccountName, Status: string(result.Status), AttemptRef: rm.AttemptRef{
 					ID: record.AttemptID, Kind: kind, DurationMS: time.Since(started).Milliseconds(), Committed: sink.Committed(),
 					Completed: err == nil && result.Status == execution.Completed && result.Evidence == execution.Executed,
 				}}
@@ -246,7 +253,13 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		// Only validated terminal facts describe credential health. Admission,
 		// local output/transport errors and cancelled calls are not verdicts.
 		if err == nil && ctx.Err() == nil {
-			r.Resolver.Observe(ctx, attempt, result)
+			if dispatched && report != nil && result.Failure != nil {
+				var feedback monitoring.DispatchFeedback
+				r.Resolver.Observe(monitoring.WithDispatch(ctx, &feedback), attempt, result)
+				report.Last.DisabledAt = feedback.DisabledAt
+			} else {
+				r.Resolver.Observe(ctx, attempt, result)
+			}
 		}
 		if continuing {
 			repairs++
@@ -259,7 +272,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			if e == nil {
 				cost = &value
 			}
-		} else if result.Evidence != execution.NotSent && result.Evidence != execution.Rejected {
+		} else if measurementState(result, nil) == "pending_reconciliation" {
 			priceErr = pricing.ErrIncompleteUsage
 		}
 		// Settlement bookkeeping must survive client cancellation, but remains
@@ -267,6 +280,10 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		persistCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		persistErr := r.Journal.Finish(persistCtx, record, result, cost, errors.Join(err, priceErr))
 		stop()
+		if report != nil && (measurementState(result, cost) == "pending_reconciliation" ||
+			(persistErr != nil && result.Status == execution.Completed)) {
+			report.NeedsReconciliation = true
+		}
 		if persistErr == nil && priceErr == nil && !continuing && !sink.Committed() && result.Evidence == execution.NotSent &&
 			(errors.Is(err, ErrNoCandidate) || errors.Is(err, ErrRPM) || errors.Is(err, scheduler.ErrConcurrencyLimit)) {
 			excluded = append(excluded, attempt.Account.ID)
@@ -286,13 +303,11 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			completed = true
 			return result, errors.Join(priceErr, persistErr)
 		}
-		// The original attempt stays pending for reconciliation. Only an explicit
-		// service failure before delivery may bypass missing usage for a retry;
-		// never replay a continuation of an already executed generation this way.
-		replay := CanReplay(result, sink.Committed())
-		unmeteredRetry := !continuing && replay && result.Evidence == execution.PossiblyExecuted && errors.Is(priceErr, pricing.ErrIncompleteUsage)
+		// Replay eligibility depends on execution evidence, never on billing state.
+		// An interrupted continuation must not restart the generation.
+		replay := CanReplay(result, sink.Committed()) && (!continuing || result.Evidence != execution.PossiblyExecuted)
 		unmeteredRepair := result.Status == execution.RepairRequired && result.Evidence == execution.Executed && errors.Is(priceErr, pricing.ErrIncompleteUsage)
-		if persistErr != nil || err != nil || (priceErr != nil && !unmeteredRepair && !unmeteredRetry) {
+		if persistErr != nil || err != nil || (priceErr != nil && !unmeteredRepair) {
 			var upstreamErr error
 			if result.Failure != nil {
 				upstreamErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
@@ -326,6 +341,9 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			continue
 		}
 		excluded = append(excluded, attempt.Account.ID)
+	}
+	if report != nil {
+		report.NoUpstream = selectionEmpty && report.Blocked == 0 && !UnsupportedParameter(result)
 	}
 	return result, errors.Join(ErrNoCandidate, lastErr)
 }

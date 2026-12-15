@@ -46,6 +46,8 @@ const (
 	FieldTaskType = "task_type"
 	// FieldErrorCode holds the string denoting the error_code field in the database.
 	FieldErrorCode = "error_code"
+	// FieldOccurrences holds the string denoting the occurrences field in the database.
+	FieldOccurrences = "occurrences"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// FieldUpdatedAt holds the string denoting the updated_at field in the database.
@@ -59,7 +61,7 @@ const (
 	// FieldDetail holds the string denoting the detail field in the database.
 	FieldDetail = "detail"
 	// Table holds the table name of the monitorevent in the database.
-	Table = "monitor_events"
+	Table = "monitor_incidents"
 )
 
 // Columns holds all SQL columns for monitorevent fields.
@@ -81,6 +83,7 @@ var Columns = []string{
 	FieldPluginID,
 	FieldTaskType,
 	FieldErrorCode,
+	FieldOccurrences,
 	FieldCreatedAt,
 	FieldUpdatedAt,
 	FieldResolvedAt,
@@ -142,6 +145,8 @@ var (
 	DefaultErrorCode string
 	// ErrorCodeValidator is a validator for the "error_code" field. It is called by the builders before save.
 	ErrorCodeValidator func(string) error
+	// DefaultOccurrences holds the default value on creation for the "occurrences" field.
+	DefaultOccurrences int64
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 	// DefaultUpdatedAt holds the default value on creation for the "updated_at" field.
@@ -346,6 +351,11 @@ func ByTaskType(opts ...sql.OrderTermOption) OrderOption {
 // ByErrorCode orders the results by the error_code field.
 func ByErrorCode(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldErrorCode, opts...).ToFunc()
+}
+
+// ByOccurrences orders the results by the occurrences field.
+func ByOccurrences(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOccurrences, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

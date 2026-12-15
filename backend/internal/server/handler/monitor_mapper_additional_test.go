@@ -157,6 +157,12 @@ func TestMonitorRequestMapperAdditionalCoverage(t *testing.T) {
 }
 
 func TestMonitorTimeStringHelpers(t *testing.T) {
+	stamp := time.Date(2026, 12, 15, 19, 26, 11, 123456000, time.UTC)
+	cursor := toMonitorRequestCursorResp(&appmonitor.RequestListCursor{CreatedAt: stamp, ID: 23})
+	parsed, err := parseMonitorTime(cursor.CreatedAt, false)
+	if err != nil || parsed == nil || !stamp.Equal(*parsed) {
+		t.Fatalf("lost subsecond cursor precision: %s %v", cursor.CreatedAt, err)
+	}
 	if got := monitorTimeString(time.Time{}); got != "" {
 		t.Fatalf("zero monitor time string = %q", got)
 	}

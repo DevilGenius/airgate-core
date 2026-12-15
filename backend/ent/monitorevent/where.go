@@ -114,6 +114,11 @@ func ErrorCode(v string) predicate.MonitorEvent {
 	return predicate.MonitorEvent(sql.FieldEQ(FieldErrorCode, v))
 }
 
+// Occurrences applies equality check predicate on the "occurrences" field. It's identical to OccurrencesEQ.
+func Occurrences(v int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldEQ(FieldOccurrences, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.MonitorEvent {
 	return predicate.MonitorEvent(sql.FieldEQ(FieldCreatedAt, v))
@@ -982,6 +987,46 @@ func ErrorCodeEqualFold(v string) predicate.MonitorEvent {
 // ErrorCodeContainsFold applies the ContainsFold predicate on the "error_code" field.
 func ErrorCodeContainsFold(v string) predicate.MonitorEvent {
 	return predicate.MonitorEvent(sql.FieldContainsFold(FieldErrorCode, v))
+}
+
+// OccurrencesEQ applies the EQ predicate on the "occurrences" field.
+func OccurrencesEQ(v int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldEQ(FieldOccurrences, v))
+}
+
+// OccurrencesNEQ applies the NEQ predicate on the "occurrences" field.
+func OccurrencesNEQ(v int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldNEQ(FieldOccurrences, v))
+}
+
+// OccurrencesIn applies the In predicate on the "occurrences" field.
+func OccurrencesIn(vs ...int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldIn(FieldOccurrences, vs...))
+}
+
+// OccurrencesNotIn applies the NotIn predicate on the "occurrences" field.
+func OccurrencesNotIn(vs ...int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldNotIn(FieldOccurrences, vs...))
+}
+
+// OccurrencesGT applies the GT predicate on the "occurrences" field.
+func OccurrencesGT(v int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldGT(FieldOccurrences, v))
+}
+
+// OccurrencesGTE applies the GTE predicate on the "occurrences" field.
+func OccurrencesGTE(v int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldGTE(FieldOccurrences, v))
+}
+
+// OccurrencesLT applies the LT predicate on the "occurrences" field.
+func OccurrencesLT(v int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldLT(FieldOccurrences, v))
+}
+
+// OccurrencesLTE applies the LTE predicate on the "occurrences" field.
+func OccurrencesLTE(v int64) predicate.MonitorEvent {
+	return predicate.MonitorEvent(sql.FieldLTE(FieldOccurrences, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
