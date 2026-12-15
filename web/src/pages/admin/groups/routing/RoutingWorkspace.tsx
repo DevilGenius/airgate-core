@@ -18,9 +18,9 @@ import type { RoutingGroupList } from './types';
 const steps = [
   { key: 'requests', label: '请求模型', hint: '请求名、分组绑定与预览' },
   { key: 'layers', label: '线路编排', hint: '设置顺位与重试' },
+  { key: 'tools', label: '工具策略', hint: '计费、移除或拒绝' },
   { key: 'contracts', label: '模型路由接口', hint: '筛选条件 · 可选' },
   { key: 'models', label: '实际模型', hint: '登记模型与成本' },
-  { key: 'tools', label: '工具策略', hint: '计费、移除或拒绝' },
 ] as const;
 export type RoutingView = typeof steps[number]['key'];
 export const firstRoutingView = steps[0].key;
@@ -155,9 +155,9 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
             </>} />}
           {view === 'layers' && <OrchestrationPanel {...panelProps('requests')} modelOrder={models}
             platforms={platforms} platformName={platformName} onOpenRequests={() => open('requests')} onPreview={preview} />}
-          {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
           {view === 'tools' && <ToolPolicyPanel value={catalog.tool_policies} disabled={busy}
             onChange={(tool_policies) => onChange({ ...catalog, tool_policies })} />}
+          {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
           {view === 'models' && <ModelsPanel {...panelProps('models')}
             onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
         </div>

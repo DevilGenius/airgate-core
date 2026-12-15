@@ -65,10 +65,20 @@ describe('routing editor steps', () => {
     const input = await openJSON();
     fireEvent.change(input, { target: { value: formatRouting(emptyCatalog()) } });
     fireEvent.click(step('工具策略'));
-    await selectOption(user, screen.getByRole('button', { name: /联网搜索处理策略$/ }), '计费');
-    fireEvent.change(screen.getByRole('textbox', { name: '联网搜索售价' }), { target: { value: '10' } });
-    fireEvent.change(screen.getByRole('textbox', { name: '联网搜索默认成本' }), { target: { value: '0' } });
-    fireEvent.change(screen.getByRole('textbox', { name: '每多少次' }), { target: { value: '1000' } });
+    const table = within(screen.getByRole('table', { name: '工具策略' }));
+    expect(table.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
+      '工具', '处理策略', '售价（USD）', '默认成本（USD）', '计费单位',
+    ]);
+    const search = within(table.getByRole('row', { name: /web_search/ }));
+    expect(search.getByRole('textbox', { name: '联网搜索售价' })).toHaveValue('0');
+    expect(search.getByRole('textbox', { name: '联网搜索默认成本' })).toHaveValue('0');
+    expect(search.getByRole('textbox', { name: '联网搜索每多少次' })).toHaveValue('1');
+    await user.click(search.getByRole('button', { name: /联网搜索处理策略$/ }));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['计费', '移除工具', '拒绝请求']);
+    await user.keyboard('{Escape}');
+    fireEvent.change(search.getByRole('textbox', { name: '联网搜索售价' }), { target: { value: '10' } });
+    fireEvent.change(search.getByRole('textbox', { name: '联网搜索默认成本' }), { target: { value: '0' } });
+    fireEvent.change(search.getByRole('textbox', { name: '联网搜索每多少次' }), { target: { value: '1000' } });
     await selectOption(user, screen.getByRole('button', { name: /图片生成处理策略$/ }), '拒绝请求');
     fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
     const dsl = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Bundle DSL（JSON）' });
@@ -76,6 +86,52 @@ describe('routing editor steps', () => {
       web_search: { action: 'bill', price: '10', cost: '0', per: '1000' }, image_generation: { action: 'deny' },
     });
   });
+  it('uses zero-priced billing for free tools without changing implicit defaults', async () => {
+    const user = userEvent.setup();
+    const input = await openJSON();
+    fireEvent.change(input, { target: { value: formatRouting(emptyCatalog()) } });
+    fireEvent.click(step('工具策略'));
+    const table = within(screen.getByRole('table', { name: '工具策略' }));
+    const image = within(table.getByRole('row', { name: /image_generation/ }));
+    expect(image.getByRole('button', { name: /图片生成处理策略$/ })).toHaveTextContent('移除工具');
+    expect(image.queryByRole('textbox')).not.toBeInTheDocument();
+    await selectOption(user, image.getByRole('button', { name: /图片生成处理策略$/ }), '计费');
+    expect(image.getByRole('textbox', { name: '图片生成售价' })).toHaveValue('0');
+    fireEvent.change(image.getByRole('textbox', { name: '图片生成默认成本' }), { target: { value: '0.03' } });
+    fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
+    const dsl = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Bundle DSL（JSON）' });
+    expect(JSON.parse(dsl.value).tool_policies).toEqual({
+      image_generation: { action: 'bill', price: '0', cost: '0.03', per: '1' },
+    });
+  });
+
+  it('shows inherited tool rates read-only until the request overrides billing', async () => {
+    const user = userEvent.setup();
+    const input = await openJSON();
+    const catalog = emptyCatalog();
+    catalog.models = [{ ...newModel(), key: 'model' }];
+    catalog.requests = [{ key: 'model', layers: [newLayer('model')] }];
+    catalog.tool_policies = { image_generation: { action: 'bill', price: '0.05', cost: '0.02', per: '1' } };
+    fireEvent.change(input, { target: { value: formatRouting(catalog) } });
+    fireEvent.click(step('请求模型'));
+    await user.click(screen.getByRole('button', { name: /请求工具策略/ }));
+    const table = within(await screen.findByRole('table', { name: '请求工具策略' }));
+    const search = within(table.getByRole('row', { name: /web_search/ }));
+    expect(search.getByRole('button', { name: /联网搜索处理策略$/ })).toHaveTextContent('继承 · 计费');
+    expect(search.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(search.getAllByText('0')).toHaveLength(2);
+    const image = within(table.getByRole('row', { name: /image_generation/ }));
+    expect(image.getByText('0.05')).toBeInTheDocument();
+    expect(image.getByText('0.02')).toBeInTheDocument();
+    expect(image.getByText('每 1 张')).toBeInTheDocument();
+    expect(image.queryByRole('textbox')).not.toBeInTheDocument();
+    await selectOption(user, image.getByRole('button', { name: /图片生成处理策略$/ }), '计费');
+    expect(image.getByRole('textbox', { name: '图片生成售价' })).toHaveValue('0.05');
+    await selectOption(user, image.getByRole('button', { name: /图片生成处理策略$/ }), '继承 · 计费');
+    expect(image.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(image.getByText('0.05')).toBeInTheDocument();
+  });
+
   it('marks a failed publication red, keeps it editable and clears the error on recovery', async () => {
     const item = publishedConfig(22, 'Mapped');
     vi.mocked(routingApi.bundles)
@@ -727,7 +783,7 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('textbox', { name: '配置名称' })).toHaveValue('First draft');
     const steps = within(screen.getByRole('navigation', { name: '编写步骤' })).getAllByRole('button');
     expect(steps).toHaveLength(5);
-    ['请求模型', '线路编排', '模型路由接口', '实际模型', '工具策略'].forEach((label, index) => {
+    ['请求模型', '线路编排', '工具策略', '模型路由接口', '实际模型'].forEach((label, index) => {
       expect(steps[index]).toHaveAccessibleName(`第 ${index + 1} 步：${label}`);
     });
     expect(steps[0]).toHaveAttribute('aria-current', 'step');

@@ -26,20 +26,22 @@ export function Field({ label, hint, className, children }: { label: string; hin
   );
 }
 
-export function TextInput({ value, onChange, placeholder, disabled, inputMode, className }: {
+export function TextInput({ value, onChange, placeholder, disabled, inputMode, className, ariaLabel }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
-  inputMode?: 'decimal';
+  inputMode?: 'decimal' | 'numeric';
   className?: string;
+  ariaLabel?: string;
 }) {
   const labelId = useContext(FieldLabelContext);
-  const inputClass = [styles.controlInput, inputMode === 'decimal' && styles.numericInput, className].filter(Boolean).join(' ');
+  const inputClass = [styles.controlInput, inputMode && styles.numericInput, className].filter(Boolean).join(' ');
   return (
     <Input
       fullWidth
       className={inputClass}
+      aria-label={ariaLabel}
       aria-labelledby={labelId}
       inputMode={inputMode}
       value={value}
