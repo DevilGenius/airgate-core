@@ -110,13 +110,10 @@ func (s *Service) Get(ctx context.Context, id int) (Group, error) {
 var ErrInvalidOperations = errors.New("invalid or conflicting group operation policy")
 
 func validateOperations(ops map[string]bool) error {
-	if len(ops) > 66 {
+	if len(ops) > 64 {
 		return ErrInvalidOperations
 	}
 	for key, enabled := range ops {
-		if key == "images.generate" || key == "images.edit" {
-			continue
-		}
 		prefix, name, _ := strings.Cut(strings.TrimPrefix(key, "tools."), ".")
 		if !strings.HasPrefix(key, "tools.") || !enabled || (prefix != "strip" && prefix != "deny") || !bridge.ValidToolName(name) || ops["tools.strip."+name] && ops["tools.deny."+name] {
 			return ErrInvalidOperations
@@ -137,7 +134,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Group, error) 
 	}
 	input.RateMultiplier = &rateMultiplier
 	input.Quotas = cloneQuotas(input.Quotas)
-	input.OperationPolicies = normalizeOperationPolicies(input.OperationPolicies)
+	input.OperationPolicies = cloneOperationPolicies(input.OperationPolicies)
 	input.PluginSettings = NormalizePluginSettings(input.PluginSettings)
 	g, err := s.repo.Create(ctx, input)
 	if err != nil {
@@ -165,7 +162,7 @@ func (s *Service) Update(ctx context.Context, id int, input UpdateInput) (Group,
 		}
 	}
 	input.Quotas = cloneQuotas(input.Quotas)
-	input.OperationPolicies = normalizeOperationPolicies(input.OperationPolicies)
+	input.OperationPolicies = cloneOperationPolicies(input.OperationPolicies)
 	input.PluginSettings = NormalizePluginSettings(input.PluginSettings)
 	g, err := s.repo.Update(ctx, id, input)
 	if err != nil {

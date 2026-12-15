@@ -12,6 +12,9 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/auth"
 	"github.com/DevilGenius/airgate-core/internal/bridge"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
@@ -100,13 +103,57 @@ func TestNativeImageToolPolicy(t *testing.T) {
 	}
 }
 
-func TestNativeGroupOperationsAndTrustedHeaders(t *testing.T) {
-	for operation, permission := range map[protocol.Operation]string{"image.generate": "images.generate", "image.edit": "images.edit"} {
-		iface := protocol.Interface{Protocol: "images", Operation: operation}
-		if nativeOperationAllowed(nil, iface) || !nativeOperationAllowed(map[string]bool{permission: true}, iface) {
-			t.Error(operation)
+func TestNativeImageEndpointsUseModelRoutes(t *testing.T) {
+	catalog, err := routingbundle.DecodeCatalog([]byte(`{
+		"bundle_id":1,
+		"models":[{"key":"image","enabled":true,"pricing":{
+			"currency":"USD","meter_scheme":"openai.images.outputs","meter_scheme_version":1,
+			"rates":[{"dimension":"output_images","amount":"0.04","per":"1"}]}}],
+		"requests":[{"key":"image","layers":[{"max_attempts":1,"routes":[{
+			"pool":"default","model":"image","platform":"openai","execution_template":"api_key","protocol":"images"}]}]}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]protocol.Operation{"/v1/images/generations": "image.generate", "/v1/images/edits": "image.edit"}
+	template := execution.Template{ID: "api_key", AccountType: "apikey"}
+	for path, op := range paths {
+		template.Interfaces = append(template.Interfaces, execution.Endpoint{
+			Interface: protocol.Interface{Protocol: "images", Operation: op, Transport: "http"},
+			HTTPPaths: []string{path}, MeterScheme: "openai.images.outputs", MeterVersion: 1,
+		})
+	}
+	discovery, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {
+		ContractVersion: execution.ContractVersion, Templates: []execution.Template{template},
+		MeterSchemes: []metering.Scheme{{ID: "openai.images.outputs", Version: 1, Dimensions: []string{metering.OutputImages}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := routingbundle.Compile(catalog, discovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A matching request reaches the balance check without an endpoint grant,
+	// even if the group denies the image_generation tool.
+	for path := range paths {
+		iface, ok := snapshot.NativeHTTP(path)
+		if !ok {
+			t.Fatalf("missing endpoint %s", path)
+		}
+		for _, policies := range []map[string]bool{nil, {"tools.deny.image_generation": true}} {
+			call := nativeCall{info: &auth.APIKeyInfo{GroupOperationPolicies: policies}, snapshot: snapshot, iface: iface, path: path, writer: &hostWriter{}}
+			for model, want := range map[string]int{"image": http.StatusPaymentRequired, "unrouted": http.StatusForbidden} {
+				status, message := (&Server{}).executeNative(t.Context(), &nativeObservation{}, call, []byte(`{"model":"`+model+`","prompt":"test"}`))
+				if status != want {
+					t.Fatalf("%s model=%s policies=%v: got %d %s, want %d", path, model, policies, status, message, want)
+				}
+			}
 		}
 	}
+}
+
+func TestNativeTrustedHeaders(t *testing.T) {
 	src := make(http.Header)
 	src.Set("x-airgate-session-scope", "spoof")
 	src.Set("x-airgate-service-tier", "priority")

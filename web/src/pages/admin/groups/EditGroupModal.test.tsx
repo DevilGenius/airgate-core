@@ -38,14 +38,14 @@ describe('Group configuration boundaries', () => {
     expect(screen.queryByText('groups.platform')).not.toBeInTheDocument();
     expect(screen.getByText('groups.claude_code_only')).toBeInTheDocument();
     expect(screen.queryByText('groups.openai_basispoints')).not.toBeInTheDocument();
-    expect(screen.getByText('groups.openai_images_api')).toBeInTheDocument();
+    expect(screen.queryByText('OpenAI')).not.toBeInTheDocument();
     expect(screen.queryByText('groups.account_type_model_policies')).not.toBeInTheDocument();
     expect(screen.queryByText('groups.image_pricing')).not.toBeInTheDocument();
     expect(screen.queryByText('groups.openai_basispoints_standard_key_billing')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     expect(onSubmit).toHaveBeenCalledOnce();
     const payload = onSubmit.mock.calls[0]?.[0];
-    expect(payload).toBeDefined();
+    expect(payload.operation_policies).toEqual({});
     for (const key of ['platform', 'model_routing', 'dispatch_dsl', 'model_policy', 'account_type_model_policies']) {
       expect(payload).not.toHaveProperty(key);
     }
@@ -55,7 +55,7 @@ describe('Group configuration boundaries', () => {
     expect(payload.plugin_settings.openai.existing_setting).toBe('keep');
   });
 
-  it('saves group restrictions without enabling tools or changing Images API', () => {
+  it('saves only tool restrictions in operation policies', () => {
     const onSubmit = mount();
     fireEvent.click(screen.getByText(/groups.tool_policies ·/));
     fireEvent.change(screen.getByLabelText('web_search'), { target: { value: 'deny' } });
@@ -63,16 +63,6 @@ describe('Group configuration boundaries', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       operation_policies: { 'tools.strip.image_generation': true, 'tools.deny.web_search': true },
-    }));
-  });
-
-  it('keeps image permissions independent of transport settings', () => {
-    const onSubmit = mount();
-    fireEvent.click(screen.getByText('groups.openai_images_api'));
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      operation_policies: { 'images.generate': true, 'images.edit': true },
-      plugin_settings: { claude: { claude_code_only: 'false' }, openai: { existing_setting: 'keep' } },
     }));
   });
 });

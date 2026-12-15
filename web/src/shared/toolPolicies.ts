@@ -16,12 +16,8 @@ export function groupTools(operations?: Record<string, boolean>) {
   return restrictions;
 }
 
-export function groupOperations(images: boolean, tools: Record<string, string>): Record<string, boolean> {
+export function groupOperations(tools: Record<string, string>): Record<string, boolean> {
   const operations: Record<string, boolean> = {};
-  if (images) {
-    operations['images.generate'] = true;
-    operations['images.edit'] = true;
-  }
   for (const [name, action] of Object.entries(tools)) {
     if (action === 'strip' || action === 'deny') operations[`tools.${action}.${name}`] = true;
   }

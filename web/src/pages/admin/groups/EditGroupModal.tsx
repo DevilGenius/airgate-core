@@ -17,7 +17,6 @@ import { ArrowUpDown, Layers, X } from 'lucide-react';
 import { groupOperations, groupTools, toolNames } from '../../../shared/toolPolicies';
 import { groupsApi } from '../../../shared/api/groups';
 import { queryKeys } from '../../../shared/queryKeys';
-import { NativeCheckbox } from '../../../shared/components/NativeCheckbox';
 import { NativeSwitch } from '../../../shared/components/NativeSwitch';
 import { SimpleSelect } from '../../../shared/components/SimpleSelect';
 import {
@@ -89,7 +88,6 @@ export function GroupFormModal({
   });
   const [quotas, setQuotas] = useState(parseQuotas(group?.quotas as Record<string, unknown> | undefined));
   const [claudeCodeOnly, setClaudeCodeOnly] = useState(group?.plugin_settings?.claude?.claude_code_only === 'true');
-  const [imagesApi, setImagesApi] = useState(Boolean(group?.operation_policies?.['images.generate'] || group?.operation_policies?.['images.edit']));
   const [tools, setTools] = useState(() => groupTools(group?.operation_policies));
   const [copyFromGroupIds, setCopyFromGroupIds] = useState<number[]>([]);
 
@@ -136,7 +134,7 @@ export function GroupFormModal({
     onSubmit({
       ...form,
       rate_multiplier: rateMultiplier,
-      operation_policies: groupOperations(imagesApi, tools),
+      operation_policies: groupOperations(tools),
       plugin_settings: pluginSettings,
       quotas: form.subscription_type === 'subscription' ? buildQuotas(quotas) : undefined,
       subscription_type: form.subscription_type as 'standard' | 'subscription',
@@ -287,24 +285,6 @@ export function GroupFormModal({
           />
           <Description>{t('groups.note_hint')}</Description>
         </HeroTextField>
-
-        <section className="space-y-3">
-          <h3 className="text-sm font-medium">OpenAI</h3>
-          <div className="grid grid-cols-2 items-start gap-4">
-            <NativeCheckbox
-              contentStyle={{ alignItems: 'flex-start' }}
-              isSelected={imagesApi}
-              onChange={setImagesApi}
-            >
-              <span>
-                <span className="block text-sm text-text">{t('groups.openai_images_api')}</span>
-                <span className="mt-1 block text-[11px] text-text-tertiary">
-                  {t('groups.openai_images_api_hint')}
-                </span>
-              </span>
-            </NativeCheckbox>
-          </div>
-        </section>
 
         <details>
           <summary className="cursor-pointer text-sm font-medium">{t('groups.tool_policies')} · {Object.values(tools).filter(Boolean).length}</summary>

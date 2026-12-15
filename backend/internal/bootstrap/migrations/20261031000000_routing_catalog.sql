@@ -29,10 +29,11 @@ $$;
 UPDATE public.groups
 SET plugin_settings = plugin_settings #- '{openai,basispoints}'
 WHERE plugin_settings #> '{openai,basispoints}' IS NOT NULL;
--- Tool authorization belongs to the published policy and explicit group
--- restrictions. Do not turn the retired boolean into a pricing rule.
-UPDATE public.groups SET operation_policies = operation_policies - 'responses.image_generation'
-WHERE operation_policies ? 'responses.image_generation';
+-- Routes control endpoints. Group policies only restrict tools; do not
+-- translate retired switches into tool restrictions or pricing rules.
+UPDATE public.groups
+SET operation_policies = operation_policies - ARRAY['responses.image_generation', 'images.generate', 'images.edit']
+WHERE operation_policies ?| ARRAY['responses.image_generation', 'images.generate', 'images.edit'];
 -- Routing objects share public with the existing application tables.
 
 

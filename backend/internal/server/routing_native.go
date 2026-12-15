@@ -191,9 +191,6 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if err != nil {
 		return 400, err.Error()
 	}
-	if !nativeOperationAllowed(info.GroupOperationPolicies, iface) {
-		return 403, "image operation is not enabled for this group"
-	}
 	if len(body) > protocol.MaxPayloadBytes {
 		return 413, "request body exceeds limit"
 	}
@@ -291,18 +288,6 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model)
 	}
 	return 0, ""
-}
-
-func nativeOperationAllowed(policies map[string]bool, iface protocol.Interface) bool {
-	if iface.Protocol == "images" {
-		switch iface.Operation {
-		case "image.generate":
-			return policies["images.generate"]
-		case "image.edit":
-			return policies["images.edit"]
-		}
-	}
-	return true
 }
 
 func nativeInputHeaders(src http.Header, info *auth.APIKeyInfo, id protocol.ID) map[string]string {

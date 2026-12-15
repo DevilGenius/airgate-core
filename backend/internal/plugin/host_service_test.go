@@ -127,15 +127,14 @@ func TestHostForwardHeadersWritesTrustedAirgateControlsAfterStripping(t *testing
 		},
 	}
 	route := routing.Candidate{
-		GroupServiceTier:       "priority",
-		GroupOperationPolicies: map[string]bool{"images.generate": true, "tools.strip.web_search": true},
-		GroupPluginSettings:    map[string]map[string]string{"openai": {"image_enabled": "true"}},
+		GroupServiceTier:    "priority",
+		GroupPluginSettings: map[string]map[string]string{"openai": {"image_enabled": "true"}},
 	}
 
 	headers := hostForwardHeaders(req, route)
 
-	if got := headers.Get("X-Airgate-Operation-Images-Generate"); got != "true" || headers.Get("X-Airgate-Operation-Tools-Strip-Web-Search") != "" {
-		t.Fatalf("operation header = %q, want true", got)
+	if got := headers.Get("X-Airgate-Operation-Images-Generate"); got != "" {
+		t.Fatalf("unexpected operation header = %q", got)
 	}
 	if got := headers.Get("X-Airgate-Service-Tier"); got != "priority" {
 		t.Fatalf("X-Airgate-Service-Tier = %q, want priority", got)

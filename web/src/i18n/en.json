@@ -697,8 +697,6 @@
     "image_generation": "Image generation",
     "claude_code_only": "Claude Code client only",
     "claude_code_only_hint": "When enabled, Claude accounts in this group only accept traffic from the official Claude CLI; non-CLI requests return 403",
-    "openai_images_api": "Enable Images API (/generations + /edits)",
-    "openai_images_api_hint": "Also allow Images generation and editing endpoints",
     "tool_policies": "Tool permissions",
     "tool_policies_hint": "Groups can only restrict the routing policy. Deny takes precedence over removal. Configure tool rates in routing.",
     "tool_inherit": "Inherit routing policy",

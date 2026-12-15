@@ -171,7 +171,7 @@ func TestHostForwardPureHelpers(t *testing.T) {
 }
 
 func TestHostCloneAndProxyHelpers(t *testing.T) {
-	if cloneStringMap(nil) != nil || clonePluginSettings(nil) != nil || cloneOperationPolicies(nil) != nil || cloneDispatchPlansHost(nil) != nil {
+	if cloneStringMap(nil) != nil || clonePluginSettings(nil) != nil || cloneDispatchPlansHost(nil) != nil {
 		t.Fatal("nil clone helpers should return nil")
 	}
 	settings := clonePluginSettings(map[string]map[string]string{
@@ -180,11 +180,6 @@ func TestHostCloneAndProxyHelpers(t *testing.T) {
 	})
 	if len(settings) != 1 || settings["p"]["k"] != "v" {
 		t.Fatalf("clonePluginSettings = %+v", settings)
-	}
-	ops := cloneOperationPolicies(map[string]bool{"chat": true})
-	ops["chat"] = false
-	if !cloneOperationPolicies(map[string]bool{"chat": true})["chat"] {
-		t.Fatal("cloneOperationPolicies should copy values")
 	}
 	plans := cloneDispatchPlansHost([]sdk.DispatchPlan{{SchedulingModel: "gpt"}})
 	if len(plans) != 1 || plans[0].SchedulingModel != "gpt" {

@@ -153,22 +153,6 @@ func cloneOperationPolicies(input map[string]bool) map[string]bool {
 	return cloned
 }
 
-func normalizeOperationPolicies(input map[string]bool) map[string]bool {
-	out := cloneOperationPolicies(input)
-	if out == nil {
-		return nil
-	}
-	imagesEnabled := out["images.generate"] || out["images.edit"]
-	if imagesEnabled {
-		out["images.generate"] = true
-		out["images.edit"] = true
-		return out
-	}
-	delete(out, "images.generate")
-	delete(out, "images.edit")
-	return out
-}
-
 // NormalizePluginSettings copies group options without retired transport overrides.
 func NormalizePluginSettings(input map[string]map[string]string) map[string]map[string]string {
 	if input == nil {

@@ -6,6 +6,7 @@ import { isObservedToday, useAccountTableColumns } from './useAccountTableColumn
 import { AccountCapacityStore, AccountSelectionStore, type AccountTableSortDirection, type AccountUsageData } from './AccountPageSupport';
 import { AccountsTableSection } from './AccountsTableSection';
 import { parseAccountPoolAdjustmentPlans } from './accountPoolAdjustment';
+import { ApiError } from '../../../shared/api/client';
 import { queryKeys } from '../../../shared/queryKeys';
 import type { AccountResp } from '../../../shared/types';
 
@@ -311,6 +312,19 @@ describe('useAccountTableColumns usage refresh', () => {
     expect(mocks.toast).toHaveBeenCalledTimes(1);
     expect(client.getQueryData<AccountUsageData>(key)?.accounts?.['1']?.windows?.[0]?.used_percent).toBe(fresh ? 100 : 10);
     expect(client.getQueryState(queryKeys.accounts())?.isInvalidated).toBe(true);
+  });
+
+  it('warns when usage is already refreshing', async () => {
+    const message = '用量正在刷新，请稍后重试';
+    mocks.usageOne.mockRejectedValueOnce(new ApiError(409, message, 409));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Harness usageData={{ accounts: {} }} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTitle('点击刷新用量'));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('warning', message));
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
   });
 
   it.each([

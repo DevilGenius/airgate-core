@@ -20,15 +20,14 @@ type RequestInput struct {
 }
 
 type Candidate struct {
-	GroupID                int
-	Platform               string
-	EffectiveRate          float64
-	GroupRateMultiplier    float64
-	GroupServiceTier       string
-	GroupPluginSettings    map[string]map[string]string
-	GroupOperationPolicies map[string]bool
-	DispatchPlans          []sdk.DispatchPlan
-	Priority               int
+	GroupID             int
+	Platform            string
+	EffectiveRate       float64
+	GroupRateMultiplier float64
+	GroupServiceTier    string
+	GroupPluginSettings map[string]map[string]string
+	DispatchPlans       []sdk.DispatchPlan
+	Priority            int
 }
 
 func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform string, userGroupRates map[int64]float64, input RequestInput) ([]Candidate, error) {
@@ -55,15 +54,14 @@ func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform
 			}
 		}
 		candidates = append(candidates, Candidate{
-			GroupID:                g.ID,
-			Platform:               platform,
-			EffectiveRate:          billing.ResolveBillingRateForGroup(userGroupRates, g.ID, g.RateMultiplier),
-			GroupRateMultiplier:    g.RateMultiplier,
-			GroupServiceTier:       g.ServiceTier,
-			GroupPluginSettings:    clonePluginSettings(g.PluginSettings),
-			GroupOperationPolicies: cloneOperationPolicies(g.OperationPolicies),
-			DispatchPlans:          cloneDispatchPlans(plans),
-			Priority:               g.Priority,
+			GroupID:             g.ID,
+			Platform:            platform,
+			EffectiveRate:       billing.ResolveBillingRateForGroup(userGroupRates, g.ID, g.RateMultiplier),
+			GroupRateMultiplier: g.RateMultiplier,
+			GroupServiceTier:    g.ServiceTier,
+			GroupPluginSettings: clonePluginSettings(g.PluginSettings),
+			DispatchPlans:       cloneDispatchPlans(plans),
+			Priority:            g.Priority,
 		})
 	}
 
@@ -134,17 +132,6 @@ func clonePluginSettings(in map[string]map[string]string) map[string]map[string]
 		for k, v := range settings {
 			out[plugin][k] = v
 		}
-	}
-	return out
-}
-
-func cloneOperationPolicies(in map[string]bool) map[string]bool {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string]bool, len(in))
-	for key, value := range in {
-		out[key] = value
 	}
 	return out
 }

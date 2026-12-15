@@ -130,31 +130,31 @@ func TestListEligibleGroupsFiltersOperationDisabledGroups(t *testing.T) {
 		SetGroupRates(map[int64]float64{}).
 		SaveX(ctx)
 
-	imageDispatchDSL := sdk.DispatchDSL{
+	customDispatchDSL := sdk.DispatchDSL{
 		Rules: []sdk.DispatchRule{{
-			ID:        "images-generate",
-			Operation: "images.generate",
+			ID:        "custom-action",
+			Operation: "custom.action",
 			When: sdk.DispatchWhen{
 				Methods: []string{"POST"},
-				Paths:   []string{"/v1/images/generations"},
+				Paths:   []string{"/v1/custom/action"},
 			},
-			Gate: sdk.DispatchGate{RequiredOperation: "images.generate"},
+			Gate: sdk.DispatchGate{RequiredOperation: "custom.action"},
 			Candidates: []sdk.DispatchCandidate{
 				{Scheduling: "${model}", Wire: "${model}"},
 			},
 		}},
 	}
 
-	dispatchresolver.RegisterPlatformDSL("openai", imageDispatchDSL)
+	dispatchresolver.RegisterPlatformDSL("openai", customDispatchDSL)
 	t.Cleanup(func() { dispatchresolver.UnregisterPlatformDSL("openai") })
 	db.Group.Create().
-		SetName("image disabled").
+		SetName("custom disabled").
 		SetRateMultiplier(0.1).
 		SaveX(ctx)
-	imageEnabled := db.Group.Create().
-		SetName("image enabled").
+	enabled := db.Group.Create().
+		SetName("custom enabled").
 		SetRateMultiplier(0.2).
-		SetOperationPolicies(map[string]bool{"images.generate": true}).
+		SetOperationPolicies(map[string]bool{"custom.action": true}).
 		SaveX(ctx)
 	db.Group.Create().
 		SetName("chat only implicit").
@@ -167,7 +167,7 @@ func TestListEligibleGroupsFiltersOperationDisabledGroups(t *testing.T) {
 
 	routes, err := ListEligibleGroups(ctx, db, u.ID, "openai", nil, RequestInput{
 		Method:      "POST",
-		Path:        "/v1/images/generations",
+		Path:        "/v1/custom/action",
 		ClientModel: "gpt-5.4",
 	})
 	if err != nil {
@@ -176,8 +176,8 @@ func TestListEligibleGroupsFiltersOperationDisabledGroups(t *testing.T) {
 	if len(routes) != 1 {
 		t.Fatalf("len(routes) = %d, want 1", len(routes))
 	}
-	if routes[0].GroupID != imageEnabled.ID {
-		t.Fatalf("routes[0].GroupID = %d, want %d", routes[0].GroupID, imageEnabled.ID)
+	if routes[0].GroupID != enabled.ID {
+		t.Fatalf("routes[0].GroupID = %d, want %d", routes[0].GroupID, enabled.ID)
 	}
 
 	chatRoutes, err := ListEligibleGroups(ctx, db, u.ID, "openai", nil, RequestInput{
@@ -211,7 +211,7 @@ func TestListEligibleGroupsNoMatchAndHelpers(t *testing.T) {
 	if got := GroupMatchesRequirements(nil, Requirements{}); got.OK {
 		t.Fatalf("nil group match = %+v, want deny zero value", got)
 	}
-	defaultDeny := GroupMatchesRequirements(&ent.Group{}, Requirements{RequiredOperation: "images.generate"})
+	defaultDeny := GroupMatchesRequirements(&ent.Group{}, Requirements{RequiredOperation: "custom.action"})
 	if defaultDeny.OK || defaultDeny.Status != 403 || defaultDeny.ErrorType != "invalid_request_error" || defaultDeny.Code != "operation_disabled" {
 		t.Fatalf("default deny = %+v", defaultDeny)
 	}
@@ -243,8 +243,8 @@ func TestListEligibleGroupsNoMatchAndHelpers(t *testing.T) {
 		t.Fatalf("clonePluginSettings kept empty settings: %+v", clonedSettings)
 	}
 
-	gate := DefaultDenyGate("images.generate", "image_disabled", "disabled")
-	if gate.RequiredOperation != "images.generate" || gate.Status != 403 || gate.Code != "image_disabled" || gate.Message != "disabled" {
+	gate := DefaultDenyGate("custom.action", "custom_disabled", "disabled")
+	if gate.RequiredOperation != "custom.action" || gate.Status != 403 || gate.Code != "custom_disabled" || gate.Message != "disabled" {
 		t.Fatalf("DefaultDenyGate = %+v", gate)
 	}
 }

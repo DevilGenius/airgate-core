@@ -56,7 +56,7 @@ func TestGroupAndProxyRoutesSuccessWithSQLite(t *testing.T) {
 
 	groupService := appgroup.NewService(store.NewGroupStore(db), scheduler.NewConcurrencyManager(nil))
 	groupHandler := NewGroupHandler(groupService, nil)
-	createGroup := `{"name":"Default","subscription_type":"standard","status_visible":false,"rate_multiplier":1.2,"operation_policies":{"images.generate":true},"plugin_settings":{"openai":{"image_enabled":"true"}}}`
+	createGroup := `{"name":"Default","subscription_type":"standard","status_visible":false,"rate_multiplier":1.2,"operation_policies":{"tools.strip.image_generation":true},"plugin_settings":{"claude":{"claude_code_only":"true"}}}`
 	w := invokeHandlerForValidation(http.MethodPost, "/groups", createGroup, nil, nil, groupHandler.CreateGroup)
 	requireOKResponse(t, asResponseView(w.Code, w.Body.String()))
 	groupID, err := db.Group.Query().OnlyID(context.Background())

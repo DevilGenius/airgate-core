@@ -66,6 +66,7 @@ func TestGroupToolRestrictions(t *testing.T) {
 	}
 	for _, ops := range []map[string]bool{
 		{"tools.bill.web_search": true}, {"tools.strip.web_search": true, "tools.deny.web_search": true},
+		{"images.generate": true}, {"images.edit": false},
 		{"tools.strip.web_search_preview": true}, {"tools.deny.": true},
 	} {
 		if validateOperations(ops) == nil {
@@ -74,7 +75,7 @@ func TestGroupToolRestrictions(t *testing.T) {
 	}
 }
 
-func TestCreateNormalizesImagesOperationsAsCombinedSwitch(t *testing.T) {
+func TestCreateClonesToolRestrictions(t *testing.T) {
 	var captured CreateInput
 
 	service := NewService(groupStubRepository{
@@ -84,26 +85,18 @@ func TestCreateNormalizesImagesOperationsAsCombinedSwitch(t *testing.T) {
 		},
 	}, stubConcurrencyReader{})
 
-	_, err := service.Create(t.Context(), CreateInput{
-		Name:             "图片分组",
-		SubscriptionType: "standard",
-		OperationPolicies: map[string]bool{
-			"images.generate":              true,
-			"tools.strip.image_generation": true,
-		},
-	})
+	policies := map[string]bool{"tools.strip.image_generation": true}
+	_, err := service.Create(t.Context(), CreateInput{OperationPolicies: policies})
 	if err != nil {
 		t.Fatalf("Create() returned error: %v", err)
 	}
-	if !captured.OperationPolicies["images.generate"] || !captured.OperationPolicies["images.edit"] {
-		t.Fatalf("images operations = %#v, want generate/edit both true", captured.OperationPolicies)
-	}
-	if !captured.OperationPolicies["tools.strip.image_generation"] {
+	delete(policies, "tools.strip.image_generation")
+	if len(captured.OperationPolicies) != 1 || !captured.OperationPolicies["tools.strip.image_generation"] {
 		t.Fatalf("tool restriction should be preserved")
 	}
 }
 
-func TestUpdateRemovesDisabledImagesOperations(t *testing.T) {
+func TestUpdateCanClearToolRestrictions(t *testing.T) {
 	var captured UpdateInput
 
 	service := NewService(groupStubRepository{
@@ -114,19 +107,13 @@ func TestUpdateRemovesDisabledImagesOperations(t *testing.T) {
 	}, stubConcurrencyReader{})
 
 	_, err := service.Update(t.Context(), 1, UpdateInput{
-		OperationPolicies: map[string]bool{
-			"images.generate": false,
-			"images.edit":     false,
-		},
+		OperationPolicies: map[string]bool{},
 	})
 	if err != nil {
 		t.Fatalf("Update() returned error: %v", err)
 	}
-	if _, ok := captured.OperationPolicies["images.generate"]; ok {
-		t.Fatalf("images.generate should be removed when disabled: %#v", captured.OperationPolicies)
-	}
-	if _, ok := captured.OperationPolicies["images.edit"]; ok {
-		t.Fatalf("images.edit should be removed when disabled: %#v", captured.OperationPolicies)
+	if captured.OperationPolicies == nil || len(captured.OperationPolicies) != 0 {
+		t.Fatalf("expected explicit empty policies, got %#v", captured.OperationPolicies)
 	}
 }
 
