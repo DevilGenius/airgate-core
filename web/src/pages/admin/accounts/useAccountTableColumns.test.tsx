@@ -314,17 +314,24 @@ describe('useAccountTableColumns usage refresh', () => {
     expect(client.getQueryState(queryKeys.accounts())?.isInvalidated).toBe(true);
   });
 
-  it('warns when usage is already refreshing', async () => {
-    const message = '用量正在刷新，请稍后重试';
-    mocks.usageOne.mockRejectedValueOnce(new ApiError(409, message, 409));
+  it.each([
+    [409, '用量正在刷新，请稍后重试'],
+    [50201, '上游服务过载，请稍后重试'],
+  ] as const)('shows usage warning %s without replacing previous data', async (code, message) => {
+    const client = new QueryClient();
+    const key = queryKeys.accountUsage('openai', '1');
+    const previous = { accounts: { '1': { windows: [{ key: '5h', label: '5h', used_percent: 10 }] } } };
+    client.setQueryData(key, previous);
+    mocks.usageOne.mockRejectedValueOnce(new ApiError(code, message, code === 409 ? 409 : 502));
     render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Harness usageData={{ accounts: {} }} />
+      <QueryClientProvider client={client}>
+        <Harness usageData={previous} />
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByTitle('点击刷新用量'));
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('warning', message));
     expect(mocks.toast).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(key)).toEqual(previous);
   });
 
   it.each([

@@ -1,5 +1,5 @@
 import { accountsApi } from '../../../shared/api/accounts';
-import { getToken } from '../../../shared/api/client';
+import { accountMaintenanceWarningCode, getToken } from '../../../shared/api/client';
 import type { AccountResp, ModelInfo } from '../../../shared/types';
 
 // API keys on the same endpoint may have different model grants.
@@ -10,6 +10,7 @@ export function accountTestGroupKey(account: Pick<AccountResp, 'platform' | 'typ
 
 export interface AccountTestRunResult {
   cognitionDegraded?: boolean;
+  warning?: boolean;
   success: boolean;
   error?: string;
   firstEventMs?: number;
@@ -30,7 +31,7 @@ export type AccountTestResultStatus = 'success' | 'warning' | 'cognition' | 'err
 
 export function accountTestResultStatus(result: AccountTestRunResult): AccountTestResultStatus {
   if (result.success) return 'success';
-  if (isRateLimitWarning(result.error)) return 'warning';
+  if (result.warning ?? isRateLimitWarning(result.error)) return 'warning';
   // Only a completed probe with a regex mismatch is a cognition failure.
   if (result.cognitionDegraded === true && result.error === '降智检测未命中正常回复正则，已标记降智') return 'cognition';
   return 'error';
@@ -66,7 +67,9 @@ export async function runAccountConnectivityTest({
     signal,
   });
   if (!response.ok || !response.body) {
-    return { success: false, error: `HTTP ${response.status}` };
+    const issue = await response.json().catch(() => null);
+    return { success: false, error: typeof issue?.message === 'string' ? issue.message : `HTTP ${response.status}`,
+      warning: issue?.code === accountMaintenanceWarningCode };
   }
 
   const reader = response.body.getReader();
@@ -116,6 +119,7 @@ export async function runAccountConnectivityTest({
         }
         if (event.type === 'test_complete') {
           const timing = {
+            ...(typeof event.warning === 'boolean' ? { warning: event.warning as boolean } : {}),
             ...(typeof event.cognition_degraded === 'boolean' ? { cognitionDegraded: event.cognition_degraded as boolean } : {}),
             ...(Number.isFinite(event.first_event_ms) ? { firstEventMs: event.first_event_ms as number } : {}),
             ...(Number.isFinite(event.duration_ms) ? { durationMs: event.duration_ms as number } : {}),

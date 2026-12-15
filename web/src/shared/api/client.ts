@@ -298,6 +298,12 @@ export class ApiError extends Error {
   }
 }
 
+export const accountMaintenanceWarningCode = 50201;
+
+export function isAccountMaintenanceWarning(error: unknown): boolean {
+  return error instanceof ApiError && error.code === accountMaintenanceWarningCode;
+}
+
 export function isAuthExpiredError(error: unknown): boolean {
   return error instanceof ApiError && error.httpStatus === 401;
 }

@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 type AccountUsageWindow struct {
@@ -38,13 +40,15 @@ type AccountUsageInfo struct {
 }
 
 type accountUsageError struct {
-	ID      int    `json:"id"`
-	Message string `json:"message"`
+	ID      int                           `json:"id"`
+	Message string                        `json:"message"`
+	Failure *execution.MaintenanceFailure `json:"failure,omitzero"`
 }
 
 type accountUsagePluginResponse struct {
-	Accounts map[string]AccountUsageInfo `json:"accounts"`
-	Errors   []accountUsageError         `json:"errors,omitempty"`
+	Failure  *execution.MaintenanceFailure `json:"failure,omitzero"`
+	Accounts map[string]AccountUsageInfo   `json:"accounts"`
+	Errors   []accountUsageError           `json:"errors,omitempty"`
 }
 
 type accountUsageCachePayload struct {

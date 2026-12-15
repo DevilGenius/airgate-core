@@ -178,6 +178,12 @@ func (s *Service) Reload(ctx context.Context, name string) error {
 
 // Proxy 转发插件管理请求。
 func (s *Service) Proxy(ctx context.Context, input ProxyInput) (ProxyResult, error) {
+	// Internal account actions can contain credentials and private upstream
+	// diagnostics. Only the account service may consume their responses.
+	switch strings.Trim(input.Action, "/") {
+	case "usage/probe", "usage/accounts", "accounts/token-refresh", "accounts/models":
+		return ProxyResult{}, ErrPluginUnavailable
+	}
 	inst := s.manager.GetInstance(input.Name)
 	if inst == nil || inst.Gateway == nil {
 		return ProxyResult{}, ErrPluginUnavailable

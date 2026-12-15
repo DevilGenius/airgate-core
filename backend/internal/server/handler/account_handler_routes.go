@@ -544,6 +544,22 @@ func (h *AccountHandler) ToggleScheduling(c *gin.Context) {
 	})
 }
 
+// Keep upstream authentication failures separate from the administrator's
+// session. The application code conveys severity without parsing error text.
+func (h *AccountHandler) maintenanceError(c *gin.Context, logMessage, publicMessage string, err error) {
+	var issue *appaccount.MaintenanceError
+	if errors.As(err, &issue) {
+		code := http.StatusBadGateway
+		if issue.Warning {
+			code = 50201
+		}
+		response.Error(c, http.StatusBadGateway, code, err.Error())
+		return
+	}
+	status, message := h.handleError(logMessage, publicMessage, err)
+	response.Error(c, status, status, message)
+}
+
 // TestAccount 测试账号连通性。
 func (h *AccountHandler) TestAccount(c *gin.Context) {
 	id, err := parseAccountID(c.Param("id"))
@@ -565,8 +581,7 @@ func (h *AccountHandler) TestAccount(c *gin.Context) {
 
 	testPlan, err := h.service.PrepareConnectivityTest(c.Request.Context(), id, req.ModelID, userID)
 	if err != nil {
-		httpCode, message := h.handleError("测试账号失败", "测试失败", err)
-		response.Error(c, httpCode, httpCode, message)
+		h.maintenanceError(c, "测试账号失败", "测试失败", err)
 		return
 	}
 
@@ -589,6 +604,7 @@ func (h *AccountHandler) TestAccount(c *gin.Context) {
 		sendSSEEvent(c.Writer, map[string]any{
 			"type":               "test_complete",
 			"success":            false,
+			"warning":            appaccount.IsMaintenanceWarning(err),
 			"cognition_degraded": timing.CognitionDegraded,
 			"error":              err.Error(),
 			"first_event_ms":     timing.FirstEventMs,
@@ -616,8 +632,7 @@ func (h *AccountHandler) GetAccountModels(c *gin.Context) {
 
 	models, err := h.service.GetModels(c.Request.Context(), id)
 	if err != nil {
-		httpCode, message := h.handleError("获取账号模型列表失败", "查询失败", err)
-		response.Error(c, httpCode, httpCode, message)
+		h.maintenanceError(c, "获取账号模型列表失败", "查询失败", err)
 		return
 	}
 
@@ -657,8 +672,7 @@ func (h *AccountHandler) GetSingleAccountUsage(c *gin.Context) {
 
 	usage, err := h.service.GetSingleAccountUsage(c.Request.Context(), id, parseOptionalBool(c.Query("refresh")))
 	if err != nil {
-		httpCode, message := h.handleError("查询账号额度失败", "查询失败", err)
-		response.Error(c, httpCode, httpCode, message)
+		h.maintenanceError(c, "查询账号额度失败", "查询失败", err)
 		return
 	}
 
@@ -700,8 +714,7 @@ func (h *AccountHandler) RefreshToken(c *gin.Context) {
 
 	result, err := h.service.RefreshToken(c.Request.Context(), id)
 	if err != nil {
-		httpCode, message := h.handleError("刷新账号令牌失败", "刷新令牌失败", err)
-		response.Error(c, httpCode, httpCode, message)
+		h.maintenanceError(c, "刷新账号令牌失败", "刷新令牌失败", err)
 		return
 	}
 

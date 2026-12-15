@@ -28,6 +28,10 @@ describe('account test result classification', () => {
   ])('keeps upstream failures red despite the degradation flag: %s', (error) => {
     expect(accountTestResultStatus({ success: false, cognitionDegraded: true, error })).toBe('error');
   });
+  it('prefers Core severity over message keywords', () => {
+    expect(accountTestResultStatus({ success: false, warning: true, error: 'server overloaded' })).toBe('warning');
+    expect(accountTestResultStatus({ success: false, warning: false, error: 'not a rate limit' })).toBe('error');
+  });
   it('preserves success and rate-limit categories', () => {
     expect(accountTestResultStatus({ success: true, cognitionDegraded: false })).toBe('success');
     expect(accountTestResultStatus({ success: true })).toBe('success');

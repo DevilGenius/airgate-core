@@ -2,7 +2,7 @@ import { useCallback, type MouseEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { accountsApi } from '../../../shared/api/accounts';
-import { ApiError } from '../../../shared/api/client';
+import { ApiError, isAccountMaintenanceWarning } from '../../../shared/api/client';
 import { queryKeys } from '../../../shared/queryKeys';
 import { useToast } from '../../../shared/ui';
 import type { AccountUsageData, AccountUsageInfo } from './accountUsageSupport';
@@ -37,7 +37,7 @@ export function useAccountUsageRefresh(platform: string) {
     } catch (err) {
       const refreshing = err instanceof ApiError && err.code === 409;
       const message = err instanceof Error && err.message ? err.message : t('accounts.refresh_usage_failed', '用量刷新失败');
-      toast(refreshing ? 'warning' : 'error', message);
+      toast(refreshing || isAccountMaintenanceWarning(err) ? 'warning' : 'error', message);
     } finally {
       target.style.opacity = '1';
       target.style.pointerEvents = '';

@@ -617,6 +617,15 @@ func TestProxyReturnsUnavailableWhenGatewayMissing(t *testing.T) {
 	}
 }
 
+func TestProxyBlocksPrivateAccountDiagnostics(t *testing.T) {
+	service := NewService(pluginAdminManagerStub{instance: &plugin.PluginInstance{Gateway: &sdkgrpc.GatewayGRPCClient{}}}, nil)
+	for _, action := range []string{"usage/probe", "usage/accounts", "accounts/models", "accounts/token-refresh"} {
+		if _, err := service.Proxy(t.Context(), ProxyInput{Name: "gateway-openai", Action: action}); err != ErrPluginUnavailable {
+			t.Fatalf("exposed %s: %v", action, err)
+		}
+	}
+}
+
 func TestProxyDelegatesToGateway(t *testing.T) {
 	restore := replacePluginAdminProxyHandler(func(gateway *sdkgrpc.GatewayGRPCClient, _ context.Context, method, path, query string, headers http.Header, body []byte) (int, http.Header, []byte, error) {
 		if gateway == nil {

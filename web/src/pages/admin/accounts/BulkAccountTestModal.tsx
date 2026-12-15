@@ -5,6 +5,7 @@ import { AlertTriangle, Check, Loader2, Play, RotateCcw, X, Server } from 'lucid
 import { getPluginPlatformIcon, getPlatformIconVersion, onPlatformIconChange } from '../../../app/plugin-frontend-registry';
 import { AccountPlatformTypeIcons } from './AccountPlatformTypeIcons';
 import { accountsApi } from '../../../shared/api/accounts';
+import { isAccountMaintenanceWarning } from '../../../shared/api/client';
 import { mapWithConcurrency } from '../../../shared/utils/mapWithConcurrency';
 import { CommonModal } from '../../../shared/components/CommonModal';
 import { SimpleSelect } from '../../../shared/components/SimpleSelect';
@@ -42,6 +43,7 @@ interface PlatformModelState {
   selectedModel: string;
   loading: boolean;
   error: string;
+  warning?: boolean;
 }
 
 export function BulkAccountTestModal({
@@ -109,16 +111,18 @@ export function BulkAccountTestModal({
       if (!representative || signal.aborted) return;
       let models: ModelInfo[] = [];
       let error = '';
+      let warning = false;
       try {
         models = filterConnectivityTestModels(await accountsApi.models(representative.id, signal));
         if (!models.length) error = t('accounts.test_models_empty');
       } catch (reason) {
+        warning = isAccountMaintenanceWarning(reason);
         error = reason instanceof Error ? reason.message : t('accounts.bulk_test_models_error');
       }
       if (signal.aborted) return;
       setGroupModels((previous) => ({
         ...previous,
-        [group.key]: { models, selectedModel: models[0]?.id ?? '', loading: false, error },
+        [group.key]: { models, selectedModel: models[0]?.id ?? '', loading: false, error, warning },
       }));
     });
 
@@ -182,7 +186,7 @@ export function BulkAccountTestModal({
       await Promise.all(accounts.map(async (account) => {
         const state = groupModels[accountTestGroupKey(account)];
         if (!state?.selectedModel) {
-          recordResult(account.id, { success: false, error: state?.error || t('accounts.test_models_empty') });
+          recordResult(account.id, { success: false, warning: state?.warning, error: state?.error || t('accounts.test_models_empty') });
           return;
         }
         const modelId = state.selectedModel;
@@ -315,7 +319,7 @@ export function BulkAccountTestModal({
                   />
                 </div>
                 {state?.error ? (
-                  <div className="text-xs text-danger">{state.error}</div>
+                  <div className={`text-xs ${state.warning ? 'text-warning' : 'text-danger'}`}>{state.error}</div>
                 ) : null}
               </div>
             );

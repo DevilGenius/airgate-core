@@ -6,6 +6,7 @@ import { getPluginPlatformIcon, getPlatformIconVersion, onPlatformIconChange } f
 import { AccountPlatformTypeIcons } from './accounts/AccountPlatformTypeIcons';
 import { accountIdentityDisplay } from './accounts/AccountIdentityCell';
 import { accountsApi } from '../../shared/api/accounts';
+import { isAccountMaintenanceWarning } from '../../shared/api/client';
 import { useClipboard } from '../../shared/hooks/useClipboard';
 import { CommonModal } from '../../shared/components/CommonModal';
 import { useBackgroundTestNotification } from './accounts/useBackgroundTestNotification';
@@ -61,7 +62,7 @@ export function AccountTestModal({
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [loadingModels, setLoadingModels] = useState(false);
-  const [modelError, setModelError] = useState('');
+  const [modelError, setModelError] = useState<Error | null>(null);
 
   const [status, setStatus] = useState<TestStatus>('idle');
   const [outputLines, setOutputLines] = useState<OutputLine[]>([]);
@@ -78,7 +79,7 @@ export function AccountTestModal({
   useEffect(() => {
     if (!accountId) return;
     const controller = new AbortController();
-    setModelError('');
+    setModelError(null);
     accountsApi.models(accountId, controller.signal)
       .then((list) => {
         if (controller.signal.aborted) return;
@@ -87,7 +88,7 @@ export function AccountTestModal({
         if (items.length > 0) setSelectedModel(items[0]!.id);
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted && error instanceof Error) setModelError(error.message);
+        if (!controller.signal.aborted && error instanceof Error) setModelError(error);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoadingModels(false);
@@ -297,7 +298,7 @@ export function AccountTestModal({
                     isDisabled={isRunning || loadingModels || models.length === 0}
                   />
                   {!loadingModels && models.length === 0 && (
-                    <p className="text-xs text-danger" role="alert">{modelError || t('accounts.test_models_empty')}</p>
+                    <p className={`text-xs ${isAccountMaintenanceWarning(modelError) ? 'text-warning' : 'text-danger'}`} role="alert">{modelError?.message || t('accounts.test_models_empty')}</p>
                   )}
                 </div>
 

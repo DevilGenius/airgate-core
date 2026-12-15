@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 
 	"github.com/DevilGenius/airgate-core/internal/infra/accountcache"
@@ -148,43 +149,53 @@ func (s *accountUsageService) fetchUpstreamUsageForAccounts(ctx context.Context,
 			continue
 		}
 
-		allowedIDs := make(map[string]*Account, len(platformAccounts))
-		reqList := make([]accountUsageRequest, 0, len(platformAccounts))
-		for i, item := range platformAccounts {
-			allowedIDs[strconv.Itoa(item.ID)] = &platformAccounts[i]
-			reqList = append(reqList, accountUsageRequest{
-				ID:          item.ID,
-				Credentials: accountMaintenanceCredentials(item),
-			})
-		}
-		for batch := range slices.Chunk(reqList, usageAccountsProbeBatchSize) {
+		for chunk := range slices.Chunk(platformAccounts, usageAccountsProbeBatchSize) {
+			// Only members of this RPC can receive its diagnostics or windows.
+			members := make(map[string]*Account, len(chunk))
+			batch := make([]accountUsageRequest, 0, len(chunk))
+			for i, item := range chunk {
+				members[strconv.Itoa(item.ID)] = &chunk[i]
+				batch = append(batch, accountUsageRequest{ID: item.ID, Credentials: accountMaintenanceCredentials(item)})
+			}
 			body, _ := json.Marshal(batch)
 			startedAt := time.Now()
 			status, _, respBody, err := inst.HandleHTTPRequest(ctx, "POST", "usage/accounts", "", nil, body)
-			if err != nil || status != http.StatusOK {
-				slog.Debug("account_usage_probe_batch_failed",
-					sdk.LogFieldPlatform, platform,
-					"account_count", len(batch),
-					sdk.LogFieldStatus, status,
-					sdk.LogFieldDurationMs, time.Since(startedAt).Milliseconds(),
-					sdk.LogFieldError, err)
+			var result accountUsagePluginResponse
+			var failure *execution.MaintenanceFailure
+			switch {
+			case err != nil:
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return merged, ctx.Err()
+				}
+				failure = execution.MaintenanceFromError(err)
+			case status != http.StatusOK:
+				failure = maintenanceResponse(respBody)
+				if failure == nil {
+					// RPC status is not evidence of an upstream HTTP response.
+					failure = execution.MaintenanceLocal(execution.MaintenanceTransport)
+				}
+			case json.Unmarshal(respBody, &result) != nil:
+				failure = execution.MaintenanceLocal(execution.MaintenanceInvalidResponse)
+			case result.Failure != nil:
+				failure = result.Failure
+			case result.Accounts == nil && len(result.Errors) == 0:
+				failure = execution.MaintenanceLocal(execution.MaintenanceInvalidResponse)
+			}
+			if failure != nil {
+				// A failed RPC is not a per-account verdict. In particular, never
+				// turn a batch-wide 401/429 into N disables or cooldowns.
+				slog.WarnContext(ctx, "account_usage_probe_batch_failed", sdk.LogFieldPlatform, platform,
+					"account_count", len(batch), sdk.LogFieldStatus, status,
+					sdk.LogFieldDurationMs, time.Since(startedAt).Milliseconds(), sdk.LogFieldError, failure.Error())
+				for _, item := range chunk {
+					recordMaintenanceFailure(context.WithoutCancel(ctx), s.monitor, item, "usage_batch", failure, status)
+				}
 				if ctx.Err() != nil {
 					break
 				}
 				continue
 			}
-
-			var result accountUsagePluginResponse
-			if err := json.Unmarshal(respBody, &result); err != nil {
-				slog.Debug("account_usage_probe_batch_parse_failed",
-					sdk.LogFieldPlatform, platform,
-					"account_count", len(batch),
-					sdk.LogFieldDurationMs, time.Since(startedAt).Milliseconds(),
-					sdk.LogFieldError, err)
-				continue
-			}
-
-			s.applyUsageBatch(ctx, allowedIDs, result, merged)
+			s.applyUsageBatch(ctx, members, result, merged)
 		}
 		if ctx.Err() != nil {
 			break
@@ -198,7 +209,12 @@ func (s *accountUsageService) fetchUpstreamUsageForAccounts(ctx context.Context,
 // windows. Apply credential errors last, as they take precedence over recovery.
 func (s *accountUsageService) applyUsageBatch(ctx context.Context, allowed map[string]*Account, batch accountUsagePluginResponse, merged map[string]AccountUsageInfo) {
 	for _, failure := range batch.Errors {
-		if usageErrorStatus(failure.Message) != http.StatusTooManyRequests {
+		if !failure.limited() {
+			// A failed probe may also carry a stale snapshot. Do not refresh
+			// its TTL or clear an active cooldown with those windows.
+			if failure.Failure != nil {
+				delete(batch.Accounts, strconv.Itoa(failure.ID))
+			}
 			continue
 		}
 		if batch.Accounts == nil {
@@ -206,7 +222,7 @@ func (s *accountUsageService) applyUsageBatch(ctx context.Context, allowed map[s
 		}
 		key := strconv.Itoa(failure.ID)
 		info := batch.Accounts[key]
-		info.RateLimited = true
+		failure.applyLimit(&info)
 		batch.Accounts[key] = info
 	}
 	for key, value := range batch.Accounts {
@@ -224,8 +240,8 @@ func (s *accountUsageService) applyUsageBatch(ctx context.Context, allowed map[s
 	}
 	for _, failure := range batch.Errors {
 		item := allowed[strconv.Itoa(failure.ID)]
-		if item != nil && !item.UpstreamIsPool && item.State != "disabled" {
-			s.markAccountUsageError(ctx, item.ID, failure.Message)
+		if item != nil && !failure.limited() {
+			s.observeUsageFailure(ctx, *item, failure)
 		}
 	}
 }
@@ -244,14 +260,11 @@ func usageErrorStatus(message string) int {
 }
 
 func (s *accountUsageService) handleSingleAccountUsageErrors(ctx context.Context, item Account, usageErrors []accountUsageError) {
-	if s.stateWriter == nil || item.UpstreamIsPool || item.State == "disabled" {
-		return
-	}
 	for _, usageErr := range usageErrors {
-		if usageErr.ID != item.ID || usageErr.Message == "" {
+		if usageErr.ID != item.ID || usageErr.limited() || usageErr.Message == "" && usageErr.Failure == nil {
 			continue
 		}
-		s.markAccountUsageError(ctx, item.ID, usageErr.Message)
+		s.observeUsageFailure(ctx, item, usageErr)
 		return
 	}
 }

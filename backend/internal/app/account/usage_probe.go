@@ -22,8 +22,8 @@ type accountUsageRequest struct {
 	Credentials map[string]string `json:"credentials"`
 }
 
-// A probe may succeed without a snapshot (429), or fail with credential
-// diagnostics. Only the status code may be returned to the admin client.
+// A probe may succeed without a snapshot (429). Diagnostics stay private;
+// Core selects the summary and severity returned to the administrator.
 type singleUsageProbe struct {
 	info     AccountUsageInfo
 	failures []accountUsageError
@@ -37,11 +37,18 @@ func (p singleUsageProbe) err(id int) error {
 		if failure.ID != id {
 			continue
 		}
+		if failure.Failure != nil {
+			return maintenanceError(ErrUsageRefresh, failure.Failure)
+		}
 		if status := usageErrorStatus(failure.Message); status != 0 {
 			return fmt.Errorf("%w (HTTP %d)", ErrUsageRefresh, status)
 		}
 	}
-	return ErrUsageRefresh
+	return maintenanceError(ErrUsageRefresh, execution.MaintenanceLocal(execution.MaintenanceNoUsage))
+}
+
+func failedUsageProbe(id int, failure *execution.MaintenanceFailure) singleUsageProbe {
+	return singleUsageProbe{failures: []accountUsageError{{ID: id, Failure: failure}}}
 }
 
 // Concurrent reads share a probe. A batch holding the reservation is not a
@@ -57,13 +64,13 @@ func (s *accountUsageService) probeSingleUsage(ctx context.Context, item Account
 		queryCtx, cancel := context.WithTimeout(context.Background(), usageProbeTimeout)
 		defer cancel()
 		result = s.fetchSingleAccountUsage(queryCtx, item)
+		s.handleSingleAccountUsageErrors(queryCtx, item, result.failures)
 		return result, result.err(item.ID)
 	})
 	if ctx.Err() != nil {
 		return AccountUsageInfo{}, ctx.Err()
 	}
 	result := v.(singleUsageProbe)
-	s.handleSingleAccountUsageErrors(ctx, item, result.failures)
 	if err != nil {
 		return AccountUsageInfo{}, err
 	}
@@ -91,18 +98,21 @@ func (s *accountUsageService) fetchSingleAccountUsage(ctx context.Context, item 
 	req := accountUsageRequest{ID: item.ID, Credentials: accountMaintenanceCredentials(item)}
 	status, headers, body, err := req.probe(ctx, inst)
 	if err != nil {
-		return singleUsageProbe{}
+		return failedUsageProbe(item.ID, execution.MaintenanceFromError(err))
 	}
 	// Fall back only for plugins without the single-account endpoint.
 	switch status {
 	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		if maintenanceResponse(body) != nil {
+			return parseUsageProbeResponse(item.ID, status, headers, body)
+		}
 		batch, err := json.Marshal([]accountUsageRequest{req})
 		if err != nil {
 			return singleUsageProbe{}
 		}
 		status, headers, body, err = inst.HandleHTTPRequest(ctx, http.MethodPost, "usage/accounts", "", nil, batch)
 		if err != nil {
-			return singleUsageProbe{}
+			return failedUsageProbe(item.ID, execution.MaintenanceFromError(err))
 		}
 	}
 	return parseUsageProbeResponse(item.ID, status, headers, body)
@@ -112,6 +122,14 @@ func (s *accountUsageService) fetchSingleAccountUsage(ctx context.Context, item 
 // 429 wins even if its body contains no decodable usage or an error object.
 func parseUsageProbeResponse(id, status int, headers http.Header, body []byte) singleUsageProbe {
 	if status != http.StatusOK && status != http.StatusTooManyRequests {
+		if failure := maintenanceResponse(body); failure != nil {
+			if failure.Failure.Class == execution.RateLimited {
+				var probe singleUsageProbe
+				accountUsageError{Failure: failure}.applyLimit(&probe.info)
+				return probe
+			}
+			return failedUsageProbe(id, failure)
+		}
 		return singleUsageProbe{}
 	}
 	result := decodeSingleUsage(id, body)
@@ -133,10 +151,10 @@ func decodeSingleUsage(id int, body []byte) singleUsageProbe {
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return singleUsageProbe{}
+		return failedUsageProbe(id, execution.MaintenanceLocal(execution.MaintenanceInvalidResponse))
 	}
-	if message := strings.TrimSpace(resp.Error); message != "" {
-		resp.Errors = append(resp.Errors, accountUsageError{ID: id, Message: message})
+	if message := strings.TrimSpace(resp.Error); message != "" || resp.Failure != nil {
+		resp.Errors = append(resp.Errors, accountUsageError{ID: id, Message: message, Failure: resp.Failure})
 	}
 	info := resp.AccountUsageInfo
 	if resp.Accounts != nil {
@@ -146,10 +164,10 @@ func decodeSingleUsage(id int, body []byte) singleUsageProbe {
 		if failure.ID != id {
 			continue
 		}
-		if usageErrorStatus(failure.Message) != http.StatusTooManyRequests {
+		if !failure.limited() {
 			return singleUsageProbe{failures: resp.Errors}
 		}
-		info.RateLimited = true
+		failure.applyLimit(&info)
 	}
 	if info.RateLimited {
 		resp.Errors = nil
@@ -167,12 +185,17 @@ func (s *Service) triggerUsageProbe(ctx context.Context, inst *plugin.PluginInst
 	probeCtx, cancel := context.WithTimeout(ctx, usageProbeTimeout)
 	defer cancel()
 	status, headers, body, err := req.probe(probeCtx, inst)
-	if err != nil || status != http.StatusOK && status != http.StatusTooManyRequests {
-		slog.Debug("account_usage_probe_failed", sdk.LogFieldAccountID, item.ID, sdk.LogFieldStatus, status, sdk.LogFieldError, err)
+	if err != nil {
+		recordMaintenanceFailure(ctx, s.monitor, item, "usage_probe", execution.MaintenanceFromError(err))
 		return
 	}
 	result := parseUsageProbeResponse(item.ID, status, headers, body)
 	if len(result.failures) > 0 {
+		for _, failure := range result.failures {
+			if failure.ID == item.ID && failure.Failure != nil {
+				recordMaintenanceFailure(ctx, s.monitor, item, "usage_probe", failure.Failure)
+			}
+		}
 		slog.Debug("account_usage_probe_reported_errors", sdk.LogFieldAccountID, item.ID, "error_count", len(result.failures))
 	}
 	if result.info.RateLimited {

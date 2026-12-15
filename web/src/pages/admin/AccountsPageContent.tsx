@@ -16,6 +16,7 @@ import { mapWithConcurrency } from '../../shared/utils/mapWithConcurrency';
 import { compareAccountFilterPlatforms } from './accounts/accountFilterOrder';
 import { useToast } from '../../shared/ui';
 import { accountsApi, type AccountListFilter } from '../../shared/api/accounts';
+import { isAccountMaintenanceWarning } from '../../shared/api/client';
 import { pluginsApi } from '../../shared/api/plugins';
 import { subscribeAdminEvents, type AdminServerEvent } from '../../shared/api/adminEvents';
 import { routingApi } from '../../shared/api/routing';
@@ -996,7 +997,7 @@ export default function AccountsPageContent() {
         toast('success', t('accounts.refresh_token_success'));
       }
     },
-    onError: (err: Error) => toast('error', err.message),
+    onError: (err: Error) => toast(isAccountMaintenanceWarning(err) ? 'warning' : 'error', err.message),
   });
 
   const clearRateLimitMarkersMutation = useMutation({

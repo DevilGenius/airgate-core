@@ -1798,10 +1798,10 @@ func TestParseSingleAccountUsagePluginResponse(t *testing.T) {
 		t.Fatalf("direct response: %+v", probe)
 	}
 
-	for _, body := range [][]byte{[]byte(`{bad json`), []byte(`{}`)} {
-		probe = decodeSingleUsage(7, body)
-		if !errors.Is(probe.err(7), ErrUsageRefresh) || len(probe.failures) != 0 || accountUsageInfoHasData(probe.info) {
-			t.Fatalf("invalid/empty body %q parsed as %+v", body, probe)
+	for _, tc := range []struct{ body, want string }{{`{bad json`, "响应格式无效"}, {`{}`, "未获取到有效的上游用量"}} {
+		probe = decodeSingleUsage(7, []byte(tc.body))
+		if err := probe.err(7); !errors.Is(err, ErrUsageRefresh) || !strings.Contains(err.Error(), tc.want) || accountUsageInfoHasData(probe.info) {
+			t.Fatalf("invalid/empty body %q parsed as %+v", tc.body, probe)
 		}
 	}
 }

@@ -8,7 +8,9 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 const (
@@ -32,6 +34,7 @@ type accountUsagePluginCatalog interface {
 }
 
 type accountUsageStateWriter interface {
+	ObserveExecution(context.Context, int, string, string, string, bool, execution.Result)
 	MarkRateLimited(context.Context, int, time.Time, string)
 	ClearRateLimited(context.Context, int)
 	MarkDisabled(context.Context, int, string)
@@ -81,6 +84,7 @@ type accountUsageService struct {
 	repo        accountUsageRepository
 	plugins     accountUsagePluginCatalog
 	stateWriter accountUsageStateWriter
+	monitor     monitoring.Recorder
 	now         func() time.Time
 
 	*accountUsageCache

@@ -168,6 +168,9 @@ func (s *Service) SetMonitorRecorder(recorder monitoring.Recorder) {
 		return
 	}
 	s.monitor = recorder
+	if s.usage != nil {
+		s.usage.monitor = recorder
+	}
 }
 
 // StartTokenRefreshLoop periodically refreshes OAuth tokens and account plan metadata written into credentials.
@@ -1164,8 +1167,12 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 				})
 			}
 			if forwardErr != nil {
-				s.recordConnectivityTestFailure(runCtx, item, modelID, "probe_execution_error", forwardErr)
-				return timing, forwardErr
+				if outcome.Execution.Failure != nil {
+					return timing, s.reportProbeFailure(runCtx, item, modelID, outcome)
+				}
+				issue := maintenanceError(nil, execution.MaintenanceFromError(forwardErr))
+				s.recordConnectivityTestFailure(runCtx, item, modelID, "probe_execution_error", issue)
+				return timing, issue
 			}
 			if outcome.Kind != sdk.OutcomeSuccess {
 				return timing, s.reportProbeFailure(runCtx, item, modelID, outcome)
@@ -1196,12 +1203,8 @@ func (s *Service) reportProbeFailure(ctx context.Context, item Account, modelID 
 		return fmt.Errorf("unexpected probe result: %s", outcome.Execution.Status)
 	}
 	problem := httperrors.ParseProblem(f.HTTPStatus, outcome.Execution.UpstreamErrorBody())
-	err := errors.New(connectivityTestErrorMessage(f, problem))
-	monitorErr := err
-	if problem.Message != "" {
-		monitorErr = errors.New(problem.Message)
-	}
-	s.recordConnectivityTestFailure(ctx, item, modelID, outcome.Kind.String(), monitorErr)
+	err := &MaintenanceError{message: safeDiagnostic(connectivityTestErrorMessage(f, problem)), diagnostic: safeDiagnostic(problem.Message), Warning: maintenanceWarning(f.Class)}
+	s.recordConnectivityTestFailure(ctx, item, modelID, outcome.Kind.String(), err)
 	return err
 }
 
@@ -1323,9 +1326,15 @@ func (s *Service) apiKeyModels(ctx context.Context, item Account) ([]Model, erro
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, ErrUpstreamModels
+		failure := execution.MaintenanceFromError(err)
+		recordMaintenanceFailure(ctx, s.monitor, item, "models", failure)
+		return nil, maintenanceError(ErrUpstreamModels, failure)
 	}
 	if status != http.StatusOK {
+		if failure := maintenanceResponse(payload); failure != nil {
+			recordMaintenanceFailure(ctx, s.monitor, item, "models", failure)
+			return nil, maintenanceError(ErrUpstreamModels, failure)
+		}
 		return nil, fmt.Errorf("%w (HTTP %d)", ErrUpstreamModels, status)
 	}
 	var models []Model
@@ -1478,7 +1487,11 @@ func (s *Service) refreshToken(ctx context.Context, item Account, probeUsage boo
 			sdk.LogFieldAccountID, item.ID,
 			sdk.LogFieldPlatform, item.Platform,
 			sdk.LogFieldError, err)
-		s.recordTokenRefreshFailure(ctx, item, "token_refresh_failed", err, monitoring.SeverityError)
+		severity := monitoring.SeverityError
+		if IsMaintenanceWarning(err) {
+			severity = monitoring.SeverityWarning
+		}
+		s.recordTokenRefreshFailure(ctx, item, "token_refresh_failed", err, severity)
 		return TokenRefreshResult{}, fmt.Errorf("刷新令牌失败: %w", err)
 	}
 
@@ -1544,6 +1557,7 @@ func (s *Service) refreshToken(ctx context.Context, item Account, probeUsage boo
 		}
 	}
 
+	s.resolveAccountMonitorEvents(ctx, item.ID)
 	if probeUsage {
 		// 顺手触发一次用量强制重探测：账号令牌刷新只负责刷订阅信息（plan_type / 过期时间），
 		// 不动用量窗口缓存。用户点"刷新"时如果账号从没探测过，还是看不到 5h/7d 进度条。
@@ -1553,7 +1567,6 @@ func (s *Service) refreshToken(ctx context.Context, item Account, probeUsage boo
 			Proxy:       probeProxy,
 		}))
 	}
-	s.resolveAccountMonitorEvents(ctx, item.ID)
 	email := ""
 	if item.Email != nil {
 		email = *item.Email
@@ -1591,17 +1604,20 @@ func (s *Service) queryTokenRefresh(ctx context.Context, inst *plugin.PluginInst
 
 	statusCode, _, respBody, err := inst.HandleHTTPRequest(ctx, "POST", "accounts/token-refresh", "", nil, reqBody)
 	if err != nil {
-		return tokenRefreshResponse{}, err
+		return tokenRefreshResponse{}, maintenanceError(nil, execution.MaintenanceFromError(err))
 	}
 	if statusCode == http.StatusNotFound || statusCode == http.StatusMethodNotAllowed {
 		return tokenRefreshResponse{}, ErrTokenRefreshUnsupported
 	}
-	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
-		var resp tokenRefreshResponse
-		_ = json.Unmarshal(respBody, &resp)
-		if resp.ErrorCode == "reauth_required" {
-			return tokenRefreshResponse{}, ErrReauthRequired
+	if statusCode >= 400 {
+		if failure := maintenanceResponse(respBody); failure != nil {
+			if failure.Failure.Class == execution.RefreshRequired {
+				return tokenRefreshResponse{}, ErrReauthRequired
+			}
+			return tokenRefreshResponse{}, maintenanceError(nil, failure)
 		}
+	}
+	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
 		return tokenRefreshResponse{}, ErrReauthRequired
 	}
 	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
@@ -1611,7 +1627,7 @@ func (s *Service) queryTokenRefresh(ctx context.Context, inst *plugin.PluginInst
 	var resp tokenRefreshResponse
 	if len(respBody) > 0 {
 		if err := json.Unmarshal(respBody, &resp); err != nil {
-			return tokenRefreshResponse{}, fmt.Errorf("刷新令牌失败: %w", err)
+			return tokenRefreshResponse{}, maintenanceError(nil, execution.MaintenanceLocal(execution.MaintenanceInvalidResponse))
 		}
 	}
 	if resp.ErrorCode == "reauth_required" {
