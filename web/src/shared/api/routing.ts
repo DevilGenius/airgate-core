@@ -18,7 +18,13 @@ export interface RoutingPricing {
   tiering?: unknown;
 }
 
+export type ToolPolicy =
+  | { action: 'strip' | 'deny' }
+  | { action: 'bill'; price: string; cost: string; per: string };
+export type ToolPolicies = Record<string, ToolPolicy>;
+
 export interface RoutingModel {
+  tool_costs?: Record<string, string>;
   key: string;
   display_name?: string;
   description?: string;
@@ -31,6 +37,7 @@ export interface RoutingModel {
 }
 
 export interface RoutingRoute {
+  tool_costs?: Record<string, string>;
   id?: string;
   disabled?: boolean;
   model: string;
@@ -50,6 +57,7 @@ export interface RouteLayer {
   routes: RoutingRoute[];
 }
 export interface RoutingRequest {
+  tool_policies?: ToolPolicies;
   key: string;
   /** Reference a registered price or define a private sale card, never both. */
   price_model?: string;
@@ -109,6 +117,7 @@ export interface RoutingBindingChange {
   action: 'bind' | 'unbind';
 }
 export interface RoutingCatalog {
+  tool_policies?: ToolPolicies;
   bundle_id?: number;
   models: RoutingModel[];
   requests: RoutingRequest[];

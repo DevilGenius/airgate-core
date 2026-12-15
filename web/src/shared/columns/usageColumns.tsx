@@ -14,6 +14,7 @@ import {
   subscribeUsageModelMetaChange,
 } from '../../app/plugin-frontend-registry';
 import type { UsageLogResp, CustomerUsageLogResp } from '../types';
+import { meteredTools, toolLabel } from '../toolPolicies';
 import { USAGE_TOKEN_COLORS } from '../constants';
 import { CostValue } from '../components/CostValue';
 import { TimeCell } from '../components/TimeCell';
@@ -610,7 +611,7 @@ function usageMetadataNumber(metadata: Record<string, string>, keys: string[]): 
 interface MetricDisplay {
   key: string;
   label: string;
-  kind: 'token' | 'image';
+  kind: 'token' | 'image' | 'tool';
   unit: string;
   value: number;
 }
@@ -704,6 +705,11 @@ function rowMetrics(row: UsageRow): MetricDisplay[] {
     { key: 'cached_input_tokens', label: '缓存读取 Token', kind: 'token', unit: 'token', value: row.cached_input_tokens },
     { key: 'cache_creation_tokens', label: '缓存创建 Token', kind: 'token', unit: 'token', value: cacheCreation },
   ];
+  for (const tool of meteredTools) {
+    if (tool === 'image_generation') continue;
+    const value = usageMetadataNumber(row.usage_metadata ?? {}, [`tool.${tool}.count`]);
+    if (value > 0) metrics.push({ key: tool, label: toolLabel[tool] ?? tool, kind: 'tool', unit: '次', value });
+  }
   const imageCount = usageMetadataNumber(row.usage_metadata ?? {}, ['openai.image.count']);
   if (imageCount > 0) {
     metrics.push({ key: 'images', label: '图片数量', kind: 'image', unit: 'image', value: imageCount });
@@ -780,6 +786,10 @@ function userVisibleCost(row: UsageRow) {
   return 'cost' in row ? row.cost : row.billed_cost;
 }
 
+function hasToolUsage(row: UsageRow) {
+  return meteredTools.some((name) => Number(row.usage_metadata?.[`tool.${name}.count`]) > 0);
+}
+
 function FallbackCostDetail({ row, t, adminView }: { row: UsageRow; t: TFunction; adminView: boolean }) {
   const cost = userVisibleCost(row);
   const effectiveRate = Number.isFinite(row.effective_rate) ? row.effective_rate : undefined;
@@ -796,6 +806,12 @@ function FallbackCostDetail({ row, t, adminView }: { row: UsageRow; t: TFunction
         <TooltipRow label={t('usage.cache_creation_cost', '缓存创建成本')} value={`$${row.cache_creation_cost.toFixed(6)}`} />
       )}
       <TooltipRow label={t('usage.output_cost')} value={`$${row.output_cost.toFixed(6)}`} />
+      {meteredTools.map((name) => {
+        const count = Number(row.usage_metadata?.[`tool.${name}.count`]);
+        const amount = Number(row.usage_metadata?.[`tool.${name}.base_cost`]);
+        return count > 0 && Number.isFinite(amount) ? <TooltipRow key={name}
+          label={`${toolLabel[name]} × ${count}`} value={`$${amount.toFixed(6)}`} /> : null;
+      })}
       {row.input_price > 0 && (
         <TooltipRow label={t('usage.input_unit_price')} value={`$${row.input_price.toFixed(4)} / 1M Token`} />
       )}
@@ -862,7 +878,7 @@ function buildResellerCostColumn(t: TFunction, adminView: boolean): UsageColumnC
       const pending = pendingSettlement(raw, t);
       if (pending) return pending;
       const row = raw as UsageLogResp;
-      const PluginUsageCostDetail = getPluginUsageCostDetail(row.platform);
+      const PluginUsageCostDetail = !hasToolUsage(row) && getPluginUsageCostDetail(row.platform);
       return (
         <RichTooltip
           placement="right"
@@ -899,7 +915,7 @@ function buildCustomerCostColumn(t: TFunction): UsageColumnConfig<UsageRow> {
       const pending = pendingSettlement(raw, t);
       if (pending) return pending;
       const cost = userVisibleCost(raw);
-      const PluginUsageCostDetail = getPluginUsageCostDetail(raw.platform);
+      const PluginUsageCostDetail = !hasToolUsage(raw) && getPluginUsageCostDetail(raw.platform);
       return (
         <RichTooltip
           placement="right"
@@ -1098,7 +1114,7 @@ export function useUsageColumns(opts?: { customerScope?: boolean; adminView?: bo
       title: t('usage.metrics', '计量'),
       width: '220px',
       render: (row) => {
-        const PluginUsageMetricDetail = getPluginUsageMetricDetail(row.platform);
+        const PluginUsageMetricDetail = !hasToolUsage(row) && getPluginUsageMetricDetail(row.platform);
         const metrics = rowMetrics(row);
         const inputTokens = row.input_tokens;
         const outputTokens = row.output_tokens;

@@ -194,7 +194,11 @@ func materialize(ctx context.Context, tx *sql.Tx, id, draftVersion int64) error 
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO public.routing_models(bundle_id,model_key,display_name,description,enabled,profile,context_window,max_output_tokens,capabilities,currency,meter_scheme,meter_scheme_version,rates,tiering) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14::jsonb)`, id, m.Key, m.DisplayName, m.Description, m.Enabled, string(profile), m.ContextWindow, m.MaxOutputTokens, string(m.Capabilities), m.Pricing.Currency, m.Pricing.Scheme, m.Pricing.Version, string(rates), tiering)
+		toolCosts, err := json.Marshal(m.ToolCosts)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO public.routing_models(bundle_id,model_key,display_name,description,enabled,profile,context_window,max_output_tokens,capabilities,currency,meter_scheme,meter_scheme_version,rates,tiering,tool_costs) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb)`, id, m.Key, m.DisplayName, m.Description, m.Enabled, string(profile), m.ContextWindow, m.MaxOutputTokens, string(m.Capabilities), m.Pricing.Currency, m.Pricing.Scheme, m.Pricing.Version, string(rates), tiering, string(toolCosts))
 		if err != nil {
 			return fmt.Errorf("models.%s: %w", m.Key, err)
 		}
@@ -207,7 +211,11 @@ func materialize(ctx context.Context, tx *sql.Tx, id, draftVersion int64) error 
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_source($1,$2::jsonb,$3::jsonb,$4::jsonb)`, id, string(requests), string(contracts), string(c.PolicySnapshot)); err != nil {
+	tools, err := json.Marshal(c.ToolPolicies)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_source($1,$2::jsonb,$3::jsonb,$4::jsonb,$5::jsonb)`, id, string(requests), string(contracts), string(c.PolicySnapshot), string(tools)); err != nil {
 		return err
 	}
 	return nil
@@ -245,6 +253,6 @@ const sourceQuery = `SELECT ` + catalogJSON + ` FROM public.routing_bundles b WH
 
 const catalogJSON = `jsonb_build_object(
  'bundle_id',b.id,
- 'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'profile',profile,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'pricing',jsonb_build_object('currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering)) ORDER BY model_key) FROM public.routing_models WHERE bundle_id=b.id),'[]'::jsonb),
- 'requests',b.request_models,'contracts',b.capability_contracts,'policy_snapshot',b.policy_snapshot
+ 'models',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',model_key,'display_name',display_name,'description',description,'enabled',enabled,'profile',profile,'context_window',context_window,'max_output_tokens',max_output_tokens,'capabilities',capabilities,'tool_costs',tool_costs,'pricing',jsonb_build_object('currency',currency,'meter_scheme',meter_scheme,'meter_scheme_version',meter_scheme_version,'rates',rates,'tiering',tiering)) ORDER BY model_key) FROM public.routing_models WHERE bundle_id=b.id),'[]'::jsonb),
+ 'requests',b.request_models,'contracts',b.capability_contracts,'policy_snapshot',b.policy_snapshot,'tool_policies',b.tool_policies
 )`

@@ -580,8 +580,11 @@ func TestPrepareConnectivityTestRunsGatewayOutcomes(t *testing.T) {
 			if json.Unmarshal(req.Input.Native.Body, &body) != nil || body.Model != "gpt-test" || !body.Stream || body.Input != "hi" || req.Protocol != "responses" || req.Account.ID != "11" || req.Model != "gpt-test" {
 				t.Error("unexpected probe request")
 			}
-			err := sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: []byte("streamed")}})
-			return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Timing: execution.Timing{FirstEventMs: 125}, Usage: &metering.Measurement{Scheme: generation.ChatTokens, Version: 1}}, err
+			result := execution.Result{Status: execution.Completed, Evidence: execution.Executed, Timing: execution.Timing{FirstEventMs: 125}, Usage: &metering.Measurement{Scheme: generation.ChatTokens, Version: 1}}
+			if err := sink.Checkpoint(ctx, result.Snapshot(true)); err != nil {
+				return result, err
+			}
+			return result, sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: []byte("streamed")}})
 		},
 	})
 	defer runtime.cleanup()

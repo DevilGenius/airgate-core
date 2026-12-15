@@ -65,7 +65,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const [dsl, setDSL] = useState(false);
   const [groupList, setGroupList] = useState<RoutingGroupList>();
   const selection = useCatalogSelection(document.catalog);
-  const collection = dsl ? null : view === 'layers' ? 'requests' : view;
+  const collection = dsl || view === 'tools' ? null : view === 'layers' ? 'requests' : view;
   const showSelector = selection.pickerOpen && collection !== null && document.catalog[collection].length > 0;
   const [workspaceID, setWorkspaceID] = useState(0);
   const [busy, setBusy] = useState(true);

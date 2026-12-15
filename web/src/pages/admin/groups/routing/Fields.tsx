@@ -263,10 +263,10 @@ export function SuggestedInput({ value, onChange, options, disabled, placeholder
   );
 }
 
-export function Collapsible({ title, children }: { title: string; children: ReactNode }) {
+export function Collapsible({ title, children, collapsed = false }: { title: string; children: ReactNode; collapsed?: boolean }) {
   const id = useId();
   return (
-    <Accordion hideSeparator defaultExpandedKeys={[id]}>
+    <Accordion hideSeparator defaultExpandedKeys={collapsed ? [] : [id]}>
       <Accordion.Item id={id} className={styles.details}>
         <Accordion.Heading>
           <Accordion.Trigger className={styles.detailsTrigger}>{title}<Accordion.Indicator /></Accordion.Trigger>

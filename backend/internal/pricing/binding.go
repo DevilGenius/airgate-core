@@ -3,6 +3,7 @@ package pricing
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strconv"
 
@@ -110,8 +111,9 @@ func (m *meter) check(price *Plan) error {
 // Binding connects both independent price cards to the physical meter. Bind
 // every enabled target first, including targets not yet exposed by a request.
 type Binding struct {
-	source         *meter
-	actual, charge *Plan
+	source               *meter
+	actual, charge       *Plan
+	saleTools, costTools map[string]*big.Rat
 }
 
 func BindCost(schema metering.Scheme, actual *Plan) (Binding, error) {
@@ -148,14 +150,14 @@ func (b Binding) Calculate(usage metering.Measurement) (charge, actual Cost, err
 	if err := b.source.validate(usage); err != nil {
 		return Cost{}, Cost{}, err
 	}
-	charge, err = b.charge.calculate(b.source, usage)
+	charge, err = b.charge.calculate(b.source, usage, b.saleTools)
 	if err != nil {
 		return Cost{}, Cost{}, err
 	}
-	if b.actual == b.charge {
+	if b.actual == b.charge && len(b.saleTools) == 0 {
 		return charge, charge, nil
 	}
-	actual, err = b.actual.calculate(b.source, usage)
+	actual, err = b.actual.calculate(b.source, usage, b.costTools)
 	if err != nil {
 		return Cost{}, Cost{}, err
 	}

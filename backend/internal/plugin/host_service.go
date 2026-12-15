@@ -1066,6 +1066,9 @@ func hostForwardHeaders(req hostForwardRequest, route routing.Candidate) http.He
 		headers.Set("X-Airgate-Service-Tier", route.GroupServiceTier)
 	}
 	for operation, enabled := range route.GroupOperationPolicies {
+		if operation != "images.generate" && operation != "images.edit" {
+			continue
+		}
 		headers.Set("X-Airgate-Operation-"+canonicalHeaderToken(operation), strconv.FormatBool(enabled))
 	}
 	setPluginHeaders(headers, route.GroupPluginSettings)

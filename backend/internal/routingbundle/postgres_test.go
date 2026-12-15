@@ -373,6 +373,10 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	}
 	catalog.Requests[0].Layers[0].Routes[0].Key = "replacement"
 	catalog.Requests[0].Layers[0].Routes[0].UpstreamModel = "new-upstream"
+	catalog.ToolPolicies = map[string]rb.ToolPolicy{"web_search": {Action: "bill", Price: "10", Cost: "5", Per: "1000"}}
+	catalog.Models[0].ToolCosts = map[string]string{"web_search": "0.002"}
+	catalog.Requests[0].ToolPolicies = map[string]rb.ToolPolicy{"file_search": {Action: "deny"}}
+	catalog.Requests[0].Layers[0].Routes[0].ToolCosts = map[string]string{"web_search": "0.001"}
 	privatePrice := rb.PublicationFixture().Models[0].Pricing
 	privatePrice.Rates[0].Amount = "7"
 	catalog.Requests[0].Pricing = &privatePrice
@@ -487,6 +491,9 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	}
 	if shot, err := pub.Runtime.CaptureGroup(1, id); err != nil || shot != first {
 		t.Fatal("unchanged replacement swapped the snapshot", err)
+	}
+	if current.ToolPolicies["web_search"].Price != "10" || current.Models[0].ToolCosts["web_search"] != "0.002" || current.Requests[0].ToolPolicies["file_search"].Action != "deny" || current.Requests[0].Layers[0].Routes[0].ToolCosts["web_search"] != "0.001" {
+		t.Fatal("published tool policies or cost overrides lost")
 	}
 	if current.Requests[0].Pricing == nil || current.Requests[0].Pricing.Rates[0].Amount != "7" || current.Requests[1].PriceModel != "a" {
 		t.Fatal("published request pricing not preserved", current.Requests)

@@ -60,6 +60,22 @@ async function selectOption(user: ReturnType<typeof userEvent.setup>, trigger: H
 }
 
 describe('routing editor steps', () => {
+  it('edits tool actions and decimal prices independently from token cards', async () => {
+    const user = userEvent.setup();
+    const input = await openJSON();
+    fireEvent.change(input, { target: { value: formatRouting(emptyCatalog()) } });
+    fireEvent.click(step('工具策略'));
+    await selectOption(user, screen.getByRole('button', { name: /联网搜索处理策略$/ }), '计费');
+    fireEvent.change(screen.getByRole('textbox', { name: '联网搜索售价' }), { target: { value: '10' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '联网搜索默认成本' }), { target: { value: '0' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '每多少次' }), { target: { value: '1000' } });
+    await selectOption(user, screen.getByRole('button', { name: /图片生成处理策略$/ }), '拒绝请求');
+    fireEvent.click(screen.getByRole('button', { name: 'DSL' }));
+    const dsl = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Bundle DSL（JSON）' });
+    expect(JSON.parse(dsl.value).tool_policies).toEqual({
+      web_search: { action: 'bill', price: '10', cost: '0', per: '1000' }, image_generation: { action: 'deny' },
+    });
+  });
   it('marks a failed publication red, keeps it editable and clears the error on recovery', async () => {
     const item = publishedConfig(22, 'Mapped');
     vi.mocked(routingApi.bundles)
@@ -710,8 +726,8 @@ describe('routing editor steps', () => {
     expect(await within(sidebar).findByRole('button', { name: /First draft.*#31/, pressed: true })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '配置名称' })).toHaveValue('First draft');
     const steps = within(screen.getByRole('navigation', { name: '编写步骤' })).getAllByRole('button');
-    expect(steps).toHaveLength(4);
-    ['请求模型', '线路编排', '模型路由接口', '实际模型'].forEach((label, index) => {
+    expect(steps).toHaveLength(5);
+    ['请求模型', '线路编排', '模型路由接口', '实际模型', '工具策略'].forEach((label, index) => {
       expect(steps[index]).toHaveAccessibleName(`第 ${index + 1} 步：${label}`);
     });
     expect(steps[0]).toHaveAttribute('aria-current', 'step');

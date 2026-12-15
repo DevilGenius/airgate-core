@@ -55,6 +55,17 @@ describe('Group configuration boundaries', () => {
     expect(payload.plugin_settings.openai.existing_setting).toBe('keep');
   });
 
+  it('saves group restrictions without enabling tools or changing Images API', () => {
+    const onSubmit = mount();
+    fireEvent.click(screen.getByText(/groups.tool_policies ·/));
+    fireEvent.change(screen.getByLabelText('web_search'), { target: { value: 'deny' } });
+    fireEvent.change(screen.getByLabelText('image_generation'), { target: { value: 'strip' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      operation_policies: { 'tools.strip.image_generation': true, 'tools.deny.web_search': true },
+    }));
+  });
+
   it('keeps image permissions independent of transport settings', () => {
     const onSubmit = mount();
     fireEvent.click(screen.getByText('groups.openai_images_api'));

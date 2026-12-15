@@ -95,8 +95,15 @@ func (s *usageSummary) observe(m *metering.Measurement) {
 			addMetadata("openai.image.input_text_tokens", item.Attributes["input_text_tokens"])
 			addMetadata("openai.image.input_image_tokens", item.Attributes[metering.InputImageTokens])
 		case "openai.api.tokens":
-			addMetadata("openai.image.count", item.Attributes[metering.OutputImages])
+			addMetadata("openai.image.count", item.Dimensions[metering.OutputImages])
 			addMetadata("openai.image.input_image_tokens", item.Attributes[metering.InputImageTokens])
+		}
+		if m.Scheme == "openai.api.tokens" || m.Scheme == "claude.messages.tokens" {
+			for d, raw := range item.Dimensions {
+				if name, ok := metering.ToolForDimension(d); ok {
+					addMetadata("tool."+name+".count", raw)
+				}
+			}
 		}
 		if size := item.Attributes["image_size"]; size != "" {
 			r.UsageMetadata["openai.image.size"] = size
@@ -158,6 +165,15 @@ func (s *usageSummary) priced(base *big.Rat, debit, billed string) (billing.Rout
 			return cost, price
 		}
 		return 0, 0
+	}
+	for d, amount := range s.dimensionCosts {
+		if name, ok := metering.ToolForDimension(d); ok && r.UsageMetadata["tool."+name+".count"] != "" {
+			value, err := billing.LedgerAmount(amount)
+			if err != nil {
+				return billing.RoutingAmounts{}, err
+			}
+			r.UsageMetadata["tool."+name+".base_cost"] = value
+		}
 	}
 	r.InputCost, r.InputPrice = component("input", r.InputTokens)
 	r.OutputCost, r.OutputPrice = component("output", r.OutputTokens)

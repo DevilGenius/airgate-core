@@ -207,6 +207,11 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		}
 		return card, nil
 	}
+	toolDefaults, err := compileTools(catalog.ToolPolicies, nil)
+	if err != nil {
+		return nil, fmt.Errorf("tool_policies: %w", err)
+	}
+	toolCosts := map[string]map[string]pricing.ToolRate{}
 	models := map[string]Model{}
 	prices := map[string]*priceCard{}
 	contracts := map[string]Contract{}
@@ -217,6 +222,10 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 		plan, err := price("model:"+model.Key, model.Pricing)
 		if err != nil {
 			return nil, fmt.Errorf("models.%s.pricing: %w", model.Key, err)
+		}
+		toolCosts[model.Key], err = compileToolCosts(model.ToolCosts)
+		if err != nil {
+			return nil, fmt.Errorf("models.%s.tool_costs: %w", model.Key, err)
 		}
 		models[model.Key] = model
 		prices[model.Key] = plan
@@ -270,6 +279,13 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 			return nil, fmt.Errorf("requests.%s: %w", request.Key, err)
 		}
 		plan := Plan{chargePriceKey: charge.key, saleMeters: map[protocol.ID]string{}, BundleID: catalog.ID, RequestedModel: request.Key, Policy: policy, MinEffort: contract.MinEffort}
+		plan.tools = toolDefaults
+		if len(request.ToolPolicies) > 0 {
+			plan.tools, err = compileTools(catalog.ToolPolicies, request.ToolPolicies)
+			if err != nil {
+				return nil, fmt.Errorf("requests.%s.tool_policies: %w", request.Key, err)
+			}
+		}
 		for id, card := range sales {
 			plan.saleMeters[id] = card.MeterID()
 		}
@@ -302,6 +318,10 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 						return nil, fmt.Errorf("%s.actual_pricing: %w", location, err)
 					}
 				}
+				routeCosts, err := compileToolCosts(route.ToolCosts)
+				if err != nil {
+					return nil, fmt.Errorf("%s.tool_costs: %w", location, err)
+				}
 				if route.Disabled {
 					continue
 				}
@@ -325,6 +345,10 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				bound, err := pricing.BindCost(schema, cost)
 				if err != nil {
 					return nil, fmt.Errorf("%s: cost %s: %w", location, cost.Key(), err)
+				}
+				bound, err = plan.tools.bind(bound, profile, schema, toolCosts[model.Key], routeCosts)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", location, err)
 				}
 				ceiling := effortCeiling(model.Profile.MaxEffort, route.MaxEffort)
 				binding := Binding{RouteID: route.Key, Pool: route.Pool, Layer: index, LayerAttempts: layer.MaxAttempts,

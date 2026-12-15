@@ -29,6 +29,10 @@ $$;
 UPDATE public.groups
 SET plugin_settings = plugin_settings #- '{openai,basispoints}'
 WHERE plugin_settings #> '{openai,basispoints}' IS NOT NULL;
+-- Tool authorization belongs to the published policy and explicit group
+-- restrictions. Do not turn the retired boolean into a pricing rule.
+UPDATE public.groups SET operation_policies = operation_policies - 'responses.image_generation'
+WHERE operation_policies ? 'responses.image_generation';
 -- Routing objects share public with the existing application tables.
 
 
@@ -55,6 +59,7 @@ CREATE TABLE public.routing_bundles (
     request_models jsonb,
     capability_contracts jsonb,
     policy_snapshot jsonb,
+    tool_policies jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(tool_policies) = 'object'),
     created_by text NOT NULL,
     updated_by text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -95,6 +100,7 @@ CREATE TABLE public.routing_models (
     -- Decimal strings, units, tiers and duplicate rate keys are compiler-validated.
     rates jsonb NOT NULL CHECK (CASE WHEN jsonb_typeof(rates) = 'array'
                                     THEN jsonb_array_length(rates) > 0 ELSE false END),
+    tool_costs jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(tool_costs) = 'object'),
     tiering jsonb CHECK (tiering IS NULL OR jsonb_typeof(tiering) = 'object'),
     PRIMARY KEY (bundle_id, model_key),
     CHECK (model_key <> '' AND model_key = btrim(model_key) AND model_key = lower(model_key) AND length(model_key) <= 256)
@@ -177,7 +183,7 @@ CREATE TRIGGER routing_credential_notice AFTER UPDATE OF credentials, model_poli
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
 CREATE TRIGGER routing_group_access_notice AFTER INSERT OR UPDATE OR DELETE ON public.user_allowed_groups
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
-CREATE TRIGGER routing_group_policy_notice AFTER UPDATE OF is_exclusive, priority ON public.groups
+CREATE TRIGGER routing_group_policy_notice AFTER UPDATE OF is_exclusive, priority, operation_policies ON public.groups
     FOR EACH STATEMENT EXECUTE FUNCTION public.routing_signal_change();
 
 -- The same parent lock serializes child writes and sealing.
@@ -292,10 +298,10 @@ BEGIN
         compiled_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = p_bundle_id;
 END;
 $$;
-CREATE FUNCTION public.routing_store_source(p_bundle_id bigint,p_requests jsonb,p_contracts jsonb,p_policy jsonb)
+CREATE FUNCTION public.routing_store_source(p_bundle_id bigint,p_requests jsonb,p_contracts jsonb,p_policy jsonb,p_tools jsonb)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
- UPDATE public.routing_bundles SET request_models=p_requests,capability_contracts=p_contracts,policy_snapshot=p_policy WHERE id=p_bundle_id AND state='draft' AND deleted_at IS NULL;
+ UPDATE public.routing_bundles SET request_models=p_requests,capability_contracts=p_contracts,policy_snapshot=p_policy,tool_policies=p_tools WHERE id=p_bundle_id AND state='draft' AND deleted_at IS NULL;
  IF NOT FOUND THEN RAISE EXCEPTION 'editable draft not found' USING ERRCODE='55000'; END IF;
 END;
 $$;
@@ -479,7 +485,7 @@ REVOKE ALL ON FUNCTION public.routing_check_committed_draft(),
     public.routing_delete_bundle(bigint, text),
     public.routing_lock_draft(bigint, bigint),
     public.routing_store_artifact(bigint, text, text, text, jsonb, jsonb),
-    public.routing_store_source(bigint,jsonb,jsonb,jsonb),
+    public.routing_store_source(bigint,jsonb,jsonb,jsonb,jsonb),
     public.routing_stage_replacement(bigint,bigint,jsonb,text,text),
     public.routing_publish_bundle(bigint, uuid, bigint), public.routing_bind_group(bigint, bigint, bigint, text) FROM PUBLIC;
 COMMENT ON TABLE public.routing_models IS 'A model owns its price: currency, meter scheme, rates and tiering are non-null columns of the same row.';

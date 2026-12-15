@@ -9,6 +9,29 @@ import (
 	"github.com/DevilGenius/airgate-sdk/metering"
 )
 
+func TestToolUsageLogReportsOnlyAdditiveToolFees(t *testing.T) {
+	s := newUsageSummary(billing.RequestRecord{RequestID: "tools"}, UsageContext{}, time.Time{})
+	for range 2 {
+		s.observe(&metering.Measurement{Scheme: "openai.api.tokens", Version: 1, Complete: true,
+			Items: []metering.Item{{Dimensions: map[string]string{"input": "10", metering.OutputImages: "1", metering.SearchRequests: "2"}}},
+		})
+		s.addCost(recordedCost{DimensionCosts: map[string]string{"input": "1/100", metering.OutputImages: "1/20", metering.SearchRequests: "1/50"}}, new(big.Rat))
+	}
+	if _, err := s.priced(big.NewRat(16, 100), "0.16", "0.16"); err != nil {
+		t.Fatal(err)
+	}
+	md := s.record.UsageMetadata
+	if md["openai.image.count"] != "2" || md["tool.image_generation.count"] != "2" || md["tool.web_search.count"] != "4" || s.record.InputCost != 0.02 || s.record.TotalCost != 0.16 {
+		t.Fatal(s.record)
+	}
+	for name, want := range map[string]string{"web_search": "1/25", "image_generation": "1/10"} {
+		got, ok := new(big.Rat).SetString(md["tool."+name+".base_cost"])
+		if !ok || got.RatString() != want {
+			t.Fatal(md)
+		}
+	}
+}
+
 func TestImageUsageLogCountsObservationsWithoutTokenPrices(t *testing.T) {
 	s := newUsageSummary(billing.RequestRecord{RequestID: "edit"}, UsageContext{}, time.Time{})
 	s.observe(&metering.Measurement{Scheme: "openai.images.outputs", Version: 1, Complete: true,

@@ -22,30 +22,32 @@ type Price struct {
 }
 
 type Model struct {
-	DisplayName     string         `json:"display_name,omitempty"`
-	Description     string         `json:"description,omitempty"`
-	ContextWindow   *int64         `json:"context_window,omitzero"`
-	MaxOutputTokens *int64         `json:"max_output_tokens,omitzero"`
-	Capabilities    jsontext.Value `json:"capabilities,omitzero"`
-	Key             string         `json:"key"`
-	Enabled         bool           `json:"enabled"`
-	Profile         ModelProfile   `json:"profile"`
-	Pricing         Price          `json:"pricing"`
+	ToolCosts       map[string]string `json:"tool_costs,omitempty"`
+	DisplayName     string            `json:"display_name,omitempty"`
+	Description     string            `json:"description,omitempty"`
+	ContextWindow   *int64            `json:"context_window,omitzero"`
+	MaxOutputTokens *int64            `json:"max_output_tokens,omitzero"`
+	Capabilities    jsontext.Value    `json:"capabilities,omitzero"`
+	Key             string            `json:"key"`
+	Enabled         bool              `json:"enabled"`
+	Profile         ModelProfile      `json:"profile"`
+	Pricing         Price             `json:"pricing"`
 }
 
 // Route is local to one request. IDs are unique within the request and are
 // independent of the layer position, including after edits and reordering.
 type Route struct {
-	Key                 string         `json:"id,omitempty"`
-	Pool                string         `json:"pool"`
-	Disabled            bool           `json:"disabled,omitzero"`
-	Model               string         `json:"model"`
-	Platform            string         `json:"platform"`
-	ExecutionTemplate   string         `json:"execution_template"`
-	CapabilityOverrides jsontext.Value `json:"capability_overrides,omitzero"`
-	UpstreamModel       string         `json:"upstream_model,omitempty"`
-	Protocol            protocol.ID    `json:"protocol,omitempty"`
-	MaxEffort           string         `json:"max_effort,omitempty"`
+	ToolCosts           map[string]string `json:"tool_costs,omitempty"`
+	Key                 string            `json:"id,omitempty"`
+	Pool                string            `json:"pool"`
+	Disabled            bool              `json:"disabled,omitzero"`
+	Model               string            `json:"model"`
+	Platform            string            `json:"platform"`
+	ExecutionTemplate   string            `json:"execution_template"`
+	CapabilityOverrides jsontext.Value    `json:"capability_overrides,omitzero"`
+	UpstreamModel       string            `json:"upstream_model,omitempty"`
+	Protocol            protocol.ID       `json:"protocol,omitempty"`
+	MaxEffort           string            `json:"max_effort,omitempty"`
 	// ActualPricing optionally overrides the actual cost of this execution
 	// route. Nil means the route is priced by the model it executes.
 	ActualPricing *Price `json:"actual_pricing,omitzero"`
@@ -53,11 +55,12 @@ type Route struct {
 
 // Catalog is one independently publishable bundle. Groups are external bindings.
 type Catalog struct {
-	ID             int64          `json:"bundle_id"`
-	Models         []Model        `json:"models"`
-	Requests       []RequestModel `json:"requests"`
-	Contracts      []Contract     `json:"contracts"`
-	PolicySnapshot jsontext.Value `json:"policy_snapshot,omitzero"`
+	ToolPolicies   map[string]ToolPolicy `json:"tool_policies,omitempty"`
+	ID             int64                 `json:"bundle_id"`
+	Models         []Model               `json:"models"`
+	Requests       []RequestModel        `json:"requests"`
+	Contracts      []Contract            `json:"contracts"`
+	PolicySnapshot jsontext.Value        `json:"policy_snapshot,omitzero"`
 }
 type ModelProfile struct {
 	Series    string   `json:"series,omitempty"`
@@ -75,7 +78,8 @@ type Contract struct {
 	CognitionPassed bool     `json:"cognition_passed,omitzero"`
 }
 type RequestModel struct {
-	Key string `json:"key"`
+	ToolPolicies map[string]ToolPolicy `json:"tool_policies,omitempty"`
+	Key          string                `json:"key"`
 	// Omit both to reference the model named by Key. Neither routing order
 	// nor the execution result participates in resolving the sale price.
 	PriceModel string       `json:"price_model,omitempty"`
@@ -148,6 +152,7 @@ func cloneProfile(p ExecutionProfile) ExecutionProfile {
 func (b Binding) ExecutionProfile() ExecutionProfile { return cloneProfile(b.profile) }
 
 type Plan struct {
+	tools          toolRules
 	cursor         layerCursor
 	RuntimeDigest  string
 	chargePriceKey string

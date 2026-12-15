@@ -38,6 +38,12 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 			r.Features = append(r.Features, feature)
 		}
 	}
+	if raw := fields["mcp_servers"]; len(raw) > 0 && raw.Kind() != 'n' {
+		add("mcp")
+	}
+	if raw := fields["web_search_options"]; len(raw) > 0 && raw.Kind() != 'n' {
+		add("search")
+	}
 	if raw := fields["tool_choice"]; len(raw) > 0 && !bytes.HasPrefix(bytes.TrimSpace(raw), []byte(`"`)) {
 		var choice struct {
 			toolDeclaration

@@ -3,6 +3,7 @@ import { Button } from '@heroui/react';
 import { ArrowRight, ArrowUpRight, Plus } from 'lucide-react';
 import type { RoutingRequest } from '../../../../shared/api/routing';
 import { priceModel, pricingForKey, uniqueKey } from '../routingEditor';
+import { ToolPolicyPanel } from './ToolPolicyPanel';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogSection, requestSummary, type CatalogPanelProps } from './CatalogSection';
 import { Field, KeyField, PriceFields, Select, replaceAt } from './Fields';
@@ -94,6 +95,8 @@ export function RequestsPanel({ catalog, picker, modelOrder, onChange, disabled,
             {priceIndex >= 0 && <Button size="sm" variant="secondary" onPress={() => onOpenModels(priceIndex)}>编辑模型价 <ArrowUpRight aria-hidden="true" size={14} /></Button>}
           </div>}
         </section>
+        <ToolPolicyPanel request value={request.tool_policies} defaults={catalog.tool_policies} disabled={disabled}
+          onChange={(tool_policies) => update({ tool_policies })} />
         {request.pricing && <PriceFields label="请求售价" modelKey={request.key} pricing={request.pricing} disabled={disabled} onChange={(pricing) => update({ pricing })} />}
       </>}
     </CatalogSection>

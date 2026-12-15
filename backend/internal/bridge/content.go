@@ -20,10 +20,10 @@ type toolDeclaration struct {
 
 func inspectTools(tools []toolDeclaration, add func(string)) {
 	for _, t := range tools {
-		switch strings.TrimSpace(t.Type) {
-		case "image_generation":
-			add("image_generation")
-		case "web_search", "web_search_preview", "web_search_preview_2025_03_11", "web_search_2025_08_26":
+		switch kind := canonicalTool(t.Type); kind {
+		case "image_generation", "file_search", "code_interpreter", "web_fetch", "mcp":
+			add(kind)
+		case "web_search":
 			add("search")
 		}
 		inspectTools(t.Tools, add)

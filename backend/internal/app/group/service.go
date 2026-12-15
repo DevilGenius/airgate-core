@@ -3,7 +3,10 @@ package group
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 
 	"github.com/DevilGenius/airgate-core/internal/pkg/ratevalue"
 	"github.com/DevilGenius/airgate-core/internal/pkg/timezone"
@@ -104,11 +107,32 @@ func (s *Service) Get(ctx context.Context, id int) (Group, error) {
 	return g, err
 }
 
+var ErrInvalidOperations = errors.New("invalid or conflicting group operation policy")
+
+func validateOperations(ops map[string]bool) error {
+	if len(ops) > 66 {
+		return ErrInvalidOperations
+	}
+	for key, enabled := range ops {
+		if key == "images.generate" || key == "images.edit" {
+			continue
+		}
+		prefix, name, _ := strings.Cut(strings.TrimPrefix(key, "tools."), ".")
+		if !strings.HasPrefix(key, "tools.") || !enabled || (prefix != "strip" && prefix != "deny") || !bridge.ValidToolName(name) || ops["tools.strip."+name] && ops["tools.deny."+name] {
+			return ErrInvalidOperations
+		}
+	}
+	return nil
+}
+
 // Create 创建分组。
 func (s *Service) Create(ctx context.Context, input CreateInput) (Group, error) {
 	logger := sdk.LoggerFromContext(ctx)
 	rateMultiplier := defaultRateMultiplier(input.RateMultiplier)
 	if err := validateRateMultiplier(rateMultiplier); err != nil {
+		return Group{}, err
+	}
+	if err := validateOperations(input.OperationPolicies); err != nil {
 		return Group{}, err
 	}
 	input.RateMultiplier = &rateMultiplier
@@ -131,6 +155,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Group, error) 
 
 // Update 更新分组。
 func (s *Service) Update(ctx context.Context, id int, input UpdateInput) (Group, error) {
+	if err := validateOperations(input.OperationPolicies); err != nil {
+		return Group{}, err
+	}
 	logger := sdk.LoggerFromContext(ctx)
 	if input.RateMultiplier != nil {
 		if err := validateRateMultiplier(*input.RateMultiplier); err != nil {

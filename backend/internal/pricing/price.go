@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math/big"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -285,10 +286,10 @@ func (p *Plan) Calculate(usage metering.Measurement) (Cost, error) {
 	if err := p.meter.validate(usage); err != nil {
 		return Cost{}, err
 	}
-	return p.calculate(p.meter, usage)
+	return p.calculate(p.meter, usage, nil)
 }
 
-func (p *Plan) calculate(source *meter, usage metering.Measurement) (Cost, error) {
+func (p *Plan) calculate(source *meter, usage metering.Measurement, tools map[string]*big.Rat) (Cost, error) {
 	provisional := !usage.Complete
 	if len(p.bands) > 0 {
 		sum := new(big.Rat)
@@ -320,8 +321,15 @@ func (p *Plan) calculate(source *meter, usage metering.Measurement) (Cost, error
 			return Cost{}, fmt.Errorf("items[%d]: %w", i, err)
 		}
 		for dimension, value := range item.Dimensions {
-			index, ok := p.dimensions[dimension]
-			if !ok {
+			var unitPrice *big.Rat
+			if index, ok := p.dimensions[dimension]; ok {
+				unitPrice = p.table[index][slot]
+			} else if slices.Contains(source.definition.OptionalDimensions, dimension) {
+				unitPrice = tools[dimension]
+				if unitPrice == nil {
+					unitPrice = new(big.Rat) // no surcharge for an unpriced tool
+				}
+			} else {
 				return Cost{}, fmt.Errorf("unknown usage dimension %s", dimension)
 			}
 			quantity, err := number(value)
@@ -332,7 +340,7 @@ func (p *Plan) calculate(source *meter, usage metering.Measurement) (Cost, error
 			if standard && unit != metering.Seconds && !quantity.IsInt() {
 				return Cost{}, fmt.Errorf("usage.%s: integer quantity required", dimension)
 			}
-			amount := quantity.Mul(quantity, p.table[index][slot])
+			amount := quantity.Mul(quantity, unitPrice)
 			if previous := dimensionCosts[dimension]; previous != nil {
 				amount.Add(amount, previous)
 			}
@@ -342,7 +350,9 @@ func (p *Plan) calculate(source *meter, usage metering.Measurement) (Cost, error
 	if len(dimensionCosts) == 0 {
 		return Cost{}, ErrIncompleteUsage
 	}
-	provisional = provisional || len(dimensionCosts) != len(p.dimensions)
+	for dimension := range p.dimensions {
+		provisional = provisional || dimensionCosts[dimension] == nil
+	}
 	total := new(big.Rat)
 	for _, amount := range dimensionCosts {
 		total.Add(total, amount)

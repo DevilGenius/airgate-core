@@ -24,6 +24,7 @@ import (
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 // Separate from the routing publication fixture: this exercises PostgreSQL row
@@ -394,7 +395,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 
 	t.Run("cross platform sale and actual cost", func(t *testing.T) {
 		const requested = "gpt-6.2-astra"
-		physical := metering.Scheme{ID: "claude.messages.tokens", Version: 1, Dimensions: metering.TokenDimensions(), CacheTTL: &metering.CacheTTL{Values: []int64{300, 3600}, Default: 300}}
+		physical := generation.TokenMeter("messages")
 		messages := execution.Endpoint{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, HTTPPaths: []string{"/v1/messages"}, MeterScheme: physical.ID, MeterVersion: 1}
 		d, err := routingbundle.NewDiscovery(map[string]execution.Description{
 			"openai": {ContractVersion: 1, MeterSchemes: []metering.Scheme{scheme}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}}}},
@@ -412,14 +413,15 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		}
 		// Omitted scheme fields persist as the automatic rule, not a concrete
 		// platform. The published price is resolved again after loading.
-		sale := card("", "8", "40", "0.4", "10")
+		sale := card("", "6", "40", "0.4", "10")
 		sale.Version = 0
 		actual := card("auto", "1", "2", "0.1", "1.25")
 		actual.Rates[3].When = map[string]string{metering.TTLAttribute: "300"}
 		actual.Rates = append(actual.Rates, pricing.Rate{Dimension: "cache_write", Amount: "2", Per: "1000000", When: map[string]string{metering.TTLAttribute: "3600"}})
 		c := routingbundle.Catalog{
-			Models:   []routingbundle.Model{{Key: requested, Enabled: true, Pricing: sale}, {Key: upstream, Enabled: true, Pricing: actual}},
-			Requests: []routingbundle.RequestModel{{Key: requested, Layers: []routingbundle.RouteLayer{{MaxAttempts: 3, Routes: []routingbundle.Route{{Key: "line-1", Pool: "default", Model: upstream, Platform: "claude", ExecutionTemplate: "api_key", UpstreamModel: upstream}}}}}},
+			ToolPolicies: map[string]routingbundle.ToolPolicy{"web_search": {Action: "bill", Price: "1", Cost: "0.1", Per: "1000"}},
+			Models:       []routingbundle.Model{{Key: requested, Enabled: true, Pricing: sale}, {Key: upstream, Enabled: true, Pricing: actual}},
+			Requests:     []routingbundle.RequestModel{{Key: requested, Layers: []routingbundle.RouteLayer{{MaxAttempts: 3, Routes: []routingbundle.Route{{Key: "line-1", Pool: "default", Model: upstream, Platform: "claude", ExecutionTemplate: "api_key", UpstreamModel: upstream}}}}}},
 		}
 		payload, err := json.Marshal(c)
 		if err != nil {
@@ -455,6 +457,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 		u := metering.Measurement{Scheme: physical.ID, Version: 1, Complete: true, CacheTTLSeconds: new(int64(3600)), Items: []metering.Item{{Dimensions: map[string]string{"input": "1000", "output": "100", "cache_read": "10", "cache_write": "10"}}}}
+		u.Items[0].Dimensions[metering.SearchRequests] = "2"
 		price, err := p.Calculate(0, u)
 		if err != nil {
 			t.Fatal(err)
@@ -476,7 +479,8 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		}
 		assertStored(t, `SELECT outcome->'usage'->>'scheme'='claude.messages.tokens' AND outcome->'usage'->>'cache_ttl_seconds'='3600' AND base_cost->'charge'->>'price_key'='model:gpt-6.2-astra' AND base_cost->'actual'->>'price_key'='model:qwen3.8-flash-next' FROM routing_execution_attempts WHERE request_id='cross'`)
 		assertStored(t, `SELECT base_cost->'charge'->>'meter_scheme'='openai.api.tokens' AND base_cost->'actual'->>'meter_scheme'='claude.messages.tokens' FROM routing_execution_attempts WHERE request_id='cross'`)
-		assertStored(t, `SELECT actual_cost=0.012104 AND billed_cost=0.012104 AND account_cost=0.001221 AND usage_metadata->>'routing.charge_meter'='openai.api.tokens' AND usage_metadata->>'routing.actual_meter'='claude.messages.tokens' FROM usage_logs WHERE billing_event_id='routing:cross'`)
+		assertStored(t, `SELECT base_cost->'charge_dimension_costs'->>'search_requests'='1/500' AND base_cost->'actual_dimension_costs'->>'search_requests'='1/5000' FROM routing_execution_attempts WHERE request_id='cross'`)
+		assertStored(t, `SELECT usage_metadata->>'tool.web_search.count'='2' AND (usage_metadata->>'tool.web_search.base_cost')::numeric=0.002 AND actual_cost=0.012104 AND billed_cost=0.012104 AND account_cost=0.001421 AND usage_metadata->>'routing.charge_meter'='openai.api.tokens' AND usage_metadata->>'routing.actual_meter'='claude.messages.tokens' FROM usage_logs WHERE billing_event_id='routing:cross'`)
 		assertStored(t, `SELECT balance=9.94699599 FROM users WHERE id=1`)
 		assertStored(t, `SELECT used_quota=100000000000.01210402 AND used_quota_actual=100000000000.01210401 FROM api_keys WHERE id=3`)
 	})

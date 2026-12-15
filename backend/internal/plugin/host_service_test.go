@@ -39,18 +39,18 @@ func TestHostForwardHeadersStripsClientControlledAirgateHeaders(t *testing.T) {
 		Method: "POST",
 		Path:   "/v1/responses",
 		Headers: map[string]interface{}{
-			"Content-Type": "application/json",
-			"X-Airgate-Operation-Responses-Image-Generation": "true",
-			"X-Airgate-Service-Tier":                         "priority",
-			"X-Airgate-Force-Instructions":                   "client-forged",
-			"X-Airgate-Plugin-Openai-Image-Enabled":          "true",
-			"X-Airgate-Internal":                             "client",
-			"X-Airgate-User-ID":                              "999",
-			"X-Airgate-Group-ID":                             "888",
-			"X-Airgate-Task-Execution":                       "true",
-			"X-Airgate-Task-ID":                              "123",
-			"X-Airgate-Upstream-Task-ID":                     "upstream-123",
-			"X-Airgate-Future-Control":                       "future",
+			"Content-Type":                          "application/json",
+			"X-Airgate-Operation-Images-Generate":   "true",
+			"X-Airgate-Service-Tier":                "priority",
+			"X-Airgate-Force-Instructions":          "client-forged",
+			"X-Airgate-Plugin-Openai-Image-Enabled": "true",
+			"X-Airgate-Internal":                    "client",
+			"X-Airgate-User-ID":                     "999",
+			"X-Airgate-Group-ID":                    "888",
+			"X-Airgate-Task-Execution":              "true",
+			"X-Airgate-Task-ID":                     "123",
+			"X-Airgate-Upstream-Task-ID":            "upstream-123",
+			"X-Airgate-Future-Control":              "future",
 		},
 	}
 
@@ -66,7 +66,7 @@ func TestHostForwardHeadersStripsClientControlledAirgateHeaders(t *testing.T) {
 		t.Fatalf("X-Airgate-Internal = %q, want host-forward", got)
 	}
 	for _, header := range []string{
-		"X-Airgate-Operation-Responses-Image-Generation",
+		"X-Airgate-Operation-Images-Generate",
 		"X-Airgate-Service-Tier",
 		"X-Airgate-Force-Instructions",
 		"X-Airgate-Plugin-Openai-Image-Enabled",
@@ -120,21 +120,21 @@ func TestHostForwardHeadersWritesTrustedAirgateControlsAfterStripping(t *testing
 
 	req := hostForwardRequest{
 		Headers: map[string]interface{}{
-			"X-Airgate-Operation-Responses-Image-Generation": "false",
-			"X-Airgate-Service-Tier":                         "client-tier",
-			"X-Airgate-Force-Instructions":                   "client-instructions",
-			"X-Airgate-Plugin-Openai-Image-Enabled":          "false",
+			"X-Airgate-Operation-Images-Generate":   "false",
+			"X-Airgate-Service-Tier":                "client-tier",
+			"X-Airgate-Force-Instructions":          "client-instructions",
+			"X-Airgate-Plugin-Openai-Image-Enabled": "false",
 		},
 	}
 	route := routing.Candidate{
 		GroupServiceTier:       "priority",
-		GroupOperationPolicies: map[string]bool{"responses.image_generation": true},
+		GroupOperationPolicies: map[string]bool{"images.generate": true, "tools.strip.web_search": true},
 		GroupPluginSettings:    map[string]map[string]string{"openai": {"image_enabled": "true"}},
 	}
 
 	headers := hostForwardHeaders(req, route)
 
-	if got := headers.Get("X-Airgate-Operation-Responses-Image-Generation"); got != "true" {
+	if got := headers.Get("X-Airgate-Operation-Images-Generate"); got != "true" || headers.Get("X-Airgate-Operation-Tools-Strip-Web-Search") != "" {
 		t.Fatalf("operation header = %q, want true", got)
 	}
 	if got := headers.Get("X-Airgate-Service-Tier"); got != "priority" {

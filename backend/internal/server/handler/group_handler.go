@@ -34,6 +34,8 @@ func (h *GroupHandler) handleError(logMessage, publicMessage string, err error) 
 		return 404, err.Error()
 	case errors.Is(err, appgroup.ErrGroupHasSubscriptions):
 		return 400, err.Error()
+	case errors.Is(err, appgroup.ErrInvalidOperations):
+		return 400, err.Error()
 	case errors.Is(err, appgroup.ErrInvalidRateMultiplier):
 		return 400, appgroup.ErrInvalidRateMultiplier.Error()
 	default:

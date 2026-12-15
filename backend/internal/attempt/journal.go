@@ -57,10 +57,11 @@ type exactCost struct {
 }
 
 type recordedCost struct {
-	Actual         exactCost         `json:"actual"`
-	Charge         exactCost         `json:"charge"`
-	DimensionCosts map[string]string `json:"charge_dimension_costs,omitempty"`
-	Provisional    bool              `json:"provisional,omitzero"`
+	Actual               exactCost         `json:"actual"`
+	Charge               exactCost         `json:"charge"`
+	ActualDimensionCosts map[string]string `json:"actual_dimension_costs,omitempty"`
+	DimensionCosts       map[string]string `json:"charge_dimension_costs,omitempty"`
+	Provisional          bool              `json:"provisional,omitzero"`
 }
 
 type recordedOutcome struct {
@@ -170,7 +171,11 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 		for name, amount := range cost.Charge.DimensionCosts {
 			dimensionCosts[name] = amount.RatString()
 		}
-		c.Cost, err = json.Marshal(recordedCost{Actual: actual, Charge: charge, DimensionCosts: dimensionCosts, Provisional: cost.Charge.Provisional}, json.Deterministic(true))
+		actualDimensions := make(map[string]string, len(cost.Actual.DimensionCosts))
+		for name, amount := range cost.Actual.DimensionCosts {
+			actualDimensions[name] = amount.RatString()
+		}
+		c.Cost, err = json.Marshal(recordedCost{Actual: actual, Charge: charge, ActualDimensionCosts: actualDimensions, DimensionCosts: dimensionCosts, Provisional: cost.Charge.Provisional}, json.Deterministic(true))
 		if err != nil {
 			return c, err
 		}

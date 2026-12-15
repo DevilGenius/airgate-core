@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -174,15 +173,29 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if err != nil {
 		return 400, err.Error()
 	}
+	if bridge.Standard(iface) {
+		var requested string
+		if json.Unmarshal(fields["model"], &requested) != nil || requested == "" {
+			return 400, "request requires a model and JSON object"
+		}
+		o.event.Model = requested
+		body, err = bridge.ApplyToolPolicy(body, fields, snapshot.ToolPolicy(requested, info.GroupOperationPolicies))
+		if errors.Is(err, bridge.ErrToolDenied) {
+			return 403, err.Error()
+		}
+		if err != nil {
+			return 400, err.Error()
+		}
+	}
 	model, stream, requirements, err := bridge.Inspect(fields)
 	if err != nil {
 		return 400, err.Error()
 	}
+	if !nativeOperationAllowed(info.GroupOperationPolicies, iface) {
+		return 403, "image operation is not enabled for this group"
+	}
 	if len(body) > protocol.MaxPayloadBytes {
 		return 413, "request body exceeds limit"
-	}
-	if !nativeOperationAllowed(info.GroupOperationPolicies, iface, requirements) {
-		return 403, "image operation is not enabled for this group"
 	}
 	o.event.Model, o.event.Stream = model, stream
 	if call.expectedModel != "" && model != call.expectedModel || call.expectedStream != nil && stream != *call.expectedStream {
@@ -280,7 +293,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	return 0, ""
 }
 
-func nativeOperationAllowed(policies map[string]bool, iface protocol.Interface, requirements protocol.Requirements) bool {
+func nativeOperationAllowed(policies map[string]bool, iface protocol.Interface) bool {
 	if iface.Protocol == "images" {
 		switch iface.Operation {
 		case "image.generate":
@@ -289,7 +302,7 @@ func nativeOperationAllowed(policies map[string]bool, iface protocol.Interface, 
 			return policies["images.edit"]
 		}
 	}
-	return !slices.Contains(requirements.Features, "image_generation") || policies["responses.image_generation"]
+	return true
 }
 
 func nativeInputHeaders(src http.Header, info *auth.APIKeyInfo, id protocol.ID) map[string]string {

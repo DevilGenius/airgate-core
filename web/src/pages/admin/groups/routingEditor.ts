@@ -1,3 +1,4 @@
+import { meteredTools } from '../../../shared/toolPolicies';
 import modelDefaults from './routing/modelDefaults.json';
 import type {
   RoutingCatalog,
@@ -168,18 +169,36 @@ const isPricing = (value: unknown): value is RoutingPricing =>
     object(rate) && typeof rate.dimension === 'string' && typeof rate.amount === 'string' && typeof rate.per === 'string' &&
     (rate.when === undefined || object(rate.when) && Object.values(rate.when).every((entry) => typeof entry === 'string')),
   );
+const amount = (value: unknown) => typeof value === 'string' && value.length <= 96 && /^(0|[1-9]\d*)(\.\d+)?$/.test(value);
+function validateTools(policies: unknown) {
+  if (policies === undefined) return;
+  if (!object(policies) || Object.keys(policies).length > 64) throw Error('工具策略应为不超过 64 项的对象');
+  for (const [name, rule] of Object.entries(policies)) {
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(name) || !object(rule)) throw Error(`工具 ${name} 的策略格式无效`);
+    if (rule.action === 'bill') {
+      if (!meteredTools.includes(name) || !amount(rule.price) || !amount(rule.cost) || typeof rule.per !== 'string' ||
+        !/^[1-9]\d{0,95}$/.test(rule.per) || Object.keys(rule).length !== 4) throw Error(`工具 ${name} 需要有效的售价、成本和计量单位`);
+    } else if (!['strip', 'deny'].includes(String(rule.action)) || Object.keys(rule).length !== 1) throw Error(`工具 ${name} 的策略无效`);
+  }
+}
+function validateToolCosts(costs: unknown) {
+  if (costs !== undefined && (!object(costs) || Object.entries(costs).some(([name, value]) => !meteredTools.includes(name) || !amount(value))))
+    throw Error('工具成本格式无效');
+}
 export function parseCatalog(text: string): RoutingCatalog {
   if (new TextEncoder().encode(text).length > 16 * 1024 * 1024) throw Error('配置超过 16 MiB');
   const value: unknown = JSON.parse(text);
   if (!object(value)) throw Error('配置必须是 JSON 对象');
   const sections = ['models', 'requests', 'contracts'] as const;
   for (const key of Object.keys(value))
-    if (![...sections, 'policy_snapshot', 'bundle_id'].includes(key)) throw Error(`未知配置字段 ${key}`);
+    if (![...sections, 'policy_snapshot', 'bundle_id', 'tool_policies'].includes(key)) throw Error(`未知配置字段 ${key}`);
   for (const key of sections)
     if (!Array.isArray(value[key]) || !value[key].every((item) => object(item) && typeof item.key === 'string'))
       throw Error(`${key} 必须是具备 key 的对象数组`);
   const catalog = value as unknown as RoutingCatalog;
+  validateTools(catalog.tool_policies);
   for (const model of catalog.models) {
+    validateToolCosts(model.tool_costs);
     if ('requestable' in model) throw Error('实际模型不能自行公开请求名');
     if (!isPricing(model.pricing)) throw Error(`实际模型 ${model.key} 的定价格式无效`);
     if (!optionalStrings(model.display_name, model.description) || (model.profile !== undefined && (
@@ -188,11 +207,12 @@ export function parseCatalog(text: string): RoutingCatalog {
     ))) throw Error(`实际模型 ${model.key} 的资料格式无效`);
   }
   for (const request of catalog.requests) {
+    validateTools(request.tool_policies);
     if (request.pricing !== undefined && (!isPricing(request.pricing) || request.price_model !== undefined))
       throw Error(`请求模型 ${request.key} 的自定义售价无效或与售价来源冲突`);
     if (request.price_model !== undefined && (typeof request.price_model !== 'string' || !request.price_model.trim()))
       throw Error(`请求模型 ${request.key} 的售价来源无效`);
-    if (Object.keys(request).some((key) => !['key', 'price_model', 'pricing', 'contract', 'layers'].includes(key)) ||
+    if (Object.keys(request).some((key) => !['key', 'price_model', 'pricing', 'contract', 'layers', 'tool_policies'].includes(key)) ||
       !optionalStrings(request.contract) || !Array.isArray(request.layers)) throw Error(`请求模型 ${request.key} 的路由设置格式无效`);
     for (const layer of request.layers) {
       if (!object(layer) || Object.keys(layer).some((key) => !['max_attempts', 'routes'].includes(key)) ||
@@ -200,13 +220,14 @@ export function parseCatalog(text: string): RoutingCatalog {
         throw Error(`请求模型 ${request.key} 的顺位或尝试次数无效`);
       for (const route of layer.routes) {
         if (!object(route) || Object.keys(route).some((key) => !['id', 'pool', 'model', 'platform', 'execution_template', 'disabled',
-          'capability_overrides', 'upstream_model', 'protocol', 'max_effort', 'actual_pricing'].includes(key)) ||
+          'capability_overrides', 'upstream_model', 'protocol', 'max_effort', 'actual_pricing', 'tool_costs'].includes(key)) ||
           typeof route.model !== 'string' || typeof route.pool !== 'string' || typeof route.platform !== 'string' ||
           typeof route.execution_template !== 'string' || !optionalStrings(route.id, route.upstream_model, route.protocol, route.max_effort) ||
           (route.disabled !== undefined && typeof route.disabled !== 'boolean') ||
           (route.capability_overrides !== undefined && !object(route.capability_overrides))) throw Error(`请求模型 ${request.key} 的线路接入设置格式无效`);
         if (route.execution_template !== '' && !isExecutionTemplate(route.execution_template))
           throw Error(`请求模型 ${request.key} 的 execution_template 只能是 api_key 或 oauth`);
+        validateToolCosts(route.tool_costs);
         const caps = route.capability_overrides;
         if (caps && ((caps.features !== undefined && !strings(caps.features)) ||
           [caps.context_window, caps.max_output_tokens].some((v) => v !== undefined && !Number.isSafeInteger(v))))

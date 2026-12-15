@@ -6,6 +6,7 @@ import { routesOf, uniqueKey } from '../routingEditor';
 import { layerForModel } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
 import { CatalogTrigger, type CatalogSelection, type Collection } from './CatalogSection';
+import { ToolPolicyPanel } from './ToolPolicyPanel';
 import { ContractsPanel } from './ContractsPanel';
 import { GroupsPanel } from './GroupsPanel';
 import { ModelsPanel } from './ModelsPanel';
@@ -19,6 +20,7 @@ const steps = [
   { key: 'layers', label: '线路编排', hint: '设置顺位与重试' },
   { key: 'contracts', label: '模型路由接口', hint: '筛选条件 · 可选' },
   { key: 'models', label: '实际模型', hint: '登记模型与成本' },
+  { key: 'tools', label: '工具策略', hint: '计费、移除或拒绝' },
 ] as const;
 export type RoutingView = typeof steps[number]['key'];
 export const firstRoutingView = steps[0].key;
@@ -47,6 +49,7 @@ function WritingSteps({ view, dsl, busy, onNavigate, catalog }: Pick<WorkspacePr
   const activeLines = useMemo(() => catalog.requests.reduce((total, item) =>
     total + routesOf(item).filter((route) => !route.disabled).length, 0), [catalog.requests]);
   const counts: Partial<Record<RoutingView, string>> = {};
+  if (catalog.tool_policies) counts.tools = `${Object.keys(catalog.tool_policies).length} 条策略`;
   if (catalog.models.length) counts.models = `${catalog.models.length} 个模型`;
   if (catalog.contracts.length) counts.contracts = `${catalog.contracts.length} 个接口`;
   if (catalog.requests.length) {
@@ -153,6 +156,8 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
           {view === 'layers' && <OrchestrationPanel {...panelProps('requests')} modelOrder={models}
             platforms={platforms} platformName={platformName} onOpenRequests={() => open('requests')} onPreview={preview} />}
           {view === 'contracts' && <ContractsPanel {...panelProps('contracts')} onOpenRequest={(index) => open('requests', index)} />}
+          {view === 'tools' && <ToolPolicyPanel value={catalog.tool_policies} disabled={busy}
+            onChange={(tool_policies) => onChange({ ...catalog, tool_policies })} />}
           {view === 'models' && <ModelsPanel {...panelProps('models')}
             onOpenRequest={(index) => open('requests', index)} onAddAlias={addAlias} />}
         </div>

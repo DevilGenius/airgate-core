@@ -14,6 +14,7 @@ import {
 } from '@heroui/react';
 import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim';
 import { ArrowUpDown, Layers, X } from 'lucide-react';
+import { groupOperations, groupTools, toolNames } from '../../../shared/toolPolicies';
 import { groupsApi } from '../../../shared/api/groups';
 import { queryKeys } from '../../../shared/queryKeys';
 import { NativeCheckbox } from '../../../shared/components/NativeCheckbox';
@@ -45,11 +46,6 @@ function buildQuotas(q: { daily: string; weekly: string; monthly: string }): Rec
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-type OpenAIOperations = {
-  imagesApi: boolean;
-  responsesImageGeneration: boolean;
-};
-
 function clonePluginSettings(
   settings?: Record<string, Record<string, string>>,
 ): Record<string, Record<string, string>> {
@@ -62,36 +58,6 @@ function clonePluginSettings(
     if (entries.length) result[plugin] = Object.fromEntries(entries);
   }
   return result;
-}
-
-function parseOpenAIOperations(policies?: Record<string, boolean>): OpenAIOperations {
-  return {
-    imagesApi: Boolean(policies?.['images.generate'] || policies?.['images.edit']),
-    responsesImageGeneration: policies?.['responses.image_generation'] ?? false,
-  };
-}
-
-function buildOperationPolicies(
-  current: Record<string, boolean> | undefined,
-  operations: OpenAIOperations,
-): Record<string, boolean> {
-  const policies: Record<string, boolean> = { ...(current ?? {}) };
-
-  if (operations.imagesApi) {
-    policies['images.generate'] = true;
-    policies['images.edit'] = true;
-  } else {
-    delete policies['images.generate'];
-    delete policies['images.edit'];
-  }
-
-  if (operations.responsesImageGeneration) {
-    policies['responses.image_generation'] = true;
-  } else {
-    delete policies['responses.image_generation'];
-  }
-
-  return policies;
 }
 
 export function GroupFormModal({
@@ -123,7 +89,8 @@ export function GroupFormModal({
   });
   const [quotas, setQuotas] = useState(parseQuotas(group?.quotas as Record<string, unknown> | undefined));
   const [claudeCodeOnly, setClaudeCodeOnly] = useState(group?.plugin_settings?.claude?.claude_code_only === 'true');
-  const [openaiOperations, setOpenAIOperations] = useState<OpenAIOperations>(() => parseOpenAIOperations(group?.operation_policies));
+  const [imagesApi, setImagesApi] = useState(Boolean(group?.operation_policies?.['images.generate'] || group?.operation_policies?.['images.edit']));
+  const [tools, setTools] = useState(() => groupTools(group?.operation_policies));
   const [copyFromGroupIds, setCopyFromGroupIds] = useState<number[]>([]);
 
   const { data: copySourceData } = useQuery({
@@ -169,7 +136,7 @@ export function GroupFormModal({
     onSubmit({
       ...form,
       rate_multiplier: rateMultiplier,
-      operation_policies: buildOperationPolicies(group?.operation_policies, openaiOperations),
+      operation_policies: groupOperations(imagesApi, tools),
       plugin_settings: pluginSettings,
       quotas: form.subscription_type === 'subscription' ? buildQuotas(quotas) : undefined,
       subscription_type: form.subscription_type as 'standard' | 'subscription',
@@ -326,11 +293,8 @@ export function GroupFormModal({
           <div className="grid grid-cols-2 items-start gap-4">
             <NativeCheckbox
               contentStyle={{ alignItems: 'flex-start' }}
-              isSelected={openaiOperations.imagesApi}
-              onChange={(selected) => setOpenAIOperations((current) => ({
-                ...current,
-                imagesApi: selected,
-              }))}
+              isSelected={imagesApi}
+              onChange={setImagesApi}
             >
               <span>
                 <span className="block text-sm text-text">{t('groups.openai_images_api')}</span>
@@ -339,22 +303,26 @@ export function GroupFormModal({
                 </span>
               </span>
             </NativeCheckbox>
-            <NativeCheckbox
-              contentStyle={{ alignItems: 'flex-start' }}
-              isSelected={openaiOperations.responsesImageGeneration}
-              onChange={(selected) =>
-                setOpenAIOperations((current) => ({ ...current, responsesImageGeneration: selected }))
-              }
-            >
-              <span>
-                <span className="block text-sm text-text">{t('groups.openai_responses_image_generation')}</span>
-                <span className="mt-1 block text-[11px] text-text-tertiary">
-                  {t('groups.openai_responses_image_generation_hint')}
-                </span>
-              </span>
-            </NativeCheckbox>
           </div>
         </section>
+
+        <details>
+          <summary className="cursor-pointer text-sm font-medium">{t('groups.tool_policies')} · {Object.values(tools).filter(Boolean).length}</summary>
+          <p className="mt-1 text-xs text-text-tertiary">{t('groups.tool_policies_hint')}</p>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {[...new Set([...toolNames, ...Object.keys(tools)])].map((name) => (
+              <label key={name} className="flex flex-col gap-1 text-xs text-text-secondary">
+                {name}
+                <select aria-label={name} className="rounded-lg border border-default-200 bg-transparent p-2 text-text"
+                  value={tools[name] ?? ''} onChange={(event) => setTools({ ...tools, [name]: event.target.value })}>
+                  <option value="">{t('groups.tool_inherit')}</option>
+                  <option value="strip">{t('groups.tool_strip')}</option>
+                  <option value="deny">{t('groups.tool_deny')}</option>
+                </select>
+              </label>
+            ))}
+          </div>
+        </details>
 
         <section className="space-y-3">
           <h3 className="text-sm font-medium">Claude</h3>

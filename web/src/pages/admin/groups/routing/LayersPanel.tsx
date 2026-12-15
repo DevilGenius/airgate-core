@@ -5,6 +5,7 @@ import { routingApi, type PoolScope, type RouteLayer, type RoutingModel, type Ro
 import { validPool } from '../../../../shared/utils/credentialPool';
 import { executionTemplates, isExecutionTemplate, isGPTImageRoute, routesOf, supportsImages, withDefaultProtocol } from '../routingEditor';
 import { isImageCost, layerForModel } from './imageRouting';
+import { ToolCosts } from './ToolPolicyPanel';
 import styles from '../RoutingConfigModal.module.css';
 import { EffortInput, Field, NumberInput, PriceFields, Select, SuggestedInput, TagsInput, TextInput, replaceAt, type SelectOption } from './Fields';
 import { useRoutingConfirmation } from './Confirmation';
@@ -326,6 +327,7 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
             {route.actual_pricing ? '恢复模型成本' : '自定义成本'}
           </Button>
         </div>
+        {!image && <ToolCosts value={route.tool_costs} disabled={disabled} onChange={(tool_costs) => update({ tool_costs })} />}
         {route.actual_pricing && <PriceFields label="上游成本价" modelKey={route.model} pricing={route.actual_pricing} disabled={disabled} onChange={(actual_pricing) => update({ actual_pricing })} />}
       </div>
     </td></tr>}

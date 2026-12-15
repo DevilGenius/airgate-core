@@ -60,6 +60,20 @@ func TestCreateClonesMutableFields(t *testing.T) {
 	}
 }
 
+func TestGroupToolRestrictions(t *testing.T) {
+	if err := validateOperations(map[string]bool{"tools.strip.image_generation": true, "tools.deny.web_search": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ops := range []map[string]bool{
+		{"tools.bill.web_search": true}, {"tools.strip.web_search": true, "tools.deny.web_search": true},
+		{"tools.strip.web_search_preview": true}, {"tools.deny.": true},
+	} {
+		if validateOperations(ops) == nil {
+			t.Errorf("accepted %v", ops)
+		}
+	}
+}
+
 func TestCreateNormalizesImagesOperationsAsCombinedSwitch(t *testing.T) {
 	var captured CreateInput
 
@@ -74,8 +88,8 @@ func TestCreateNormalizesImagesOperationsAsCombinedSwitch(t *testing.T) {
 		Name:             "图片分组",
 		SubscriptionType: "standard",
 		OperationPolicies: map[string]bool{
-			"images.generate":            true,
-			"responses.image_generation": true,
+			"images.generate":              true,
+			"tools.strip.image_generation": true,
 		},
 	})
 	if err != nil {
@@ -84,8 +98,8 @@ func TestCreateNormalizesImagesOperationsAsCombinedSwitch(t *testing.T) {
 	if !captured.OperationPolicies["images.generate"] || !captured.OperationPolicies["images.edit"] {
 		t.Fatalf("images operations = %#v, want generate/edit both true", captured.OperationPolicies)
 	}
-	if !captured.OperationPolicies["responses.image_generation"] {
-		t.Fatalf("responses.image_generation should be preserved")
+	if !captured.OperationPolicies["tools.strip.image_generation"] {
+		t.Fatalf("tool restriction should be preserved")
 	}
 }
 
