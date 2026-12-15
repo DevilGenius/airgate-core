@@ -294,7 +294,7 @@ func (r *Response) Frame(frame []byte) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if r.text.Len() > 32<<20 {
+	if r.text.Len() > protocol.MaxPayloadBytes {
 		return nil, unsupported("stream output limit")
 	}
 	delta := r.text.String()[before:]

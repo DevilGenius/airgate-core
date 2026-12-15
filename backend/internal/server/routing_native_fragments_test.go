@@ -34,7 +34,7 @@ func BenchmarkNativeFragmentedDocument(b *testing.B) {
 	}
 }
 
-func TestNativeMediaDocumentAndFrameBudgets(t *testing.T) {
+func TestNativeDocumentAndFrameBudgets(t *testing.T) {
 	if testing.Short() {
 		t.Skip("large response fragments")
 	}
@@ -44,32 +44,36 @@ func TestNativeMediaDocumentAndFrameBudgets(t *testing.T) {
 		if stream {
 			prefix, suffix, count = `data: {"type":"image_edit.completed","b64_json":"`, "\"}\n\ndata: [DONE]\n\n", 5
 		}
-		for _, media := range []bool{false, true} {
-			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
-			s := nativeHTTPSink{writer: c.Writer, stream: stream, media: media, model: "public"}
-			emit := func(data []byte) error {
-				return s.Emit(t.Context(), protocol.Output{Native: &protocol.RawChunk{Data: data}})
-			}
-			err := emit([]byte(prefix))
-			for i := 0; i < count && err == nil; i++ {
-				err = emit(chunk)
-			}
-			if err == nil {
-				err = emit([]byte(suffix))
-			}
-			if !media {
-				if err == nil {
-					t.Fatal("text stream accepted media-size payload")
-				}
-				continue
-			}
-			if err != nil || s.Complete() != nil || c.Writer.Written() || !s.Committed() {
-				t.Fatal(stream, err, s.Complete())
-			}
-			if err := s.ReleaseSuccess(); err != nil || w.Body.Len() < count*len(chunk) || bytes.Contains(w.Body.Bytes(), []byte("private")) {
-				t.Fatal(stream, err, w.Body.Len())
-			}
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		s := nativeHTTPSink{writer: c.Writer, stream: stream, model: "public"}
+		emit := func(data []byte) error {
+			return s.Emit(t.Context(), protocol.Output{Native: &protocol.RawChunk{Data: data}})
+		}
+		err := emit([]byte(prefix))
+		for i := 0; i < count && err == nil; i++ {
+			err = emit(chunk)
+		}
+		if err == nil {
+			err = emit([]byte(suffix))
+		}
+		if err != nil || s.Complete() != nil || c.Writer.Written() || !s.Committed() {
+			t.Fatal(stream, err, s.Complete())
+		}
+		if err := s.ReleaseSuccess(); err != nil || w.Body.Len() < count*len(chunk) || bytes.Contains(w.Body.Bytes(), []byte("private")) {
+			t.Fatal(stream, err, w.Body.Len())
+		}
+	}
+}
+
+func TestNativeFragmentOverBudgetStopsBeforeCommit(t *testing.T) {
+	pending := make([]byte, protocol.MaxPayloadBytes, protocol.MaxPayloadBytes+1)
+	for _, stream := range []bool{false, true} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		s := nativeHTTPSink{writer: c.Writer, stream: stream, pending: pending}
+		err := s.Emit(t.Context(), protocol.Output{Native: &protocol.RawChunk{Data: []byte("x")}})
+		if err == nil || s.Committed() {
+			t.Fatalf("stream=%v: oversized fragment escaped budget", stream)
 		}
 	}
 }

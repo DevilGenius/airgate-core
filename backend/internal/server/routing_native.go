@@ -30,7 +30,6 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
-	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 type nativeRPM struct{ *scheduler.Scheduler }
@@ -98,11 +97,7 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		return fail(405, "method not allowed")
 	}
 	o.event.Stage = "body"
-	limit := int64(16 << 20)
-	if iface.Protocol == "responses" || iface.Protocol == "chat" || iface.Protocol == "images" {
-		limit = generation.MaxMediaBody
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, protocol.MaxPayloadBytes))
 	if err != nil {
 		return fail(413, "request body exceeds limit")
 	}
@@ -110,7 +105,7 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		if kind, params, _ := mime.ParseMediaType(c.GetHeader("Content-Type")); kind == "multipart/form-data" {
 			body, err = nativeImageEditJSON(body, params["boundary"])
 			var tooLarge *http.MaxBytesError
-			if len(body) > generation.MaxMediaBody || errors.As(err, &tooLarge) {
+			if len(body) > protocol.MaxPayloadBytes || errors.As(err, &tooLarge) {
 				return fail(413, "encoded image edit exceeds limit")
 			}
 			if err != nil {
@@ -157,7 +152,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	}()
 	o.event.BundleID = snapshot.ID()
 	o.event.Operation = string(iface.Operation)
-	if len(body) > generation.MaxMediaBody {
+	if len(body) > protocol.MaxPayloadBytes {
 		return 413, "request body exceeds limit"
 	}
 	var fields map[string]jsontext.Value
@@ -183,7 +178,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if err != nil {
 		return 400, err.Error()
 	}
-	if len(body) > generation.MaxMediaBody || len(body) > 16<<20 && iface.Protocol != "images" && !slices.ContainsFunc(requirements.Features, isMediaFeature) {
+	if len(body) > protocol.MaxPayloadBytes {
 		return 413, "request body exceeds limit"
 	}
 	if !nativeOperationAllowed(info.GroupOperationPolicies, iface, requirements) {
@@ -251,7 +246,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		})}
 	call.writer.Header().Set("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	call.writer.Header().Set("X-Request-ID", id)
-	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver, media: iface.Protocol == "images" || slices.ContainsFunc(requirements.Features, isMediaFeature)}
+	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
 	result, err := runner.Run(ctx, plan, attempt.RunRequest{HostPlugin: call.plugin, RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink, &o.event.Report)
 	if sink.delivered {
 		if bindErr := resolver.Delivered(ctx, sink.anchor.ID()); bindErr != nil {
@@ -283,14 +278,6 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model)
 	}
 	return 0, ""
-}
-
-func isMediaFeature(feature string) bool {
-	switch feature {
-	case "image", "audio", "video", "file", "image_generation":
-		return true
-	}
-	return false
 }
 
 func nativeOperationAllowed(policies map[string]bool, iface protocol.Interface, requirements protocol.Requirements) bool {
@@ -394,7 +381,6 @@ type nativeHTTPSink struct {
 	bridge      *bridge.Response
 	writer      nativeWriter
 	stream      bool
-	media       bool
 	model       string
 	pending     []byte
 	terminal    []byte
@@ -490,11 +476,7 @@ func (s *nativeHTTPSink) emitDocument(chunk []byte) error {
 	if s.Committed() {
 		return errors.New("multiple nonstream response documents")
 	}
-	limit := 32 << 20
-	if s.media {
-		limit = generation.MaxMediaBody
-	}
-	if len(chunk) > limit-len(s.pending) {
+	if len(chunk) > protocol.MaxPayloadBytes-len(s.pending) {
 		return errors.New("native JSON exceeds limit")
 	}
 	// Only try decoding at a possible object boundary. Text or base64 fields
@@ -525,6 +507,9 @@ func (s *nativeHTTPSink) emitDocument(chunk []byte) error {
 		s.pending = document
 		return nil
 	}
+	if len(data) > protocol.MaxPayloadBytes {
+		return errors.New("native JSON exceeds limit")
+	}
 	s.pending = nil
 	s.terminal = data
 	return nil
@@ -537,13 +522,9 @@ func (s *nativeHTTPSink) emitFrames(remaining []byte) error {
 		remaining = append(s.pending, remaining...)
 		s.pending = nil
 	}
-	frameLimit, terminalLimit := generation.MaxSSEFrame, 40<<20
-	if s.media {
-		frameLimit, terminalLimit = generation.MaxMediaBody, generation.MaxMediaBody
-	}
 	for len(remaining) > 0 {
 		end := sseFrameEnd(remaining, scan)
-		if end > frameLimit || end < 0 && len(remaining) > frameLimit {
+		if end > protocol.MaxPayloadBytes || end < 0 && len(remaining) > protocol.MaxPayloadBytes {
 			return errors.New("native SSE frame exceeds limit")
 		}
 		if end < 0 {
@@ -573,10 +554,10 @@ func (s *nativeHTTPSink) emitFrames(remaining []byte) error {
 		if len(data) == 0 {
 			continue
 		}
+		if len(data) > protocol.MaxPayloadBytes-len(s.terminal) {
+			return errors.New("native SSE output exceeds limit")
+		}
 		if terminal || len(s.terminal) != 0 {
-			if len(s.terminal)+len(data) > terminalLimit {
-				return errors.New("native terminal output exceeds limit")
-			}
 			s.terminal = append(s.terminal, data...)
 			continue
 		}
