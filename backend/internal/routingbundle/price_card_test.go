@@ -45,8 +45,11 @@ func TestAutoMetersFollowIngressAndPhysicalTarget(t *testing.T) {
 	}
 	for path, id := range bridge.StandardPaths() {
 		want := "openai.api.tokens"
-		if id == "messages" {
+		switch id {
+		case "messages":
 			want = "claude.messages.tokens"
+		case "gemini":
+			want = "google.gemini.tokens"
 		}
 		p, e := s.Resolve(Request{Model: "retail", Path: path, Method: "POST", Protocol: id, Operation: "generate"})
 		if e != nil || len(p.Candidates) != 2 || p.ChargeMeter() != want || artifact.Plan["retail"].ChargeMeters[id] != want {
@@ -110,7 +113,7 @@ func TestManualMeterOverridesAreIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []protocol.ID{"chat", "messages", "responses"} {
+	for _, id := range []protocol.ID{"chat", "messages", "responses", "gemini"} {
 		p, err := s.Resolve(Request{Model: "retail", Protocol: id})
 		if err != nil || p.ChargeMeter() != manual.Scheme || p.Candidates[0].CostMeter() != cost.Scheme {
 			t.Fatal(p, err)

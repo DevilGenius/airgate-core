@@ -58,6 +58,20 @@ func TestExtractBearerTokenAndHasAPIKey(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("x_goog_api_key_header", func(t *testing.T) {
+		c, _ := newAuthContext(http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent")
+		c.Request.Header.Set("x-goog-api-key", "sk-gemini-header")
+		if got := extractBearerToken(c); got != "sk-gemini-header" || !HasAPIKey(c) {
+			t.Fatalf("token=%q hasKey=%v", got, HasAPIKey(c))
+		}
+	})
+	t.Run("gemini_query_key", func(t *testing.T) {
+		c, _ := newAuthContext(http.MethodPost, "/v1beta/models/gemini-2.5-pro:streamGenerateContent?key=sk-gemini-query&alt=sse")
+		if got := extractBearerToken(c); got != "sk-gemini-query" || !HasAPIKey(c) {
+			t.Fatalf("token=%q hasKey=%v", got, HasAPIKey(c))
+		}
+	})
 }
 
 func TestAdminOnlyRejectsMissingOrNonAdminRole(t *testing.T) {

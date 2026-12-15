@@ -9,6 +9,15 @@ import (
 // EncodeError formats a public error already classified by Core. Never take
 // raw provider errors here. A committed stream cannot be replaced by JSON.
 func EncodeError(id protocol.ID, status int, message string, committed bool) []byte {
+	if id == "gemini" {
+		doc := object{"error": object{"code": status, "message": message, "status": geminiErrorStatus(status)}}
+		body, _ := json.Marshal(doc)
+		if !committed {
+			return body
+		}
+		frame := append([]byte("data: "), body...)
+		return append(frame, '\n', '\n')
+	}
 	kind := "routing_error"
 	if id == "messages" {
 		switch status {

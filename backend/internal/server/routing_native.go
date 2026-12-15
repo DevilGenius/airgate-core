@@ -41,7 +41,7 @@ var standardGenerationPaths = bridge.StandardPaths()
 func nativeHTTPError(c *gin.Context, status int, message string) {
 	var id protocol.ID
 	if c.Request != nil {
-		id = standardGenerationPaths[c.Request.URL.Path]
+		_, id, _, _, _ = bridge.ResolveStandardPath(c.Request.URL.Path)
 	}
 	committed := c.Writer.Written()
 	data := bridge.EncodeError(id, status, message, committed)
@@ -84,12 +84,29 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		httpjson.Write(c, 200, gin.H{"object": "list", "data": data})
 		return 200
 	}
+	if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/v1beta/models" {
+		models := []gin.H{}
+		for _, model := range snapshot.NativeModels() {
+			models = append(models, gin.H{
+				"name":                       "models/" + model,
+				"displayName":                model,
+				"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"},
+			})
+		}
+		httpjson.Write(c, 200, gin.H{"models": models})
+		return 200
+	}
 	o.event.Stage = "interface"
-	iface, exists := snapshot.NativeHTTP(c.Request.URL.Path)
+	lookupPath := c.Request.URL.Path
+	canonicalPath, _, pathModel, pathStream, isStandard := bridge.ResolveStandardPath(lookupPath)
+	if isStandard {
+		lookupPath = canonicalPath
+	}
+	iface, exists := snapshot.NativeHTTP(lookupPath)
 	if !exists {
 		return fail(404, "native protocol endpoint not registered")
 	}
-	o.event.Endpoint = c.Request.URL.Path
+	o.event.Endpoint = lookupPath
 	if c.Request.Method != http.MethodPost {
 		c.Header("Allow", "POST")
 		return fail(405, "method not allowed")
@@ -111,7 +128,12 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 			}
 		}
 	}
-	code, message := s.executeNative(c.Request.Context(), o, nativeCall{info: info, snapshot: snapshot, iface: iface, path: c.Request.URL.Path, headers: c.Request.Header, ip: c.ClientIP(), writer: c.Writer}, body)
+	call := nativeCall{info: info, snapshot: snapshot, iface: iface, path: lookupPath, headers: c.Request.Header, ip: c.ClientIP(), writer: c.Writer}
+	if iface.Protocol == "gemini" && pathModel != "" {
+		call.pathModel = pathModel
+		call.pathStream = &pathStream
+	}
+	code, message := s.executeNative(c.Request.Context(), o, call, body)
 	if code != 0 {
 		nativeHTTPError(c, code, message)
 	}
@@ -132,6 +154,8 @@ type nativeCall struct {
 	iface                           protocol.Interface
 	path, ip, plugin, expectedModel string
 	expectedStream                  *bool
+	pathModel                       string
+	pathStream                      *bool
 	headers                         http.Header
 	writer                          nativeWriter
 }
@@ -156,6 +180,17 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	var fields map[string]jsontext.Value
 	if json.Unmarshal(body, &fields) != nil {
 		return 400, "invalid JSON request"
+	}
+	if fields == nil {
+		fields = map[string]jsontext.Value{}
+	}
+	if iface.Protocol == "gemini" {
+		if call.pathModel != "" && fields["model"] == nil {
+			fields["model"], _ = json.Marshal(call.pathModel)
+		}
+		if call.pathStream != nil && fields["stream"] == nil {
+			fields["stream"], _ = json.Marshal(*call.pathStream)
+		}
 	}
 	if o.recorder != nil && o.recorder.RequestTraceEnabled() {
 		o.body = body
@@ -246,7 +281,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if err != nil {
 		return http.StatusServiceUnavailable, "continuation temporarily unavailable"
 	}
-	resolver := &attempt.NativeResolver{Affinity: affinity, Filter: s.UpstreamFilter, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
+	resolver := &attempt.NativeResolver{Affinity: affinity, Filter: s.UpstreamFilter, Scheduler: s.scheduler, GroupID: info.GroupID, AdapterVersion: "v1", Interface: iface, InputEffort: effort, InputModel: model, InputStream: &stream, Input: protocol.RawRequest{Body: body, Headers: headers}, Requirements: &requirements}
 	o.event.Stage = "execution"
 	journal := s.executionJournal.WithUsage(attempt.UsageContext{
 		UserEmail: info.UserEmail, Stream: stream, Endpoint: call.path, Effort: effort,

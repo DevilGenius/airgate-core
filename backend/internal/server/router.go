@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-core/internal/httpjson"
 
 	"github.com/DevilGenius/airgate-core/internal/plugin"
@@ -330,8 +331,8 @@ func (s *Server) registerRoutes() {
 	// 支持 Authorization: Bearer 和 x-api-key 两种认证方式（兼容 Anthropic 标准格式）
 	apiKeyAuth := middleware.APIKeyAuth(s.db)
 	r.NoRoute(func(c *gin.Context) {
-		_, generation := standardGenerationPaths[c.Request.URL.Path]
-		if middleware.HasAPIKey(c) || generation {
+		_, _, _, _, generation := bridge.ResolveStandardPath(c.Request.URL.Path)
+		if middleware.HasAPIKey(c) || generation || c.Request.URL.Path == "/v1beta/models" {
 			s.serveNative(c, apiKeyAuth)
 			return
 		}

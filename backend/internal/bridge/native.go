@@ -28,8 +28,27 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 		return "", false, r, err
 	}
 	r.MaxOutputTokens = limit
-	for _, field := range []struct{ key, feature string }{{"tools", "tools"}, {"tool_choice", "tool_choice"}, {"parallel_tool_calls", "parallel_tools"}, {"service_tier", "service_tier"}} {
-		if v, ok := fields[field.key]; ok && !bytes.Equal(v, []byte("null")) {
+	if r.MaxOutputTokens == nil {
+		rawGC := fields["generationConfig"]
+		if len(rawGC) == 0 {
+			rawGC = fields["generation_config"]
+		}
+		if len(rawGC) > 0 && !bytes.Equal(bytes.TrimSpace(rawGC), []byte("null")) {
+			var gc struct {
+				MaxCamel *int64 `json:"maxOutputTokens"`
+				MaxSnake *int64 `json:"max_output_tokens"`
+			}
+			if json.Unmarshal(rawGC, &gc) == nil {
+				if gc.MaxCamel != nil && *gc.MaxCamel > 0 {
+					r.MaxOutputTokens = gc.MaxCamel
+				} else if gc.MaxSnake != nil && *gc.MaxSnake > 0 {
+					r.MaxOutputTokens = gc.MaxSnake
+				}
+			}
+		}
+	}
+	for _, field := range []struct{ key, feature string }{{"tools", "tools"}, {"tool_choice", "tool_choice"}, {"toolConfig", "tool_choice"}, {"tool_config", "tool_choice"}, {"parallel_tool_calls", "parallel_tools"}, {"service_tier", "service_tier"}} {
+		if v, ok := fields[field.key]; ok && !bytes.Equal(v, []byte("null")) && !slices.Contains(r.Features, field.feature) {
 			r.Features = append(r.Features, field.feature)
 		}
 	}
@@ -70,6 +89,10 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 			Function struct {
 				Strict bool `json:"strict"`
 			} `json:"function"`
+			GoogleSearch   jsontext.Value `json:"googleSearch"`
+			GoogleSearchSn jsontext.Value `json:"google_search"`
+			CodeExec       jsontext.Value `json:"codeExecution"`
+			CodeExecSn     jsontext.Value `json:"code_execution"`
 		}
 		if json.Unmarshal(raw, &tools) != nil {
 			return "", false, r, errors.New("invalid tool definition")
@@ -79,12 +102,21 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 			if tool.Strict || tool.Function.Strict {
 				add("strict_tools")
 			}
+			if len(tool.GoogleSearch) > 0 || len(tool.GoogleSearchSn) > 0 {
+				add("search")
+			}
+			if len(tool.CodeExec) > 0 || len(tool.CodeExecSn) > 0 {
+				add("code_interpreter")
+			}
 		}
 	}
 	for _, key := range []string{"messages", "input"} {
 		if err := inspectContent(fields[key], add); err != nil {
 			return "", false, r, err
 		}
+	}
+	if err := inspectGeminiContents(fields["contents"], add); err != nil {
+		return "", false, r, err
 	}
 	if raw := fields["audio"]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 		add("audio")
@@ -120,12 +152,14 @@ func (a *NativeAnchor) RewriteModel(data []byte, model string) ([]byte, error) {
 }
 
 func rewriteModelFields(fields map[string]jsontext.Value, model string) ([]byte, error) {
-	if _, exists := fields["model"]; exists {
-		raw, err := json.Marshal(model)
-		if err != nil {
-			return nil, err
+	for _, key := range []string{"model", "modelVersion"} {
+		if _, exists := fields[key]; exists {
+			raw, err := json.Marshal(model)
+			if err != nil {
+				return nil, err
+			}
+			fields[key] = raw
 		}
-		fields["model"] = raw
 	}
 	for _, key := range []string{"response", "message"} {
 		if nested := fields[key]; len(nested) > 0 && nested[0] == '{' {
@@ -182,8 +216,18 @@ func (a *NativeAnchor) RewriteSSE(frame []byte, model string) ([]byte, bool, err
 			}
 		}
 	}
+	if cands := fields["candidates"]; len(cands) > 0 && (bytes.Contains(cands, []byte("finishReason")) || bytes.Contains(cands, []byte(`\u`))) {
+		var items []struct {
+			Reason string `json:"finishReason"`
+		}
+		if json.Unmarshal(cands, &items) == nil {
+			for _, cand := range items {
+				terminal = terminal || cand.Reason != ""
+			}
+		}
+	}
 	// Most deltas carry no model. Keep their original framing and JSON bytes.
-	if fields["model"] == nil && fields["response"] == nil && fields["message"] == nil {
+	if fields["model"] == nil && fields["modelVersion"] == nil && fields["response"] == nil && fields["message"] == nil {
 		return frame, terminal, nil
 	}
 	patched, err := rewriteModelFields(fields, model)

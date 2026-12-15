@@ -249,8 +249,8 @@ func RequireRoles(roles ...string) gin.HandlerFunc {
 	}
 }
 
-// extractBearerToken 从 Authorization 头或 x-api-key 头提取 API Key
-// 优先使用 Authorization: Bearer <token>，回退到 x-api-key（Anthropic 标准格式）
+// extractBearerToken 从 Authorization、x-api-key、x-goog-api-key 或 ?key= 提取 API Key
+// 优先使用 Authorization: Bearer <token>，依次回退到 Anthropic (x-api-key) 与 Gemini (x-goog-api-key / ?key=)
 func extractBearerToken(c *gin.Context) string {
 	header := c.GetHeader("Authorization")
 	if header != "" {
@@ -264,12 +264,21 @@ func extractBearerToken(c *gin.Context) string {
 	if key := c.GetHeader("x-api-key"); key != "" {
 		return key
 	}
+	// 回退：Google Gemini 标准 x-goog-api-key 头与 ?key= 查询参数
+	if key := c.GetHeader("x-goog-api-key"); key != "" {
+		return key
+	}
+	if c.Request != nil && strings.HasPrefix(c.Request.URL.Path, "/v1beta/models") {
+		if key := strings.TrimSpace(c.Query("key")); key != "" {
+			return key
+		}
+	}
 	return ""
 }
 
 // HasAPIKey 检查请求是否携带网关 API Key。
 // 注意：浏览器管理后台也使用 Authorization: Bearer <JWT>。NoRoute 里只应把明确
-// 的 sk-* API Key 或 x-api-key 当作网关请求，否则新/未知后台 API 会被误送进
+// 的 sk-* API Key 或 x-api-key / x-goog-api-key 当作网关请求，否则新/未知后台 API 会被误送进
 // APIKeyAuth，返回 401 后导致前端清空登录态。
 func HasAPIKey(c *gin.Context) bool {
 	header := c.GetHeader("Authorization")
@@ -277,5 +286,8 @@ func HasAPIKey(c *gin.Context) bool {
 		token := strings.TrimSpace(header[7:])
 		return strings.HasPrefix(token, "sk-")
 	}
-	return c.GetHeader("x-api-key") != ""
+	if c.GetHeader("x-api-key") != "" || c.GetHeader("x-goog-api-key") != "" {
+		return true
+	}
+	return c.Request != nil && strings.HasPrefix(c.Request.URL.Path, "/v1beta/models") && strings.TrimSpace(c.Query("key")) != ""
 }

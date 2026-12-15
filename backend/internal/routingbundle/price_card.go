@@ -62,7 +62,7 @@ func (c *priceCard) compile(schema metering.Scheme) (*pricing.Plan, error) {
 	return plan, nil
 }
 
-var tokenIngress = [...]protocol.ID{"chat", "responses", "messages"}
+var tokenIngress = [...]protocol.ID{"chat", "responses", "messages", "gemini"}
 
 // The client protocol selects the sale meter before any upstream selection.
 // A manual price remains pinned even when the protocol bridge is in use.

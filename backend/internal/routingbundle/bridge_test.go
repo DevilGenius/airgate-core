@@ -81,7 +81,7 @@ func TestAutoBridgeCompilesOnlyStandardEndpoints(t *testing.T) {
 	endpoint := func(id protocol.ID, path string) execution.Endpoint {
 		return execution.Endpoint{Interface: protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, HTTPPaths: []string{path}, MeterScheme: "tokens", MeterVersion: 1}
 	}
-	for _, out := range []protocol.ID{"responses", "chat", "messages"} {
+	for _, out := range []protocol.ID{"responses", "chat", "messages", "gemini"} {
 		template.Interfaces = []execution.Endpoint{endpoint(out, "/vendor"), endpoint("bps", "/special")}
 		discovery, err := NewDiscovery(descs)
 		if err != nil {

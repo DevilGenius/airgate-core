@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/DevilGenius/airgate-sdk/protocol"
 	"github.com/DevilGenius/airgate-sdk/protocol/generation"
@@ -12,7 +13,7 @@ import (
 
 // Only these interfaces participate in the shared bridge. A plugin may
 // still register any other interface for native execution.
-var standardIDs = []protocol.ID{"chat", "responses", "messages"}
+var standardIDs = []protocol.ID{"chat", "responses", "messages", "gemini"}
 
 func StandardPaths() map[string]protocol.ID {
 	result := make(map[string]protocol.ID)
@@ -22,6 +23,42 @@ func StandardPaths() map[string]protocol.ID {
 		}
 	}
 	return result
+}
+
+// ResolveStandardPath matches either an exact standard path (/v1/chat/completions,
+// /v1/responses, /v1/messages) or a parameterized Gemini generation path
+// (/v1beta/models/{model}:generateContent or :streamGenerateContent).
+// Zero-allocation fast path for HTTP ingress.
+func ResolveStandardPath(path string) (canonical string, id protocol.ID, model string, stream bool, ok bool) {
+	switch path {
+	case "/v1/chat/completions":
+		return path, "chat", "", false, true
+	case "/v1/responses", "/responses":
+		return path, "responses", "", false, true
+	case "/v1/messages":
+		return path, "messages", "", false, true
+	case "/v1beta/models/:generateContent":
+		return path, "gemini", "", false, true
+	case "/v1beta/models/:streamGenerateContent":
+		return path, "gemini", "", true, true
+	}
+	const geminiPrefix = "/v1beta/models/"
+	if !strings.HasPrefix(path, geminiPrefix) {
+		return "", "", "", false, false
+	}
+	rest := path[len(geminiPrefix):]
+	name, action, found := strings.Cut(rest, ":")
+	if !found || name == "" || strings.Contains(name, "/") {
+		return "", "", "", false, false
+	}
+	switch action {
+	case "generateContent":
+		return "/v1beta/models/:generateContent", "gemini", name, false, true
+	case "streamGenerateContent":
+		return "/v1beta/models/:streamGenerateContent", "gemini", name, true, true
+	default:
+		return "", "", "", false, false
+	}
 }
 
 func Standard(i protocol.Interface) bool {
@@ -49,6 +86,18 @@ func ReadEffort(id protocol.ID, fields map[string]jsontext.Value) (string, error
 	case "chat":
 		if raw := fields["reasoning_effort"]; raw != nil {
 			err = json.Unmarshal(raw, &value)
+		}
+	case "gemini":
+		raw := fields["generationConfig"]
+		if len(raw) == 0 {
+			raw = fields["generation_config"]
+		}
+		if len(raw) > 0 && string(raw) != "null" {
+			var gc object
+			if err = json.Unmarshal(raw, &gc, protocol.PreserveNumbers()); err == nil {
+				camelKeysInPlace(gc)
+				value = geminiThinkingEffort(obj(gc["thinkingConfig"]))
+			}
 		}
 	}
 	if err != nil {

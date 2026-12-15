@@ -71,6 +71,8 @@ type NativeResolver struct {
 	Interface       protocol.Interface
 	Input           protocol.RawRequest
 	InputEffort     string
+	InputModel      string
+	InputStream     *bool
 	// Nil means ingress has not inspected the request, not "no requirements".
 	Requirements *protocol.Requirements
 }
@@ -158,6 +160,8 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 func (r *NativeResolver) inputFor(endpoint execution.Endpoint, effort string) preparedInput {
 	id := endpoint.Protocol
 	opts := bridge.ConversionFor(id, endpoint.Capabilities, *r.Requirements)
+	opts.Model = r.InputModel
+	opts.Stream = r.InputStream
 	if effort != r.InputEffort {
 		opts.Effort = effort
 	}
@@ -166,7 +170,7 @@ func (r *NativeResolver) inputFor(endpoint execution.Endpoint, effort string) pr
 	}
 	// Bound retained bodies to one per protocol. A retry on another line
 	// must derive its own options from the original request, never a prior cap.
-	if p, ok := r.prepared[id]; ok && p.options == opts {
+	if p, ok := r.prepared[id]; ok && p.options.MaxOutput == opts.MaxOutput && p.options.Effort == opts.Effort && p.options.Model == opts.Model && (p.options.Stream == nil) == (opts.Stream == nil) && (opts.Stream == nil || *p.options.Stream == *opts.Stream) {
 		return p
 	}
 	if r.prepared == nil {

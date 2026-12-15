@@ -1,6 +1,6 @@
-// Package bridge translates the standard JSON/HTTP generation protocols.
-// Special protocols and same-wire extensions never pass through the lossy
-// subset shared by providers. Metering stays with the upstream executor.
+// Package bridge translates the standard JSON/HTTP generation protocols
+// (chat, responses, messages, gemini) through a shared canonical IR.
+// Same-protocol requests bypass the IR to preserve raw wire bytes.
 package bridge
 
 import (
@@ -29,6 +29,7 @@ func decode(data []byte) (object, error) {
 	}
 	return m, nil
 }
+
 // only filters m in place to keep only the allowed keys (and drops nulls).
 func only(m object, keys ...string) {
 	if m == nil {
@@ -88,11 +89,11 @@ func Normalize(id protocol.ID, body []byte, fields map[string]jsontext.Value) ([
 		changed = true
 	}
 	if id == "responses" && fields["reasoning_effort"] != nil {
-		// Normalize the legacy alias before Core ranks the request. A provider
-		// must not discover a different effort after admission.
-		var reasoning = map[string]jsontext.Value{}
-		if raw := fields["reasoning"]; raw != nil && (json.Unmarshal(raw, &reasoning) != nil || reasoning == nil) {
-			return nil, unsupported("reasoning")
+		reasoning := map[string]jsontext.Value{}
+		if raw := fields["reasoning"]; len(raw) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			if err := json.Unmarshal(raw, &reasoning); err != nil || reasoning == nil {
+				return nil, unsupported("reasoning")
+			}
 		}
 		if existing := reasoning["effort"]; existing != nil && !bytes.Equal(existing, fields["reasoning_effort"]) {
 			return nil, unsupported("conflicting reasoning effort")
@@ -104,29 +105,63 @@ func Normalize(id protocol.ID, body []byte, fields map[string]jsontext.Value) ([
 	}
 	if id == "responses" && fields["messages"] != nil {
 		if fields["input"] != nil {
-			return nil, unsupported("both messages and input")
+			return nil, unsupported("ambiguous input")
 		}
-		// A messages alias carries Chat content blocks and tool history, not
-		// just a different field name. Preserve Responses-only root options.
-		var messages []any
-		if json.Unmarshal(fields["messages"], &messages, protocol.PreserveNumbers()) != nil {
+		var msgs []object
+		if err := json.Unmarshal(fields["messages"], &msgs, protocol.PreserveNumbers()); err != nil {
 			return nil, unsupported("messages")
 		}
-		history := object{}
-		if err := convertHistory(object{"messages": messages}, history, "chat", "responses"); err != nil {
-			return nil, err
-		}
-		fields["input"], _ = json.Marshal(history["input"], json.Deterministic(true))
-		if system := str(history["instructions"]); system != "" {
-			var existing string
-			if raw := fields["instructions"]; raw != nil && json.Unmarshal(raw, &existing) != nil {
-				return nil, unsupported("instructions")
+		var instructions []string
+		var input []any
+		for _, msg := range msgs {
+			role := str(msg["role"])
+			if role == "system" || role == "developer" {
+				if len(input) != 0 {
+					return nil, unsupported("mid-conversation instructions")
+				}
+				if text, ok := msg["content"].(string); ok {
+					instructions = append(instructions, text)
+					continue
+				}
+				return nil, unsupported("system content")
 			}
-			if existing != "" {
-				system += "\n\n" + existing
+			if blocks := list(msg["content"]); blocks != nil {
+				converted := make([]any, 0, len(blocks))
+				for _, b := range blocks {
+					p := obj(b)
+					switch p["type"] {
+					case "text":
+						kind := "input_text"
+						if role == "assistant" {
+							kind = "output_text"
+						}
+						converted = append(converted, object{"type": kind, "text": p["text"]})
+					case "image_url":
+						u := obj(p["image_url"])
+						img := object{"type": "input_image", "image_url": u["url"]}
+						if u["detail"] != nil {
+							img["detail"] = u["detail"]
+						}
+						converted = append(converted, img)
+					default:
+						converted = append(converted, p)
+					}
+				}
+				msg["content"] = converted
 			}
-			fields["instructions"], _ = json.Marshal(system)
+			input = append(input, msg)
 		}
+		if len(instructions) > 0 {
+			if raw := fields["instructions"]; len(raw) > 0 {
+				var existing string
+				if json.Unmarshal(raw, &existing) != nil {
+					return nil, unsupported("instructions")
+				}
+				instructions = append(instructions, existing)
+			}
+			fields["instructions"], _ = json.Marshal(strings.Join(instructions, "\n\n"))
+		}
+		fields["input"], _ = json.Marshal(input, json.Deterministic(true))
 		delete(fields, "messages")
 		changed = true
 	}
@@ -138,13 +173,17 @@ func Normalize(id protocol.ID, body []byte, fields map[string]jsontext.Value) ([
 
 // Conversion describes only the selected candidate. Empty Effort preserves
 // the caller's control; explicit "none" is a real override.
+// Model and Stream supply path-derived envelope metadata (such as Gemini URL
+// routes) when translating to body-addressed protocols.
 type Conversion struct {
 	MaxOutput int64
 	Effort    string
+	Model     string
+	Stream    *bool
 }
 
 // Convert keeps the original bytes for unchanged same-protocol requests.
-// Bridged requests apply the candidate effort during the existing conversion.
+// Cross-protocol requests translate through the shared canonical IR.
 func Convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion) (Prepared, error) {
 	var p Prepared
 	var err error
@@ -171,95 +210,66 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 	if m["previous_response_id"] != nil {
 		return protocol.RawRequest{}, unsupported("previous_response_id")
 	}
-	if (in == "responses" && (m["messages"] != nil || m["system"] != nil)) || (in != "responses" && (m["input"] != nil || m["instructions"] != nil)) {
-		return protocol.RawRequest{}, unsupported("ambiguous input")
+	req, err := parseRequest(in, m)
+	if err != nil {
+		return protocol.RawRequest{}, err
 	}
-	target := object{}
-	for _, key := range []string{"model", "stream", "temperature", "top_p"} {
-		if v, ok := m[key]; ok {
-			target[key] = v
-			delete(m, key)
-		}
+	if req.Model == "" && opts.Model != "" {
+		req.Model = opts.Model
 	}
-	if out != "messages" {
-		for _, key := range []string{"service_tier", "parallel_tool_calls", "store", "user"} {
-			if v, ok := m[key]; ok {
-				target[key] = v
-				delete(m, key)
-			}
-		}
+	if req.Stream == nil && opts.Stream != nil {
+		req.Stream = *opts.Stream
 	}
-	only(m, "messages", "instructions", "system", "input", "max_tokens", "max_completion_tokens", "max_output_tokens", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "reasoning_effort", "output_config", "thinking")
-	limit := map[protocol.ID]string{"chat": "max_completion_tokens", "responses": "max_output_tokens", "messages": "max_tokens"}[out]
-	if limit == "" {
-		return protocol.RawRequest{}, unsupported("protocol")
-	}
-	for _, k := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
-		if m[k] != nil {
-			target[limit] = m[k]
-		}
-	}
-	if out == "messages" && target[limit] == nil {
+	if out == "messages" && req.MaxTokens == nil {
 		maxOutput := opts.MaxOutput
 		if maxOutput <= 0 || maxOutput > 4096 {
 			maxOutput = 4096
 		}
-		target[limit] = maxOutput
-	}
-	effort := m["reasoning_effort"]
-	wantReasoning := false
-	if th := obj(m["thinking"]); th != nil {
-		switch str(th["type"]) {
-		case "enabled", "adaptive":
-			wantReasoning = true
-		}
-	}
-	for _, key := range []string{"reasoning", "output_config"} {
-		if v := m[key]; v != nil {
-			o := obj(v)
-			if o == nil {
-				continue
-			}
-			if key == "reasoning" {
-				wantReasoning = true
-			}
-			only(o, "effort")
-			if o["effort"] != nil && effort == nil {
-				effort = o["effort"]
-			}
-		}
+		req.MaxTokens = maxOutput
 	}
 	if opts.Effort != "" {
-		effort = opts.Effort
+		req.Effort = normalizeEffort(opts.Effort)
 	}
-	if effort != nil {
-		switch out {
-		case "chat":
-			target["reasoning_effort"] = effort
-		case "responses":
-			if str(effort) != "" && str(effort) != "none" {
-				target["reasoning"] = object{"effort": effort, "summary": "auto"}
-			} else {
-				target["reasoning"] = object{"effort": effort}
-			}
-		case "messages":
-			target["output_config"] = object{"effort": effort}
-		}
-	} else if wantReasoning && out == "responses" {
-		target["reasoning"] = object{"summary": "auto"}
-	}
-	if err = convertTools(m, target, in, out); err != nil {
+	*names, err = projectIRToolNames(req, out)
+	if err != nil {
 		return protocol.RawRequest{}, err
 	}
-	if err = convertHistory(m, target, in, out); err != nil {
-		return protocol.RawRequest{}, err
-	}
-	*names, err = projectNames(target, out)
+	target, err := buildRequest(out, req)
 	if err != nil {
 		return protocol.RawRequest{}, err
 	}
 	data, err := json.Marshal(target, json.Deterministic(true))
 	return protocol.RawRequest{Body: data}, err
+}
+
+func parseRequest(in protocol.ID, m object) (*irRequest, error) {
+	switch in {
+	case "chat":
+		return parseChatRequest(m)
+	case "responses":
+		return parseResponsesRequest(m)
+	case "messages":
+		return parseMessagesRequest(m)
+	case "gemini":
+		return parseGeminiRequest(m)
+	default:
+		return nil, unsupported("protocol")
+	}
+}
+
+func buildRequest(out protocol.ID, req *irRequest) (object, error) {
+	switch out {
+	case "chat":
+		return buildChatRequest(req)
+	case "responses":
+		return buildResponsesRequest(req)
+	case "messages":
+		return buildMessagesRequest(req)
+	case "gemini":
+		return buildGeminiRequest(req)
+	default:
+		return nil, unsupported("protocol")
+	}
 }
 
 // Same-wire extensions (including reasoning.summary) survive the rewrite.
@@ -285,140 +295,32 @@ func rewriteEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
 		fields[key], _ = json.Marshal(options, json.Deterministic(true))
 	case "chat":
 		fields["reasoning_effort"] = value
+	case "gemini":
+		gen := map[string]jsontext.Value{}
+		if raw := fields["generationConfig"]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+			if err := json.Unmarshal(raw, &gen); err != nil || gen == nil {
+				return nil, unsupported("generationConfig")
+			}
+		}
+		tc := map[string]jsontext.Value{}
+		if raw := gen["thinkingConfig"]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+			if err := json.Unmarshal(raw, &tc); err != nil || tc == nil {
+				return nil, unsupported("thinkingConfig")
+			}
+		}
+		if normalizeEffort(effort) == "none" {
+			delete(tc, "thinkingLevel")
+			tc["thinkingBudget"] = jsontext.Value("0")
+		} else if level := geminiThinkingLevel(effort); level != "" {
+			delete(tc, "thinkingBudget")
+			tc["thinkingLevel"], _ = json.Marshal(level)
+		}
+		gen["thinkingConfig"], _ = json.Marshal(tc, json.Deterministic(true))
+		fields["generationConfig"], _ = json.Marshal(gen, json.Deterministic(true))
 	default:
 		return nil, unsupported("reasoning effort")
 	}
 	return json.Marshal(fields, json.Deterministic(true))
-}
-
-func convertTools(m, dst object, in, out protocol.ID) error {
-	if m["tools"] != nil && list(m["tools"]) == nil {
-		return unsupported("tools")
-	}
-	var tools []any
-	var active map[string]bool
-	if in == "messages" {
-		active = discoveredTools(m)
-	}
-	declared := make(map[string]bool)
-	for _, v := range list(m["tools"]) {
-		t := obj(v)
-		if in == "messages" {
-			deferLoading, err := deferred(t)
-			if err != nil {
-				return err
-			}
-			if deferLoading && !active[str(t["name"])] && (t["type"] == nil || t["type"] == "custom") {
-				continue
-			}
-		}
-		if in == "chat" {
-			if t["type"] != "function" {
-				return unsupported("tool type")
-			}
-			only(t, "type", "function")
-			t = obj(t["function"])
-		}
-		if in == "responses" && t["type"] != "function" || in == "messages" && t["type"] != nil && t["type"] != "custom" || str(t["name"]) == "" {
-			return unsupported("tool definition")
-		}
-		only(t, "type", "name", "description", "parameters", "input_schema", "strict")
-		if _, ok := t["strict"].(bool); !ok && t["strict"] != nil {
-			return unsupported("tool strict")
-		}
-		name := str(t["name"])
-		if declared[name] {
-			return unsupported("duplicate tool name")
-		}
-		declared[name] = true
-		delete(t, "type")
-		if in == "messages" {
-			if t["parameters"] != nil || t["input_schema"] == nil {
-				return unsupported("input_schema")
-			}
-			t["parameters"] = t["input_schema"]
-			delete(t, "input_schema")
-		} else if t["input_schema"] != nil {
-			return unsupported("input_schema")
-		}
-		if schema := obj(t["parameters"]); t["parameters"] != nil {
-			if schema == nil || schema["type"] != "object" || schema["properties"] != nil && obj(schema["properties"]) == nil {
-				return unsupported("tool parameters")
-			}
-		} else if out == "messages" {
-			t["parameters"] = object{"type": "object", "properties": object{}}
-		}
-		switch out {
-		case "messages":
-			if t["strict"] == false {
-				delete(t, "strict")
-			}
-			t["input_schema"] = t["parameters"]
-			delete(t, "parameters")
-		case "chat":
-			t = object{"type": "function", "function": t}
-		case "responses":
-			t["type"] = "function"
-			// Responses otherwise normalizes schemas to strict mode by default.
-			if t["strict"] == nil {
-				t["strict"] = false
-			}
-		}
-		tools = append(tools, t)
-	}
-	if tools != nil {
-		dst["tools"] = tools
-	}
-	if v := m["tool_choice"]; v != nil {
-		choice, name := str(v), ""
-		if t := obj(v); t != nil {
-			if in != "messages" {
-				delete(t, "disable_parallel_tool_use")
-			}
-			only(t, "type", "name", "function", "disable_parallel_tool_use")
-			choice = str(t["type"])
-			name = str(t["name"])
-			if f := obj(t["function"]); f != nil {
-				if name != "" {
-					return unsupported("tool_choice function")
-				}
-				only(f, "name")
-				name = str(f["name"])
-			}
-		}
-		switch choice {
-		case "any":
-			choice = "required"
-		case "required", "auto", "none":
-		case "tool", "function":
-			if name == "" {
-				return unsupported("tool name")
-			}
-		default:
-			return unsupported("tool_choice")
-		}
-		if choice == "required" && len(tools) == 0 || name != "" && (!declared[name] || choice != "function" && choice != "tool") {
-			return unsupported("unavailable tool_choice")
-		}
-		if name != "" {
-			switch out {
-			case "messages":
-				dst["tool_choice"] = object{"type": "tool", "name": name}
-			case "chat":
-				dst["tool_choice"] = object{"type": "function", "function": object{"name": name}}
-			case "responses":
-				dst["tool_choice"] = object{"type": "function", "name": name}
-			}
-		} else if out == "messages" {
-			if choice == "required" {
-				choice = "any"
-			}
-			dst["tool_choice"] = object{"type": choice}
-		} else {
-			dst["tool_choice"] = choice
-		}
-	}
-	return parallelTools(m, dst, in, out)
 }
 
 type call struct{ ID, Name, Arguments string }
@@ -429,254 +331,15 @@ func (c call) wire(id protocol.ID) (object, error) {
 	}
 	switch id {
 	case "messages":
-		if !jsontext.Value(c.Arguments).IsValid() || !strings.HasPrefix(strings.TrimSpace(c.Arguments), "{") {
+		if !c.validJSONArgs() {
 			return nil, unsupported("tool arguments")
 		}
 		return object{"type": "tool_use", "id": c.ID, "name": c.Name, "input": jsontext.Value(c.Arguments)}, nil
 	case "responses":
 		return object{"type": "function_call", "call_id": c.ID, "name": c.Name, "arguments": c.Arguments}, nil
+	case "gemini":
+		return object{"functionCall": object{"id": c.ID, "name": c.Name, "args": parseJSONObjectArgs(c.Arguments)}}, nil
 	default:
 		return object{"type": "function", "id": c.ID, "function": object{"name": c.Name, "arguments": c.Arguments}}, nil
 	}
-}
-
-func convertHistory(m, dst object, in, out protocol.ID) error {
-	input, system := m["messages"], m["system"]
-	if in == "responses" {
-		input, system = m["input"], m["instructions"]
-	}
-	if s, ok := input.(string); ok {
-		input = []any{object{"role": "user", "content": s}}
-	}
-	if len(list(input)) == 0 {
-		return unsupported("empty history")
-	}
-	var history []any
-	// Messages groups the text and parallel calls of an assistant turn,
-	// then all results in the following user turn. Keep block order intact.
-	appendBlock := func(role string, block object) {
-		if n := len(history); n > 0 {
-			last := obj(history[n-1])
-			if last["role"] == role {
-				blocks := list(last["content"])
-				if text, ok := last["content"].(string); ok {
-					blocks = []any{object{"type": "text", "text": text}}
-				}
-				last["content"] = append(blocks, block)
-				return
-			}
-		}
-		history = append(history, object{"role": role, "content": []any{block}})
-	}
-	var instructions []string
-	appendText := func(role, text string) error {
-		switch role {
-		case "system", "developer":
-			if len(history) != 0 {
-				return unsupported("mid-conversation instructions")
-			}
-			instructions = append(instructions, text)
-		case "assistant", "user":
-			if out == "messages" && len(history) > 0 && obj(history[len(history)-1])["role"] == role {
-				appendBlock(role, object{"type": "text", "text": text})
-				return nil
-			}
-			message := object{"role": role, "content": text}
-			if out == "responses" {
-				kind := "input_text"
-				if role == "assistant" {
-					kind = "output_text"
-				}
-				message["content"] = []any{object{"type": kind, "text": text}}
-			}
-			history = append(history, message)
-		default:
-			return unsupported("message role")
-		}
-		return nil
-	}
-	if system != nil {
-		if s, ok := system.(string); ok {
-			instructions = append(instructions, s)
-		} else if list(system) != nil {
-			for _, v := range list(system) {
-				p := obj(v)
-				if p["type"] != "text" {
-					return unsupported("system block")
-				}
-				only(p, "type", "text")
-				text, ok := p["text"].(string)
-				if !ok {
-					return unsupported("system text")
-				}
-				instructions = append(instructions, text)
-			}
-		} else {
-			return unsupported("system")
-		}
-	}
-	appendCall := func(c call) error {
-		wire, err := c.wire(out)
-		if err != nil {
-			return err
-		}
-		switch out {
-		case "messages":
-			appendBlock("assistant", wire)
-		case "chat":
-			if len(history) == 0 || obj(history[len(history)-1])["role"] != "assistant" {
-				history = append(history, object{"role": "assistant", "content": nil})
-			}
-			last := obj(history[len(history)-1])
-			last["tool_calls"] = append(list(last["tool_calls"]), wire)
-		default:
-			history = append(history, wire)
-		}
-		return nil
-	}
-	appendResult := func(id string, result any, failed bool) error {
-		text, err := resultContent(result, failed, in, out)
-		if err != nil {
-			return err
-		}
-		if id == "" {
-			return unsupported("tool result")
-		}
-		var item object
-		switch out {
-		case "messages":
-			appendBlock("user", object{"type": "tool_result", "tool_use_id": id, "content": text})
-			return nil
-		case "responses":
-			item = object{"type": "function_call_output", "call_id": id, "output": text}
-		default:
-			item = object{"role": "tool", "tool_call_id": id, "content": text}
-		}
-		history = append(history, item)
-		return nil
-	}
-	for _, v := range list(input) {
-		item := obj(v)
-		role := str(item["role"])
-		switch str(item["type"]) {
-		case "function_call":
-			if err := appendCall(call{str(item["call_id"]), str(item["name"]), str(item["arguments"])}); err != nil {
-				return err
-			}
-			continue
-		case "function_call_output":
-			if err := appendResult(str(item["call_id"]), item["output"], false); err != nil {
-				return err
-			}
-			continue
-		case "reasoning":
-			// Responses reasoning items (encrypted_content / summary) cannot be
-			// forwarded across protocols; drop them cleanly like Magpie.
-			continue
-		case "message", "":
-		default:
-			return unsupported("input item")
-		}
-		only(item, "role", "content", "type", "tool_call_id", "tool_calls", "status", "id")
-		if role == "tool" {
-			if err := appendResult(str(item["tool_call_id"]), item["content"], false); err != nil {
-				return err
-			}
-			continue
-		}
-		if text, ok := item["content"].(string); ok {
-			if err := appendText(role, text); err != nil {
-				return err
-			}
-		} else if blocks := list(item["content"]); blocks != nil {
-			for _, b := range blocks {
-				p := obj(b)
-				switch p["type"] {
-				case "input_text", "output_text", "text":
-					only(p, "type", "text")
-					text, ok := p["text"].(string)
-					if !ok {
-						return unsupported("text block")
-					}
-					if err := appendText(role, text); err != nil {
-						return err
-					}
-				case "thinking", "redacted_thinking":
-					// Anthropic thinking blocks cannot be replayed unsigned to other protocols.
-				case "image", "image_url", "input_image":
-					if role != "user" {
-						return unsupported("image role")
-					}
-					img, err := imageBlock(p, in, out)
-					if err != nil {
-						return err
-					}
-					appendBlock(role, img)
-				case "tool_reference":
-					if in != "messages" || role != "user" {
-						return unsupported("tool reference")
-					}
-					text, err := referenceText(p)
-					if err != nil {
-						return err
-					}
-					if err = appendText(role, text); err != nil {
-						return err
-					}
-				case "tool_use":
-					if role != "assistant" || obj(p["input"]) == nil {
-						return unsupported("tool input")
-					}
-					only(p, "type", "id", "name", "input")
-					args, _ := json.Marshal(p["input"], json.Deterministic(true))
-					if err := appendCall(call{str(p["id"]), str(p["name"]), string(args)}); err != nil {
-						return err
-					}
-				case "tool_result":
-					only(p, "type", "tool_use_id", "content", "is_error")
-					failed, ok := p["is_error"].(bool)
-					if in != "messages" || role != "user" || !ok && p["is_error"] != nil {
-						return unsupported("tool_result")
-					}
-					if err := appendResult(str(p["tool_use_id"]), p["content"], failed); err != nil {
-						return err
-					}
-				default:
-					return unsupported("content block")
-				}
-			}
-		} else if len(list(item["tool_calls"])) == 0 {
-			return unsupported("message content")
-		}
-		if item["tool_calls"] != nil && (role != "assistant" || list(item["tool_calls"]) == nil) {
-			return unsupported("tool calls")
-		}
-		for _, v := range list(item["tool_calls"]) {
-			t := obj(v)
-			if t["type"] != "function" {
-				return unsupported("tool call type")
-			}
-			f := obj(t["function"])
-			if err := appendCall(call{str(t["id"]), str(f["name"]), str(f["arguments"])}); err != nil {
-				return err
-			}
-		}
-	}
-	if instructions != nil {
-		s := strings.Join(instructions, "\n\n")
-		switch out {
-		case "messages":
-			dst["system"] = s
-		case "responses":
-			dst["instructions"] = s
-		case "chat":
-			history = append([]any{object{"role": "system", "content": s}}, history...)
-		}
-	}
-	if out == "responses" {
-		dst["input"] = history
-	} else {
-		dst["messages"] = history
-	}
-	return nil
 }

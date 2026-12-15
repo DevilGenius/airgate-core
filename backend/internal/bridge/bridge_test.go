@@ -43,17 +43,20 @@ func TestGenerationMatrix(t *testing.T) {
 		"chat":      `{"model":"alias","messages":[{"role":"system","content":"guide"},{"role":"user","content":"hello"}],"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],"max_tokens":123,"temperature":0,"stream":false}`,
 		"responses": `{"model":"alias","instructions":"guide","input":"hello","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}],"max_output_tokens":123,"temperature":0,"stream":false}`,
 		"messages":  `{"model":"alias","system":"guide","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"max_tokens":123,"temperature":0,"stream":false}`,
+		"gemini":    `{"systemInstruction":{"parts":[{"text":"guide"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":{"type":"OBJECT"}}]}],"generationConfig":{"maxOutputTokens":123,"temperature":0}}`,
 	}
 	responses := map[protocol.ID]string{
 		"chat":      `{"id":"x","choices":[{"message":{"content":"answer","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":3}}`,
 		"responses": `{"id":"x","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]},{"type":"function_call","call_id":"c1","name":"lookup","arguments":"{}"}],"usage":{"input_tokens":10,"output_tokens":3}}`,
 		"messages":  `{"id":"x","content":[{"type":"text","text":"answer"},{"type":"tool_use","id":"c1","name":"lookup","input":{}}],"usage":{"input_tokens":10,"output_tokens":3}}`,
+		"gemini":    `{"responseId":"x","candidates":[{"content":{"role":"model","parts":[{"text":"answer"},{"functionCall":{"id":"c1","name":"lookup","args":{}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"totalTokenCount":13}}`,
 	}
+	streamFalse := false
 	for in, request := range requests {
 		for out, document := range responses {
 			t.Run(string(in)+"-"+string(out), func(t *testing.T) {
 				raw := protocol.RawRequest{Body: []byte(request), Headers: map[string]string{"anthropic-beta": "vendor"}}
-				wire, err := Convert(in, out, raw, Conversion{})
+				wire, err := Convert(in, out, raw, Conversion{Model: "alias", Stream: &streamFalse})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -67,9 +70,13 @@ func TestGenerationMatrix(t *testing.T) {
 					t.Fatal("provider-specific headers crossed bridge")
 				}
 				converted := string(wire.Body)
-				for _, s := range []string{"guide", "hello", "lookup", "123", `"temperature":0`, `"stream":false`} {
+				wantSubstrings := []string{"guide", "hello", "lookup", "123", `"temperature":0`}
+				if out != "gemini" {
+					wantSubstrings = append(wantSubstrings, `"stream":false`)
+				}
+				for _, s := range wantSubstrings {
 					if !strings.Contains(converted, s) {
-						t.Fatal(converted)
+						t.Fatalf("missing %s in %s", s, converted)
 					}
 				}
 				data, err := (&Response{From: out, To: in, Model: "alias"}).JSON([]byte(document))
@@ -84,7 +91,11 @@ func TestGenerationMatrix(t *testing.T) {
 				if err = decoded.readDocument(m); err != nil {
 					t.Fatal(err)
 				}
-				if m["model"] != "alias" || decoded.text.String() != "answer" || decoded.input != 10 || decoded.output != 3 || len(decoded.calls) != 1 || decoded.calls[0].ID != "c1" {
+				modelField := m["model"]
+				if in == "gemini" {
+					modelField = m["modelVersion"]
+				}
+				if modelField != "alias" || decoded.text.String() != "answer" || decoded.input != 10 || decoded.output != 3 || len(decoded.calls) != 1 || decoded.calls[0].ID != "c1" {
 					t.Fatal(string(data))
 				}
 			})
@@ -110,6 +121,7 @@ func TestStreamMatrix(t *testing.T) {
 		"chat":      {`{"id":"x","choices":[{"delta":{"content":"hello"}}]}`, `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"lookup","arguments":"{"}}]}}]}`, `{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}`, `{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":2}}`, `[DONE]`},
 		"responses": {`{"type":"response.created","response":{"id":"x"}}`, `{"type":"response.output_text.delta","delta":"hello"}`, `{"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]},{"type":"function_call","name":"lookup","call_id":"c1","arguments":"{}"}],"usage":{"input_tokens":12,"output_tokens":2}}}`},
 		"messages":  {`{"type":"message_start","message":{"id":"x","usage":{"input_tokens":12}}}`, `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`, `{"type":"content_block_stop","index":0}`, `{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"c1","name":"lookup","input":{}}}`, `{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}`, `{"type":"content_block_stop","index":1}`, `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":2}}`, `{"type":"message_stop"}`},
+		"gemini":    {`{"responseId":"x","candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]}`, `{"responseId":"x","candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"c1","name":"lookup","args":{}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":2,"totalTokenCount":14}}`},
 	}
 	for from, events := range streams {
 		for to := range streams {
@@ -135,7 +147,7 @@ func TestStreamMatrix(t *testing.T) {
 				if err := r.Complete(); err != nil {
 					t.Fatal(err)
 				}
-				terminal := map[protocol.ID]string{"chat": "data: [DONE]", "responses": "event: response.completed", "messages": "event: message_stop"}[to]
+				terminal := map[protocol.ID]string{"chat": "data: [DONE]", "responses": "event: response.completed", "messages": "event: message_stop", "gemini": `"finishReason":"STOP"`}[to]
 				for _, s := range []string{"lookup", "hello", "alias", "12", terminal} {
 					if !strings.Contains(result.String(), s) {
 						t.Fatalf("missing %s: %s", s, result.String())
@@ -226,9 +238,15 @@ func TestEffortOverrideAcrossWireFormats(t *testing.T) {
 		"chat":      `{"model":"alias","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"ultra"}`,
 		"responses": `{"model":"alias","input":"hi","reasoning":{"effort":"ultra"}}`,
 		"messages":  `{"model":"alias","messages":[{"role":"user","content":"hi"}],"max_tokens":128,"output_config":{"effort":"ultra"}}`,
+		"gemini":    `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`,
 	}
 	for in, body := range bodies {
-		for out, field := range map[protocol.ID]string{"chat": `"reasoning_effort":"high"`, "responses": `"reasoning":{"effort":"high","summary":"auto"}`, "messages": `"output_config":{"effort":"high"}`} {
+		for out, field := range map[protocol.ID]string{
+			"chat":      `"reasoning_effort":"high"`,
+			"responses": `"reasoning":{"effort":"high","summary":"auto"}`,
+			"messages":  `"output_config":{"effort":"high"}`,
+			"gemini":    `"thinkingLevel":"HIGH"`,
+		} {
 			if in == "responses" && out == "responses" {
 				field = `"reasoning":{"effort":"high"}`
 			}
@@ -249,8 +267,8 @@ func TestMessagesRequiredCeiling(t *testing.T) {
 
 func TestToolHistoryRoundTrip(t *testing.T) {
 	raw := protocol.RawRequest{Body: []byte(`{"model":"m","messages":[{"role":"user","content":"hello"},{"role":"assistant","tool_calls":[{"type":"function","id":"c1","function":{"name":"lookup","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"result"}]}`)}
-	for _, pair := range [][2]protocol.ID{{"chat", "responses"}, {"responses", "messages"}, {"messages", "chat"}} {
-		wire, err := Convert(pair[0], pair[1], raw, Conversion{})
+	for _, pair := range [][2]protocol.ID{{"chat", "responses"}, {"responses", "messages"}, {"messages", "gemini"}, {"gemini", "chat"}} {
+		wire, err := Convert(pair[0], pair[1], raw, Conversion{Model: "m"})
 		raw = wire.RawRequest
 		if err != nil {
 			t.Fatal(pair, err)
@@ -258,5 +276,78 @@ func TestToolHistoryRoundTrip(t *testing.T) {
 	}
 	if !bytes.Contains(raw.Body, []byte(`"tool_call_id":"c1"`)) || !bytes.Contains(raw.Body, []byte(`"content":"result"`)) {
 		t.Fatal(string(raw.Body))
+	}
+}
+
+func TestGeminiCodecFeatures(t *testing.T) {
+	// 1. Path resolution
+	canon, id, model, stream, ok := ResolveStandardPath("/v1beta/models/gemini-2.5-pro:streamGenerateContent")
+	if !ok || canon != "/v1beta/models/:streamGenerateContent" || id != "gemini" || model != "gemini-2.5-pro" || !stream {
+		t.Fatalf("ResolveStandardPath stream: %q %q %q %v %v", canon, id, model, stream, ok)
+	}
+	canon, id, model, stream, ok = ResolveStandardPath("/v1beta/models/gemini-2.5-pro:generateContent")
+	if !ok || canon != "/v1beta/models/:generateContent" || id != "gemini" || model != "gemini-2.5-pro" || stream {
+		t.Fatalf("ResolveStandardPath unary: %q %q %q %v %v", canon, id, model, stream, ok)
+	}
+	if _, _, _, _, ok := ResolveStandardPath("/v1beta/models/a/b:generateContent"); ok {
+		t.Fatal("accepted nested slash in gemini model path")
+	}
+
+	// 2. Snake-case Gemini request + OpenAPI schema + nameless functionResponse matching + path Model/Stream folding
+	snakeGemini := `{
+		"system_instruction":{"parts":[{"text":"be concise"}]},
+		"contents":[
+			{"role":"user","parts":[{"text":"read it"},{"inline_data":{"mime_type":"image/png","data":"QUJD"}}]},
+			{"role":"model","parts":[{"thought":true,"text":"hidden","thought_signature":"sig-1"},{"function_call":{"name":"read_file","args":{"file_path":"a.go"}}}]},
+			{"role":"user","parts":[{"function_response":{"name":"read_file","response":{"output":"ok"}}}]}
+		],
+		"tools":[{"function_declarations":[{"name":"read_file","parameters":{"type":"OBJECT","properties":{"file_path":{"type":"STRING","nullable":true}},"propertyOrdering":["file_path"]}}]}],
+		"generation_config":{"max_output_tokens":500,"thinking_config":{"thinking_level":"MEDIUM","include_thoughts":true}}
+	}`
+	streamTrue := true
+	wire, err := Convert("gemini", "responses", protocol.RawRequest{Body: []byte(snakeGemini)}, Conversion{Model: "gemini-2.5-pro", Stream: &streamTrue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(wire.Body)
+	for _, want := range []string{`"model":"gemini-2.5-pro"`, `"stream":true`, `"instructions":"be concise"`, `"file_path"`, `"type":["string","null"]`, `"data:image/png;base64,QUJD"`, `"effort":"medium"`, `"summary":"auto"`, `"call_id":"call_1"`, `"output":"ok"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("gemini->responses missing %s:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"sig-1", "hidden", "propertyOrdering"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("gemini->responses leaked %s:\n%s", forbidden, out)
+		}
+	}
+
+	// 3. Gemini thought + signature + Code Assist wrapper -> chat / responses / messages
+	wrappedResp := `{"response":{"responseId":"g1","candidates":[{"content":{"role":"model","parts":[{"text":"thinking deeply","thought":true,"thoughtSignature":"sig-secret"},{"text":"final answer"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":4,"thoughtsTokenCount":6,"cachedContentTokenCount":5,"totalTokenCount":30}}}`
+	for _, to := range []protocol.ID{"chat", "responses", "messages"} {
+		doc, err := (&Response{From: "gemini", To: to, Model: "alias"}).JSON([]byte(wrappedResp))
+		if err != nil {
+			t.Fatalf("gemini->%s doc: %v", to, err)
+		}
+		if strings.Contains(string(doc), "sig-secret") || !strings.Contains(string(doc), "thinking deeply") || !strings.Contains(string(doc), "final answer") {
+			t.Fatalf("gemini->%s unexpected doc: %s", to, doc)
+		}
+	}
+
+	// 4. Gemini error format + Inspect + RewriteSSE
+	errJSON := EncodeError("gemini", 429, "rate limited", false)
+	if !strings.Contains(string(errJSON), `"RESOURCE_EXHAUSTED"`) || !strings.Contains(string(errJSON), `"code":429`) {
+		t.Fatalf("unexpected gemini error: %s", errJSON)
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(`{"model":"gemini-2.5-pro","contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"image/png","data":"QUJD"}}]}],"tools":[{"googleSearch":{}}],"generationConfig":{"maxOutputTokens":256}}`), &fields); err != nil {
+		t.Fatal(err)
+	}
+	_, _, req, err := Inspect(fields)
+	if err != nil || req.MaxOutputTokens == nil || *req.MaxOutputTokens != 256 || !strings.Contains(strings.Join(req.Features, ","), "image") || !strings.Contains(strings.Join(req.Features, ","), "search") {
+		t.Fatalf("gemini Inspect: %+v %v", req, err)
+	}
+	rewritten, terminal, err := RewriteSSE([]byte(`data: {"modelVersion":"internal","candidates":[{"finishReason":"STOP"}]}`+"\n\n"), "public")
+	if err != nil || !terminal || !strings.Contains(string(rewritten), `"modelVersion":"public"`) {
+		t.Fatalf("gemini RewriteSSE: %s terminal=%v err=%v", rewritten, terminal, err)
 	}
 }

@@ -10,7 +10,7 @@ import (
 )
 
 func TestResponsesAgentTurnToMessages(t *testing.T) {
-	// A stateless Pi/Magpie turn with a developer prompt and two tool results.
+	// A stateless agent turn with a developer prompt and two tool results.
 	const body = `{
 		"model":"gpt-6.2-astra", "store":false, "stream":true, "max_output_tokens":32000,
 		"prompt_cache_key":"local-session", "text":{"format":{"type":"text"}},

@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/DevilGenius/airgate-core/internal/auth"
+	"github.com/DevilGenius/airgate-core/internal/bridge"
 	"github.com/DevilGenius/airgate-core/internal/monitoring"
 	rm "github.com/DevilGenius/airgate-core/internal/requestmonitoring"
 	"github.com/DevilGenius/airgate-core/internal/server/middleware"
@@ -134,7 +135,9 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 
 func (s *Server) serveNative(c *gin.Context, authenticate gin.HandlerFunc) {
 	path := c.Request.URL.Path
-	if _, ok := standardGenerationPaths[path]; !ok {
+	if canonical, _, _, _, ok := bridge.ResolveStandardPath(path); ok {
+		path = canonical
+	} else {
 		path = ""
 	}
 	o := s.observeNative(rm.SourceHTTP, c.Request.Method, path)
@@ -144,7 +147,7 @@ func (s *Server) serveNative(c *gin.Context, authenticate gin.HandlerFunc) {
 	c.Request = c.Request.WithContext(sdk.WithRequestID(c.Request.Context(), o.event.RequestID))
 	status := http.StatusInternalServerError
 	defer func() {
-		if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/v1/models" {
+		if c.Request.Method == http.MethodGet && (c.Request.URL.Path == "/v1/models" || c.Request.URL.Path == "/v1beta/models") {
 			return
 		}
 		c.Set(middleware.CtxKeyAccessModel, o.event.Model)
