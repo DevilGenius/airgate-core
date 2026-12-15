@@ -86,6 +86,13 @@ SELECT $1,request_id,bundle_id,$4,$5::jsonb FROM root ON CONFLICT (attempt_id) D
 	return exactlyOne(attempt.ErrJournalConflict, result, err)
 }
 
+func (s *Store) CheckpointAttempt(ctx context.Context, id string, identity, outcome []byte) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE public.routing_execution_attempts SET outcome=$3::jsonb
+WHERE attempt_id=$1 AND identity=$2::jsonb AND state='started'
+  AND (NOT coalesce(outcome ? 'usage',false) OR $3::jsonb ? 'usage')`, id, string(identity), string(outcome))
+	return exactlyOne(attempt.ErrJournalConflict, result, err)
+}
+
 func (s *Store) CompleteAttempt(ctx context.Context, id string, identity []byte, c attempt.AttemptCompletion) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		var state string
@@ -106,7 +113,8 @@ func (s *Store) CompleteAttempt(ctx context.Context, id string, identity []byte,
 			cost = string(c.Cost)
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE public.routing_execution_attempts SET state=$2,outcome=$3::jsonb,base_cost=$4::jsonb,
- failure=NULLIF($5,''),completion_digest=$6,completed_at=now() WHERE attempt_id=$1 AND state='started'`, id, c.State, string(c.Outcome), cost, c.Failure, c.Digest[:])
+ failure=NULLIF($5,''),completion_digest=$6,completed_at=now() WHERE attempt_id=$1 AND state='started'
+ AND (NOT coalesce(outcome ? 'usage',false) OR $3::jsonb ? 'usage')`, id, c.State, string(c.Outcome), cost, c.Failure, c.Digest[:])
 		return exactlyOne(attempt.ErrJournalConflict, result, err)
 	})
 }

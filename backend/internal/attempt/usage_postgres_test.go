@@ -117,8 +117,27 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		if err := j.Begin(ctx, a); err != nil {
 			t.Fatal(err)
 		}
+		if id == "charged" {
+			snapshot := execution.Snapshot{Usage: u, Completed: true}
+			if err := j.Checkpoint(ctx, a, snapshot); err != nil {
+				t.Fatal(err)
+			}
+			var safe bool
+			if err := db.QueryRow(`SELECT state='started' AND completion_digest IS NULL AND base_cost IS NULL
+ AND outcome->'usage'->'items'->0->'dimensions'->>'input'='2645' FROM routing_execution_attempts WHERE attempt_id=$1`, a.AttemptID).Scan(&safe); err != nil || !safe {
+				t.Fatal("checkpoint must survive without settlement", err)
+			}
+			if err := j.Finish(ctx, a, execution.Result{}, nil, errors.New("lost terminal")); !errors.Is(err, attempt.ErrJournalConflict) {
+				t.Fatal("empty finish overwrote a checkpoint", err)
+			}
+		}
 		if err := j.Finish(ctx, a, execution.Result{Status: execution.Completed, Evidence: execution.Executed, Timing: execution.Timing{WSDialMs: 11, FirstEventMs: 22, FirstTokenMs: 33}, Usage: u}, c, nil); err != nil {
 			t.Fatal(err)
+		}
+		if id == "charged" {
+			if err := j.Checkpoint(ctx, a, execution.Snapshot{Usage: u}); !errors.Is(err, attempt.ErrJournalConflict) {
+				t.Fatal("late checkpoint overwrote completion", err)
+			}
 		}
 		return []string{a.AttemptID}
 	}

@@ -57,12 +57,14 @@ func (r *runnerResolver) Select(_ context.Context, bindings []routingbundle.Bind
 }
 
 type runnerJournal struct {
-	delivered    []string
-	completed    bool
-	rootFinishes int
-	records      []AttemptRecord
-	costs        []*routingbundle.BaseCost
-	err          error
+	delivered     []string
+	completed     bool
+	rootFinishes  int
+	records       []AttemptRecord
+	checkpoints   []execution.Snapshot
+	checkpointErr error
+	costs         []*routingbundle.BaseCost
+	err           error
 }
 
 func (j *runnerJournal) BeginRequest(context.Context, billing.RequestRecord) error { return j.err }
@@ -77,6 +79,14 @@ func (j *runnerJournal) Begin(_ context.Context, r AttemptRecord) error {
 	j.records = append(j.records, r)
 	return j.err
 }
+func (j *runnerJournal) Checkpoint(ctx context.Context, _ AttemptRecord, s execution.Snapshot) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	j.checkpoints = append(j.checkpoints, s)
+	return j.checkpointErr
+}
+
 func (j *runnerJournal) Finish(_ context.Context, _ AttemptRecord, _ execution.Result, cost *routingbundle.BaseCost, _ error) error {
 	j.costs = append(j.costs, cost)
 	return j.err
@@ -317,6 +327,74 @@ type failingFinishJournal struct{ *runnerJournal }
 
 func (j failingFinishJournal) FinishRequest(context.Context, billing.RequestRecord, []string, bool, error) error {
 	return errors.New("commit failed")
+}
+
+type checkpointProvider struct{ fakeProvider }
+
+func (p *checkpointProvider) Execute(ctx context.Context, _ execution.Request, sink execution.Sink) (execution.Result, error) {
+	p.calls++
+	r := execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
+	if err := sink.Checkpoint(ctx, r.Snapshot(true)); err != nil {
+		return r, err
+	}
+	err := sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: []byte("final")}})
+	// Simulate a provider that loses the terminal and reuses its buffers.
+	r.Usage.Items[0].Dimensions["input"] = "99"
+	return execution.Result{}, err
+}
+
+type checkpointOutput struct {
+	fakeSink
+	journal *runnerJournal
+	written bool
+}
+
+func (s *checkpointOutput) Emit(context.Context, protocol.Output) error {
+	if len(s.journal.checkpoints) != 1 || !s.journal.checkpoints[0].Completed {
+		return errors.New("output preceded checkpoint")
+	}
+	s.written = true
+	return errors.New("write failed")
+}
+
+func TestRunnerCheckpointsBeforeDeliveryAndPreservesConfirmedFacts(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		provider := new(checkpointProvider)
+		r, j, resolver, plan, req := runnerFixture(t, provider)
+		if fail {
+			j.checkpointErr = errors.New("journal unavailable")
+		}
+		sink := &checkpointOutput{journal: j}
+		result, err := r.Run(t.Context(), plan, req, sink, nil)
+		if err == nil || fail && !errors.Is(err, j.checkpointErr) || sink.written == fail || len(j.checkpoints) != 1 {
+			t.Fatalf("fail=%t written=%t err=%v", fail, sink.written, err)
+		}
+		if invalid := result.Validate(); invalid != nil {
+			t.Fatalf("invalid checkpoint result: %+v: %v", result, invalid)
+		}
+		if result.Evidence != execution.Executed || result.Usage == nil || len(j.costs) != 1 || j.costs[0] == nil || j.costs[0].Actual.Amount.RatString() != "2" {
+			t.Fatalf("lost or double-counted usage: %+v costs=%v", result, j.costs)
+		}
+		if provider.calls != 1 || j.completed || len(j.delivered) != 0 || len(resolver.observed) != 0 {
+			t.Fatal("false delivery, replay or credential feedback")
+		}
+	}
+}
+
+func TestRunnerPricesRecoveredUsageWithoutDeliveryOrReplay(t *testing.T) {
+	writeErr := errors.New("downstream write failed")
+	provider := &fakeProvider{result: execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}, err: writeErr}
+	r, journal, resolver, plan, req := runnerFixture(t, provider)
+	result, err := r.Run(t.Context(), plan, req, fakeSink{}, nil)
+	if !errors.Is(err, writeErr) || result.Usage == nil || len(journal.costs) != 1 || journal.costs[0] == nil || journal.costs[0].Actual.Amount.RatString() != "2" {
+		t.Fatalf("lost metered attempt: result=%+v costs=%v err=%v", result, journal.costs, err)
+	}
+	if invalid := result.Validate(); invalid != nil {
+		t.Fatalf("invalid delivery failure: %+v: %v", result, invalid)
+	}
+	if journal.completed || len(journal.delivered) != 0 || provider.calls != 1 || len(resolver.observed) != 0 {
+		t.Fatal("delivery failure incorrectly authorized delivery, replay or health feedback")
+	}
 }
 
 func TestRunnerReleasesSuccessOnlyAfterUsageCommit(t *testing.T) {

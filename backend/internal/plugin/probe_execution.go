@@ -116,6 +116,7 @@ func probeInterface(d execution.Description, accountType string) (protocol.Inter
 }
 
 type probeSink struct {
+	execution.DiscardCheckpoints
 	writer  http.ResponseWriter
 	started bool
 }

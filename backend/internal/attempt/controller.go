@@ -1,4 +1,4 @@
-// Package attempt owns resource admission for the new single-attempt contract.
+// Package attempt owns admission and accounting for individual upstream attempts.
 package attempt
 
 import (
@@ -30,13 +30,14 @@ type Controller struct {
 // Control comes from Core's root request budget and cached adapter capabilities,
 // never from a provider result or client-supplied request body.
 type Control struct {
+	checkpoint                 func(execution.Snapshot) error
 	dispatched                 *bool
 	RemainingRepairs           int
 	AllowCommittedContinuation bool
 }
 
 type OutputSink interface {
-	execution.Sink
+	Emit(context.Context, protocol.Output) error
 	Committed() bool
 }
 
@@ -95,7 +96,7 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 		evidence = execution.NotSent
 		return result, err
 	}
-	guard := &outputGuard{ctx: ctx, sink: sink, mode: mode}
+	guard := &outputGuard{ctx: ctx, sink: sink, mode: mode, checkpoint: control.checkpoint}
 	defer guard.close()
 	if control.dispatched != nil {
 		*control.dispatched = true
@@ -108,16 +109,21 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 	if err == nil {
 		err = guard.failure
 	}
+	if conflict := guard.latest.ValidateResult(result); conflict != nil {
+		return guard.latest.Interrupted(), errors.Join(err, conflict)
+	}
 	if err == nil && guard.emitted && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {
 		err = errors.New("provider output contradicts execution evidence")
 	}
-	if err != nil {
-		result.Evidence = execution.PossiblyExecuted
-		return result, err
+	if err == nil {
+		err = result.Validate()
 	}
-	if err = result.Validate(); err != nil {
-		result.Evidence = execution.PossiblyExecuted
-		return result, err
+	if err != nil {
+		// Only a completion checkpoint proves completion despite a delivery error.
+		if guard.latest.Completed {
+			return guard.latest.Interrupted(), err
+		}
+		return result.Snapshot(false).Interrupted(), err
 	}
 	evidence = result.Evidence
 	return result, nil
@@ -126,13 +132,34 @@ func (c *Controller) Execute(ctx context.Context, provider execution.Executor, r
 // One representation per attempt; late writes and ignored emission errors must
 // not escape into the next attempt or accidentally refund RPM.
 type outputGuard struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	sink    OutputSink
-	mode    protocol.Mode
-	closed  bool
-	emitted bool
-	failure error
+	mu         sync.Mutex
+	ctx        context.Context
+	sink       OutputSink
+	mode       protocol.Mode
+	closed     bool
+	emitted    bool
+	checkpoint func(execution.Snapshot) error
+	latest     execution.Snapshot
+	failure    error
+}
+
+func (g *outputGuard) Checkpoint(_ context.Context, snapshot execution.Snapshot) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return errors.New("attempt output closed")
+	}
+	if g.failure != nil {
+		return g.failure
+	}
+	if g.failure = g.latest.ValidateNext(snapshot); g.failure != nil {
+		return g.failure
+	}
+	g.latest = snapshot.Clone()
+	if g.checkpoint != nil {
+		g.failure = g.checkpoint(snapshot)
+	}
+	return g.failure
 }
 
 func (g *outputGuard) close() { g.mu.Lock(); g.closed = true; g.mu.Unlock() }

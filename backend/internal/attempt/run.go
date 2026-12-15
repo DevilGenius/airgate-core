@@ -57,6 +57,7 @@ type Journal interface {
 	BeginRequest(context.Context, billing.RequestRecord) error
 	FinishRequest(context.Context, billing.RequestRecord, []string, bool, error) error
 	Begin(context.Context, AttemptRecord) error
+	Checkpoint(context.Context, AttemptRecord, execution.Snapshot) error
 	Finish(context.Context, AttemptRecord, execution.Result, *routingbundle.BaseCost, error) error
 }
 
@@ -210,6 +211,14 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			started = time.Now()
 		}
 		control := Control{dispatched: &dispatched, RemainingRepairs: req.MaxRepairs - repairs, AllowCommittedContinuation: selected.AllowCommittedContinuation}
+		// Persist in wire order, before the corresponding bytes can reach
+		// the caller. This records facts only; Finish remains the sole pricing
+		// transition. Cancellation must not erase an already observed meter.
+		control.checkpoint = func(snapshot execution.Snapshot) error {
+			persist, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer stop()
+			return r.Journal.Checkpoint(persist, record, snapshot)
+		}
 		result, err = r.Controller.Execute(ctx, selected.Executor, attempt, sink, control)
 		if report != nil {
 			if !dispatched {

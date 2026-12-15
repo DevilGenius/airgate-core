@@ -25,6 +25,7 @@ type CompletionDigest [sha256.Size]byte
 type JournalStore interface {
 	StartRequest(context.Context, billing.RequestRecord, []byte) error
 	StartAttempt(context.Context, AttemptRecord, []byte) error
+	CheckpointAttempt(context.Context, string, []byte, []byte) error
 	CompleteAttempt(context.Context, string, []byte, AttemptCompletion) error
 	Settle(context.Context, billing.RequestRecord, []byte, CompletionDigest, ProjectRequest) (*billing.UsageRecord, error)
 	Pending(context.Context, time.Time, int, PendingCursor) ([]PendingAttempt, error)
@@ -112,6 +113,32 @@ type AttemptCompletion struct {
 	Digest        CompletionDigest
 }
 
+// A checkpoint leaves the attempt started. A crash must not turn an
+// observation into a delivery, a debit or permission to dispatch again.
+func (j *DurableJournal) Checkpoint(ctx context.Context, record AttemptRecord, snapshot execution.Snapshot) error {
+	if j == nil || j.Store == nil {
+		return errors.New("attempt journal unavailable")
+	}
+	identity, err := identityJSON(record)
+	if err != nil {
+		return err
+	}
+	outcome, err := encodeOutcome(snapshot.Interrupted())
+	if err != nil {
+		return err
+	}
+	return j.Store.CheckpointAttempt(ctx, record.AttemptID, identity, outcome)
+}
+
+// Opaque continuation data and credentials are intentionally never persisted.
+func encodeOutcome(result execution.Result) ([]byte, error) {
+	data, err := json.Marshal(recordedOutcome{Status: result.Status, Evidence: result.Evidence, Failure: result.Failure, Timing: result.Timing, Usage: result.Usage}, json.Deterministic(true))
+	if len(data) > 4<<20 {
+		return nil, errors.New("attempt usage exceeds journal limit")
+	}
+	return data, err
+}
+
 func prepareCompletion(record AttemptRecord, result execution.Result, cost *routingbundle.BaseCost, cause error) (AttemptCompletion, error) {
 	c := AttemptCompletion{State: "pending_reconciliation"}
 	if cause != nil {
@@ -120,14 +147,10 @@ func prepareCompletion(record AttemptRecord, result execution.Result, cost *rout
 	if len(c.Failure) > 8192 {
 		c.Failure = c.Failure[:8192]
 	}
-	// Opaque continuation data and credentials are intentionally never persisted.
 	var err error
-	c.Outcome, err = json.Marshal(recordedOutcome{Status: result.Status, Evidence: result.Evidence, Failure: result.Failure, Timing: result.Timing, Usage: result.Usage}, json.Deterministic(true))
+	c.Outcome, err = encodeOutcome(result)
 	if err != nil {
 		return c, err
-	}
-	if len(c.Outcome) > 4<<20 {
-		return c, errors.New("attempt usage exceeds journal limit")
 	}
 	if cost != nil {
 		if cost.BundleID != record.BundleID || cost.RouteID != record.RouteID || cost.EffectiveModel != record.EffectiveModel || result.Usage == nil || cost.Actual.Provisional != cost.Charge.Provisional || (!result.Usage.Complete && !cost.Charge.Provisional) {

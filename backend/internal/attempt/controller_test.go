@@ -24,11 +24,12 @@ func (a fakeAdmission) Acquire(ctx context.Context, _ execution.Request) (contex
 }
 
 type fakeProvider struct {
-	result   execution.Result
-	err      error
-	calls    int
-	output   *protocol.Output
-	retained execution.Sink
+	checkpoint *execution.Snapshot
+	result     execution.Result
+	err        error
+	calls      int
+	output     *protocol.Output
+	retained   execution.Sink
 }
 
 func (p *fakeProvider) Describe(context.Context) (execution.Description, error) {
@@ -37,6 +38,11 @@ func (p *fakeProvider) Describe(context.Context) (execution.Description, error) 
 func (p *fakeProvider) Execute(ctx context.Context, _ execution.Request, sink execution.Sink) (execution.Result, error) {
 	p.calls++
 	p.retained = sink
+	if p.checkpoint != nil {
+		if err := sink.Checkpoint(ctx, *p.checkpoint); err != nil {
+			return p.result, err
+		}
+	}
 	if p.output != nil {
 		_ = sink.Emit(ctx, *p.output)
 	}
@@ -123,6 +129,48 @@ type fakeSink struct{}
 
 func (fakeSink) Emit(context.Context, protocol.Output) error { return nil }
 func (fakeSink) Committed() bool                             { return false }
+
+func TestControllerErrorsReturnValidResults(t *testing.T) {
+	writeErr := errors.New("downstream write failed")
+	progress := &execution.Snapshot{Usage: runnerUsage()}
+	progress.Usage.Complete = false
+	progress.Usage.Items[0].Dimensions["input"] = "1"
+	for _, tc := range []struct {
+		name   string
+		result execution.Result
+		err    error
+	}{
+		{"completed with delivery error", execution.Result{Status: execution.Completed, Evidence: execution.Executed}, writeErr},
+		{"repair with delivery error", execution.Result{Status: execution.RepairRequired, Evidence: execution.Executed, Continuation: &execution.Continuation{}}, writeErr},
+		{"invalid completion", execution.Result{Status: execution.Completed, Evidence: execution.PossiblyExecuted}, nil},
+		{"repair without continuation", execution.Result{Status: execution.RepairRequired, Evidence: execution.Executed}, nil},
+		{"invalid failure", execution.Result{Status: execution.Failed, Evidence: execution.Executed, Failure: &execution.Failure{Class: execution.RefreshRequired}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.result.Usage = runnerUsage()
+			tc.result.Timing.FirstEventMs = 17
+			provider := &fakeProvider{checkpoint: progress, result: tc.result, err: tc.err}
+			permit := new(fakePermit)
+			c := Controller{Admission: fakeAdmission{permit}}
+			got, err := c.Execute(t.Context(), provider, testRequest(), fakeSink{}, Control{})
+			if err == nil || tc.err != nil && !errors.Is(err, tc.err) {
+				t.Fatalf("lost execution or validation error: %v", err)
+			}
+			if invalid := got.Validate(); invalid != nil {
+				t.Fatalf("invalid error result: %+v: %v", got, invalid)
+			}
+			if got.Status != execution.Failed || got.Evidence != execution.PossiblyExecuted || got.Failure == nil || got.Continuation != nil || CanReplay(got, false) {
+				t.Fatalf("unsafe error result: %+v", got)
+			}
+			if got.Usage == nil || !got.Usage.Complete || got.Usage.Items[0].Dimensions["input"] != "2" || got.Timing != tc.result.Timing {
+				t.Fatalf("lost terminal counters or timing: %+v", got)
+			}
+			if permit.calls != 1 || permit.evidence != execution.PossiblyExecuted {
+				t.Fatalf("unexpected permit release: %+v", permit)
+			}
+		})
+	}
+}
 
 func TestAttemptReleasesWithoutHiddenRetry(t *testing.T) {
 	for _, transportError := range []bool{false, true} {
