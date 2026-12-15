@@ -85,8 +85,29 @@ func ApplyToolPolicy(body []byte, fields map[string]jsontext.Value, action func(
 	if emptied {
 		delete(fields, "tool_choice")
 		delete(fields, "parallel_tool_calls")
+		delete(fields, "toolConfig")
+		delete(fields, "tool_config")
 	}
 	return json.Marshal(fields, json.Deterministic(true))
+}
+
+func geminiToolCanonical(key string) string {
+	switch snakeToCamel(key) {
+	case "googleSearch", "googleSearchRetrieval":
+		return "web_search"
+	case "codeExecution":
+		return "code_interpreter"
+	case "urlContext":
+		return "web_fetch"
+	case "fileSearch":
+		return "file_search"
+	case "computerUse":
+		return "computer"
+	case "functionDeclarations":
+		return "function"
+	default:
+		return ""
+	}
 }
 
 type toolFilter struct {
@@ -145,6 +166,7 @@ func (f *toolFilter) filter(raw jsontext.Value, declaration, choice bool, depth 
 		}
 		kind, name := fieldString(object["type"]), fieldString(object["name"])
 		strip := false
+		changed := false
 		keys := []string{"tools"}
 		if declaration {
 			tool := canonicalTool(kind)
@@ -165,6 +187,28 @@ func (f *toolFilter) filter(raw jsontext.Value, declaration, choice bool, depth 
 				case "strip":
 					strip = true
 				}
+			} else if kind == "" && name == "" {
+				// Gemini tool objects declare tools by key name (googleSearch,
+				// codeExecution, urlContext, fileSearch, computerUse, functionDeclarations).
+				// Check deny across all keys before mutating so deny always wins.
+				var stripKeys []string
+				for k := range object {
+					if gtool := geminiToolCanonical(k); gtool != "" {
+						switch f.action(gtool) {
+						case "deny":
+							return nil, ErrToolDenied
+						case "strip":
+							stripKeys = append(stripKeys, k)
+						}
+					}
+				}
+				for _, k := range stripKeys {
+					delete(object, k)
+					changed = true
+				}
+				if changed && len(object) == 0 {
+					return nil, nil
+				}
 			}
 			if kind == "allowed_tools" {
 				keys = append(keys, "allowed_tools")
@@ -181,7 +225,6 @@ func (f *toolFilter) filter(raw jsontext.Value, declaration, choice bool, depth 
 				keys = append(keys, "output")
 			}
 		}
-		changed := false
 		for _, key := range keys {
 			child := object[key]
 			if child == nil {

@@ -184,12 +184,15 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if fields == nil {
 		fields = map[string]jsontext.Value{}
 	}
+	var injectedModel, injectedStream jsontext.Value
 	if iface.Protocol == "gemini" {
 		if call.pathModel != "" && fields["model"] == nil {
-			fields["model"], _ = json.Marshal(call.pathModel)
+			injectedModel, _ = json.Marshal(call.pathModel)
+			fields["model"] = injectedModel
 		}
 		if call.pathStream != nil && fields["stream"] == nil {
-			fields["stream"], _ = json.Marshal(*call.pathStream)
+			injectedStream, _ = json.Marshal(*call.pathStream)
+			fields["stream"] = injectedStream
 		}
 	}
 	if o.recorder != nil && o.recorder.RequestTraceEnabled() {
@@ -213,7 +216,20 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 			return 400, "request requires a model and JSON object"
 		}
 		o.event.Model = requested
+		// Keep path-injected Gemini metadata out of ApplyToolPolicy's re-marshaled body.
+		if injectedModel != nil {
+			delete(fields, "model")
+		}
+		if injectedStream != nil {
+			delete(fields, "stream")
+		}
 		body, err = bridge.ApplyToolPolicy(body, fields, snapshot.ToolPolicy(requested, info.GroupOperationPolicies))
+		if injectedModel != nil {
+			fields["model"] = injectedModel
+		}
+		if injectedStream != nil {
+			fields["stream"] = injectedStream
+		}
 		if errors.Is(err, bridge.ErrToolDenied) {
 			return 403, err.Error()
 		}

@@ -32,6 +32,11 @@ func TestToolPolicyUsesCanonicalDeclarationsOnly(t *testing.T) {
 		{`"tools":[{"type":"web_search"},{"type":"namespace","tools":[{"type":"code_interpreter"}]}]`, true, nil},
 		{`"tool_choice":{"type":"web_fetch_20250910"}`, true, nil},
 		{`"input":[{"type":"function_call_output","output":[{"type":"additional_tools","tools":[{"type":"code_interpreter"}]}]}]`, true, nil},
+		{`"tools":[{"googleSearch":{}}],"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}`, false, nil},
+		{`"tools":[{"google_search":{},"functionDeclarations":[{"name":"read"}]}]`, false, []string{"tools"}},
+		{`"tools":[{"fileSearch":{}}]`, false, nil},
+		{`"tools":[{"googleSearch":{},"codeExecution":{}}]`, true, nil},
+		{`"tools":[{"url_context":{}}]`, true, nil},
 	} {
 		raw := []byte(`{"model":"alias",` + tc.input + `}`)
 		var fields map[string]jsontext.Value
@@ -45,7 +50,7 @@ func TestToolPolicyUsesCanonicalDeclarationsOnly(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || bytes.Contains(wire, []byte("web_search")) || bytes.Contains(wire, []byte("file_search")) {
+		if err != nil || bytes.Contains(wire, []byte("web_search")) || bytes.Contains(wire, []byte("file_search")) || bytes.Contains(wire, []byte("googleSearch")) || bytes.Contains(wire, []byte("google_search")) || bytes.Contains(wire, []byte("fileSearch")) {
 			t.Fatal(tc.input, string(wire), err)
 		}
 		_, _, req, err := Inspect(fields)
