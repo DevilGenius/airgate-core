@@ -2,6 +2,7 @@ package attempt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -87,6 +88,23 @@ func routingLayerFixture(tb testing.TB, count int, sparse bool, depth int) (*rou
 	tb.Cleanup(func() { _ = rdb.Close() })
 	req := routingbundle.Request{Model: alias, Method: "POST", Path: "/v1/responses", Protocol: iface.Protocol, Operation: iface.Operation}
 	return snap, req, &NativeResolver{GroupID: g.ID, Scheduler: scheduler.NewScheduler(nil, rdb), Interface: iface, Requirements: &protocol.Requirements{}}
+}
+
+// This measures the in-memory part of a no-upstream failure, not HTTP,
+// authentication, distributed admission or the durable execution journal.
+func BenchmarkNativeNoCandidate(b *testing.B) {
+	snap, req, resolver := localRoutingFixture(b, 0, false)
+	resolver.AdapterVersion = "v1"
+	b.ReportAllocs()
+	for b.Loop() {
+		plan, err := snap.ResolveFirst(req)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := resolver.Select(b.Context(), plan.Candidates, nil); !errors.Is(err, ErrNoCandidate) {
+			b.Fatalf("selection: %v", err)
+		}
+	}
 }
 
 // Resolve the alias and interface, authorize the model, apply dynamic filters,

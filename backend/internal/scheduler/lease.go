@@ -101,15 +101,21 @@ end
 
 var renewSlotScript = redis.NewScript(slotLeaseHelpers + `
 local now=leaseNow()
-local key=KEYS[1]
 local token=ARGV[1]
 local ttl=tonumber(ARGV[2])
-local expiry=redis.call('ZSCORE',key..':leases',token)
-if not expiry or tonumber(expiry)<=now or not redis.call('ZSCORE',key,token) then return 0 end
-cleanSlotLeases(key,now,ttl)
-redis.call('ZADD',key,now,token)
-redis.call('ZADD',key..':leases',now+ttl,token)
-refreshSlotLeaseKeys(key,KEYS[2],now,redis.call('ZCARD',key))
+-- Check every owner before extending any lease.
+for i=1,#KEYS,2 do
+  local key=KEYS[i]
+  local expiry=redis.call('ZSCORE',key..':leases',token)
+  if not expiry or tonumber(expiry)<=now or not redis.call('ZSCORE',key,token) then return 0 end
+end
+for i=1,#KEYS,2 do
+  local key=KEYS[i]
+  cleanSlotLeases(key,now,ttl)
+  redis.call('ZADD',key,now,token)
+  redis.call('ZADD',key..':leases',now+ttl,token)
+  refreshSlotLeaseKeys(key,KEYS[i+1],now,redis.call('ZCARD',key))
+end
 return 1
 `)
 

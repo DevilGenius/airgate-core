@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -216,23 +215,24 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if s.scheduler == nil || s.concurrency == nil || !s.concurrency.Distributed() {
 		return 503, "distributed admission unavailable"
 	}
-	if info.KeyID > 0 {
-		o.event.Stage = "rpm"
-		allowed, err := s.scheduler.AllowAPIKeyRPM(ctx, info.KeyID, info.KeyMaxRPM, info.KeyMaxNonResponsesRPM, iface.Protocol != "responses")
-		if err != nil || !allowed {
-			return 429, "request rate admission unavailable"
-		}
-	}
-	// A task replay must use the original journal key, but never share a
-	// concurrency slot with another dispatch of that task.
-	leaseID := rand.Text()
-	o.event.Stage = "concurrency"
-	id := o.event.RequestID
-	ctx, release, err := s.acquireNativeRoot(ctx, info, leaseID)
-	if err != nil {
+	ctx, release, err := s.concurrency.AdmitClient(ctx, scheduler.ClientLimits{
+		UserID: info.UserID, KeyID: info.KeyID,
+		UserConcurrency: info.UserMaxConcurrency, KeyConcurrency: info.KeyMaxConcurrency,
+		TotalRPM: info.KeyMaxRPM, NonResponsesRPM: info.KeyMaxNonResponsesRPM,
+		CountNonResponses: iface.Protocol != "responses",
+	})
+	if errors.Is(err, scheduler.ErrConcurrencyLimit) {
+		o.event.Stage = "concurrency"
 		return 429, "request concurrency limit reached"
 	}
+	if err != nil {
+		if errors.Is(err, scheduler.ErrClientRPM) {
+			o.event.Stage = "rpm"
+		}
+		return 429, "request rate admission unavailable"
+	}
 	defer release()
+	id := o.event.RequestID
 	headers := nativeInputHeaders(call.headers, info, iface.Protocol)
 	if call.plugin != "" && headers["x-airgate-session-scope"] != "" {
 		scope := sha256.Sum256([]byte(headers["x-airgate-session-scope"] + "\x00" + call.plugin))
@@ -337,40 +337,6 @@ func nativeEffort(fields map[string]jsontext.Value, id protocol.ID) (string, err
 		return "", errors.New("unknown reasoning effort")
 	}
 	return value, nil
-}
-
-func (s *Server) acquireNativeRoot(ctx context.Context, info *auth.APIKeyInfo, id string) (context.Context, func(), error) {
-	ttl := scheduler.SlotTTL(0)
-	if err := s.concurrency.AcquireUserSlot(ctx, info.UserID, id, info.UserMaxConcurrency, ttl); err != nil {
-		return ctx, nil, err
-	}
-	release := func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if info.KeyID > 0 {
-			s.concurrency.ReleaseAPIKeySlot(cleanup, info.KeyID, id)
-		}
-		s.concurrency.ReleaseUserSlot(cleanup, info.UserID, id)
-	}
-	if info.KeyID > 0 {
-		if err := s.concurrency.AcquireAPIKeySlot(ctx, info.KeyID, id, info.KeyMaxConcurrency, ttl); err != nil {
-			release()
-			return ctx, nil, err
-		}
-	}
-	lease, stop := scheduler.MaintainLease(ctx, ttl, func(ctx context.Context) (bool, error) {
-		if info.UserMaxConcurrency > 0 {
-			ok, err := s.concurrency.RenewUserSlot(ctx, info.UserID, id, ttl)
-			if err != nil || !ok {
-				return ok, err
-			}
-		}
-		if info.KeyMaxConcurrency > 0 {
-			return s.concurrency.RenewAPIKeySlot(ctx, info.KeyID, id, ttl)
-		}
-		return true, nil
-	})
-	return lease, func() { stop(); release() }, nil
 }
 
 type nativeHTTPSink struct {

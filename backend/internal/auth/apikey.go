@@ -117,7 +117,7 @@ type APIKeyInfo struct {
 	SellRate float64
 
 	// KeyMaxConcurrency API Key 级并发上限，0 表示不限制。
-	// 在 forwarder 路径里按 key_id 维度使用进程内原子计数。
+	// 与用户级并发、API Key RPM 一起进行跨实例准入。
 	KeyMaxConcurrency int
 
 	// KeyMaxRPM API Key 级总 RPM 上限，0 表示不限制。

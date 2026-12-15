@@ -14,7 +14,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/config"
 )
 
-func localReviewRedis(t *testing.T) *redis.Client {
+func localReviewRedis(t testing.TB) *redis.Client {
 	t.Helper()
 	path := os.Getenv("AIRGATE_REVIEW_CONFIG")
 	if path == "" {

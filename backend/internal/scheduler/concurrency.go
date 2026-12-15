@@ -81,15 +81,11 @@ var acquireSlotScript = redis.NewScript(slotLeaseHelpers + `
 	return {0, current}
 `)
 
-var releaseSlotScript = redis.NewScript(slotLeaseHelpers + `
-	local slotKey = KEYS[1]
-	local countKey = KEYS[2]
-	local indexKey = KEYS[3]
+const releaseSlotHelper = `
+local function releaseSlot(slotKey,countKey,indexKey,accountID)
 	local requestID = ARGV[1]
 	local fallbackTTL = tonumber(ARGV[2])
 	local zeroTTL = tonumber(ARGV[3])
-	local accountID = ARGV[4]
-
 	local now=leaseNow()
 	cleanSlotLeases(slotKey,now,fallbackTTL)
 	local removed = redis.call('ZREM', slotKey, requestID)
@@ -107,6 +103,11 @@ var releaseSlotScript = redis.NewScript(slotLeaseHelpers + `
 		end
 	end
 	return {removed, current}
+end
+`
+
+var releaseSlotScript = redis.NewScript(slotLeaseHelpers + releaseSlotHelper + `
+return releaseSlot(KEYS[1],KEYS[2],KEYS[3],ARGV[4])
 `)
 
 var backfillConcurrencyCountsScript = redis.NewScript(slotLeaseHelpers + `
@@ -284,8 +285,7 @@ func (cm *ConcurrencyManager) ReleaseSlot(ctx context.Context, accountID int, re
 }
 
 // AcquireAPIKeySlot 获取 API Key 级分布式并发槽位。
-// HTTP forwarder 的 API Key 热路径不调用此原语，改用 plugin.clientLimiter 的进程内计数；
-// 这里保留底层 Redis 原语，供兼容调用和非 HTTP 调度场景使用。
+// 原生请求通过 AdmitClient 将用户和 API Key 槽位与 RPM 一起申请。
 // maxConcurrency <= 0 时直接放行（表示该 key 不限制并发）。
 // 与账号级并发独立，两层闸门各自计数，调用方需要分别 release。
 func (cm *ConcurrencyManager) AcquireAPIKeySlot(ctx context.Context, keyID int, requestID string, maxConcurrency int, slotTTL time.Duration) error {
@@ -299,8 +299,7 @@ func (cm *ConcurrencyManager) ReleaseAPIKeySlot(ctx context.Context, keyID int, 
 }
 
 // AcquireUserSlot 获取用户级分布式并发槽位。
-// HTTP forwarder 的用户热路径不调用此原语，改用 plugin.clientLimiter 的进程内计数；
-// 这里保留底层 Redis 原语，供兼容调用和非 HTTP 调度场景使用。
+// 原生请求使用 AdmitClient；此方法只申请单个用户槽位。
 // maxConcurrency <= 0 时直接放行（表示该用户不限制总并发）。
 // 与 apikey / 账号 两级槽位独立，调用方需要分别 release。
 func (cm *ConcurrencyManager) AcquireUserSlot(ctx context.Context, userID int, requestID string, maxConcurrency int, slotTTL time.Duration) error {
