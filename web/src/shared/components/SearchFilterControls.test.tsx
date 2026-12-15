@@ -1,8 +1,18 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SearchFilterComboBox } from './SearchFilterComboBox';
 import { SearchFilterInput } from './SearchFilterInput';
+import { UsageSearchFilter, type UsageSearchField } from './UsageSearchFilter';
+
+vi.mock('react-i18next', () => ({
+  initReactI18next: { init: () => {}, type: '3rdParty' },
+  useTranslation: () => ({ t: (_key: string, fallback?: string) => fallback ?? _key }),
+}));
+vi.mock('@tanstack/react-query', () => ({
+  keepPreviousData: (data: unknown) => data,
+  useQuery: () => ({ data: [], isFetching: false }),
+}));
 
 describe('SearchFilterInput', () => {
   it('renders a native input and focuses without triggering parent re-renders', () => {
@@ -79,5 +89,34 @@ describe('SearchFilterComboBox', () => {
     fireEvent.click(screen.getByRole('option', { name: /prod-key/, hidden: true }));
     expect(onSelectionChange).toHaveBeenCalledWith('api_key:1', 'prod-key');
     expect(screen.queryByRole('listbox', { hidden: true })).not.toBeInTheDocument();
+  });
+});
+
+describe('UsageSearchFilter', () => {
+  it('switches between searchable fields via dropdown inside one unified box', () => {
+    const onFieldChange = vi.fn();
+    function Harness() {
+      const [field, setField] = useState<UsageSearchField>('model');
+      return (
+        <UsageSearchFilter
+          activeField={field}
+          fields={['model', 'account', 'user', 'api_key']}
+          onFieldChange={(next) => {
+            onFieldChange(next);
+            setField(next);
+          }}
+          onModelChange={() => {}}
+        />
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByRole('textbox', { name: 'Model' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '搜索项' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '凭证', hidden: true }));
+
+    expect(onFieldChange).toHaveBeenCalledWith('account');
+    expect(screen.getByRole('textbox', { name: '凭证' })).toBeInTheDocument();
   });
 });

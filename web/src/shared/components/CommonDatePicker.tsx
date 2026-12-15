@@ -1,16 +1,22 @@
 import { Calendar, DateField, DatePicker, Description, Label } from '@heroui/react';
 import type { DateValue } from '@internationalized/date';
 import { parseDate } from '@internationalized/date';
-import { useMemo } from 'react';
+import { memo, useCallback, useMemo, type ReactNode } from 'react';
+import { X } from 'lucide-react';
 
 interface CommonDatePickerProps {
+  allowClear?: boolean;
   className?: string;
+  clearLabel?: string;
   description?: string;
   hideLabel?: boolean;
   isRequired?: boolean;
   label: string;
+  maxValue?: string;
+  minValue?: string;
   name?: string;
   onChange: (value: string) => void;
+  prefix?: ReactNode;
   value?: string;
 }
 
@@ -27,35 +33,66 @@ function toDateValue(value?: string): DateValue | null {
   }
 }
 
-export function CommonDatePicker({
+export const CommonDatePicker = memo(function CommonDatePicker({
+  allowClear = false,
   className = 'w-full',
+  clearLabel = 'Clear',
   description,
   hideLabel,
   isRequired,
   label,
+  maxValue,
+  minValue,
   name,
   onChange,
+  prefix,
   value,
 }: CommonDatePickerProps) {
   const dateValue = useMemo(() => toDateValue(value), [value]);
+  const parsedMinValue = useMemo(() => toDateValue(minValue) ?? undefined, [minValue]);
+  const parsedMaxValue = useMemo(() => toDateValue(maxValue) ?? undefined, [maxValue]);
+  const handleChange = useCallback(
+    (nextValue: DateValue | null) => onChange(nextValue?.toString() ?? ''),
+    [onChange],
+  );
+  const handleClear = useCallback(() => onChange(''), [onChange]);
 
   return (
     <DatePicker
+      aria-label={hideLabel ? label : undefined}
       className={cx('ag-common-date-picker', className)}
       isRequired={isRequired}
+      maxValue={parsedMaxValue}
+      minValue={parsedMinValue}
       name={name}
       value={dateValue}
-      onChange={(nextValue) => onChange(nextValue?.toString() ?? '')}
+      onChange={handleChange}
     >
       <Label className={cx('ag-common-date-picker-label', hideLabel ? 'sr-only' : null)}>{label}</Label>
       <DateField.Group className="ag-common-date-picker-group" fullWidth>
+        {prefix ? (
+          <DateField.Prefix className="ag-common-date-picker-prefix">
+            {prefix}
+          </DateField.Prefix>
+        ) : null}
         <DateField.Input className="ag-common-date-picker-input">
           {(segment) => <DateField.Segment segment={segment} />}
         </DateField.Input>
         <DateField.Suffix className="ag-common-date-picker-suffix">
-          <DatePicker.Trigger className="ag-common-date-picker-trigger">
-            <DatePicker.TriggerIndicator />
-          </DatePicker.Trigger>
+          {allowClear && dateValue ? (
+            <button
+              aria-label={clearLabel}
+              className="ag-common-date-picker-clear"
+              type="button"
+              onClick={handleClear}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : (
+            <DatePicker.Trigger className="ag-common-date-picker-trigger">
+              <DatePicker.TriggerIndicator />
+            </DatePicker.Trigger>
+          )}
         </DateField.Suffix>
       </DateField.Group>
       {description ? <Description>{description}</Description> : null}
@@ -86,4 +123,4 @@ export function CommonDatePicker({
       </DatePicker.Popover>
     </DatePicker>
   );
-}
+});

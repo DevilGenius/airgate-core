@@ -12,6 +12,7 @@ export interface SearchFilterComboBoxOption {
 }
 
 interface SearchFilterComboBoxProps {
+  anchorRef?: RefObject<HTMLElement | null>;
   ariaLabel: string;
   debounceMs?: number;
   emptyPrompt: string;
@@ -27,6 +28,7 @@ interface SearchFilterComboBoxProps {
 }
 
 export const SearchFilterComboBox = memo(function SearchFilterComboBox({
+  anchorRef,
   ariaLabel,
   debounceMs = REMOTE_SEARCH_DEBOUNCE_MS,
   emptyPrompt,
@@ -50,7 +52,7 @@ export const SearchFilterComboBox = memo(function SearchFilterComboBox({
   });
   const isOpenRef = useRef(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const { popoverRef, triggerRef } = useFloatingPopover<HTMLDivElement>({ isOpen, align: 'start' });
+  const { popoverRef, triggerRef } = useFloatingPopover<HTMLDivElement>({ isOpen, align: 'start', anchorRef });
   const selectedOnPointerDownRef = useRef(false);
 
   const closeDropdown = useCallback(() => {

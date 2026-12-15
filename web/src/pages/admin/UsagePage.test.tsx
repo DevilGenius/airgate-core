@@ -35,10 +35,36 @@ vi.mock('../../shared/components/RecordsTable', () => ({
   RecordsTable: () => <div role="table" aria-label="usage-records" />,
 }));
 vi.mock('../../shared/components/TablePaginationFooter', () => ({ TablePaginationFooter: () => null }));
-vi.mock('../../shared/components/UsageDateRangeFilter', () => ({ UsageDateRangeFilter: () => <span>date-filter</span> }));
-vi.mock('../../shared/components/UsageModelFilterInput', () => ({ UsageModelFilterInput: () => <span>model-filter</span> }));
-vi.mock('../../shared/components/UserOrAPIKeySearchFilterComboBox', () => ({
-  UserOrAPIKeySearchFilterComboBox: () => <span>user-key-filter</span>,
+vi.mock('../../shared/components/CommonDatePicker', () => ({
+  CommonDatePicker: ({
+    label,
+    onChange,
+    value,
+  }: {
+    label: string;
+    onChange: (value: string) => void;
+    value?: string;
+  }) => (
+    <input
+      aria-label={label}
+      value={value ?? ''}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+vi.mock('../../shared/components/UsageSearchFilter', () => ({
+  UsageSearchFilter: ({
+    activeField,
+    onFieldChange,
+  }: {
+    activeField: string;
+    onFieldChange: (field: 'model' | 'account' | 'user' | 'api_key') => void;
+  }) => (
+    <div>
+      <span data-testid="search-field">{activeField}</span>
+      <button type="button" onClick={() => onFieldChange('account')}>switch-account</button>
+    </div>
+  ),
 }));
 vi.mock('../../shared/components/RefreshControl', () => ({
   RefreshControl: ({ onRefresh }: { onRefresh: () => void }) => <button onClick={onRefresh}>refresh-usage</button>,
@@ -63,13 +89,13 @@ beforeEach(() => {
 });
 
 describe('admin usage page without collapsible analytics', () => {
-  it('keeps summary, filters and records without analytics cards or visibility toggle', () => {
+  it('keeps summary, unified search, independent start/end dates, and records without analytics cards', () => {
     render(<UsagePage />);
     expect(screen.getByText('usage.total_requests')).toBeInTheDocument();
     expect(screen.getByText('usage.total_tokens')).toBeInTheDocument();
-    expect(screen.getByText('date-filter')).toBeInTheDocument();
-    expect(screen.getByText('model-filter')).toBeInTheDocument();
-    expect(screen.getByText('user-key-filter')).toBeInTheDocument();
+    expect(screen.getByTestId('search-field')).toHaveTextContent('model');
+    expect(screen.getByLabelText('usage.start_date')).toBeInTheDocument();
+    expect(screen.getByLabelText('usage.end_date')).toBeInTheDocument();
     expect(screen.getByRole('table', { name: 'usage-records' })).toBeInTheDocument();
     for (const key of ['usage.model_distribution', 'usage.group_distribution', 'usage.token_trend', 'usage.group_stats', 'usage.show_analysis_cards', 'usage.hide_analysis_cards']) {
       expect(screen.queryByText(key)).not.toBeInTheDocument();
@@ -78,6 +104,21 @@ describe('admin usage page without collapsible analytics', () => {
     for (const [options] of queryMock.mock.calls) {
       if (options.queryKey[0] === 'admin-usage-stats') expect(options.queryKey[1]).toBe('summary');
     }
+
+    // Setting only start date works independently without requiring end date.
+    fireEvent.change(screen.getByLabelText('usage.start_date'), { target: { value: '2026-12-01' } });
+    const usageCallsAfterStart = queryMock.mock.calls.filter(([options]) => options.queryKey[0] === 'admin-usage');
+    const latestUsageCall = usageCallsAfterStart[usageCallsAfterStart.length - 1]?.[0];
+    expect(latestUsageCall.queryKey[1].start_date).toBe('2026-12-01');
+    expect(latestUsageCall.queryKey[1].end_date).toBeUndefined();
+
+    // Clearing start date and setting only end date also works independently.
+    fireEvent.change(screen.getByLabelText('usage.start_date'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('usage.end_date'), { target: { value: '2026-12-10' } });
+    const usageCallsAfterEnd = queryMock.mock.calls.filter(([options]) => options.queryKey[0] === 'admin-usage');
+    const endOnlyCall = usageCallsAfterEnd[usageCallsAfterEnd.length - 1]?.[0];
+    expect(endOnlyCall.queryKey[1].start_date).toBeUndefined();
+    expect(endOnlyCall.queryKey[1].end_date).toBe('2026-12-10');
   });
 
   it('refreshes only records and the retained summary', () => {

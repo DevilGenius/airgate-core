@@ -14,13 +14,8 @@ import type { UsageLogResp, UsageQuery } from '../../shared/types';
 import { RecordsTable } from '../../shared/components/RecordsTable';
 import { TablePage } from '../../shared/components/TablePage';
 import { TablePaginationFooter } from '../../shared/components/TablePaginationFooter';
-import { UsageDateRangeFilter } from '../../shared/components/UsageDateRangeFilter';
-import { UsageModelFilterInput } from '../../shared/components/UsageModelFilterInput';
-import { SearchFilterInput } from '../../shared/components/SearchFilterInput';
-import {
-  UserOrAPIKeySearchFilterComboBox,
-  type UserOrAPIKeySearchSelection,
-} from '../../shared/components/UserOrAPIKeySearchFilterComboBox';
+import { CommonDatePicker } from '../../shared/components/CommonDatePicker';
+import { UsageSearchFilter, type UsageSearchField } from '../../shared/components/UsageSearchFilter';
 import { PAGE_SIZE_OPTIONS } from '../../shared/constants';
 import { CostValue } from '../../shared/components/CostValue';
 import { RefreshControl } from '../../shared/components/RefreshControl';
@@ -35,7 +30,15 @@ import { combineUsageTimingColumns, readUsageColumnSelection } from '../../share
 import { ADMIN_USAGE_DEFAULT_COLUMN_KEYS, useUsageTableColumns } from '../../shared/columns/usageTableColumns';
 
 const EMPTY_USAGE_ROWS: UsageLogResp[] = [];
+const ADMIN_USAGE_SEARCH_FIELDS: readonly UsageSearchField[] = ['model', 'account', 'user', 'api_key'];
 const shareAdminUsageRows = createPagedRowsStructuralSharing<UsageLogResp>();
+
+function resolveInitialAdminSearchField(filters: Partial<UsageQuery>): UsageSearchField {
+  if (filters.user_id != null) return 'user';
+  if (filters.api_key_id != null) return 'api_key';
+  if (filters.account) return 'account';
+  return 'model';
+}
 
 interface ColumnVisibilityOption {
   key: string;
@@ -270,6 +273,7 @@ export default function UsagePage() {
   const paginationView = activeSnapshot ?? (pageInfo?.status === 'ready' ? pageInfo : undefined);
   const [selectedUserLabel, setSelectedUserLabel] = useState(initialFilterState.userLabel);
   const [selectedAPIKeyLabel, setSelectedAPIKeyLabel] = useState(initialFilterState.apiKeyLabel);
+  const [searchField, setSearchField] = useState<UsageSearchField>(() => resolveInitialAdminSearchField(initialFilterState.filters));
   const [selectedColumnKeys, setSelectedColumnKeys] = useState<Set<string>>(
     readAdminUsageColumnKeys,
   );
@@ -293,14 +297,48 @@ export default function UsagePage() {
     });
   }, [resetCursorPagination]);
 
-  const handleDateRangeChange = useCallback((startDate: string, endDate: string) => {
+  const handleStartDateChange = useCallback((startDate: string) => {
+    const nextStart = startDate || undefined;
     startTransition(() => {
       resetCursorPagination();
-      setFilters((prev) => (
-        prev.start_date === startDate && prev.end_date === endDate
-          ? prev
-          : { ...prev, start_date: startDate, end_date: endDate }
-      ));
+      setFilters((prev) => {
+        const nextEnd = nextStart && prev.end_date && nextStart > prev.end_date ? nextStart : prev.end_date;
+        if (prev.start_date === nextStart && prev.end_date === nextEnd) return prev;
+        return { ...prev, start_date: nextStart, end_date: nextEnd };
+      });
+    });
+  }, [resetCursorPagination]);
+
+  const handleEndDateChange = useCallback((endDate: string) => {
+    const nextEnd = endDate || undefined;
+    startTransition(() => {
+      resetCursorPagination();
+      setFilters((prev) => {
+        const nextStart = nextEnd && prev.start_date && nextEnd < prev.start_date ? nextEnd : prev.start_date;
+        if (prev.start_date === nextStart && prev.end_date === nextEnd) return prev;
+        return { ...prev, start_date: nextStart, end_date: nextEnd };
+      });
+    });
+  }, [resetCursorPagination]);
+
+  const handleSearchFieldChange = useCallback((nextField: UsageSearchField) => {
+    setSearchField(nextField);
+    setSelectedUserLabel('');
+    setSelectedAPIKeyLabel('');
+    startTransition(() => {
+      resetCursorPagination();
+      setFilters((prev) => {
+        if (prev.model == null && prev.account == null && prev.user_id == null && prev.api_key_id == null) {
+          return prev;
+        }
+        return {
+          ...prev,
+          account: undefined,
+          api_key_id: undefined,
+          model: undefined,
+          user_id: undefined,
+        };
+      });
     });
   }, [resetCursorPagination]);
 
@@ -391,36 +429,34 @@ export default function UsagePage() {
     });
   }, [resetCursorPagination]);
 
-  const handleUserOrAPIKeySelectionChange = useCallback((selection: UserOrAPIKeySearchSelection | null) => {
-    const userID = selection?.kind === 'user' ? selection.id : '';
-    const apiKeyID = selection?.kind === 'api_key' ? selection.id : '';
-    setSelectedUserLabel(selection?.kind === 'user' ? selection.label : '');
-    setSelectedAPIKeyLabel(selection?.kind === 'api_key' ? selection.label : '');
+  const handleUserSelectionChange = useCallback((id: string, label: string) => {
+    setSelectedUserLabel(id ? label : '');
+    setSelectedAPIKeyLabel('');
     startTransition(() => {
       setFilters((prev) => ({
         ...prev,
-        api_key_id: apiKeyID ? Number(apiKeyID) : undefined,
-        user_id: userID ? Number(userID) : undefined,
+        api_key_id: undefined,
+        user_id: id ? Number(id) : undefined,
       }));
       resetCursorPagination();
     });
   }, [resetCursorPagination]);
 
-  const selectedSearchKind = filters.user_id != null
-    ? 'user'
-    : filters.api_key_id != null
-      ? 'api_key'
-      : undefined;
-  const selectedSearchKey = selectedSearchKind === 'user'
-    ? String(filters.user_id)
-    : selectedSearchKind === 'api_key'
-      ? String(filters.api_key_id)
-      : null;
-  const selectedSearchLabel = selectedSearchKind === 'user'
-    ? selectedUserLabel
-    : selectedSearchKind === 'api_key'
-      ? selectedAPIKeyLabel
-      : '';
+  const handleAPIKeySelectionChange = useCallback((id: string, label: string) => {
+    setSelectedAPIKeyLabel(id ? label : '');
+    setSelectedUserLabel('');
+    startTransition(() => {
+      setFilters((prev) => ({
+        ...prev,
+        api_key_id: id ? Number(id) : undefined,
+        user_id: undefined,
+      }));
+      resetCursorPagination();
+    });
+  }, [resetCursorPagination]);
+
+  const selectedUserKey = filters.user_id != null ? String(filters.user_id) : null;
+  const selectedAPIKey = filters.api_key_id != null ? String(filters.api_key_id) : null;
 
   useEffect(() => {
     writeAdminUsageFilterState(filters, selectedUserLabel, selectedAPIKeyLabel);
@@ -588,13 +624,22 @@ export default function UsagePage() {
       <PageToolbarFrame>
         <div className="ag-page-toolbar-filters">
           <div className="ag-page-toolbar-filter-row">
-            <div className="ag-toolbar-calendar">
-              <UsageDateRangeFilter
-                clearLabel={t('common.clear')}
-                endDate={filters.end_date}
-                label={t('usage.time_range')}
-                startDate={filters.start_date}
-                onChange={handleDateRangeChange}
+            <div className="ag-toolbar-search">
+              <UsageSearchFilter
+                accountValue={filters.account ?? ''}
+                activeField={searchField}
+                apiKeyScope="admin"
+                fields={ADMIN_USAGE_SEARCH_FIELDS}
+                modelValue={filters.model ?? ''}
+                selectedAPIKey={selectedAPIKey}
+                selectedAPIKeyLabel={selectedAPIKeyLabel}
+                selectedUserKey={selectedUserKey}
+                selectedUserLabel={selectedUserLabel}
+                onAccountChange={handleAccountChange}
+                onAPIKeyChange={handleAPIKeySelectionChange}
+                onFieldChange={handleSearchFieldChange}
+                onModelChange={handleModelChange}
+                onUserChange={handleUserSelectionChange}
               />
             </div>
             <div className="ag-toolbar-control">
@@ -607,33 +652,30 @@ export default function UsagePage() {
                 onSelectionChange={handlePlatformChange}
               />
             </div>
-            <div className="ag-toolbar-control">
-              <UsageModelFilterInput
-                ariaLabel={t('usage.model', 'Model')}
-                placeholder={t('usage.model_placeholder')}
-                value={filters.model ?? ''}
-                onModelChange={handleModelChange}
+            <div className="ag-toolbar-date">
+              <CommonDatePicker
+                allowClear
+                clearLabel={t('common.clear')}
+                hideLabel
+                label={t('usage.start_date')}
+                maxValue={filters.end_date || undefined}
+                name="startDate"
+                prefix={t('usage.start_date_short', '起始')}
+                value={filters.start_date}
+                onChange={handleStartDateChange}
               />
             </div>
-            <div className="ag-toolbar-control">
-              <SearchFilterInput
-                ariaLabel={t('usage.upstream_credential')}
-                placeholder={t('usage.upstream_credential')}
-                value={filters.account ?? ''}
-                onSearchChange={handleAccountChange}
-              />
-            </div>
-            <div className="ag-toolbar-control">
-              <UserOrAPIKeySearchFilterComboBox
-                ariaLabel={t('usage.search_user_or_api_key')}
-                emptyPrompt={t('usage.search_user_or_api_key')}
-                loadingLabel={t('common.loading')}
-                noDataLabel={t('common.no_data')}
-                placeholder={t('usage.search_api_key')}
-                selectedKey={selectedSearchKey}
-                selectedKind={selectedSearchKind}
-                selectedLabel={selectedSearchLabel}
-                onSelectionChange={handleUserOrAPIKeySelectionChange}
+            <div className="ag-toolbar-date">
+              <CommonDatePicker
+                allowClear
+                clearLabel={t('common.clear')}
+                hideLabel
+                label={t('usage.end_date')}
+                minValue={filters.start_date || undefined}
+                name="endDate"
+                prefix={t('usage.end_date_short', '结束')}
+                value={filters.end_date}
+                onChange={handleEndDateChange}
               />
             </div>
           </div>

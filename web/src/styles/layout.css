@@ -264,6 +264,7 @@
   min-width: min(var(--ag-floating-trigger-width, 100%), 18rem);
   max-width: min(18rem, calc(100vw - 2rem));
   max-height: min(28rem, calc(100dvh - 1.5rem));
+  overflow-x: hidden;
   overflow-y: auto;
   border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
   border-radius: var(--field-radius);

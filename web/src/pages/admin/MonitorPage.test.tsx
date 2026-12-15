@@ -9,7 +9,8 @@ vi.mock('../../shared/api/adminEvents', () => ({ subscribeAdminEvents: () => () 
 vi.mock('../../shared/api/monitor', () => ({
   monitorApi: {
     runtime: vi.fn().mockResolvedValue({}),
-    runtimeFeatures: vi.fn().mockResolvedValue({}),
+    runtimeFeatures: vi.fn().mockResolvedValue({ text_hash_enabled: true, image_hash_enabled: true, request_trace_enabled: false }),
+    updateRuntimeFeatures: vi.fn().mockResolvedValue({ text_hash_enabled: true, image_hash_enabled: true, request_trace_enabled: true }),
     summary: vi.fn().mockResolvedValue({ active_total: 1, checks_active: 1, service_active: 0 }),
     requestSummary: vi.fn().mockResolvedValue({
       requests: 1, attempts: 2, events: 1, succeeded: 0, completed: 0, failed: 1,
@@ -67,6 +68,8 @@ vi.mock('../../shared/api/monitor', () => ({
       has_more: false,
     }),
     resolve: vi.fn().mockResolvedValue(undefined),
+    clearRequests: vi.fn().mockResolvedValue({ deleted: 3 }),
+    clearRequestTraces: vi.fn().mockResolvedValue({ deleted: 5 }),
   },
 }));
 
@@ -120,4 +123,39 @@ it('shows both requests and incidents in one unified table and supports the V6 s
   fireEvent.click(await screen.findByText('usage_probe_authentication'));
   fireEvent.click(await screen.findByRole('button', { name: '标记恢复' }));
   await waitFor(() => expect(monitorApi.resolve).toHaveBeenCalledWith(33, expect.anything()));
+});
+
+it('groups the three runtime switches into a dropdown button and renders both delete buttons with icon and text', async () => {
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><MonitorPage /></QueryClientProvider>);
+
+  const toggleButton = screen.getByRole('button', { name: '监控开关' });
+  expect(toggleButton).toHaveTextContent('监控开关');
+  expect(toggleButton).toHaveTextContent('2/3');
+
+  fireEvent.pointerDown(toggleButton, { button: 0 });
+  const traceItem = screen.getByRole('menuitemcheckbox', { name: 'Trace', hidden: true });
+  await waitFor(() => expect(traceItem).not.toBeDisabled());
+  expect(screen.getByRole('menuitemcheckbox', { name: '文本 Hash', hidden: true })).toHaveAttribute('aria-checked', 'true');
+  expect(screen.getByRole('menuitemcheckbox', { name: '图片 Hash', hidden: true })).toHaveAttribute('aria-checked', 'true');
+  expect(traceItem).toHaveAttribute('aria-checked', 'false');
+
+  fireEvent.click(traceItem);
+  await waitFor(() => expect(monitorApi.updateRuntimeFeatures).toHaveBeenCalledWith({ request_trace_enabled: true }, expect.anything()));
+
+  const clearTracesBtn = screen.getByRole('button', { name: '清空 Trace 数据' });
+  const clearEventsBtn = screen.getByRole('button', { name: '清空请求监控与 Trace' });
+  expect(clearTracesBtn).toHaveTextContent('Trace');
+  expect(clearTracesBtn.querySelector('svg')).toBeInTheDocument();
+  expect(clearEventsBtn).toHaveTextContent('记录');
+  expect(clearEventsBtn.querySelector('svg')).toBeInTheDocument();
+
+  const confirmSpy = vi.spyOn(window, 'confirm');
+  fireEvent.click(clearTracesBtn);
+  expect(confirmSpy).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog).toHaveTextContent('清空 Trace 数据');
+  fireEvent.click(screen.getByRole('button', { name: '确认' }));
+  await waitFor(() => expect(monitorApi.clearRequestTraces).toHaveBeenCalledOnce());
+  confirmSpy.mockRestore();
 });

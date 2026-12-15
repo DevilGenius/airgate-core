@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type RefObject } from 'react';
 import { apikeysApi } from '../api/apikeys';
 import { queryKeys } from '../queryKeys';
 import type { APIKeyResp } from '../types';
@@ -8,6 +8,7 @@ import { RemoteSearchFilterComboBox } from './RemoteSearchFilterComboBox';
 type APIKeySearchScope = 'admin' | 'user';
 
 interface APIKeySearchFilterComboBoxProps {
+  anchorRef?: RefObject<HTMLElement | null>;
   ariaLabel: string;
   emptyPrompt: string;
   loadingLabel?: string;

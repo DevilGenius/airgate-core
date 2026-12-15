@@ -1,10 +1,11 @@
-import { memo } from 'react';
+import { memo, type RefObject } from 'react';
 import { usersApi } from '../api/users';
 import { queryKeys } from '../queryKeys';
 import type { UserResp } from '../types';
 import { RemoteSearchFilterComboBox } from './RemoteSearchFilterComboBox';
 
 interface UserSearchFilterComboBoxProps {
+  anchorRef?: RefObject<HTMLElement | null>;
   ariaLabel: string;
   emptyPrompt: string;
   loadingLabel?: string;

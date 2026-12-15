@@ -1,9 +1,10 @@
-import { memo, startTransition, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, startTransition, useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 import { keepPreviousData, useQuery, type QueryKey } from '@tanstack/react-query';
 import { REMOTE_SEARCH_DEBOUNCE_MS } from '../constants';
 import { SearchFilterComboBox, type SearchFilterComboBoxOption } from './SearchFilterComboBox';
 
 interface RemoteSearchFilterComboBoxProps<TItem> {
+  anchorRef?: RefObject<HTMLElement | null>;
   ariaLabel: string;
   buildQueryKey: (keyword: string) => QueryKey;
   debounceMs?: number;
@@ -21,6 +22,7 @@ interface RemoteSearchFilterComboBoxProps<TItem> {
 }
 
 function RemoteSearchFilterComboBoxInner<TItem>({
+  anchorRef,
   ariaLabel,
   buildQueryKey,
   debounceMs = REMOTE_SEARCH_DEBOUNCE_MS,
@@ -93,6 +95,7 @@ function RemoteSearchFilterComboBoxInner<TItem>({
 
   return (
     <SearchFilterComboBox
+      anchorRef={anchorRef}
       ariaLabel={ariaLabel}
       debounceMs={debounceMs}
       isLoading={isFetching}

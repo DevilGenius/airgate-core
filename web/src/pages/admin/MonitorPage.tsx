@@ -1,13 +1,15 @@
-import { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, startTransition, useCallback, useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Trash2 } from 'lucide-react';
+import { AlertDialog, Button, Spinner } from '@heroui/react';
+import { SlidersHorizontal, Trash2 } from 'lucide-react';
 import { monitorApi } from '../../shared/api/monitor';
 import { subscribeAdminEvents } from '../../shared/api/adminEvents';
 import { queryKeys } from '../../shared/queryKeys';
+import { DialogTriggerShim } from '../../shared/components/DialogTriggerShim';
 import { PageToolbarFrame } from '../../shared/components/PageToolbar';
 import { RefreshControl } from '../../shared/components/RefreshControl';
-import { NativeSwitch } from '../../shared/components/NativeSwitch';
+import { ToolbarMenu, ToolbarMenuItem } from '../../shared/components/ToolbarMenu';
 import { TablePage } from '../../shared/components/TablePage';
 import { TablePaginationFooter } from '../../shared/components/TablePaginationFooter';
 import { PAGE_SIZE_OPTIONS } from '../../shared/constants';
@@ -43,6 +45,74 @@ function parseTimestampMs(value?: string): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+const MonitorFeaturesMenu = memo(function MonitorFeaturesMenu({
+  busy,
+  imageHashEnabled,
+  label,
+  onToggle,
+  requestTraceEnabled,
+  textHashEnabled,
+  textHashLabel,
+  imageHashLabel,
+  requestTraceLabel,
+}: {
+  busy: boolean;
+  imageHashEnabled: boolean;
+  imageHashLabel: string;
+  label: string;
+  onToggle: (patch: MonitorRuntimeFeatureUpdateReq) => void;
+  requestTraceEnabled: boolean;
+  requestTraceLabel: string;
+  textHashEnabled: boolean;
+  textHashLabel: string;
+}) {
+  const enabledCount = Number(textHashEnabled) + Number(imageHashEnabled) + Number(requestTraceEnabled);
+
+  return (
+    <ToolbarMenu
+      ariaLabel={label}
+      className="ag-page-toolbar-button button button--sm button--secondary inline-flex min-w-0 items-center justify-start gap-2 whitespace-nowrap px-3"
+      icon={<SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />}
+      label={(
+        <>
+          <span className="ag-monitor-features-label">{label}</span>
+          <span className="ag-monitor-features-count">{enabledCount}/3</span>
+        </>
+      )}
+      rootClassName="ag-monitor-features-menu"
+    >
+      {() => (
+        <>
+          <ToolbarMenuItem
+            isDisabled={busy}
+            isSelected={textHashEnabled}
+            role="menuitemcheckbox"
+            onSelect={() => onToggle({ text_hash_enabled: !textHashEnabled })}
+          >
+            {textHashLabel}
+          </ToolbarMenuItem>
+          <ToolbarMenuItem
+            isDisabled={busy}
+            isSelected={imageHashEnabled}
+            role="menuitemcheckbox"
+            onSelect={() => onToggle({ image_hash_enabled: !imageHashEnabled })}
+          >
+            {imageHashLabel}
+          </ToolbarMenuItem>
+          <ToolbarMenuItem
+            isDisabled={busy}
+            isSelected={requestTraceEnabled}
+            role="menuitemcheckbox"
+            onSelect={() => onToggle({ request_trace_enabled: !requestTraceEnabled })}
+          >
+            {requestTraceLabel}
+          </ToolbarMenuItem>
+        </>
+      )}
+    </ToolbarMenu>
+  );
+});
+
 export default function MonitorPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -50,6 +120,7 @@ export default function MonitorPage() {
   const [autoRefresh, setAutoRefresh] = usePersistentAutoRefresh(STORAGE_KEYS.ui.adminMonitorAutoRefresh, 0, MONITOR_AUTO_REFRESH_OPTIONS);
   const [timelineRow, setTimelineRow] = useState<MonitorRequestEventResp>();
   const [incidentRow, setIncidentRow] = useState<MonitorEventResp>();
+  const [pendingClearAction, setPendingClearAction] = useState<'events' | 'traces' | null>(null);
   const [terms, setTerms] = useState<MonitorSearchTerm[]>([]);
   const [draftQuery, setDraftQuery] = useState('');
   const [timeAnchor, setTimeAnchor] = useState(() => Date.now());
@@ -160,6 +231,7 @@ export default function MonitorPage() {
     mutationFn: () => monitorApi.clearRequests(),
     onSuccess: (result) => {
       toast('success', t('monitor.request_clear_success', { count: result.deleted }));
+      setPendingClearAction(null);
       resetPagination();
       void queryClient.invalidateQueries({ queryKey: queryKeys.monitorRequests() });
     },
@@ -169,9 +241,20 @@ export default function MonitorPage() {
     mutationFn: () => monitorApi.clearRequestTraces(),
     onSuccess: (result) => {
       toast('success', t('monitor.request_trace_clear_success', { count: result.deleted }));
+      setPendingClearAction(null);
     },
     onError: (err: Error) => toast('error', err.message),
   });
+  const clearPending = pendingClearAction === 'traces'
+    ? clearRequestTracesMutation.isPending
+    : clearRequestsMutation.isPending;
+  const handleConfirmClear = useCallback(() => {
+    if (pendingClearAction === 'traces') {
+      clearRequestTracesMutation.mutate();
+    } else if (pendingClearAction === 'events') {
+      clearRequestsMutation.mutate();
+    }
+  }, [clearRequestTracesMutation, clearRequestsMutation, pendingClearAction]);
   const runtimeFeaturesMutation = useMutation({
     mutationFn: monitorApi.updateRuntimeFeatures,
     onSuccess: (result, input: MonitorRuntimeFeatureUpdateReq) => {
@@ -332,6 +415,13 @@ export default function MonitorPage() {
   const pendingFeatures = runtimeFeaturesMutation.isPending ? runtimeFeaturesMutation.variables : undefined;
   const features = runtimeFeaturesQuery.data;
   const featuresBusy = runtimeFeaturesQuery.isLoading || runtimeFeaturesMutation.isPending;
+  const textHashEnabled = pendingFeatures?.text_hash_enabled ?? features?.text_hash_enabled ?? true;
+  const imageHashEnabled = pendingFeatures?.image_hash_enabled ?? features?.image_hash_enabled ?? true;
+  const requestTraceEnabled = pendingFeatures?.request_trace_enabled ?? features?.request_trace_enabled ?? false;
+  const handleToggleFeature = useCallback(
+    (patch: MonitorRuntimeFeatureUpdateReq) => runtimeFeaturesMutation.mutate(patch),
+    [runtimeFeaturesMutation],
+  );
   const tableLabel = sourceScope === 'requests'
     ? t('monitor.chains')
     : sourceScope === 'checks'
@@ -398,69 +488,74 @@ export default function MonitorPage() {
               )}
             </div>
           )}
-          <div className="ag-page-toolbar-actions">
-            <RefreshControl
-              beforeRefresh={showRequests ? (
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <NativeSwitch
-                    ariaLabel={t('monitor.text_hash')}
-                    className="ag-page-toolbar-switch"
-                    isDisabled={featuresBusy}
-                    isSelected={pendingFeatures?.text_hash_enabled ?? features?.text_hash_enabled ?? true}
-                    label={t('monitor.text_hash')}
-                    onChange={enabled => runtimeFeaturesMutation.mutate({ text_hash_enabled: enabled })}
-                  />
-                  <NativeSwitch
-                    ariaLabel={t('monitor.image_hash')}
-                    className="ag-page-toolbar-switch"
-                    isDisabled={featuresBusy}
-                    isSelected={pendingFeatures?.image_hash_enabled ?? features?.image_hash_enabled ?? true}
-                    label={t('monitor.image_hash')}
-                    onChange={enabled => runtimeFeaturesMutation.mutate({ image_hash_enabled: enabled })}
-                  />
-                  <NativeSwitch
-                    ariaLabel={t('monitor.request_trace')}
-                    className="ag-page-toolbar-switch"
-                    isDisabled={featuresBusy}
-                    isSelected={pendingFeatures?.request_trace_enabled ?? features?.request_trace_enabled ?? false}
-                    label={t('monitor.request_trace')}
-                    onChange={enabled => runtimeFeaturesMutation.mutate({ request_trace_enabled: enabled })}
+          <div className={`ag-page-toolbar-actions ag-monitor-toolbar-actions${showRequests ? '' : ' ag-monitor-toolbar-actions--single'}`}>
+            {showRequests ? (
+              <>
+                <div className="ag-monitor-action-pair ag-monitor-action-pair--trailing">
+                  <MonitorFeaturesMenu
+                    busy={featuresBusy}
+                    imageHashEnabled={imageHashEnabled}
+                    imageHashLabel={t('monitor.image_hash')}
+                    label={t('monitor.feature_toggles', '监控开关')}
+                    requestTraceEnabled={requestTraceEnabled}
+                    requestTraceLabel={t('monitor.request_trace')}
+                    textHashEnabled={textHashEnabled}
+                    textHashLabel={t('monitor.text_hash')}
+                    onToggle={handleToggleFeature}
                   />
                 </div>
-              ) : null}
-              value={autoRefresh}
-              options={MONITOR_AUTO_REFRESH_OPTIONS}
-              ariaLabel={t('monitor.auto_update')}
-              refreshAriaLabel={t('common.refresh', 'Refresh')}
-              onChange={setAutoRefresh}
-              onAutoRefresh={handleRuntimeAutoRefresh}
-              onRefresh={handleManualRefresh}
-              isAutoRefreshing={runtimeQuery.isFetching}
-              isRefreshing={isFetching || requestSummaryQuery.isFetching || summaryQuery.isFetching || runtimeQuery.isFetching}
-              afterAutoRefresh={showRequests ? (
-                <button
-                  type="button"
-                  aria-label={t('monitor.clear_request_traces')}
-                  className="mc-toolbar-btn mc-toolbar-btn--danger"
-                  disabled={clearRequestTracesMutation.isPending}
-                  onClick={() => { if (window.confirm(`${t('monitor.clear_request_traces')} — ${t('monitor.confirm_clear')}`)) clearRequestTracesMutation.mutate(); }}
-                >
-                  <span>{t('monitor.clear_request_traces')}</span>
-                </button>
-              ) : null}
-            />
-            {showRequests && (
-              <button
-                type="button"
-                aria-label={t('monitor.clear_request_events')}
-                title={t('monitor.clear_request_events')}
-                className="mc-toolbar-btn mc-toolbar-btn--danger"
-                disabled={clearRequestsMutation.isPending || requests.isFetching}
-                onClick={() => { if (window.confirm(`${t('monitor.clear_request_events')} — ${t('monitor.confirm_clear')}`)) clearRequestsMutation.mutate(); }}
-              >
-                <Trash2 className="h-4 w-4 shrink-0" />
-                <span>{t('monitor.clear_request_events_short')}</span>
-              </button>
+                <div className="ag-monitor-action-pair">
+                  <RefreshControl
+                    value={autoRefresh}
+                    options={MONITOR_AUTO_REFRESH_OPTIONS}
+                    ariaLabel={t('monitor.auto_update')}
+                    refreshAriaLabel={t('common.refresh', 'Refresh')}
+                    onChange={setAutoRefresh}
+                    onAutoRefresh={handleRuntimeAutoRefresh}
+                    onRefresh={handleManualRefresh}
+                    isAutoRefreshing={runtimeQuery.isFetching}
+                    isRefreshing={isFetching || requestSummaryQuery.isFetching || summaryQuery.isFetching || runtimeQuery.isFetching}
+                  />
+                  <div className="ag-monitor-delete-pair">
+                    <button
+                      type="button"
+                      aria-label={t('monitor.clear_request_traces')}
+                      title={t('monitor.clear_request_traces')}
+                      className="mc-toolbar-btn mc-toolbar-btn--danger mc-toolbar-btn--compact"
+                      disabled={clearRequestTracesMutation.isPending}
+                      onClick={() => setPendingClearAction('traces')}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('monitor.clear_request_traces_short', 'Trace')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t('monitor.clear_request_events')}
+                      title={t('monitor.clear_request_events')}
+                      className="mc-toolbar-btn mc-toolbar-btn--danger mc-toolbar-btn--compact"
+                      disabled={clearRequestsMutation.isPending || requests.isFetching}
+                      onClick={() => setPendingClearAction('events')}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('monitor.clear_request_events_short', '记录')}</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="ag-monitor-action-pair ag-monitor-action-pair--leading">
+                <RefreshControl
+                  value={autoRefresh}
+                  options={MONITOR_AUTO_REFRESH_OPTIONS}
+                  ariaLabel={t('monitor.auto_update')}
+                  refreshAriaLabel={t('common.refresh', 'Refresh')}
+                  onChange={setAutoRefresh}
+                  onAutoRefresh={handleRuntimeAutoRefresh}
+                  onRefresh={handleManualRefresh}
+                  isAutoRefreshing={runtimeQuery.isFetching}
+                  isRefreshing={isFetching || requestSummaryQuery.isFetching || summaryQuery.isFetching || runtimeQuery.isFetching}
+                />
+              </div>
             )}
           </div>
         </PageToolbarFrame>
@@ -489,6 +584,43 @@ export default function MonitorPage() {
           resolvePending={resolveMutation.isPending}
         />
       )}
+      <AlertDialog
+        isOpen={pendingClearAction != null}
+        onOpenChange={(open) => {
+          if (!open && !clearPending) setPendingClearAction(null);
+        }}
+      >
+        <DialogTriggerShim />
+        <AlertDialog.Backdrop>
+          <AlertDialog.Container placement="center" size="sm">
+            <AlertDialog.Dialog className="ag-elevation-modal">
+              <AlertDialog.Header>
+                <AlertDialog.Icon status="danger" />
+                <AlertDialog.Heading>
+                  {pendingClearAction === 'traces'
+                    ? t('monitor.clear_request_traces')
+                    : t('monitor.clear_request_events')}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>{t('monitor.confirm_clear')}</AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button isDisabled={clearPending} variant="secondary" onPress={() => setPendingClearAction(null)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button
+                  aria-busy={clearPending}
+                  isDisabled={clearPending}
+                  variant="danger"
+                  onPress={handleConfirmClear}
+                >
+                  {clearPending ? <Spinner size="sm" /> : null}
+                  {t('common.confirm')}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
     </div>
   );
 }
