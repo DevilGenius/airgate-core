@@ -147,7 +147,7 @@ func (s *Server) serveNative(c *gin.Context, authenticate gin.HandlerFunc) {
 	c.Request = c.Request.WithContext(sdk.WithRequestID(c.Request.Context(), o.event.RequestID))
 	status := http.StatusInternalServerError
 	defer func() {
-		if c.Request.Method == http.MethodGet && (c.Request.URL.Path == "/v1/models" || c.Request.URL.Path == "/v1beta/models") {
+		if c.Request.Method == http.MethodGet && isNativeModelsPath(c.Request.URL.Path) {
 			return
 		}
 		c.Set(middleware.CtxKeyAccessModel, o.event.Model)

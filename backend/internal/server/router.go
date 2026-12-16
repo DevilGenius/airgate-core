@@ -332,7 +332,7 @@ func (s *Server) registerRoutes() {
 	apiKeyAuth := middleware.APIKeyAuth(s.db)
 	r.NoRoute(func(c *gin.Context) {
 		_, _, _, _, generation := bridge.ResolveStandardPath(c.Request.URL.Path)
-		if middleware.HasAPIKey(c) || generation || c.Request.URL.Path == "/v1beta/models" {
+		if middleware.HasAPIKey(c) || generation || isNativeModelsPath(c.Request.URL.Path) {
 			s.serveNative(c, apiKeyAuth)
 			return
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -284,5 +285,60 @@ func TestNativeOutputOverridesNoRouteStatus(t *testing.T) {
 		if w.Code != 200 {
 			t.Fatalf("stream=%v status=%d", stream, w.Code)
 		}
+	}
+}
+
+func TestIsNativeModelsPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/v1/models":                                   true,
+		"/v1/models/gpt-5.4":                           true,
+		"/v1beta/models":                               true,
+		"/v1beta/models/gemini-2.5-pro":                true,
+		"/v1/models/":                                  false,
+		"/v1/models/a/b":                               false,
+		"/v1beta/models/":                              false,
+		"/v1beta/models/gemini-2.5-pro:generateContent": false,
+		"/v1beta/models/a/b":                           false,
+		"/admin/models":                                false,
+	} {
+		if got := isNativeModelsPath(path); got != want {
+			t.Fatalf("isNativeModelsPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestHandleNativeModels(t *testing.T) {
+	models := []string{"gpt-5.4", "gemini-2.5-pro"}
+	run := func(method, path string) (*httptest.ResponseRecorder, int) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(method, path, nil)
+		code := handleNativeModels(c, models, func(status int, message string) int {
+			nativeHTTPError(c, status, message)
+			return status
+		})
+		return w, code
+	}
+
+	if w, code := run(http.MethodGet, "/v1/models"); code != http.StatusOK || !strings.Contains(w.Body.String(), `"id":"gpt-5.4"`) {
+		t.Fatalf("GET /v1/models = %d %s", code, w.Body.String())
+	}
+	if w, code := run(http.MethodGet, "/v1/models/GPT-5.4"); code != http.StatusOK || !strings.Contains(w.Body.String(), `"id":"gpt-5.4"`) {
+		t.Fatalf("GET /v1/models/GPT-5.4 = %d %s", code, w.Body.String())
+	}
+	if w, code := run(http.MethodGet, "/v1/models/missing"); code != http.StatusNotFound {
+		t.Fatalf("GET /v1/models/missing = %d %s", code, w.Body.String())
+	}
+	if w, code := run(http.MethodGet, "/v1beta/models"); code != http.StatusOK || !strings.Contains(w.Body.String(), `"name":"models/gemini-2.5-pro"`) {
+		t.Fatalf("GET /v1beta/models = %d %s", code, w.Body.String())
+	}
+	if w, code := run(http.MethodGet, "/v1beta/models/gemini-2.5-pro"); code != http.StatusOK || !strings.Contains(w.Body.String(), `"displayName":"gemini-2.5-pro"`) {
+		t.Fatalf("GET /v1beta/models/gemini-2.5-pro = %d %s", code, w.Body.String())
+	}
+	if w, code := run(http.MethodGet, "/v1beta/models/missing"); code != http.StatusNotFound {
+		t.Fatalf("GET /v1beta/models/missing = %d %s", code, w.Body.String())
+	}
+	if w, code := run(http.MethodPost, "/v1/models"); code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET" {
+		t.Fatalf("POST /v1/models = %d allow=%q body=%s", code, w.Header().Get("Allow"), w.Body.String())
 	}
 }

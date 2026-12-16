@@ -12,7 +12,9 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -53,6 +55,70 @@ func nativeHTTPError(c *gin.Context, status int, message string) {
 	}
 }
 
+func isNativeModelsPath(path string) bool {
+	if path == "/v1/models" || path == "/v1beta/models" {
+		return true
+	}
+	if model, ok := strings.CutPrefix(path, "/v1/models/"); ok {
+		return model != "" && !strings.Contains(model, "/")
+	}
+	if model, ok := strings.CutPrefix(path, "/v1beta/models/"); ok {
+		return model != "" && !strings.Contains(model, "/") && !strings.Contains(model, ":")
+	}
+	return false
+}
+
+func handleNativeModels(c *gin.Context, models []string, fail func(int, string) int) int {
+	if c.Request.Method != http.MethodGet {
+		c.Header("Allow", "GET")
+		return fail(http.StatusMethodNotAllowed, "method not allowed")
+	}
+	path := c.Request.URL.Path
+	switch {
+	case path == "/v1/models":
+		data := make([]gin.H, 0, len(models))
+		for _, model := range models {
+			data = append(data, gin.H{"id": model, "object": "model", "owned_by": "airgate"})
+		}
+		httpjson.Write(c, http.StatusOK, gin.H{"object": "list", "data": data})
+		return http.StatusOK
+	case strings.HasPrefix(path, "/v1/models/"):
+		target := strings.TrimPrefix(path, "/v1/models/")
+		idx := slices.IndexFunc(models, func(m string) bool { return strings.EqualFold(m, target) })
+		if idx < 0 {
+			return fail(http.StatusNotFound, "model not found")
+		}
+		httpjson.Write(c, http.StatusOK, gin.H{"id": models[idx], "object": "model", "owned_by": "airgate"})
+		return http.StatusOK
+	case path == "/v1beta/models":
+		items := make([]gin.H, 0, len(models))
+		for _, model := range models {
+			items = append(items, gin.H{
+				"name":                       "models/" + model,
+				"displayName":                model,
+				"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"},
+			})
+		}
+		httpjson.Write(c, http.StatusOK, gin.H{"models": items})
+		return http.StatusOK
+	case strings.HasPrefix(path, "/v1beta/models/"):
+		target := strings.TrimPrefix(path, "/v1beta/models/")
+		idx := slices.IndexFunc(models, func(m string) bool { return strings.EqualFold(m, target) })
+		if idx < 0 {
+			return fail(http.StatusNotFound, "model not found")
+		}
+		model := models[idx]
+		httpjson.Write(c, http.StatusOK, gin.H{
+			"name":                       "models/" + model,
+			"displayName":                model,
+			"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"},
+		})
+		return http.StatusOK
+	default:
+		return fail(http.StatusNotFound, "model not found")
+	}
+}
+
 func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) int {
 	fail := func(status int, message string) int {
 		o.event.Message = boundedLabel(message, 500)
@@ -76,25 +142,8 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		}
 		return fail(status, "group has no available published routing bundle")
 	}
-	if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/v1/models" {
-		data := []gin.H{}
-		for _, model := range snapshot.NativeModels() {
-			data = append(data, gin.H{"id": model, "object": "model", "owned_by": "airgate"})
-		}
-		httpjson.Write(c, 200, gin.H{"object": "list", "data": data})
-		return 200
-	}
-	if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/v1beta/models" {
-		models := []gin.H{}
-		for _, model := range snapshot.NativeModels() {
-			models = append(models, gin.H{
-				"name":                       "models/" + model,
-				"displayName":                model,
-				"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"},
-			})
-		}
-		httpjson.Write(c, 200, gin.H{"models": models})
-		return 200
+	if isNativeModelsPath(c.Request.URL.Path) {
+		return handleNativeModels(c, snapshot.NativeModels(), fail)
 	}
 	o.event.Stage = "interface"
 	lookupPath := c.Request.URL.Path
