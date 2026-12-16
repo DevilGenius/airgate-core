@@ -147,34 +147,6 @@ func TestHostForwardHeadersWritesTrustedAirgateControlsAfterStripping(t *testing
 	}
 }
 
-func TestDispatchChainAdvanceOnOutcome(t *testing.T) {
-	t.Parallel()
-
-	chain := newDispatchChain([]sdk.DispatchPlan{
-		{SchedulingModel: "gpt-missing"},
-		{},
-		{SchedulingModel: "gpt-fallback"},
-	})
-	outcome := sdk.ForwardOutcome{
-		Kind:          sdk.OutcomeClientError,
-		FailoverScope: sdk.FailoverScopeDispatchCandidate,
-	}
-
-	chain.Select(0)
-	next, ok := chain.AdvanceOnOutcome(outcome, false)
-	if !ok || next.Index != 2 || next.SchedulingModel != "gpt-fallback" {
-		t.Fatalf("next = %+v ok=%v, want fallback true", next, ok)
-	}
-	chain.Select(0)
-	if _, ok := chain.AdvanceOnOutcome(outcome, true); ok {
-		t.Fatal("committed stream should not fail over dispatch candidate")
-	}
-	chain.Select(2)
-	if _, ok := chain.AdvanceOnOutcome(outcome, false); ok {
-		t.Fatal("last candidate should not fail over")
-	}
-}
-
 func TestHostInvokeRequiresDeclaredCapability(t *testing.T) {
 	handle := &pluginHostHandle{pluginName: "test-plugin"}
 	if err := handle.requireMethod(hostMethodTasksCreate); status.Code(err) != codes.PermissionDenied {

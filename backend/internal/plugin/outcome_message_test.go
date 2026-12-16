@@ -2,14 +2,12 @@ package plugin
 
 import (
 	"net/http"
-
 	"os"
-
 	"testing"
 
 	"github.com/gin-gonic/gin"
 
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 // TestMain 在所有并行测试启动前调一次 gin.SetMode，避免 SetMode 内部变量
@@ -22,32 +20,35 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestSanitizedClientErrorMessage_ContextTooLarge(t *testing.T) {
+func TestClientInvalidRequest_ContextTooLarge(t *testing.T) {
 	t.Parallel()
 
-	outcome := sdk.ForwardOutcome{
-		Kind: sdk.OutcomeClientError,
-		Upstream: sdk.UpstreamResponse{
-			StatusCode: http.StatusRequestEntityTooLarge,
-			Body:       []byte(`{"error":{"message":"HTTP 413 request entity too large","type":"invalid_request_error","code":"context_too_large"}}`),
+	result := (execution.Result{
+		Status: execution.Failed,
+		Failure: &execution.Failure{
+			Class:      execution.InvalidRequest,
+			HTTPStatus: http.StatusRequestEntityTooLarge,
+			Message:    "upstream request entity too large",
 		},
-		Reason: "upstream request entity too large",
-	}
+	}).WithUpstreamError([]byte(`{"error":{"message":"HTTP 413 request entity too large","type":"invalid_request_error","code":"context_too_large"}}`))
 
-	if got := sanitizedClientErrorMessage(outcome); got != contextTooLargeMessage {
+	if got := ClientInvalidRequest(result); got != contextTooLargeMessage {
 		t.Fatalf("message = %q, want %q", got, contextTooLargeMessage)
 	}
 }
 
-func TestSanitizedClientErrorMessage_DefaultWhenNoMessage(t *testing.T) {
+func TestClientInvalidRequest_DefaultWhenNoMessage(t *testing.T) {
 	t.Parallel()
 
-	outcome := sdk.ForwardOutcome{
-		Kind:     sdk.OutcomeClientError,
-		Upstream: sdk.UpstreamResponse{StatusCode: http.StatusBadRequest},
+	result := execution.Result{
+		Status: execution.Failed,
+		Failure: &execution.Failure{
+			Class:      execution.InvalidRequest,
+			HTTPStatus: http.StatusBadRequest,
+		},
 	}
 
-	if got := sanitizedClientErrorMessage(outcome); got != defaultClientErrorMessage {
+	if got := ClientInvalidRequest(result); got != defaultClientErrorMessage {
 		t.Fatalf("message = %q, want %q", got, defaultClientErrorMessage)
 	}
 }

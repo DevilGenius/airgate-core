@@ -33,12 +33,9 @@ func TestDispatchChainAdvanceMovesStartIndexPastFailedCandidate(t *testing.T) {
 	})
 	chain.Select(0)
 
-	next, ok := chain.AdvanceOnOutcome(sdk.ForwardOutcome{
-		Kind:          sdk.OutcomeClientError,
-		FailoverScope: sdk.FailoverScopeDispatchCandidate,
-	}, false)
+	next, ok := chain.Advance()
 	if !ok || next.Index != 2 {
-		t.Fatalf("AdvanceOnOutcome next = %+v ok=%v, want index 2 true", next, ok)
+		t.Fatalf("Advance next = %+v ok=%v, want index 2 true", next, ok)
 	}
 	if got := chain.StartIndex(); got != 2 {
 		t.Fatalf("StartIndex after dispatch failover = %d, want 2", got)
@@ -53,10 +50,7 @@ func TestDispatchChainAdvanceRequiresSelectedCandidate(t *testing.T) {
 		{SchedulingModel: "gpt-fallback"},
 	})
 
-	if _, ok := chain.AdvanceOnOutcome(sdk.ForwardOutcome{
-		Kind:          sdk.OutcomeClientError,
-		FailoverScope: sdk.FailoverScopeDispatchCandidate,
-	}, false); ok {
-		t.Fatal("AdvanceOnOutcome should require a selected candidate")
+	if _, ok := chain.Advance(); ok {
+		t.Fatal("Advance should require a selected candidate")
 	}
 }

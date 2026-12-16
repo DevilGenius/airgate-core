@@ -1143,22 +1143,6 @@ func hostSDKAccount(acc *ent.Account) *sdk.Account {
 	}
 }
 
-func (h *HostService) applyHostOutcome(ctx context.Context, accountID int, accFull *ent.Account, model string, outcome sdk.ForwardOutcome, duration time.Duration) {
-	reason := outcome.Reason
-	if outcome.Kind.IsAccountFault() && model != "" {
-		reason = "[" + model + "] " + reason
-	}
-	h.scheduler.Apply(ctx, accountID, scheduler.Judgment{
-		Kind:           outcome.Kind,
-		RetryAfter:     outcome.RetryAfter,
-		Reason:         reason,
-		Duration:       duration,
-		IsPool:         accFull.UpstreamIsPool,
-		UpstreamStatus: outcome.Upstream.StatusCode,
-		Family:         scheduler.ModelFamily(accFull.Platform, model),
-	})
-}
-
 func (h *HostService) checkHostForwardBalance(ctx context.Context, userID int64) error {
 	_, err := forwardUsageUser(int(userID))
 	return err
@@ -1209,18 +1193,6 @@ func hostContextError(err error) error {
 		return status.Error(codes.DeadlineExceeded, err.Error())
 	default:
 		return nil
-	}
-}
-
-func hostForwardClientError(outcome sdk.ForwardOutcome) error {
-	return status.Error(codes.InvalidArgument, sanitizedClientErrorMessage(outcome))
-}
-
-func hostForwardPayload(outcome sdk.ForwardOutcome) map[string]interface{} {
-	return map[string]interface{}{
-		"status_code": outcome.Upstream.StatusCode,
-		"headers":     httpHeadersToProtoHost(outcome.Upstream.Headers),
-		"body":        string(outcome.Upstream.Body),
 	}
 }
 

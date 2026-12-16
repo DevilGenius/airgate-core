@@ -2,20 +2,13 @@ package plugin
 
 import (
 	"context"
-
-	"net/http"
-	"strings"
 	"testing"
-	"time"
 
 	"entgo.io/ent/dialect/sql/schema"
 
 	"github.com/DevilGenius/airgate-core/ent"
-	entaccount "github.com/DevilGenius/airgate-core/ent/account"
-
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-core/internal/testdb"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 func TestHostServiceOutcomeAndCapacityBranchesWithSQLite(t *testing.T) {
@@ -58,18 +51,5 @@ func TestHostServiceOutcomeAndCapacityBranchesWithSQLite(t *testing.T) {
 	}
 	if got := hostForwardMaxConcurrency(accountEnt); got != 2 {
 		t.Fatalf("host max concurrency = %d, want 2", got)
-	}
-
-	host.applyHostOutcome(ctx, accountEnt.ID, accountEnt, "gpt-4.1", sdk.ForwardOutcome{
-		Kind:     sdk.OutcomeAccountDead,
-		Reason:   "invalid credentials",
-		Upstream: sdk.UpstreamResponse{StatusCode: http.StatusUnauthorized},
-	}, 25*time.Millisecond)
-	updated, err := db.Account.Get(ctx, accountEnt.ID)
-	if err != nil {
-		t.Fatalf("get updated account: %v", err)
-	}
-	if updated.State != entaccount.StateDisabled || !strings.Contains(updated.ErrorMsg, "[gpt-4.1] invalid credentials") {
-		t.Fatalf("updated account state=%s error=%q", updated.State, updated.ErrorMsg)
 	}
 }

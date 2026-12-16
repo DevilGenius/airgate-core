@@ -71,13 +71,6 @@ func (c *dispatchChain) Advance() (dispatchCandidate, bool) {
 	return next, true
 }
 
-func (c *dispatchChain) AdvanceOnOutcome(outcome sdk.ForwardOutcome, streamCommitted bool) (dispatchCandidate, bool) {
-	if streamCommitted || outcome.FailoverScope != sdk.FailoverScopeDispatchCandidate {
-		return dispatchCandidate{}, false
-	}
-	return c.Advance()
-}
-
 func (c *dispatchChain) next(current int) (dispatchCandidate, bool) {
 	if c == nil {
 		return dispatchCandidate{}, false

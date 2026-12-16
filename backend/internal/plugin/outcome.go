@@ -35,14 +35,6 @@ func ClientInvalidRequest(result execution.Result) string {
 	return clientMessage(httperrors.ParseProblem(result.Failure.HTTPStatus, result.UpstreamErrorBody()))
 }
 
-func sanitizedClientErrorMessage(outcome sdk.ForwardOutcome) string {
-	p := httperrors.ParseProblem(outcome.Upstream.StatusCode, outcome.Upstream.Body)
-	if p.Message == "" {
-		p.Message = outcome.Reason
-	}
-	return clientMessage(p)
-}
-
 func clientMessage(p httperrors.Problem) string {
 	if containsContextTooLargeSignal(p.Code, p.Message) {
 		return contextTooLargeMessage

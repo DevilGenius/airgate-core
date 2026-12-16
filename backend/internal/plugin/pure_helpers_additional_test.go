@@ -104,24 +104,8 @@ func TestHostForwardPureHelpers(t *testing.T) {
 	if code := status.Code(hostForwardInsufficientQuotaError()); code != codes.ResourceExhausted {
 		t.Fatalf("quota code = %v", code)
 	}
-	clientErr := hostForwardClientError(sdk.ForwardOutcome{
-		Kind: sdk.OutcomeClientError,
-		Upstream: sdk.UpstreamResponse{
-			StatusCode: http.StatusRequestEntityTooLarge,
-			Body:       []byte(`{"error":{"message":"too large"}}`),
-		},
-	})
-	if code := status.Code(clientErr); code != codes.InvalidArgument {
-		t.Fatalf("client error code = %v", code)
-	}
 
 	headers := http.Header{"X-Test": {"a", "b"}}
-	payload := hostForwardPayload(sdk.ForwardOutcome{
-		Upstream: sdk.UpstreamResponse{StatusCode: 202, Headers: headers, Body: []byte("body")},
-	})
-	if payload["status_code"] != 202 || payload["body"] != "body" {
-		t.Fatalf("hostForwardPayload = %+v", payload)
-	}
 	protoHeaders := httpHeadersToProtoHost(headers)
 	if len(protoHeaders["X-Test"].([]string)) != 2 {
 		t.Fatalf("httpHeadersToProtoHost = %+v", protoHeaders)
