@@ -50,11 +50,13 @@ type StoredUserUsageFilters = {
   api_key_label?: string;
   model?: string;
   platform?: string;
+  search_field?: UsageSearchField;
 };
 
 type UserUsageFilterState = {
   apiKeyLabel: string;
   filters: Partial<UsageQuery>;
+  searchField: UsageSearchField;
 };
 
 function readStoredPositiveID(value: unknown) {
@@ -71,7 +73,7 @@ function userUsageFilterStorageKey(customerScope: boolean) {
 }
 
 function readUserUsageFilterState(customerScope: boolean): UserUsageFilterState {
-  const fallback: UserUsageFilterState = { apiKeyLabel: '', filters: {} };
+  const fallback: UserUsageFilterState = { apiKeyLabel: '', filters: {}, searchField: 'model' };
   if (typeof window === 'undefined') return fallback;
 
   try {
@@ -89,16 +91,27 @@ function readUserUsageFilterState(customerScope: boolean): UserUsageFilterState 
     if (platform) filters.platform = platform;
     if (apiKeyID != null) filters.api_key_id = apiKeyID;
 
+    const allowedFields = customerScope ? CUSTOMER_USAGE_SEARCH_FIELDS : USER_USAGE_SEARCH_FIELDS;
+    const storedField = typeof parsed.search_field === 'string' && allowedFields.includes(parsed.search_field as UsageSearchField)
+      ? (parsed.search_field as UsageSearchField)
+      : resolveInitialUserSearchField(filters, customerScope);
+
     return {
       apiKeyLabel: apiKeyID != null ? (typeof parsed.api_key_label === 'string' && parsed.api_key_label ? parsed.api_key_label : `#${apiKeyID}`) : '',
       filters,
+      searchField: storedField,
     };
   } catch {
     return fallback;
   }
 }
 
-function writeUserUsageFilterState(filters: Partial<UsageQuery>, apiKeyLabel: string, customerScope: boolean) {
+function writeUserUsageFilterState(
+  filters: Partial<UsageQuery>,
+  apiKeyLabel: string,
+  searchField: UsageSearchField,
+  customerScope: boolean,
+) {
   if (typeof window === 'undefined') return;
 
   const stored: StoredUserUsageFilters = {};
@@ -108,6 +121,9 @@ function writeUserUsageFilterState(filters: Partial<UsageQuery>, apiKeyLabel: st
   if (!customerScope && filters.api_key_id != null && filters.api_key_id > 0) {
     stored.api_key_id = filters.api_key_id;
     if (apiKeyLabel) stored.api_key_label = apiKeyLabel;
+  }
+  if (!customerScope && searchField !== 'model') {
+    stored.search_field = searchField;
   }
 
   try {
@@ -282,7 +298,7 @@ export default function UserUsageContent() {
   const [initialFilterState] = useState(() => readUserUsageFilterState(customerScope));
   const [filters, setFilters] = useState<Partial<UsageQuery>>(() => initialFilterState.filters);
   const [selectedAPIKeyLabel, setSelectedAPIKeyLabel] = useState(initialFilterState.apiKeyLabel);
-  const [searchField, setSearchField] = useState<UsageSearchField>(() => resolveInitialUserSearchField(initialFilterState.filters, customerScope));
+  const [searchField, setSearchField] = useState<UsageSearchField>(() => initialFilterState.searchField);
   const [autoRefresh, setAutoRefresh] = usePersistentAutoRefresh(USER_USAGE_AUTO_UPDATE_STORAGE_KEY, 0, USER_AUTO_REFRESH_OPTIONS);
   const autoRefreshEnabled = autoRefresh > 0;
   const searchFields = customerScope ? CUSTOMER_USAGE_SEARCH_FIELDS : USER_USAGE_SEARCH_FIELDS;
@@ -443,8 +459,8 @@ export default function UserUsageContent() {
   }, [customerScope]);
 
   useEffect(() => {
-    writeUserUsageFilterState(filters, selectedAPIKeyLabel, customerScope);
-  }, [customerScope, filters.api_key_id, filters.model, filters.platform, selectedAPIKeyLabel]);
+    writeUserUsageFilterState(filters, selectedAPIKeyLabel, searchField, customerScope);
+  }, [customerScope, filters.api_key_id, filters.model, filters.platform, searchField, selectedAPIKeyLabel]);
 
   const list = data?.list ?? EMPTY_USAGE_ROWS;
   const total = paginationView?.total ?? data?.total ?? 0;

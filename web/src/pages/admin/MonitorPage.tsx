@@ -180,6 +180,41 @@ const MonitorClearMenu = memo(function MonitorClearMenu({
   );
 });
 
+const ADMIN_MONITOR_FILTERS_STORAGE_KEY = STORAGE_KEYS.ui.adminMonitorFilters;
+
+function readStoredMonitorTerms(): MonitorSearchTerm[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(ADMIN_MONITOR_FILTERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    const items = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { terms?: unknown }).terms) ? (parsed as { terms: unknown[] }).terms : []);
+    return items.filter(
+      (item): item is MonitorSearchTerm =>
+        item != null
+        && typeof item === 'object'
+        && typeof (item as MonitorSearchTerm).field === 'string'
+        && typeof (item as MonitorSearchTerm).value === 'string'
+        && (item as MonitorSearchTerm).value.trim().length > 0,
+    ).map((item) => ({ field: item.field, value: item.value.trim() }));
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredMonitorTerms(terms: MonitorSearchTerm[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (terms.length > 0) {
+      window.localStorage.setItem(ADMIN_MONITOR_FILTERS_STORAGE_KEY, JSON.stringify({ terms }));
+    } else {
+      window.localStorage.removeItem(ADMIN_MONITOR_FILTERS_STORAGE_KEY);
+    }
+  } catch {
+    // localStorage may be unavailable in restricted browser modes.
+  }
+}
+
 export default function MonitorPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -188,11 +223,15 @@ export default function MonitorPage() {
   const [timelineRow, setTimelineRow] = useState<MonitorRequestEventResp>();
   const [incidentRow, setIncidentRow] = useState<MonitorEventResp>();
   const [pendingClearAction, setPendingClearAction] = useState<MonitorClearTarget | null>(null);
-  const [terms, setTerms] = useState<MonitorSearchTerm[]>([]);
+  const [terms, setTerms] = useState<MonitorSearchTerm[]>(readStoredMonitorTerms);
   const [draftQuery, setDraftQuery] = useState('');
   const [timeAnchor, setTimeAnchor] = useState(() => Date.now());
   const [cursors, setCursors] = useState<Record<number, PageCursorState>>({});
   const { page, pageSize, setPage, setPageSize } = usePagination(DEFAULT_PAGE_SIZE, 'admin.monitor.requests');
+
+  useEffect(() => {
+    writeStoredMonitorTerms(terms);
+  }, [terms]);
 
   const resetPagination = useCallback(() => {
     setCursors({});

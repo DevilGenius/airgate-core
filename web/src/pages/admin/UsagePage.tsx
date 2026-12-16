@@ -148,6 +148,7 @@ type StoredAdminUsageFilters = {
   api_key_label?: string;
   model?: string;
   platform?: string;
+  search_field?: UsageSearchField;
   user_id?: number;
   user_label?: string;
 };
@@ -155,6 +156,7 @@ type StoredAdminUsageFilters = {
 type AdminUsageFilterState = {
   apiKeyLabel: string;
   filters: Partial<UsageQuery>;
+  searchField: UsageSearchField;
   userLabel: string;
 };
 
@@ -168,7 +170,7 @@ function isStoredFilterRecord(value: unknown): value is Record<string, unknown> 
 }
 
 function readAdminUsageFilterState(): AdminUsageFilterState {
-  const fallback: AdminUsageFilterState = { apiKeyLabel: '', filters: {}, userLabel: '' };
+  const fallback: AdminUsageFilterState = { apiKeyLabel: '', filters: {}, searchField: 'model', userLabel: '' };
   if (typeof window === 'undefined') return fallback;
 
   try {
@@ -190,9 +192,14 @@ function readAdminUsageFilterState(): AdminUsageFilterState {
     if (userID != null) filters.user_id = userID;
     if (apiKeyID != null) filters.api_key_id = apiKeyID;
 
+    const storedField = typeof parsed.search_field === 'string' && ADMIN_USAGE_SEARCH_FIELDS.includes(parsed.search_field as UsageSearchField)
+      ? (parsed.search_field as UsageSearchField)
+      : resolveInitialAdminSearchField(filters);
+
     return {
       apiKeyLabel: apiKeyID != null ? (typeof parsed.api_key_label === 'string' && parsed.api_key_label ? parsed.api_key_label : `#${apiKeyID}`) : '',
       filters,
+      searchField: storedField,
       userLabel: userID != null ? (typeof parsed.user_label === 'string' && parsed.user_label ? parsed.user_label : `#${userID}`) : '',
     };
   } catch {
@@ -200,7 +207,12 @@ function readAdminUsageFilterState(): AdminUsageFilterState {
   }
 }
 
-function writeAdminUsageFilterState(filters: Partial<UsageQuery>, userLabel: string, apiKeyLabel: string) {
+function writeAdminUsageFilterState(
+  filters: Partial<UsageQuery>,
+  userLabel: string,
+  apiKeyLabel: string,
+  searchField: UsageSearchField,
+) {
   if (typeof window === 'undefined') return;
 
   const stored: StoredAdminUsageFilters = {};
@@ -216,6 +228,9 @@ function writeAdminUsageFilterState(filters: Partial<UsageQuery>, userLabel: str
   if (filters.api_key_id != null && filters.api_key_id > 0) {
     stored.api_key_id = filters.api_key_id;
     if (apiKeyLabel) stored.api_key_label = apiKeyLabel;
+  }
+  if (searchField !== 'model') {
+    stored.search_field = searchField;
   }
 
   try {
@@ -273,7 +288,7 @@ export default function UsagePage() {
   const paginationView = activeSnapshot ?? (pageInfo?.status === 'ready' ? pageInfo : undefined);
   const [selectedUserLabel, setSelectedUserLabel] = useState(initialFilterState.userLabel);
   const [selectedAPIKeyLabel, setSelectedAPIKeyLabel] = useState(initialFilterState.apiKeyLabel);
-  const [searchField, setSearchField] = useState<UsageSearchField>(() => resolveInitialAdminSearchField(initialFilterState.filters));
+  const [searchField, setSearchField] = useState<UsageSearchField>(() => initialFilterState.searchField);
   const [selectedColumnKeys, setSelectedColumnKeys] = useState<Set<string>>(
     readAdminUsageColumnKeys,
   );
@@ -459,8 +474,8 @@ export default function UsagePage() {
   const selectedAPIKey = filters.api_key_id != null ? String(filters.api_key_id) : null;
 
   useEffect(() => {
-    writeAdminUsageFilterState(filters, selectedUserLabel, selectedAPIKeyLabel);
-  }, [filters.account, filters.api_key_id, filters.model, filters.platform, filters.user_id, selectedAPIKeyLabel, selectedUserLabel]);
+    writeAdminUsageFilterState(filters, selectedUserLabel, selectedAPIKeyLabel, searchField);
+  }, [filters.account, filters.api_key_id, filters.model, filters.platform, filters.user_id, searchField, selectedAPIKeyLabel, selectedUserLabel]);
 
   const activeStats = summaryStats;
 

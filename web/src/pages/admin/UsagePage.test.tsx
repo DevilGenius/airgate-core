@@ -71,6 +71,7 @@ vi.mock('../../shared/components/RefreshControl', () => ({
 }));
 
 beforeEach(() => {
+  window.localStorage.clear();
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
@@ -126,5 +127,16 @@ describe('admin usage page without collapsible analytics', () => {
     fireEvent.click(screen.getByRole('button', { name: 'refresh-usage' }));
     expect(refetchUsage).toHaveBeenCalledOnce();
     expect(refetchSummary).toHaveBeenCalledOnce();
+  });
+
+  it('persists selected search field across remounts', () => {
+    const { unmount } = render(<UsagePage />);
+    expect(screen.getByTestId('search-field')).toHaveTextContent('model');
+    fireEvent.click(screen.getByRole('button', { name: 'switch-account' }));
+    expect(screen.getByTestId('search-field')).toHaveTextContent('account');
+    unmount();
+
+    render(<UsagePage />);
+    expect(screen.getByTestId('search-field')).toHaveTextContent('account');
   });
 });

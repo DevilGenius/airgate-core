@@ -76,6 +76,7 @@ vi.mock('../../shared/api/monitor', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
 });
 
 it('shows both requests and incidents in one unified table and supports the V6 search selector', async () => {
@@ -178,4 +179,27 @@ it('groups the three runtime switches and three clear actions into dropdown menu
   await waitFor(() => expect(monitorApi.clearRequests).toHaveBeenCalledOnce());
 
   confirmSpy.mockRestore();
+});
+
+it('persists selected search chips across remounts', async () => {
+  const client1 = new QueryClient();
+  const { unmount } = render(<QueryClientProvider client={client1}><MonitorPage /></QueryClientProvider>);
+
+  const input = screen.getByRole('searchbox');
+  fireEvent.focus(input);
+  fireEvent.click(screen.getByRole('button', { name: '后台巡检' }));
+  fireEvent.click(screen.getByRole('button', { name: '未恢复' }));
+  await waitFor(() => expect(monitorApi.list).toHaveBeenCalledWith(
+    { limit: 20, source: 'account_checker token_refresh', status: 'active' },
+    expect.anything(),
+  ));
+  unmount();
+
+  vi.clearAllMocks();
+  const client2 = new QueryClient();
+  render(<QueryClientProvider client={client2}><MonitorPage /></QueryClientProvider>);
+  await waitFor(() => expect(monitorApi.list).toHaveBeenCalledWith(
+    { limit: 20, source: 'account_checker token_refresh', status: 'active' },
+    expect.anything(),
+  ));
 });
