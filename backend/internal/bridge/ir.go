@@ -83,9 +83,10 @@ type irRequest struct {
 	WantReasoning bool
 
 	// OpenAI-family optional controls (forwarded to chat/responses, filtered elsewhere)
-	ServiceTier any
-	Store       any
-	User        any
+	ServiceTier    any
+	Store          any
+	User           any
+	PromptCacheKey string
 }
 
 func (p irPart) dataURI() string {

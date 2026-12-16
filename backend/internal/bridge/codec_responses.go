@@ -15,9 +15,10 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 		Stream:      m["stream"],
 		Temperature: m["temperature"],
 		TopP:        m["top_p"],
-		ServiceTier: m["service_tier"],
-		Store:       m["store"],
-		User:        m["user"],
+		ServiceTier:    m["service_tier"],
+		Store:          m["store"],
+		User:           m["user"],
+		PromptCacheKey: strings.TrimSpace(str(m["prompt_cache_key"])),
 	}
 	only(m, "instructions", "input", "max_tokens", "max_completion_tokens", "max_output_tokens", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "reasoning_effort", "output_config", "thinking")
 	req.MaxTokens = firstNonNil(m["max_output_tokens"], m["max_completion_tokens"], m["max_tokens"])
@@ -185,6 +186,9 @@ func buildResponsesRequest(r *irRequest) (object, error) {
 	}
 	if r.User != nil {
 		dst["user"] = r.User
+	}
+	if r.PromptCacheKey != "" {
+		dst["prompt_cache_key"] = r.PromptCacheKey
 	}
 	if r.ParallelTools != nil {
 		dst["parallel_tool_calls"] = *r.ParallelTools

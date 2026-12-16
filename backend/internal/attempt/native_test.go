@@ -163,10 +163,13 @@ func TestCandidateEffortNeverLeaksAcrossRetries(t *testing.T) {
 			if prepared.err != nil || !bytes.Contains(prepared.raw.Body, []byte(`"`+effort+`"`)) || string(r.Input.Body) != original {
 				t.Fatal(id, effort, string(prepared.raw.Body), prepared.err)
 			}
-			for _, field := range []string{`"reasoning.encrypted_content"`, `"summary"`, `"prompt_cache_key"`} {
+			for _, field := range []string{`"reasoning.encrypted_content"`, `"summary"`} {
 				if bytes.Contains(prepared.raw.Body, []byte(field)) != (id == "responses") {
 					t.Fatalf("unexpected %s after conversion to %s: %s", field, id, prepared.raw.Body)
 				}
+			}
+			if bytes.Contains(prepared.raw.Body, []byte(`"prompt_cache_key"`)) != (id == "responses" || id == "chat") {
+				t.Fatalf("unexpected prompt_cache_key after conversion to %s: %s", id, prepared.raw.Body)
 			}
 			if id == "responses" && prepared.raw.Headers["test"] != "kept" {
 				t.Fatal("lost native header")

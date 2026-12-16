@@ -301,3 +301,41 @@ func TestCrossProtocolReasoningHistoryAndSummaryTranslation(t *testing.T) {
 		t.Fatalf("reasoning+tool_use without text:\n%s", toolOnlyOut.String())
 	}
 }
+
+func TestCrossProtocolPromptCacheKeyPreservation(t *testing.T) {
+	chatReq := protocol.RawRequest{Body: []byte(`{"model":"gpt-5.4","prompt_cache_key":"conv-123","messages":[{"role":"user","content":"hi"}]}`)}
+	respWire, err := Convert("chat", "responses", chatReq, Conversion{})
+	if err != nil {
+		t.Fatalf("chat->responses: %v", err)
+	}
+	if !bytes.Contains(respWire.Body, []byte(`"prompt_cache_key":"conv-123"`)) {
+		t.Fatalf("chat->responses lost prompt_cache_key: %s", respWire.Body)
+	}
+
+	respReq := protocol.RawRequest{Body: []byte(`{"model":"gpt-5.4","prompt_cache_key":"conv-456","input":"hi"}`)}
+	chatWire, err := Convert("responses", "chat", respReq, Conversion{})
+	if err != nil {
+		t.Fatalf("responses->chat: %v", err)
+	}
+	if !bytes.Contains(chatWire.Body, []byte(`"prompt_cache_key":"conv-456"`)) {
+		t.Fatalf("responses->chat lost prompt_cache_key: %s", chatWire.Body)
+	}
+
+	for _, target := range []protocol.ID{"messages", "gemini"} {
+		wire, err := Convert("chat", target, chatReq, Conversion{})
+		if err != nil {
+			t.Fatalf("chat->%s: %v", target, err)
+		}
+		if bytes.Contains(wire.Body, []byte("prompt_cache_key")) {
+			t.Fatalf("chat->%s leaked prompt_cache_key: %s", target, wire.Body)
+		}
+	}
+
+	nonStringWire, err := Convert("chat", "responses", protocol.RawRequest{Body: []byte(`{"model":"gpt-5.4","prompt_cache_key":false,"messages":[{"role":"user","content":"hi"}]}`)}, Conversion{})
+	if err != nil {
+		t.Fatalf("non-string prompt_cache_key failed: %v", err)
+	}
+	if bytes.Contains(nonStringWire.Body, []byte("prompt_cache_key")) {
+		t.Fatalf("non-string prompt_cache_key leaked: %s", nonStringWire.Body)
+	}
+}
