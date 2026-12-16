@@ -8,7 +8,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -28,18 +27,6 @@ func decode(data []byte) (object, error) {
 		return nil, unsupported("expected JSON object")
 	}
 	return m, nil
-}
-
-// only filters m in place to keep only the allowed keys (and drops nulls).
-func only(m object, keys ...string) {
-	if m == nil {
-		return
-	}
-	for k, v := range m {
-		if v == nil || !slices.Contains(keys, k) {
-			delete(m, k)
-		}
-	}
 }
 
 // Normalize is also run on same-protocol requests. Reuse the ingress parse;

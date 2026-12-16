@@ -18,7 +18,6 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 		TopP:        m["top_p"],
 		Stop:        parseStopField(m["stop_sequences"]),
 	}
-	only(m, "messages", "system", "max_tokens", "max_completion_tokens", "max_output_tokens", "tools", "tool_choice", "reasoning", "reasoning_effort", "output_config", "thinking")
 	req.MaxTokens = firstNonNil(m["max_tokens"], m["max_completion_tokens"], m["max_output_tokens"])
 	extractCommonEffort(m, req)
 
@@ -40,7 +39,6 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 		if (t["type"] != nil && t["type"] != "custom") || str(t["name"]) == "" {
 			return nil, unsupported("tool definition")
 		}
-		only(t, "type", "name", "description", "parameters", "input_schema", "strict")
 		if t["parameters"] != nil || t["input_schema"] == nil {
 			return nil, unsupported("input_schema")
 		}
@@ -65,14 +63,12 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 				parallel := !disable
 				req.ParallelTools = &parallel
 			}
-			only(t, "type", "name", "function")
 			choice = str(t["type"])
 			name = str(t["name"])
 			if f := obj(t["function"]); f != nil {
 				if name != "" {
 					return nil, unsupported("tool_choice function")
 				}
-				only(f, "name")
 				name = str(f["name"])
 			}
 		}
@@ -108,7 +104,6 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 				if p["type"] != "text" {
 					return nil, unsupported("system block")
 				}
-				only(p, "type", "text")
 				text, ok := p["text"].(string)
 				if !ok {
 					return nil, unsupported("system text")
@@ -128,7 +123,6 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 	req.Messages = make([]irMessage, 0, len(rawMsgs))
 	for _, v := range rawMsgs {
 		item := obj(v)
-		only(item, "role", "content", "type", "id")
 		role := str(item["role"])
 		if role == "system" || role == "developer" {
 			if len(req.Messages) != 0 {
@@ -152,7 +146,6 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 				p := obj(b)
 				switch p["type"] {
 				case "text":
-					only(p, "type", "text")
 					text, ok := p["text"].(string)
 					if !ok {
 						return nil, unsupported("text block")
@@ -173,7 +166,7 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 					if role != "user" {
 						return nil, unsupported("tool reference")
 					}
-					text, err := referenceText(p)
+					text, err := marshalToolReferenceJSON(p)
 					if err != nil {
 						return nil, err
 					}
@@ -182,7 +175,6 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 					if role != "assistant" || obj(p["input"]) == nil {
 						return nil, unsupported("tool input")
 					}
-					only(p, "type", "id", "name", "input")
 					id, name := str(p["id"]), str(p["name"])
 					if id == "" || name == "" {
 						return nil, unsupported("tool identity")
@@ -190,7 +182,6 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 					args, _ := json.Marshal(p["input"], json.Deterministic(true))
 					parts = append(parts, irPart{Kind: kindToolCall, ID: id, Name: name, Arguments: string(args)})
 				case "tool_result":
-					only(p, "type", "tool_use_id", "content", "is_error")
 					failed, ok := p["is_error"].(bool)
 					if role != "user" || (!ok && p["is_error"] != nil) {
 						return nil, unsupported("tool_result")
@@ -225,18 +216,15 @@ func parseMessagesImage(p object) (irPart, error) {
 	if p["type"] != "image" {
 		return irPart{}, unsupported("image")
 	}
-	only(p, "type", "source")
 	s := obj(p["source"])
 	switch str(s["type"]) {
 	case "url":
-		only(s, "type", "url")
 		uri := str(s["url"])
 		if err := validateImageURL(uri); err != nil {
 			return irPart{}, err
 		}
 		return irPart{Kind: kindImage, URL: uri}, nil
 	case "base64":
-		only(s, "type", "media_type", "data")
 		mime, data := str(s["media_type"]), str(s["data"])
 		if err := validateImageBase64(mime, data); err != nil {
 			return irPart{}, err
@@ -261,14 +249,13 @@ func parseMessagesToolResultContent(result any) (string, []irPart, error) {
 		p := obj(v)
 		switch p["type"] {
 		case "text":
-			only(p, "type", "text")
 			text, ok := p["text"].(string)
 			if !ok {
 				return "", nil, unsupported("tool result text")
 			}
 			texts = append(texts, text)
 		case "tool_reference":
-			text, err := referenceText(p)
+			text, err := marshalToolReferenceJSON(p)
 			if err != nil {
 				return "", nil, err
 			}

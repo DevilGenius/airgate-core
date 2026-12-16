@@ -56,7 +56,6 @@ func deferred(t object) (bool, error) {
 		if custom == nil {
 			return false, unsupported("custom tool")
 		}
-		only(custom, "defer_loading")
 	}
 	var enabled bool
 	for _, value := range []any{t["defer_loading"], custom["defer_loading"]} {

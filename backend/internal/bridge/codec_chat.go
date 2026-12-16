@@ -23,7 +23,6 @@ func parseChatRequest(m object) (*irRequest, error) {
 		User:           m["user"],
 		PromptCacheKey: strings.TrimSpace(str(m["prompt_cache_key"])),
 	}
-	only(m, "messages", "max_tokens", "max_completion_tokens", "max_output_tokens", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "reasoning_effort", "output_config", "thinking")
 	req.MaxTokens = firstNonNil(m["max_completion_tokens"], m["max_tokens"], m["max_output_tokens"])
 	if m["parallel_tool_calls"] != nil {
 		b, ok := m["parallel_tool_calls"].(bool)
@@ -52,7 +51,6 @@ func parseChatRequest(m object) (*irRequest, error) {
 	var instructions []string
 	for _, v := range rawMsgs {
 		item := obj(v)
-		only(item, "role", "content", "type", "tool_call_id", "tool_calls", "status", "id")
 		role := str(item["role"])
 		if role == "tool" {
 			id := str(item["tool_call_id"])
@@ -91,7 +89,6 @@ func parseChatRequest(m object) (*irRequest, error) {
 				p := obj(b)
 				switch p["type"] {
 				case "text", "input_text", "output_text":
-					only(p, "type", "text")
 					text, ok := p["text"].(string)
 					if !ok {
 						return nil, unsupported("text block")
@@ -101,12 +98,10 @@ func parseChatRequest(m object) (*irRequest, error) {
 					if role != "user" {
 						return nil, unsupported("image role")
 					}
-					only(p, "type", "image_url")
 					u := obj(p["image_url"])
 					if u == nil {
 						return nil, unsupported("image_url")
 					}
-					only(u, "url", "detail")
 					img, err := parseImageURI(str(u["url"]), str(u["detail"]))
 					if err != nil {
 						return nil, err
@@ -156,12 +151,10 @@ func parseChatTools(m object, req *irRequest) (map[string]bool, error) {
 		if t["type"] != "function" {
 			return nil, unsupported("tool type")
 		}
-		only(t, "type", "function")
 		fn := obj(t["function"])
 		if fn == nil || str(fn["name"]) == "" {
 			return nil, unsupported("tool definition")
 		}
-		only(fn, "name", "description", "parameters", "input_schema", "strict")
 		if fn["input_schema"] != nil {
 			return nil, unsupported("input_schema")
 		}
@@ -462,7 +455,6 @@ func extractCommonEffort(m object, req *irRequest) {
 			if key == "reasoning" {
 				req.WantReasoning = true
 			}
-			only(o, "effort")
 			if s := normalizeEffort(str(o["effort"])); s != "" && req.Effort == "" {
 				req.Effort = s
 			}
@@ -503,15 +495,12 @@ func parseOpenAIToolChoice(m object, req *irRequest, declared map[string]bool) e
 	}
 	choice, name := str(v), ""
 	if t := obj(v); t != nil {
-		delete(t, "disable_parallel_tool_use")
-		only(t, "type", "name", "function")
 		choice = str(t["type"])
 		name = str(t["name"])
 		if f := obj(t["function"]); f != nil {
 			if name != "" {
 				return unsupported("tool_choice function")
 			}
-			only(f, "name")
 			name = str(f["name"])
 		}
 	}
@@ -550,7 +539,6 @@ func extractTextOnlyContent(v any) (string, error) {
 		p := obj(b)
 		switch p["type"] {
 		case "text", "input_text", "output_text":
-			only(p, "type", "text")
 			t, ok := p["text"].(string)
 			if !ok {
 				return "", unsupported("text block")
@@ -577,7 +565,6 @@ func parseOpenAIToolResultContent(result any, in protocol.ID) (string, []irPart,
 		p := obj(v)
 		switch p["type"] {
 		case "text", "input_text":
-			only(p, "type", "text")
 			text, ok := p["text"].(string)
 			if !ok || (in == "responses") != (p["type"] == "input_text") {
 				return "", nil, unsupported("tool result text")
@@ -587,7 +574,6 @@ func parseOpenAIToolResultContent(result any, in protocol.ID) (string, []irPart,
 			if in != "responses" {
 				return "", nil, unsupported("tool result block")
 			}
-			only(p, "type", "image_url", "detail")
 			img, err := parseImageURI(str(p["image_url"]), str(p["detail"]))
 			if err != nil {
 				return "", nil, err
@@ -597,12 +583,10 @@ func parseOpenAIToolResultContent(result any, in protocol.ID) (string, []irPart,
 			if in != "chat" {
 				return "", nil, unsupported("tool result block")
 			}
-			only(p, "type", "image_url")
 			u := obj(p["image_url"])
 			if u == nil {
 				return "", nil, unsupported("image_url")
 			}
-			only(u, "url", "detail")
 			img, err := parseImageURI(str(u["url"]), str(u["detail"]))
 			if err != nil {
 				return "", nil, err

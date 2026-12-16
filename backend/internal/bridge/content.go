@@ -140,11 +140,15 @@ func inspectGeminiContents(raw jsontext.Value, add func(string)) error {
 	return nil
 }
 
-func referenceText(p object) (string, error) {
-	if str(p["tool_name"]) == "" {
+func marshalToolReferenceJSON(p object) (string, error) {
+	name := str(p["tool_name"])
+	if name == "" {
 		return "", unsupported("tool reference")
 	}
-	only(p, "type", "tool_name")
-	data, _ := json.Marshal(p, json.Deterministic(true))
+	ref := object{"tool_name": name}
+	if p["type"] != nil {
+		ref["type"] = p["type"]
+	}
+	data, _ := json.Marshal(ref, json.Deterministic(true))
 	return string(data), nil
 }

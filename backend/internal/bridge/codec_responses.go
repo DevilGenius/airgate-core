@@ -20,7 +20,6 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 		User:           m["user"],
 		PromptCacheKey: strings.TrimSpace(str(m["prompt_cache_key"])),
 	}
-	only(m, "instructions", "input", "max_tokens", "max_completion_tokens", "max_output_tokens", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "reasoning_effort", "output_config", "thinking")
 	req.MaxTokens = firstNonNil(m["max_output_tokens"], m["max_completion_tokens"], m["max_tokens"])
 	if m["parallel_tool_calls"] != nil {
 		b, ok := m["parallel_tool_calls"].(bool)
@@ -41,7 +40,6 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 		if t["type"] != "function" || str(t["name"]) == "" {
 			return nil, unsupported("tool definition")
 		}
-		only(t, "type", "name", "description", "parameters", "input_schema", "strict")
 		if t["input_schema"] != nil {
 			return nil, unsupported("input_schema")
 		}
@@ -107,7 +105,6 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 		default:
 			return nil, unsupported("input item")
 		}
-		only(item, "role", "content", "type", "tool_call_id", "tool_calls", "status", "id")
 		role := str(item["role"])
 		if role == "system" || role == "developer" {
 			if len(req.Messages) != 0 {
@@ -131,7 +128,6 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 				p := obj(b)
 				switch p["type"] {
 				case "input_text", "output_text", "text":
-					only(p, "type", "text")
 					text, ok := p["text"].(string)
 					if !ok {
 						return nil, unsupported("text block")
@@ -141,7 +137,6 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 					if role != "user" {
 						return nil, unsupported("image role")
 					}
-					only(p, "type", "image_url", "detail")
 					img, err := parseImageURI(str(p["image_url"]), str(p["detail"]))
 					if err != nil {
 						return nil, err
