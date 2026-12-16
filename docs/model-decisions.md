@@ -16,4 +16,4 @@ HTTP 与 Host 的生成请求共用 Core 的原生执行管线。Core 捕获已�
 
 ## 部署
 
-`runtimego/grpc` 使用 go-plugin 握手版本 1，不支持旧网关 RPC。Core 和所有插件（包括扩展和中间件）必须用同一版 SDK 重新构建并配套部署。`execution.ContractVersion` 与进程握手版本分开管理。
+`runtimego/grpc` 只在进程握手时校验 `sdk.ProtocolVersion`。协议不兼容时 Core 和所有插件需配套升级。SDK 发布版本仅用于诊断。路由根据当前插件能力编译，发布凭证不参与协议协商。

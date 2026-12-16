@@ -100,18 +100,14 @@ func TestHistoricalReceiptRecompilesWithoutRepublishing(t *testing.T) {
 		t.Fatal(err)
 	}
 	currentDigest := store.artifact.ArtifactDigest
-	var receipt Artifact
+	var receipt map[string]any
 	if err := json.Unmarshal(store.artifact.Artifact, &receipt); err != nil {
 		t.Fatal(err)
 	}
-	receipt.Compiler = "previous-compiler"
-	receipt.Requirements.ExecutionContract = 1
-	store.artifact.Compiler = receipt.Compiler
+	store.artifact.Compiler = "previous-compiler"
+	receipt["compiler"] = store.artifact.Compiler
+	receipt["requirements"] = map[string]int{"execution_contract": 1}
 	var err error
-	_, store.artifact.Requirements, err = digest(receipt.Requirements)
-	if err != nil {
-		t.Fatal(err)
-	}
 	store.artifact.ArtifactDigest, store.artifact.Artifact, err = digest(receipt)
 	if err != nil {
 		t.Fatal(err)

@@ -15,7 +15,7 @@ func discoveryFixture(t *testing.T) (Catalog, map[string]execution.Description) 
 		c.Requests[0].Layers[i].Routes[0].ExecutionTemplate = "api_key"
 		c.Requests[0].Layers[i].Routes[0].Platform = "openai"
 	}
-	d := execution.Description{ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{testMeterScheme()}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{
+	d := execution.Description{MeterSchemes: []metering.Scheme{testMeterScheme()}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{
 		{Interface: protocol.Interface{Protocol: "protocol-a", Operation: "generate", Transport: "http"}, MeterScheme: "tokens", MeterVersion: 1},
 		{Interface: protocol.Interface{Protocol: "protocol-b", Operation: "generate", Transport: "http"}, MeterScheme: "tokens", MeterVersion: 1},
 	}}}}

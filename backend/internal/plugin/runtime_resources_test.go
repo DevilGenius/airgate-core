@@ -27,7 +27,7 @@ func TestRuntimeCallbackResourcesTransferWithoutProviderKnowledge(t *testing.T) 
 		t.Cleanup(cleanup)
 		return &PluginInstance{Name: "arbitrary", Generation: id, Gateway: client, runtime: client, owner: m}
 	}
-	spec := sdk.RuntimeSpec{Version: 1, Callbacks: []sdk.CallbackSpec{{Name: "example", Listen: "127.0.0.1:0", Required: true}}}
+	spec := sdk.RuntimeSpec{Callbacks: []sdk.CallbackSpec{{Name: "example", Listen: "127.0.0.1:0", Required: true}}}
 	a, b := makeGeneration("old", "old"), makeGeneration("new", "new")
 	first, err := m.prepareRuntimeResources(t.Context(), a, spec)
 	if err != nil {

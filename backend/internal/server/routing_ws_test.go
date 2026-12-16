@@ -34,7 +34,6 @@ func compileResponsesSnapshotForWSTest(t *testing.T) *routingbundle.Snapshot {
 		t.Fatal(err)
 	}
 	discovery, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {
-		ContractVersion: execution.ContractVersion,
 		Templates: []execution.Template{{
 			ID: "api_key", AccountType: "apikey",
 			Interfaces: []execution.Endpoint{{

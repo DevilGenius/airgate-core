@@ -26,7 +26,7 @@ import (
 )
 
 func testExecutionDescription() execution.Description {
-	return execution.Description{ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{generation.TokenMeter("chat")}, Templates: []execution.Template{{ID: "api", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "chat", Operation: "generate", Transport: "http"}, HTTPPaths: generation.HTTPPaths("chat"), MeterScheme: generation.ChatTokens, MeterVersion: 1}}}}}
+	return execution.Description{MeterSchemes: []metering.Scheme{generation.TokenMeter("chat")}, Templates: []execution.Template{{ID: "api", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "chat", Operation: "generate", Transport: "http"}, HTTPPaths: generation.HTTPPaths("chat"), MeterScheme: generation.ChatTokens, MeterVersion: 1}}}}}
 }
 
 func TestHostServiceSchedulerProbeRuntime(t *testing.T) {

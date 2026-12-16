@@ -8,20 +8,14 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 const CompilerVersion = "request-catalog-v1"
 
-type Requirements struct {
-	ExecutionContract int `json:"execution_contract"`
-}
-
 type Artifact struct {
 	PriceSchemas map[string]string       `json:"price_schemas"`
 	Compiler     string                  `json:"compiler"`
-	Requirements Requirements            `json:"requirements"`
 	BundleID     int64                   `json:"bundle_id"`
 	SourceDigest string                  `json:"source_digest"`
 	Plan         map[string]artifactPlan `json:"plan"`
@@ -95,14 +89,13 @@ func compileArtifact(c Catalog, validation Validation) (*Snapshot, Artifact, err
 }
 
 func snapshotArtifact(snapshot *Snapshot, sourceDigest string) Artifact {
-	return Artifact{Compiler: CompilerVersion, Requirements: Requirements{execution.ContractVersion}, BundleID: snapshot.ID(), SourceDigest: sourceDigest, PriceSchemas: snapshot.priceSchemas, Plan: plansArtifact(snapshot.plans)}
+	return Artifact{Compiler: CompilerVersion, BundleID: snapshot.ID(), SourceDigest: sourceDigest, PriceSchemas: snapshot.priceSchemas, Plan: plansArtifact(snapshot.plans)}
 }
 
 type StoredArtifact struct {
 	Compiler       string
 	SourceDigest   string
 	ArtifactDigest string
-	Requirements   jsontext.Value
 	Artifact       jsontext.Value
 }
 
@@ -113,24 +106,16 @@ func verifyPublication(c Catalog, stored StoredArtifact) error {
 	if stored.Compiler == "" {
 		return fmt.Errorf("missing publication compiler")
 	}
-	var requirements Requirements
-	if err := decodeStrict(stored.Requirements, &requirements); err != nil {
-		return err
-	}
-	if requirements.ExecutionContract <= 0 {
-		return fmt.Errorf("invalid publication execution contract")
-	}
 	actualDigest, _, err := digest(stored.Artifact)
 	if err != nil || actualDigest != stored.ArtifactDigest {
 		return fmt.Errorf("compiled artifact checksum mismatch")
 	}
 	var receipt struct {
-		Compiler     string       `json:"compiler"`
-		Requirements Requirements `json:"requirements"`
-		BundleID     int64        `json:"bundle_id"`
-		SourceDigest string       `json:"source_digest"`
+		Compiler     string `json:"compiler"`
+		BundleID     int64  `json:"bundle_id"`
+		SourceDigest string `json:"source_digest"`
 	}
-	if err := json.Unmarshal(stored.Artifact, &receipt); err != nil || receipt.BundleID != c.ID || receipt.SourceDigest != stored.SourceDigest || receipt.Compiler != stored.Compiler || receipt.Requirements != requirements {
+	if err := json.Unmarshal(stored.Artifact, &receipt); err != nil || receipt.BundleID != c.ID || receipt.SourceDigest != stored.SourceDigest || receipt.Compiler != stored.Compiler {
 		return fmt.Errorf("published artifact identity mismatch")
 	}
 	hash, _, err := digest(c)

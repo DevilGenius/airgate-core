@@ -25,6 +25,9 @@ func runGenerationFixture() bool {
 	if os.Getenv("AIRGATE_GENERATION_TEST_PROCESS") != "1" {
 		return false
 	}
+	if os.Getenv("AIRGATE_GENERATION_TEST_VERSION") == "incompatible" {
+		sdkgrpc.Handshake.ProtocolVersion++
+	}
 	sdkgrpc.Serve(&generationFixture{pluginRuntimeGateway: pluginRuntimeGateway{id: "generation-test", platform: "fixture"}, version: os.Getenv("AIRGATE_GENERATION_TEST_VERSION")})
 	return true
 }
@@ -36,11 +39,10 @@ type generationFixture struct {
 }
 
 func (g *generationFixture) Describe(ctx context.Context) (execution.Description, error) {
-	d, err := g.pluginRuntimeGateway.Describe(ctx)
-	if g.version == "incompatible" {
-		d.ContractVersion++
+	if g.version == "empty" {
+		return execution.Description{}, nil
 	}
-	return d, err
+	return g.pluginRuntimeGateway.Describe(ctx)
 }
 
 func (g *generationFixture) Info() sdk.PluginInfo {
@@ -162,14 +164,19 @@ func assertGenerationReply(t *testing.T, inst *PluginInstance, version string) {
 func TestGenerationProcessCutoverAndFailureRecovery(t *testing.T) {
 	m, binary := generationTestManager(t)
 	old := m.GetInstance("generation-test")
-	t.Setenv("AIRGATE_GENERATION_TEST_VERSION", "incompatible")
-	if err := m.InstallFromBinary(t.Context(), old.Name, binary); err == nil || !strings.Contains(err.Error(), "handshake") {
-		t.Fatalf("expected contract rejection: %v", err)
+	for _, tc := range []struct{ version, reason string }{
+		{"incompatible", "incompatible API version"},
+		{"empty", "candidate handshake"},
+	} {
+		t.Setenv("AIRGATE_GENERATION_TEST_VERSION", tc.version)
+		if err := m.InstallFromBinary(t.Context(), old.Name, binary); err == nil || !strings.Contains(err.Error(), tc.reason) {
+			t.Fatalf("expected %s rejection: %v", tc.version, err)
+		}
+		if active, err := m.loadArtifact(old.Name); err != nil || active.Generation != old.Generation || m.GetInstance(old.Name) != old {
+			t.Fatal("failed handshake changed the active generation", err)
+		}
+		assertGenerationReply(t, old, "v1")
 	}
-	if active, err := m.loadArtifact(old.Name); err != nil || active.Generation != old.Generation || m.GetInstance(old.Name) != old {
-		t.Fatal("failed handshake changed the active generation", err)
-	}
-	assertGenerationReply(t, old, "v1")
 	gate := filepath.Join(t.TempDir(), "release")
 	w := &generationWriter{ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{})}
 	done := make(chan error, 1)

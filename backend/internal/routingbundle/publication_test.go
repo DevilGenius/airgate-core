@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
@@ -122,11 +123,7 @@ func prepareTestArtifact(p *Publisher, m *memoryPublication) error {
 	if err != nil {
 		return err
 	}
-	_, requirements, err := digest(a.Requirements)
-	if err != nil {
-		return err
-	}
-	m.artifact = StoredArtifact{Compiler: a.Compiler, SourceDigest: a.SourceDigest, ArtifactDigest: h, Requirements: requirements, Artifact: data}
+	m.artifact = StoredArtifact{Compiler: a.Compiler, SourceDigest: a.SourceDigest, ArtifactDigest: h, Artifact: data}
 	return nil
 }
 
@@ -187,7 +184,9 @@ func TestArtifactJSONBNormalizationAndContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, requirements, _ := digest(a.Requirements)
+	if strings.Contains(string(data), `"requirements"`) {
+		t.Fatal("new publication includes protocol requirements")
+	}
 	var object any
 	if err := json.Unmarshal(data, &object); err != nil {
 		t.Fatal(err)
@@ -196,13 +195,13 @@ func TestArtifactJSONBNormalizationAndContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored := StoredArtifact{Compiler: CompilerVersion, SourceDigest: a.SourceDigest, ArtifactDigest: h, Requirements: requirements, Artifact: indented}
+	stored := StoredArtifact{Compiler: CompilerVersion, SourceDigest: a.SourceDigest, ArtifactDigest: h, Artifact: indented}
 	if _, err := Verify(c, stored, testValidation{}); err != nil {
 		t.Fatal(err)
 	}
-	stored.Requirements = []byte(`{"execution_contract":999}`)
+	stored.ArtifactDigest = "corrupt"
 	if _, err := Verify(c, stored, testValidation{}); err == nil {
-		t.Fatal("receipt and requirements disagree")
+		t.Fatal("corrupt receipt accepted")
 	}
 }
 

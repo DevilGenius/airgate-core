@@ -13,9 +13,11 @@ var _ rb.PublicationStore = (*Repository)(nil)
 var _ rb.DraftStore = (*Repository)(nil)
 
 func (r *Repository) Artifact(ctx context.Context, id int64) (rb.StoredArtifact, error) {
+	// The database mirrors receipt metadata. New receipts have no requirements.
 	var a rb.StoredArtifact
-	err := r.db.QueryRowContext(ctx, `SELECT compiler_version,source_digest,artifact_digest,contract_requirements,compiled_artifact
-FROM public.routing_bundles WHERE id=$1 AND state='published' AND deleted_at IS NULL`, id).Scan(&a.Compiler, &a.SourceDigest, &a.ArtifactDigest, &a.Requirements, &a.Artifact)
+	err := r.db.QueryRowContext(ctx, `SELECT compiler_version,source_digest,artifact_digest,compiled_artifact
+FROM public.routing_bundles WHERE id=$1 AND state='published' AND deleted_at IS NULL
+AND contract_requirements = COALESCE(compiled_artifact->'requirements', '{}'::jsonb)`, id).Scan(&a.Compiler, &a.SourceDigest, &a.ArtifactDigest, &a.Artifact)
 	return a, err
 }
 
@@ -71,7 +73,7 @@ func (r *Repository) CommitPublication(ctx context.Context, p rb.Publication, pr
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_artifact($1,$2,$3,$4,$5::jsonb,$6::jsonb)`, id, a.Compiler, a.SourceDigest, a.ArtifactDigest, string(a.Requirements), string(a.Artifact)); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_store_artifact($1,$2,$3,$4,'{}'::jsonb,$5::jsonb)`, id, a.Compiler, a.SourceDigest, a.ArtifactDigest, string(a.Artifact)); err != nil {
 		return 0, err
 	}
 	var replaceID *int64

@@ -124,7 +124,7 @@ func TestNativeImageEndpointsUseModelRoutes(t *testing.T) {
 		})
 	}
 	discovery, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {
-		ContractVersion: execution.ContractVersion, Templates: []execution.Template{template},
+		Templates:    []execution.Template{template},
 		MeterSchemes: []metering.Scheme{{ID: "openai.images.outputs", Version: 1, Dimensions: []string{metering.OutputImages}}},
 	}})
 	if err != nil {

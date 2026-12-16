@@ -38,7 +38,7 @@ func testImagePricePreset(t *testing.T, templateID, kind string) {
 		})
 	}
 	discovery, err := NewDiscovery(map[string]execution.Description{"openai": {
-		ContractVersion: execution.ContractVersion, Templates: []execution.Template{template},
+		Templates: []execution.Template{template},
 		MeterSchemes: []metering.Scheme{{ID: scheme, Version: 1, Dimensions: []string{metering.OutputImages},
 			Observations: append(metering.TokenDimensions(), "input_text_tokens", metering.InputImageTokens, "image_size")}},
 	}})

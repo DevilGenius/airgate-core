@@ -92,8 +92,8 @@ func TestEndpointParameterRejectionSkipsOtherCredentialsButNotOtherRoutes(t *tes
 	rule := execution.BaseURLRule{Default: "https://provider.test", OptionalSuffix: "/v1"}
 	endpoints := []execution.Endpoint{{Interface: iface, BaseURLRule: rule, MeterScheme: "tokens", MeterVersion: 1, Capabilities: protocol.Capabilities{MaxOutputTokens: 128}}}
 	d, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {
-		ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{{ID: "tokens", Version: 1, Dimensions: []string{"input"}}},
-		Templates: []execution.Template{{ID: "oauth", AccountType: "oauth", Interfaces: endpoints}, {ID: "api_key", AccountType: "apikey", Interfaces: endpoints}},
+		MeterSchemes: []metering.Scheme{{ID: "tokens", Version: 1, Dimensions: []string{"input"}}},
+		Templates:    []execution.Template{{ID: "oauth", AccountType: "oauth", Interfaces: endpoints}, {ID: "api_key", AccountType: "apikey", Interfaces: endpoints}},
 	}})
 	if err != nil {
 		t.Fatal(err)

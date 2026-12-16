@@ -22,7 +22,7 @@ func TestDocumentedAstraRoutes(t *testing.T) {
 	c.ID = 1
 	meter := generation.TokenMeter("responses")
 	endpoints := []execution.Endpoint{{Interface: protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}, MeterScheme: meter.ID, MeterVersion: meter.Version}}
-	discovery, err := NewDiscovery(map[string]execution.Description{"openai": {ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{meter}, Templates: []execution.Template{
+	discovery, err := NewDiscovery(map[string]execution.Description{"openai": {MeterSchemes: []metering.Scheme{meter}, Templates: []execution.Template{
 		{ID: "api_key", AccountType: "apikey", Interfaces: endpoints}, {ID: "oauth", AccountType: "oauth", Interfaces: endpoints},
 	}}})
 	if err != nil {

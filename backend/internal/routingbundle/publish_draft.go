@@ -163,14 +163,10 @@ func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, p
 		if err != nil {
 			return StoredArtifact{}, err
 		}
-		_, requirements, err := digest(artifact.Requirements)
-		if err != nil {
-			return StoredArtifact{}, err
-		}
 		candidate.digest = hash
 		candidate.executors = executors
 		snapshot = candidate
-		return StoredArtifact{Compiler: artifact.Compiler, SourceDigest: artifact.SourceDigest, ArtifactDigest: hash, Requirements: requirements, Artifact: data}, nil
+		return StoredArtifact{Compiler: artifact.Compiler, SourceDigest: artifact.SourceDigest, ArtifactDigest: hash, Artifact: data}, nil
 	})
 	if err != nil {
 		return PublishResult{}, err

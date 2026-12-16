@@ -27,7 +27,7 @@ func automaticFixture(t *testing.T) (Catalog, *Discovery) {
 		s := generation.TokenMeter(id)
 		platform := "provider-" + string(id)
 		e := execution.Endpoint{Interface: protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, HTTPPaths: generation.HTTPPaths(id), MeterScheme: s.ID, MeterVersion: s.Version}
-		desc[platform] = execution.Description{ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{s}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{e}}}}
+		desc[platform] = execution.Description{MeterSchemes: []metering.Scheme{s}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{e}}}}
 		c.Requests[0].Layers[0].Routes = append(c.Requests[0].Layers[0].Routes, Route{Key: platform, Platform: platform, Pool: "default", ExecutionTemplate: "api_key", Model: "upstream", UpstreamModel: "wire"})
 	}
 	d, err := NewDiscovery(desc)
@@ -128,7 +128,7 @@ func TestAutomaticCostUsesEndpointEvenForNonTokenMessages(t *testing.T) {
 	c, _ := automaticFixture(t)
 	c.Requests[0].Layers[0].Routes = c.Requests[0].Layers[0].Routes[:1]
 	source := metering.Scheme{ID: "kiro.generation.requests", Version: 1, Dimensions: []string{metering.GenerationRequests}}
-	d, err := NewDiscovery(map[string]execution.Description{c.Requests[0].Layers[0].Routes[0].Platform: {ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{source}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, MeterScheme: source.ID, MeterVersion: 1}}}}}})
+	d, err := NewDiscovery(map[string]execution.Description{c.Requests[0].Layers[0].Routes[0].Platform: {MeterSchemes: []metering.Scheme{source}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, MeterScheme: source.ID, MeterVersion: 1}}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

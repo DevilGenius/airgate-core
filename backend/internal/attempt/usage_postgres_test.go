@@ -72,7 +72,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		sale.Rates = append(sale.Rates, pricing.Rate{Dimension: dim, Amount: amount, Per: "1000000", When: map[string]string{"service_tier": "default"}}, pricing.Rate{Dimension: dim, Amount: "20", Per: "1000000", When: map[string]string{"service_tier": "priority"}})
 	}
 	endpoint := execution.Endpoint{Interface: protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}, HTTPPaths: []string{"/v1/responses"}, MeterScheme: scheme.ID, MeterVersion: 1}
-	discovery, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{scheme}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}}}}})
+	discovery, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {MeterSchemes: []metering.Scheme{scheme}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,8 +445,8 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		physical := generation.TokenMeter("messages")
 		messages := execution.Endpoint{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, HTTPPaths: []string{"/v1/messages"}, MeterScheme: physical.ID, MeterVersion: 1}
 		d, err := routingbundle.NewDiscovery(map[string]execution.Description{
-			"openai": {ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{scheme}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}}}},
-			"claude": {ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{physical}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{messages}}}},
+			"openai": {MeterSchemes: []metering.Scheme{scheme}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}}}},
+			"claude": {MeterSchemes: []metering.Scheme{physical}, Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{messages}}}},
 		})
 		if err != nil {
 			t.Fatal(err)

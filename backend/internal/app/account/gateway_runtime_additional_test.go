@@ -50,7 +50,7 @@ func (p *accountFakeGatewayPlugin) ValidateAccount(context.Context, map[string]s
 }
 
 func (p *accountFakeGatewayPlugin) Describe(context.Context) (execution.Description, error) {
-	d := execution.Description{ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{generation.TokenMeter("chat")}}
+	d := execution.Description{MeterSchemes: []metering.Scheme{generation.TokenMeter("chat")}}
 	for kind, id := range map[string]protocol.ID{"apikey": "chat", "oauth": "responses"} {
 		d.Templates = append(d.Templates, execution.Template{ID: kind, AccountType: kind, Interfaces: []execution.Endpoint{{Interface: protocol.Interface{Protocol: id, Operation: "generate", Transport: "http"}, HTTPPaths: generation.HTTPPaths(id), MeterScheme: generation.ChatTokens, MeterVersion: 1}}})
 	}
