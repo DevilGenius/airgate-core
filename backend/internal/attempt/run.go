@@ -107,6 +107,17 @@ func mergeExcluded(hard, soft, capEx []string) []string {
 	return out
 }
 
+// The OpenAI OAuth adapter marks rejected WS upgrades NotSent because it
+// never wrote response.create. Other NotSent errors include session failures.
+func transientHandshake(req execution.Request, result execution.Result) bool {
+	f := result.Failure
+	if result.Status != execution.Failed || result.Evidence != execution.NotSent || f == nil || f.Class != execution.Transient {
+		return false
+	}
+	return f.Message == "OAuth handshake failed" ||
+		(req.Account.Platform == "openai" && req.Account.Type == "oauth" && f.HTTPStatus >= 500 && f.HTTPStatus < 600)
+}
+
 func waitWithContext(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()
@@ -226,7 +237,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		blocked = nil
 		transientFallbackUsed = false
 	}
-	continuing, refresh := false, false
+	continuing, refresh, retryHandshake := false, false, false
 	for count := 0; count < req.MaxAttempts; {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -238,7 +249,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			start = 0
 			resetLayerState()
 		}
-		if !continuing && !refresh {
+		if !continuing && !refresh && !retryHandshake {
 			end := start + 1
 			for end < len(plan.Candidates) && plan.Candidates[start].Layer == plan.Candidates[end].Layer {
 				end++
@@ -335,7 +346,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		binding := plan.Candidates[index]
 		attempt := selected.Request
 		attempt.RefreshCredentials = refresh
-		refresh = false
+		refresh, retryHandshake = false, false
 		if !plan.Policy.Allows(attempt.Operation) {
 			return result, routingbundle.ErrDenied
 		}
@@ -398,7 +409,10 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		}
 		// Only validated terminal facts describe credential health. Admission,
 		// local output/transport errors and cancelled calls are not verdicts.
-		if err == nil && ctx.Err() == nil {
+		// A failed upgrade is recorded above and journaled below. Do not
+		// cool down the credential before its next admission check.
+		handshake := transientHandshake(attempt, result)
+		if err == nil && ctx.Err() == nil && !handshake {
 			if dispatched && report != nil && result.Failure != nil {
 				var feedback monitoring.DispatchFeedback
 				r.Resolver.Observe(monitoring.WithDispatch(ctx, &feedback), attempt, result)
@@ -481,9 +495,21 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		if !replay {
 			return result, fmt.Errorf("execution cannot safely replay: %s: %s", result.Failure.Class, result.Failure.Message)
 		}
+		lastErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
+		if handshake {
+			// Re-enter admission with the same binding and a fresh attempt ID.
+			// A continuation stays pinned and consumes its repair budget.
+			if count >= req.MaxAttempts || (!continuing && layerAttempts >= binding.LayerAttempts) || (continuing && repairs >= req.MaxRepairs) {
+				break
+			}
+			if err := waitWithContext(ctx, r.TransientRetryDelay); err != nil {
+				return result, err
+			}
+			retryHandshake = true
+			continue
+		}
 		continuing, provisional = false, false
 		delivered = nil
-		lastErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
 		// Pin one fresh OAuth attempt only after validation, settlement and
 		// CanReplay. It consumes both budgets, a new permit and a journal ID.
 		if result.Failure.Class == execution.RefreshRequired && attempt.Account.Type == "oauth" &&

@@ -78,6 +78,75 @@ func TestServiceFailureFollowsRouteBudgets(t *testing.T) {
 	}
 }
 
+func TestTransientHandshakePinsAccountAndSpendsBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		root, layer, want int
+		success           bool
+	}{
+		{"success", 3, 3, 3, true},
+		{"layer exhausted", 3, 2, 2, false},
+		{"root exhausted", 2, 3, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			r, j, resolver, plan, req := runnerFixture(t, &runnerProvider{run: func(a execution.Request) execution.Result {
+				calls++
+				if a.Account.ID != "1" || a.RefreshCredentials || a.Model != "first" {
+					t.Fatalf("unexpected switch or refresh: account=%s model=%s refresh=%v", a.Account.ID, a.Model, a.RefreshCredentials)
+				}
+				if tc.success && calls == tc.want {
+					return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
+				}
+				return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient, Message: "OAuth handshake failed"}}
+			}})
+			resolver.accounts = []execution.Account{{ID: "1", Type: "oauth"}, {ID: "2", Type: "oauth"}}
+			plan.Candidates[0].LayerAttempts = tc.layer
+			plan.Policy.MaxAttempts = tc.root
+			r.TransientRetryDelay = time.Millisecond
+			var report rm.Report
+			_, err := r.Run(t.Context(), plan, req, fakeSink{}, &report)
+			if (tc.success && err != nil) || (!tc.success && !errors.Is(err, ErrNoCandidate)) || j.completed != tc.success {
+				t.Fatalf("completed=%v err=%v", j.completed, err)
+			}
+			if calls != tc.want || resolver.calls != 1 || len(j.records) != tc.want || report.Count() != tc.want || report.Last.Kind != "retry" {
+				t.Fatalf("calls=%d selections=%d journal=%d report=%+v", calls, resolver.calls, len(j.records), report)
+			}
+			for i, record := range j.records {
+				if record.AttemptID == "" || (i > 0 && record.AttemptID == j.records[i-1].AttemptID) {
+					t.Fatal("missing or reused attempt ID")
+				}
+			}
+			if len(resolver.observed) != len(j.delivered) || len(report.Errors)+len(j.delivered) != tc.want {
+				t.Fatal("handshake affected account health or billing")
+			}
+		})
+	}
+}
+
+func TestTransientHandshakeClassification(t *testing.T) {
+	req := testRequest()
+	req.Account.Platform, req.Account.Type = "openai", "oauth"
+	r := execution.HTTPFailure(503, nil)
+	if transientHandshake(req, r) {
+		t.Fatal("possibly executed service failure treated as handshake")
+	}
+	r.Evidence = execution.NotSent
+	if !transientHandshake(req, r) {
+		t.Fatal("missed failed WS upgrade")
+	}
+	r.Failure.HTTPStatus = 0
+	r.Failure.Message = "OAuth session unavailable"
+	if transientHandshake(req, r) {
+		t.Fatal("session failure treated as handshake")
+	}
+	r.Failure.Class = execution.RateLimited
+	r.Failure.HTTPStatus = 429
+	if transientHandshake(req, r) {
+		t.Fatal("rate limit treated as handshake")
+	}
+}
+
 func TestOverloadThenHandshakeFailureHasNoMissingCharge(t *testing.T) {
 	provider := &runnerProvider{run: func(req execution.Request) execution.Result {
 		if req.Model == "first" {
@@ -90,10 +159,10 @@ func TestOverloadThenHandshakeFailureHasNoMissingCharge(t *testing.T) {
 	r, j, _, plan, req := runnerFixture(t, provider)
 	var report rm.Report
 	_, err := r.Run(t.Context(), plan, req, fakeSink{}, &report)
-	if !errors.Is(err, ErrNoCandidate) || report.Count() != 2 || report.NeedsReconciliation || j.completed || len(j.delivered) != 0 {
-		t.Fatalf("expected two failures without a sale: %+v %v", report, err)
+	if !errors.Is(err, ErrNoCandidate) || report.Count() != 3 || report.NeedsReconciliation || j.completed || len(j.delivered) != 0 {
+		t.Fatalf("expected overload and two failed handshakes without a sale: %+v %v", report, err)
 	}
-	if len(report.Errors) != 2 || report.Errors[0].Evidence != "possibly_executed" || report.Errors[1].Evidence != "not_sent" {
+	if len(report.Errors) != 3 || report.Errors[0].Evidence != "possibly_executed" || report.Errors[1].Evidence != "not_sent" || report.Errors[2].Evidence != "not_sent" {
 		t.Fatalf("lost dispatch evidence: %+v", report.Errors)
 	}
 }
