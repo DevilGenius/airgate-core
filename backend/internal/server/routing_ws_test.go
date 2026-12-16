@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -179,6 +180,53 @@ func TestNativeWSWarmupAndMerge(t *testing.T) {
 	}
 	if _, _, err := conn.ReadMessage(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNativeWSTurnPanicDoesNotEndSession(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		conn, err := nativeWSUpgrader.Upgrade(w, req, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		sess := &nativeWSSession{conn: conn, server: &Server{}, path: "/v1/responses", warmups: make(map[string]nativeWSWarmup)}
+		var wg sync.WaitGroup
+		// Inject a panic during stream flag assignment, before monitoring starts.
+		for _, fields := range []map[string]jsontext.Value{nil, {"generate": jsontext.Value("false")}} {
+			if !sess.tryStartTurn(req.Context(), fields, &wg) {
+				t.Error("previous turn still active")
+				return
+			}
+			wg.Wait()
+		}
+	}))
+	defer ts.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for _, want := range []string{"error", "response.created", "response.completed"} {
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var frame struct {
+			Type   string `json:"type"`
+			Status int    `json:"status"`
+			Error  struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(data, &frame); err != nil || frame.Type != want {
+			t.Fatalf("expected %s, got %s (%v)", want, data, err)
+		}
+		if want == "error" && (frame.Status != 500 || frame.Error.Message != "internal server error") {
+			t.Fatalf("unexpected panic response: %s", data)
+		}
 	}
 }
 

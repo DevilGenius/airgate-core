@@ -38,7 +38,7 @@ func TestStableResponsesRequestRewrites(t *testing.T) {
 	}
 }
 
-func TestGenerationMatrix(t *testing.T) {
+func generationFixtures() (map[protocol.ID]string, map[protocol.ID]string) {
 	requests := map[protocol.ID]string{
 		"chat":      `{"model":"alias","messages":[{"role":"system","content":"guide"},{"role":"user","content":"hello"}],"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],"max_tokens":123,"temperature":0,"stream":false}`,
 		"responses": `{"model":"alias","instructions":"guide","input":"hello","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}],"max_output_tokens":123,"temperature":0,"stream":false}`,
@@ -51,6 +51,11 @@ func TestGenerationMatrix(t *testing.T) {
 		"messages":  `{"id":"x","content":[{"type":"text","text":"answer"},{"type":"tool_use","id":"c1","name":"lookup","input":{}}],"usage":{"input_tokens":10,"output_tokens":3}}`,
 		"gemini":    `{"responseId":"x","candidates":[{"content":{"role":"model","parts":[{"text":"answer"},{"functionCall":{"id":"c1","name":"lookup","args":{}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"totalTokenCount":13}}`,
 	}
+	return requests, responses
+}
+
+func TestGenerationMatrix(t *testing.T) {
+	requests, responses := generationFixtures()
 	streamFalse := false
 	for in, request := range requests {
 		for out, document := range responses {
@@ -116,13 +121,17 @@ func TestFilteredChatDoesNotFinishAsSuccessfulGeneration(t *testing.T) {
 	}
 }
 
-func TestStreamMatrix(t *testing.T) {
-	streams := map[protocol.ID][]string{
+func streamFixtures() map[protocol.ID][]string {
+	return map[protocol.ID][]string{
 		"chat":      {`{"id":"x","choices":[{"delta":{"content":"hello"}}]}`, `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"lookup","arguments":"{"}}]}}]}`, `{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}`, `{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":2}}`, `[DONE]`},
 		"responses": {`{"type":"response.created","response":{"id":"x"}}`, `{"type":"response.output_text.delta","delta":"hello"}`, `{"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]},{"type":"function_call","name":"lookup","call_id":"c1","arguments":"{}"}],"usage":{"input_tokens":12,"output_tokens":2}}}`},
 		"messages":  {`{"type":"message_start","message":{"id":"x","usage":{"input_tokens":12}}}`, `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`, `{"type":"content_block_stop","index":0}`, `{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"c1","name":"lookup","input":{}}}`, `{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}`, `{"type":"content_block_stop","index":1}`, `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":2}}`, `{"type":"message_stop"}`},
 		"gemini":    {`{"responseId":"x","candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]}`, `{"responseId":"x","candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"c1","name":"lookup","args":{}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":2,"totalTokenCount":14}}`},
 	}
+}
+
+func TestStreamMatrix(t *testing.T) {
+	streams := streamFixtures()
 	for from, events := range streams {
 		for to := range streams {
 			if from == to {

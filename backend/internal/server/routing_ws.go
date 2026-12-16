@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -231,6 +232,37 @@ func (sess *nativeWSSession) cancelActiveTurn() {
 }
 
 func (sess *nativeWSSession) runTurn(ctx context.Context, fields map[string]jsontext.Value) {
+	// The HTTP recovery middleware cannot catch panics in this goroutine.
+	// Keep warmups out of request monitoring unless they panic.
+	var o nativeObservation
+	var status int
+	defer func() {
+		if recover() != nil {
+			if o.event.RequestID == "" {
+				o = sess.server.observeNative(rm.SourceHTTP, "WS", sess.path)
+				o.event.Stage = "parse"
+			}
+			if sess.info != nil {
+				o.principal(sess.info)
+			}
+			status = http.StatusInternalServerError
+			o.event.Message = "internal server error"
+			o.event.Report.FailureClass = "ws_turn_panic"
+			slog.ErrorContext(ctx, "native_ws_turn_panic", "request_id", o.event.RequestID,
+				"stage", o.event.Stage, "stack", string(debug.Stack()))
+			// Preserve the internal failure even if the client disconnected.
+			o.event.WireStatus = status
+			o.finish(context.WithoutCancel(ctx), status)
+			if ctx.Err() == nil {
+				_ = sess.writeError(status, o.event.Message)
+			}
+			return
+		}
+		if status != 0 {
+			o.event.WireStatus = status
+			o.finish(ctx, status)
+		}
+	}()
 	delete(fields, "type")
 
 	// Handle Codex WebSocket v2 prewarm ("generate": false) locally so every
@@ -258,13 +290,8 @@ func (sess *nativeWSSession) runTurn(ctx context.Context, fields map[string]json
 		return
 	}
 
-	o := sess.server.observeNative(rm.SourceHTTP, "WS", sess.path)
+	o = sess.server.observeNative(rm.SourceHTTP, "WS", sess.path)
 	ctx = sdk.WithRequestID(ctx, o.event.RequestID)
-	status := http.StatusInternalServerError
-	defer func() {
-		o.event.WireStatus = status
-		o.finish(ctx, status)
-	}()
 
 	info, snapshot, authStatus, authMsg := sess.refreshTurnState(ctx)
 	if authStatus != 0 {
@@ -344,6 +371,18 @@ func (sess *nativeWSSession) refreshTurnState(ctx context.Context) (*auth.APIKey
 	return info, snapshot, 0, ""
 }
 
+func (sess *nativeWSSession) storeWarmup(id string, warmup nativeWSWarmup) {
+	sess.turnMu.Lock()
+	defer sess.turnMu.Unlock()
+	if len(sess.warmupKeys) >= nativeWSMaxWarmups {
+		oldest := sess.warmupKeys[0]
+		sess.warmupKeys = sess.warmupKeys[1:]
+		delete(sess.warmups, oldest)
+	}
+	sess.warmups[id] = warmup
+	sess.warmupKeys = append(sess.warmupKeys, id)
+}
+
 func (sess *nativeWSSession) handleWarmup(fields map[string]jsontext.Value) {
 	var model string
 	_ = json.Unmarshal(fields["model"], &model)
@@ -360,15 +399,7 @@ func (sess *nativeWSSession) handleWarmup(fields map[string]jsontext.Value) {
 		input:        bytes.Clone(fields["input"]),
 		fields:       saved,
 	}
-	sess.turnMu.Lock()
-	if len(sess.warmupKeys) >= nativeWSMaxWarmups {
-		oldest := sess.warmupKeys[0]
-		sess.warmupKeys = sess.warmupKeys[1:]
-		delete(sess.warmups, oldest)
-	}
-	sess.warmups[warmupID] = w
-	sess.warmupKeys = append(sess.warmupKeys, warmupID)
-	sess.turnMu.Unlock()
+	sess.storeWarmup(warmupID, w)
 
 	created, _ := json.Marshal(map[string]any{
 		"type": "response.created",

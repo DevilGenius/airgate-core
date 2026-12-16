@@ -11,9 +11,18 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
-// Response owns one upstream stream, including transport-fragment independent
-// tool indices. Only the public model name is emitted to the client.
+type responseMode uint8
+
+const (
+	responseUnset responseMode = iota
+	responseDocument
+	responseStream
+)
+
+// Response owns one upstream document or stream. Streaming calls maintain
+// separate argument buffers while document calls already contain arguments.
 type Response struct {
+	mode                                      responseMode
 	From, To                                  protocol.ID
 	Names                                     ToolNames
 	responseTools                             responseCalls
@@ -219,10 +228,16 @@ func (r *Response) message(text, status string) object {
 	return object{"type": "message", "id": "msg_" + r.id, "role": "assistant", "status": status, "content": parts}
 }
 func (r *Response) JSON(data []byte) ([]byte, error) {
+	if r.mode != responseUnset {
+		return nil, unsupported("response already started")
+	}
 	m, err := decode(data)
 	if err != nil {
 		return nil, err
 	}
+	// A transport fragment may end at a nested brace. Only claim the
+	// document after decoding a complete object.
+	r.mode = responseDocument
 	if err = r.readDocument(m); err != nil {
 		return nil, err
 	}
@@ -245,6 +260,10 @@ func (r *Response) Complete() error {
 
 // Frame receives a complete SSE frame, never a gRPC transport fragment.
 func (r *Response) Frame(frame []byte) ([]byte, error) {
+	if r.mode == responseDocument {
+		return nil, unsupported("stream after response document")
+	}
+	r.mode = responseStream
 	data := generation.SSEData(frame)
 	if len(data) == 0 {
 		return nil, nil
@@ -345,7 +364,7 @@ func (r *Response) Frame(frame []byte) ([]byte, error) {
 
 // Assemble fragmented calls in linear time with a per-stream aggregate cap.
 func (r *Response) appendTool(index int64, id, name, args string) error {
-	if index < 0 || index > int64(len(r.calls)) || index >= 128 {
+	if len(r.arguments) != len(r.calls) || index < 0 || index > int64(len(r.calls)) || index >= 128 {
 		return unsupported("tool index")
 	}
 	if index == int64(len(r.calls)) {
