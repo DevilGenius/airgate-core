@@ -176,6 +176,18 @@ func (s *MonitorStore) AutoResolveDue(ctx context.Context, now time.Time, batchS
 	return resolved, nil
 }
 
+// ClearEvents deletes monitor incident/event rows. A nil before value clears all rows.
+func (s *MonitorStore) ClearEvents(ctx context.Context, before *time.Time) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, nil
+	}
+	del := s.db.MonitorEvent.Delete()
+	if before != nil && !before.IsZero() {
+		del = del.Where(entmonitorevent.CreatedAtLT(*before))
+	}
+	return del.Exec(ctx)
+}
+
 // CleanupExpired deletes expired monitor events.
 func (s *MonitorStore) CleanupExpired(ctx context.Context, cutoff time.Time, batchSize int) (int, error) {
 	if s == nil || s.db == nil {

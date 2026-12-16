@@ -155,6 +155,24 @@ func (h *MonitorHandler) ListMonitorRequestEvents(c *gin.Context) {
 	response.Success(c, toMonitorRequestListResp(result))
 }
 
+// ClearMonitorEvents deletes system monitor events created before the cutoff.
+// Without before all monitor events are cleared.
+func (h *MonitorHandler) ClearMonitorEvents(c *gin.Context) {
+	before, err := parseMonitorTime(c.Query("before"), false)
+	if err != nil {
+		response.BadRequest(c, "before 时间格式错误，请使用 RFC3339 或 YYYY-MM-DD")
+		return
+	}
+
+	deleted, err := h.service.ClearEvents(c.Request.Context(), before)
+	if err != nil {
+		httpCode, message := handleMonitorError("清理监控事件失败", "清理失败", err)
+		response.Error(c, httpCode, httpCode, message)
+		return
+	}
+	response.Success(c, dto.MonitorRequestClearResp{Deleted: deleted})
+}
+
 // ClearMonitorRequestEvents deletes events created before the cutoff and trace
 // payloads last seen before it. Without before both are cleared completely.
 // The returned deleted count includes events only; the two deletions are not atomic.

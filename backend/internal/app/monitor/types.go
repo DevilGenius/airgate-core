@@ -270,6 +270,7 @@ type Repository interface {
 	Get(context.Context, int) (Event, error)
 	Resolve(context.Context, int) error
 	List(context.Context, ListFilter) (ListResult, error)
+	ClearEvents(context.Context, *time.Time) (int, error)
 	ListRequests(context.Context, RequestListFilter) (RequestListResult, error)
 	ClearRequestEvents(context.Context, *time.Time) (int, error)
 	Summary(context.Context) (Summary, error)

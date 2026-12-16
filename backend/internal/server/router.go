@@ -235,6 +235,7 @@ func (s *Server) registerRoutes() {
 		adminGroup.DELETE("/monitor/request-traces", handlers.Monitor.ClearMonitorRequestTraces)
 		adminGroup.GET("/monitor/request-traces/:hash", handlers.Monitor.GetMonitorRequestTrace)
 		adminGroup.GET("/monitor", handlers.Monitor.ListMonitorEvents)
+		adminGroup.DELETE("/monitor", handlers.Monitor.ClearMonitorEvents)
 		adminGroup.GET("/monitor/:id", handlers.Monitor.GetMonitorEvent)
 		adminGroup.PATCH("/monitor/:id/resolve", handlers.Monitor.ResolveMonitorEvent)
 

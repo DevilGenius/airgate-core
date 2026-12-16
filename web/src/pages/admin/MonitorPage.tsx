@@ -113,6 +113,73 @@ const MonitorFeaturesMenu = memo(function MonitorFeaturesMenu({
   );
 });
 
+type MonitorClearTarget = 'request_events' | 'traces' | 'monitor_events';
+
+const MonitorClearMenu = memo(function MonitorClearMenu({
+  busy,
+  label,
+  monitorEventsLabel,
+  onSelect,
+  requestEventsLabel,
+  tracesLabel,
+}: {
+  busy: boolean;
+  label: string;
+  monitorEventsLabel: string;
+  onSelect: (target: MonitorClearTarget) => void;
+  requestEventsLabel: string;
+  tracesLabel: string;
+}) {
+  return (
+    <ToolbarMenu
+      ariaLabel={label}
+      className="ag-page-toolbar-button button button--sm button--secondary mc-toolbar-btn--danger inline-flex min-w-0 items-center justify-start gap-2 whitespace-nowrap px-3"
+      disabled={busy}
+      icon={<Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
+      label={<span className="ag-monitor-features-label">{label}</span>}
+      rootClassName="ag-monitor-clear-menu"
+    >
+      {(close) => (
+        <>
+          <ToolbarMenuItem
+            isDisabled={busy}
+            role="menuitem"
+            showCheckIndicator={false}
+            onSelect={() => {
+              close();
+              onSelect('request_events');
+            }}
+          >
+            {requestEventsLabel}
+          </ToolbarMenuItem>
+          <ToolbarMenuItem
+            isDisabled={busy}
+            role="menuitem"
+            showCheckIndicator={false}
+            onSelect={() => {
+              close();
+              onSelect('traces');
+            }}
+          >
+            {tracesLabel}
+          </ToolbarMenuItem>
+          <ToolbarMenuItem
+            isDisabled={busy}
+            role="menuitem"
+            showCheckIndicator={false}
+            onSelect={() => {
+              close();
+              onSelect('monitor_events');
+            }}
+          >
+            {monitorEventsLabel}
+          </ToolbarMenuItem>
+        </>
+      )}
+    </ToolbarMenu>
+  );
+});
+
 export default function MonitorPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -120,7 +187,7 @@ export default function MonitorPage() {
   const [autoRefresh, setAutoRefresh] = usePersistentAutoRefresh(STORAGE_KEYS.ui.adminMonitorAutoRefresh, 0, MONITOR_AUTO_REFRESH_OPTIONS);
   const [timelineRow, setTimelineRow] = useState<MonitorRequestEventResp>();
   const [incidentRow, setIncidentRow] = useState<MonitorEventResp>();
-  const [pendingClearAction, setPendingClearAction] = useState<'events' | 'traces' | null>(null);
+  const [pendingClearAction, setPendingClearAction] = useState<MonitorClearTarget | null>(null);
   const [terms, setTerms] = useState<MonitorSearchTerm[]>([]);
   const [draftQuery, setDraftQuery] = useState('');
   const [timeAnchor, setTimeAnchor] = useState(() => Date.now());
@@ -234,6 +301,7 @@ export default function MonitorPage() {
       setPendingClearAction(null);
       resetPagination();
       void queryClient.invalidateQueries({ queryKey: queryKeys.monitorRequests() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.monitorRuntime() });
     },
     onError: (err: Error) => toast('error', err.message),
   });
@@ -242,19 +310,37 @@ export default function MonitorPage() {
     onSuccess: (result) => {
       toast('success', t('monitor.request_trace_clear_success', { count: result.deleted }));
       setPendingClearAction(null);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.monitorRuntime() });
     },
     onError: (err: Error) => toast('error', err.message),
   });
+  const clearMonitorEventsMutation = useMutation({
+    mutationFn: () => monitorApi.clearEvents(),
+    onSuccess: (result) => {
+      toast('success', t('monitor.monitor_events_clear_success', { count: result.deleted }));
+      setPendingClearAction(null);
+      resetPagination();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.monitor() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.monitorSummary() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.monitorRuntime() });
+    },
+    onError: (err: Error) => toast('error', err.message),
+  });
+  const clearBusy = clearRequestsMutation.isPending || clearRequestTracesMutation.isPending || clearMonitorEventsMutation.isPending;
   const clearPending = pendingClearAction === 'traces'
     ? clearRequestTracesMutation.isPending
-    : clearRequestsMutation.isPending;
+    : pendingClearAction === 'monitor_events'
+      ? clearMonitorEventsMutation.isPending
+      : clearRequestsMutation.isPending;
   const handleConfirmClear = useCallback(() => {
     if (pendingClearAction === 'traces') {
       clearRequestTracesMutation.mutate();
-    } else if (pendingClearAction === 'events') {
+    } else if (pendingClearAction === 'request_events') {
       clearRequestsMutation.mutate();
+    } else if (pendingClearAction === 'monitor_events') {
+      clearMonitorEventsMutation.mutate();
     }
-  }, [clearRequestTracesMutation, clearRequestsMutation, pendingClearAction]);
+  }, [clearMonitorEventsMutation, clearRequestTracesMutation, clearRequestsMutation, pendingClearAction]);
   const runtimeFeaturesMutation = useMutation({
     mutationFn: monitorApi.updateRuntimeFeatures,
     onSuccess: (result, input: MonitorRuntimeFeatureUpdateReq) => {
@@ -516,34 +602,18 @@ export default function MonitorPage() {
                     isAutoRefreshing={runtimeQuery.isFetching}
                     isRefreshing={isFetching || requestSummaryQuery.isFetching || summaryQuery.isFetching || runtimeQuery.isFetching}
                   />
-                  <div className="ag-monitor-delete-pair">
-                    <button
-                      type="button"
-                      aria-label={t('monitor.clear_request_traces')}
-                      title={t('monitor.clear_request_traces')}
-                      className="mc-toolbar-btn mc-toolbar-btn--danger mc-toolbar-btn--compact"
-                      disabled={clearRequestTracesMutation.isPending}
-                      onClick={() => setPendingClearAction('traces')}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('monitor.clear_request_traces_short', 'Trace')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t('monitor.clear_request_events')}
-                      title={t('monitor.clear_request_events')}
-                      className="mc-toolbar-btn mc-toolbar-btn--danger mc-toolbar-btn--compact"
-                      disabled={clearRequestsMutation.isPending || requests.isFetching}
-                      onClick={() => setPendingClearAction('events')}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('monitor.clear_request_events_short', '记录')}</span>
-                    </button>
-                  </div>
+                  <MonitorClearMenu
+                    busy={clearBusy}
+                    label={t('monitor.clear_data', '清理数据')}
+                    monitorEventsLabel={t('monitor.clear_monitor_events_option', '系统事件')}
+                    requestEventsLabel={t('monitor.clear_request_events_option', '请求记录')}
+                    tracesLabel={t('monitor.clear_request_traces_option', 'Trace 数据')}
+                    onSelect={setPendingClearAction}
+                  />
                 </div>
               </>
             ) : (
-              <div className="ag-monitor-action-pair ag-monitor-action-pair--leading">
+              <div className="ag-monitor-action-pair">
                 <RefreshControl
                   value={autoRefresh}
                   options={MONITOR_AUTO_REFRESH_OPTIONS}
@@ -554,6 +624,14 @@ export default function MonitorPage() {
                   onRefresh={handleManualRefresh}
                   isAutoRefreshing={runtimeQuery.isFetching}
                   isRefreshing={isFetching || requestSummaryQuery.isFetching || summaryQuery.isFetching || runtimeQuery.isFetching}
+                />
+                <MonitorClearMenu
+                  busy={clearBusy}
+                  label={t('monitor.clear_data', '清理数据')}
+                  monitorEventsLabel={t('monitor.clear_monitor_events_option', '系统事件')}
+                  requestEventsLabel={t('monitor.clear_request_events_option', '请求记录')}
+                  tracesLabel={t('monitor.clear_request_traces_option', 'Trace 数据')}
+                  onSelect={setPendingClearAction}
                 />
               </div>
             )}
@@ -599,7 +677,9 @@ export default function MonitorPage() {
                 <AlertDialog.Heading>
                   {pendingClearAction === 'traces'
                     ? t('monitor.clear_request_traces')
-                    : t('monitor.clear_request_events')}
+                    : pendingClearAction === 'monitor_events'
+                      ? t('monitor.clear_monitor_events')
+                      : t('monitor.clear_request_events')}
                 </AlertDialog.Heading>
               </AlertDialog.Header>
               <AlertDialog.Body>{t('monitor.confirm_clear')}</AlertDialog.Body>

@@ -68,6 +68,7 @@ vi.mock('../../shared/api/monitor', () => ({
       has_more: false,
     }),
     resolve: vi.fn().mockResolvedValue(undefined),
+    clearEvents: vi.fn().mockResolvedValue({ deleted: 2 }),
     clearRequests: vi.fn().mockResolvedValue({ deleted: 3 }),
     clearRequestTraces: vi.fn().mockResolvedValue({ deleted: 5 }),
   },
@@ -125,7 +126,7 @@ it('shows both requests and incidents in one unified table and supports the V6 s
   await waitFor(() => expect(monitorApi.resolve).toHaveBeenCalledWith(33, expect.anything()));
 });
 
-it('groups the three runtime switches into a dropdown button and renders both delete buttons with icon and text', async () => {
+it('groups the three runtime switches and three clear actions into dropdown menus', async () => {
   const client = new QueryClient();
   render(<QueryClientProvider client={client}><MonitorPage /></QueryClientProvider>);
 
@@ -143,19 +144,38 @@ it('groups the three runtime switches into a dropdown button and renders both de
   fireEvent.click(traceItem);
   await waitFor(() => expect(monitorApi.updateRuntimeFeatures).toHaveBeenCalledWith({ request_trace_enabled: true }, expect.anything()));
 
-  const clearTracesBtn = screen.getByRole('button', { name: '清空 Trace 数据' });
-  const clearEventsBtn = screen.getByRole('button', { name: '清空请求监控与 Trace' });
-  expect(clearTracesBtn).toHaveTextContent('Trace');
-  expect(clearTracesBtn.querySelector('svg')).toBeInTheDocument();
-  expect(clearEventsBtn).toHaveTextContent('记录');
-  expect(clearEventsBtn.querySelector('svg')).toBeInTheDocument();
+  const clearButton = screen.getByRole('button', { name: '清理数据' });
+  expect(clearButton).toHaveTextContent('清理数据');
+  expect(clearButton.querySelector('svg')).toBeInTheDocument();
 
   const confirmSpy = vi.spyOn(window, 'confirm');
-  fireEvent.click(clearTracesBtn);
+
+  // 1. Clear monitor_request_traces
+  fireEvent.pointerDown(clearButton, { button: 0 });
+  expect(screen.getByRole('menuitem', { name: '请求记录', hidden: true })).toBeInTheDocument();
+  expect(screen.getByRole('menuitem', { name: '系统事件', hidden: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Trace 数据', hidden: true }));
   expect(confirmSpy).not.toHaveBeenCalled();
-  const dialog = await screen.findByRole('alertdialog');
+  let dialog = await screen.findByRole('alertdialog');
   expect(dialog).toHaveTextContent('清空 Trace 数据');
   fireEvent.click(screen.getByRole('button', { name: '确认' }));
   await waitFor(() => expect(monitorApi.clearRequestTraces).toHaveBeenCalledOnce());
+
+  // 2. Clear monitor_events
+  fireEvent.pointerDown(clearButton, { button: 0 });
+  fireEvent.click(screen.getByRole('menuitem', { name: '系统事件', hidden: true }));
+  dialog = await screen.findByRole('alertdialog');
+  expect(dialog).toHaveTextContent('清空系统事件（巡检与调度器）');
+  fireEvent.click(screen.getByRole('button', { name: '确认' }));
+  await waitFor(() => expect(monitorApi.clearEvents).toHaveBeenCalledOnce());
+
+  // 3. Clear monitor_request_events
+  fireEvent.pointerDown(clearButton, { button: 0 });
+  fireEvent.click(screen.getByRole('menuitem', { name: '请求记录', hidden: true }));
+  dialog = await screen.findByRole('alertdialog');
+  expect(dialog).toHaveTextContent('清空请求监控与 Trace');
+  fireEvent.click(screen.getByRole('button', { name: '确认' }));
+  await waitFor(() => expect(monitorApi.clearRequests).toHaveBeenCalledOnce());
+
   confirmSpy.mockRestore();
 });

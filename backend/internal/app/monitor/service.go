@@ -326,6 +326,20 @@ func (s *Service) ListRequests(ctx context.Context, filter RequestListFilter) (R
 	return s.repo.ListRequests(ctx, filter)
 }
 
+// ClearEvents deletes system monitor incident/event rows with created_at < before.
+// Nil/zero before clears all rows.
+func (s *Service) ClearEvents(ctx context.Context, before *time.Time) (int, error) {
+	if s == nil || s.repo == nil {
+		return 0, nil
+	}
+	deleted, err := s.repo.ClearEvents(ctx, before)
+	if err != nil {
+		return 0, err
+	}
+	s.broadcastMonitorChanged("events_cleared")
+	return deleted, nil
+}
+
 // ClearRequestEvents deletes events with created_at < before, then trace payloads
 // with last_seen_at < before. Nil/zero before clears both sets completely.
 // The count includes events only. Deletions are sequential, not atomic; a trace

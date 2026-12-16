@@ -139,6 +139,7 @@ func TestRepositoryPassthroughResolveAndFlush(t *testing.T) {
 			}
 			return RequestListResult{List: []RequestEvent{{ID: 2}}}, nil
 		},
+		clearEvents:        func(context.Context, *time.Time) (int, error) { return 2, nil },
 		clearRequestEvents: func(context.Context, *time.Time) (int, error) { return 3, nil },
 		summary:            func(context.Context) (Summary, error) { return Summary{ActiveTotal: 4}, nil },
 		requestSummary:     func(context.Context) (RequestSummary, error) { return RequestSummary{Requests: 5}, nil },
@@ -154,6 +155,9 @@ func TestRepositoryPassthroughResolveAndFlush(t *testing.T) {
 	}
 	if list, err := service.ListRequests(t.Context(), RequestListFilter{}); err != nil || len(list.List) != 1 {
 		t.Fatalf("ListRequests = %+v err=%v", list, err)
+	}
+	if deleted, err := service.ClearEvents(t.Context(), nil); err != nil || deleted != 2 || broadcaster.reasons[len(broadcaster.reasons)-1] != "events_cleared" {
+		t.Fatalf("ClearEvents deleted=%d err=%v reasons=%v", deleted, err, broadcaster.reasons)
 	}
 	if deleted, err := service.ClearRequestEvents(t.Context(), nil); err != nil || deleted != 3 || broadcaster.reasons[len(broadcaster.reasons)-1] != "request_cleared" {
 		t.Fatalf("ClearRequestEvents deleted=%d err=%v reasons=%v", deleted, err, broadcaster.reasons)
@@ -292,6 +296,7 @@ type monitorRepoStub struct {
 	get                func(context.Context, int) (Event, error)
 	list               func(context.Context, ListFilter) (ListResult, error)
 	listRequests       func(context.Context, RequestListFilter) (RequestListResult, error)
+	clearEvents        func(context.Context, *time.Time) (int, error)
 	clearRequestEvents func(context.Context, *time.Time) (int, error)
 	summary            func(context.Context) (Summary, error)
 	requestSummary     func(context.Context) (RequestSummary, error)
@@ -349,6 +354,13 @@ func (m *monitorRepoStub) ListRequests(ctx context.Context, filter RequestListFi
 		return m.listRequests(ctx, filter)
 	}
 	return RequestListResult{}, nil
+}
+
+func (m *monitorRepoStub) ClearEvents(ctx context.Context, before *time.Time) (int, error) {
+	if m.clearEvents != nil {
+		return m.clearEvents(ctx, before)
+	}
+	return 0, nil
 }
 
 func (m *monitorRepoStub) ClearRequestEvents(ctx context.Context, before *time.Time) (int, error) {

@@ -200,6 +200,10 @@ func (h *handlerMonitorRepoStub) ListRequests(ctx context.Context, filter appmon
 	return appmonitor.RequestListResult{}, nil
 }
 
+func (h *handlerMonitorRepoStub) ClearEvents(ctx context.Context, before *time.Time) (int, error) {
+	return 0, nil
+}
+
 func (h *handlerMonitorRepoStub) ClearRequestEvents(ctx context.Context, before *time.Time) (int, error) {
 	if h.clearRequestEvents != nil {
 		return h.clearRequestEvents(ctx, before)
