@@ -131,6 +131,7 @@ func (s *Service) UserStatsWithModels(ctx context.Context, userID int64, filter 
 	if err := reporting.ValidateDates(filter.StartDate, filter.EndDate, filter.TZ); err != nil {
 		return UserStatsResult{}, err
 	}
+	filter.RequestedModelOnly = true
 	key := usageCacheKey("user-stats", struct {
 		UserID int64
 		Filter StatsFilter

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 
 	"github.com/DevilGenius/airgate-core/ent"
@@ -76,6 +77,7 @@ func NewUsageStore(db *ent.Client) *UsageStore {
 
 // ListUser 查询用户使用记录。
 func (s *UsageStore) ListUser(ctx context.Context, userID int64, filter appusage.ListFilter) ([]appusage.LogRecord, bool, *int64, error) {
+	filter.RequestedModelOnly = true
 	query := s.db.UsageLog.Query().
 		Where(usageUserPredicate(userID))
 	query = applyUsageListFilter(query, filter)
@@ -147,6 +149,7 @@ func mapUsageLogPage(logs []*ent.UsageLog, pageSize int) ([]appusage.LogRecord, 
 
 // SummaryUser 查询用户汇总统计。
 func (s *UsageStore) SummaryUser(ctx context.Context, userID int64, filter appusage.StatsFilter) (appusage.Summary, error) {
+	filter.RequestedModelOnly = true
 	query := s.db.UsageLog.Query().
 		Where(usageUserPredicate(userID))
 	query = applyUsageStatsFilter(query, filter)
@@ -183,15 +186,22 @@ func (s *UsageStore) StatsByModel(ctx context.Context, filter appusage.StatsFilt
 		ActualCost   float64 `json:"actual_cost"`
 		BilledCost   float64 `json:"billed_cost"`
 	}
-	err := query.GroupBy(entusagelog.FieldModel).
-		Aggregate(
-			ent.Count(),
-			ent.As(ent.Sum(entusagelog.FieldInputTokens), "input_tokens"),
-			ent.As(ent.Sum(entusagelog.FieldOutputTokens), "output_tokens"),
-			ent.As(ent.Sum(entusagelog.FieldTotalCost), "total_cost"),
-			ent.As(ent.Sum(entusagelog.FieldActualCost), "actual_cost"),
-			ent.As(ent.Sum(entusagelog.FieldBilledCost), "billed_cost"),
-		).
+	err := query.Aggregate(
+		func(s *sql.Selector) string {
+			model := s.C(entusagelog.FieldModel)
+			if filter.RequestedModelOnly {
+				model = requestedUsageModel(s)
+			}
+			s.GroupBy(model)
+			return model + " AS model"
+		},
+		ent.Count(),
+		ent.As(ent.Sum(entusagelog.FieldInputTokens), "input_tokens"),
+		ent.As(ent.Sum(entusagelog.FieldOutputTokens), "output_tokens"),
+		ent.As(ent.Sum(entusagelog.FieldTotalCost), "total_cost"),
+		ent.As(ent.Sum(entusagelog.FieldActualCost), "actual_cost"),
+		ent.As(ent.Sum(entusagelog.FieldBilledCost), "billed_cost"),
+	).
 		Scan(ctx, &rows)
 	if err != nil {
 		return nil, err
@@ -537,18 +547,29 @@ func usageListPredicates(filter appusage.ListFilter) []predicate.UsageLog {
 		predicates = append(predicates, entusagelog.HasGroupWith(entgroup.IDEQ(int(*filter.GroupID))))
 	}
 	return append(predicates, usageStatsPredicates(appusage.StatsFilter{
-		AccountSearch: filter.AccountSearch,
-		Platform:      filter.Platform,
-		Model:         filter.Model,
-		StartDate:     filter.StartDate,
-		EndDate:       filter.EndDate,
-		TZ:            filter.TZ,
-		ScopedToKey:   filter.ScopedToKey,
+		RequestedModelOnly: filter.RequestedModelOnly,
+		AccountSearch:      filter.AccountSearch,
+		Platform:           filter.Platform,
+		Model:              filter.Model,
+		StartDate:          filter.StartDate,
+		EndDate:            filter.EndDate,
+		TZ:                 filter.TZ,
+		ScopedToKey:        filter.ScopedToKey,
 	})...)
 }
 
 func applyUsageStatsFilter(query *ent.UsageLogQuery, filter appusage.StatsFilter) *ent.UsageLogQuery {
 	return query.Where(usageStatsPredicates(filter)...)
+}
+
+// Match userVisibleUsage for both mapped requests and records without a mapping.
+func requestedUsageModel(s *sql.Selector) string {
+	metadata := s.C(entusagelog.FieldUsageMetadata)
+	requested := metadata + "->>'routing.requested_model'"
+	if s.Dialect() == dialect.SQLite {
+		requested = `json_extract(` + metadata + `, '$."routing.requested_model"')`
+	}
+	return "COALESCE(NULLIF(" + requested + ", ''), " + s.C(entusagelog.FieldModel) + ")"
 }
 
 func usageStatsPredicates(filter appusage.StatsFilter) []predicate.UsageLog {
@@ -567,18 +588,26 @@ func usageStatsPredicates(filter appusage.StatsFilter) []predicate.UsageLog {
 	if filter.Platform != "" {
 		predicates = append(predicates, entusagelog.PlatformEQ(filter.Platform))
 	}
+	containsModel := entusagelog.ModelContains
+	if filter.RequestedModelOnly {
+		containsModel = func(model string) predicate.UsageLog {
+			return func(s *sql.Selector) {
+				s.Where(sql.Contains(requestedUsageModel(s), model))
+			}
+		}
+	}
 	includeModels, excludeModels := appusage.ParseModelFilter(filter.Model)
 	if len(includeModels) > 0 {
 		includePredicates := make([]predicate.UsageLog, 0, len(includeModels))
 		for _, model := range includeModels {
-			includePredicates = append(includePredicates, entusagelog.ModelContains(model))
+			includePredicates = append(includePredicates, containsModel(model))
 		}
 		predicates = append(predicates, entusagelog.Or(includePredicates...))
 	}
 	if len(excludeModels) > 0 {
 		excludePredicates := make([]predicate.UsageLog, 0, len(excludeModels))
 		for _, model := range excludeModels {
-			excludePredicates = append(excludePredicates, entusagelog.ModelContains(model))
+			excludePredicates = append(excludePredicates, containsModel(model))
 		}
 		predicates = append(predicates, entusagelog.Not(entusagelog.Or(excludePredicates...)))
 	}

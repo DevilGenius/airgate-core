@@ -150,7 +150,7 @@ func usageRouteLogRecord() appusage.LogRecord {
 		IPAddress:             "127.0.0.1",
 		Endpoint:              "/v1/messages",
 		ReasoningEffort:       "medium",
-		UsageMetadata:         map[string]string{"request_id": "req-1"},
+		UsageMetadata:         map[string]string{"request_id": "req-1", "routing.protocol": "responses", "routing.route_id": "internal-route", "routing.pool": "internal-pool", "routing.future": "private", "routing.billing_state": "provisional"},
 		CreatedAt:             "2026-06-20T10:15:00Z",
 	}
 }
@@ -168,7 +168,7 @@ func TestUsageModelVisibility(t *testing.T) {
 	record.UsageMetadata["routing.execution_model"] = "private-upstream"
 	record.UsageMetadata["routing.billing_state"] = "provisional"
 	visible := userVisibleUsage(record)
-	if visible.Model != "gpt-6.2-sol" || visible.UsageMetadata["routing.execution_model"] != "" || visible.UsageMetadata["routing.billing_state"] != "provisional" {
+	if visible.Model != "gpt-6.2-sol" || len(visible.UsageMetadata) != 2 || visible.UsageMetadata["request_id"] != "req-1" || visible.UsageMetadata["routing.billing_state"] != "provisional" {
 		t.Fatalf("unexpected user model: %s, metadata: %v", visible.Model, visible.UsageMetadata)
 	}
 	admin := toUsageLogResp(record)
@@ -192,6 +192,17 @@ func TestUsageResponseIncludesAccountTypeWithoutChangingTimings(t *testing.T) {
 func TestUsageRoutesReturnScopedAndAdminPayloads(t *testing.T) {
 	repo := &usageRouteRepoStub{}
 	handler := NewUsageHandler(appusage.NewService(repo))
+	assertPublicMetadata := func(body string) {
+		t.Helper()
+		if !strings.Contains(body, `"routing.billing_state":"provisional"`) || strings.Count(body, `"routing.`) != 1 {
+			t.Fatalf("unexpected public usage metadata: %s", body)
+		}
+	}
+	user := invokeHandlerForValidation(http.MethodGet, "/usage?page=1&page_size=5&tz=UTC", "", nil, func(c *gin.Context) {
+		c.Set("user_id", 7)
+	}, handler.UserUsage)
+	requireOKResponse(t, asResponseView(user.Code, user.Body.String()))
+	assertPublicMetadata(user.Body.String())
 
 	w := invokeHandlerForValidation(http.MethodGet, "/usage?page=2&page_size=5&api_key_id=1&before_id=99&tz=UTC", "", nil, func(c *gin.Context) {
 		c.Set("user_id", 7)
@@ -201,6 +212,7 @@ func TestUsageRoutesReturnScopedAndAdminPayloads(t *testing.T) {
 	if repo.lastUserID != 7 || repo.lastUserListFilter.APIKeyID == nil || *repo.lastUserListFilter.APIKeyID != 42 || !repo.lastUserListFilter.ScopedToKey {
 		t.Fatalf("scoped list filter = %+v user=%d", repo.lastUserListFilter, repo.lastUserID)
 	}
+	assertPublicMetadata(w.Body.String())
 	if !strings.Contains(w.Body.String(), `"cost":1.2`) || !strings.Contains(w.Body.String(), `"effective_rate":1.875`) ||
 		!strings.Contains(w.Body.String(), `"input_price":0.1`) || !strings.Contains(w.Body.String(), `"cached_input_price":0.03`) ||
 		!strings.Contains(w.Body.String(), `"input_cost":0.5`) || !strings.Contains(w.Body.String(), `"total_cost":0.82`) ||
@@ -240,7 +252,7 @@ func TestUsageRoutesReturnScopedAndAdminPayloads(t *testing.T) {
 		repo.lastAdminFilter.AccountSearch != "credential@example.test" {
 		t.Fatalf("admin list filter = %+v", repo.lastAdminFilter)
 	}
-	if !strings.Contains(w.Body.String(), `"account_cost":0.6`) || !strings.Contains(w.Body.String(), `"account_rate_multiplier":1.3`) {
+	if !strings.Contains(w.Body.String(), `"routing.route_id":"internal-route"`) || !strings.Contains(w.Body.String(), `"account_cost":0.6`) || !strings.Contains(w.Body.String(), `"account_rate_multiplier":1.3`) {
 		t.Fatalf("admin usage body = %s", w.Body.String())
 	}
 

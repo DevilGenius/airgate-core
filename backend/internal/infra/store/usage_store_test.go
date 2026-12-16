@@ -102,6 +102,39 @@ func assertLogIDs(t *testing.T, got []appusage.LogRecord, want ...int64) {
 	}
 }
 
+func TestUsageRequestedModelVisibility(t *testing.T) {
+	db := enttestOpen(t)
+	defer db.Close()
+	ctx := t.Context()
+	uid := createTestUser(t, db, "mapped@example.com").ID
+	for _, model := range []string{"private-a", "private-b"} {
+		db.UsageLog.Create().SetBillingEventID(model).SetPlatform("openai").SetModel(model).
+			SetUsageMetadata(map[string]string{"routing.requested_model": "public-alias"}).
+			SetUserID(uid).SetUserIDSnapshot(uid).SetInputTokens(1).SetTotalCost(1).SetActualCost(1).SetBilledCost(1).SaveX(ctx)
+	}
+	store := NewUsageStore(db)
+	id := int64(uid)
+	for model, count := range map[string]int{"public !private": 2, "private": 0} {
+		filter := appusage.ListFilter{Model: model, PageSize: 10, UserID: &id, RequestedModelOnly: true}
+		rows, _, _, err := store.ListUser(ctx, id, filter)
+		if err != nil || len(rows) != count {
+			t.Fatalf("list %s: %d, %v", model, len(rows), err)
+		}
+		index, err := store.BuildPageIndex(ctx, filter)
+		if err != nil || int(index.Total) != count {
+			t.Fatalf("index %s: %+v, %v", model, index, err)
+		}
+	}
+	stats, err := appusage.NewService(store).UserStatsWithModels(ctx, id, appusage.StatsFilter{Model: "public"})
+	if err != nil || len(stats.ByModel) != 1 || stats.ByModel[0].Model != "public-alias" || stats.ByModel[0].Requests != 2 || stats.Summary.TotalRequests != 2 {
+		t.Fatalf("user stats: %+v, %v", stats, err)
+	}
+	admin, err := store.StatsByModel(ctx, appusage.StatsFilter{UserID: &id, Model: "private"})
+	if err != nil || len(admin) != 2 {
+		t.Fatalf("admin stats: %+v, %v", admin, err)
+	}
+}
+
 func TestUsageStoreModelFilterIncludeExclude(t *testing.T) {
 	db := enttestOpen(t)
 	defer func() {

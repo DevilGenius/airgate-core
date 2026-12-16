@@ -27,20 +27,22 @@ type ListFilter struct {
 	// ScopedToKey 标记当前查询是被某个 API Key（end customer）发起的。
 	// handler 必须根据 CtxKeyAPIKeyID 强制设置 APIKeyID 并打开此标志，
 	// 后续 mapper 据此切换到 CustomerUsageLogResp，避免泄漏平台真实成本。
-	ScopedToKey bool
+	ScopedToKey        bool
+	RequestedModelOnly bool // 普通用户与 API Key 按请求模型筛选，管理员按实际模型筛选。
 }
 
 // StatsFilter 聚合统计筛选。
 type StatsFilter struct {
-	UserID        *int64
-	APIKeyID      *int64
-	AccountSearch string
-	Platform      string
-	Model         string
-	StartDate     string
-	EndDate       string
-	TZ            string // IANA 时区名，用于解析 StartDate/EndDate
-	ScopedToKey   bool   // 与 ListFilter.ScopedToKey 同义
+	UserID             *int64
+	APIKeyID           *int64
+	AccountSearch      string
+	Platform           string
+	Model              string
+	StartDate          string
+	EndDate            string
+	TZ                 string // IANA 时区名，用于解析 StartDate/EndDate
+	ScopedToKey        bool   // 与 ListFilter.ScopedToKey 同义
+	RequestedModelOnly bool
 }
 
 // TrendFilter 趋势统计筛选。

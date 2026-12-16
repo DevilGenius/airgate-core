@@ -109,6 +109,7 @@ func (s *Service) Pagination(ctx context.Context, userID int64, filter ListFilte
 	}
 	if userID > 0 {
 		filter.UserID = &userID
+		filter.RequestedModelOnly = true
 	}
 	filter, err := normalizedListFilter(filter)
 	if err != nil {
@@ -355,6 +356,7 @@ func (s *Service) snapshotPage(ctx context.Context, userID int64, filter ListFil
 	normalized := filter
 	if userID > 0 {
 		normalized.UserID = &userID
+		normalized.RequestedModelOnly = true
 	}
 	normalized, err := normalizedListFilter(normalized)
 	if err != nil {

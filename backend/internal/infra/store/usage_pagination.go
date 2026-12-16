@@ -19,7 +19,7 @@ import (
 func (s *UsageStore) BuildPageIndex(ctx context.Context, filter appusage.ListFilter) (*appusage.PageIndex, error) {
 	driver := s.db.Driver()
 	var models []string
-	if driver.Dialect() == dialect.Postgres && filter.Model != "" {
+	if driver.Dialect() == dialect.Postgres && filter.Model != "" && !filter.RequestedModelOnly {
 		// Resolve substring/exclusion filters against the small model dictionary
 		// using the same DB LIKE semantics. A repeatable-read view prevents a
 		// newly inserted model between the two queries from being silently missed.

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"maps"
+	"strings"
 
 	appusage "github.com/DevilGenius/airgate-core/internal/app/usage"
 	"github.com/DevilGenius/airgate-core/internal/server/dto"
@@ -13,10 +14,11 @@ func userVisibleUsage(record appusage.LogRecord) appusage.LogRecord {
 	if requested := record.UsageMetadata["routing.requested_model"]; requested != "" {
 		record.Model = requested
 	}
-	if _, ok := record.UsageMetadata["routing.execution_model"]; ok {
-		record.UsageMetadata = maps.Clone(record.UsageMetadata)
-		delete(record.UsageMetadata, "routing.execution_model")
-	}
+	// Only the billing state is public. New routing fields stay private by default.
+	record.UsageMetadata = maps.Clone(record.UsageMetadata)
+	maps.DeleteFunc(record.UsageMetadata, func(key, _ string) bool {
+		return strings.HasPrefix(key, "routing.") && key != "routing.billing_state"
+	})
 	return record
 }
 

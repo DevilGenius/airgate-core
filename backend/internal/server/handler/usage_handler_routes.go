@@ -196,14 +196,15 @@ func (h *UsageHandler) UserUsageTrend(c *gin.Context) {
 
 	result, err := h.service.AdminTrend(c.Request.Context(), appusage.TrendFilter{
 		StatsFilter: appusage.StatsFilter{
-			UserID:      &uid64,
-			APIKeyID:    scopedKeyTrend,
-			Platform:    query.Platform,
-			Model:       query.Model,
-			StartDate:   query.StartDate,
-			EndDate:     query.EndDate,
-			TZ:          c.Query("tz"),
-			ScopedToKey: scoped,
+			UserID:             &uid64,
+			RequestedModelOnly: true,
+			APIKeyID:           scopedKeyTrend,
+			Platform:           query.Platform,
+			Model:              query.Model,
+			StartDate:          query.StartDate,
+			EndDate:            query.EndDate,
+			TZ:                 c.Query("tz"),
+			ScopedToKey:        scoped,
 		},
 		Granularity: granularity,
 	})
