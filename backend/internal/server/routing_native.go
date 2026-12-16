@@ -119,7 +119,31 @@ func handleNativeModels(c *gin.Context, models []string, fail func(int, string) 
 	}
 }
 
+func (o *nativeObservation) capacityFailure(reason string) (int, string) {
+	o.capacityUnavailable = true
+	if o.event.Message == "" && len(o.event.Report.Errors) == 0 {
+		o.event.Message = boundedLabel(reason, 500)
+	}
+	return http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests)
+}
+
+// Keep routing diagnostics in request monitoring, out of client responses.
+func (o *nativeObservation) routingFailure(err error) (int, string) {
+	o.event.Stage = "routing"
+	o.event.Message = boundedLabel(err.Error(), 500)
+	status := http.StatusServiceUnavailable
+	if errors.Is(err, routingbundle.ErrDenied) {
+		status = http.StatusForbidden
+	}
+	return status, http.StatusText(status)
+}
+
 func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) int {
+	failRouting := func(err error) int {
+		status, message := o.routingFailure(err)
+		nativeHTTPError(c, status, message)
+		return status
+	}
 	fail := func(status int, message string) int {
 		o.event.Message = boundedLabel(message, 500)
 		nativeHTTPError(c, status, message)
@@ -132,15 +156,11 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 		o.principal(info)
 	}
 	if !ok || info == nil || s.routingRuntime == nil || s.routingCatalog == nil {
-		return fail(503, "routing runtime unavailable")
+		return failRouting(routingbundle.ErrNotReady)
 	}
 	snapshot, err := s.routingRuntime.CaptureGroup(int64(info.GroupID), 0)
 	if err != nil {
-		status := 503
-		if errors.Is(err, routingbundle.ErrDenied) {
-			status = 403
-		}
-		return fail(status, "group has no available published routing bundle")
+		return failRouting(err)
 	}
 	if isNativeModelsPath(c.Request.URL.Path) {
 		return handleNativeModels(c, snapshot.NativeModels(), fail)
@@ -236,7 +256,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		}
 	}
 	if !ok {
-		return http.StatusServiceUnavailable, "routing generation unavailable"
+		return o.routingFailure(errors.New("routing generation unavailable"))
 	}
 	defer releaseExecutors()
 	snapshot = pinned
@@ -423,7 +443,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		if affinity.Required() && errors.Is(err, attempt.ErrNoCandidate) && result.Failure == nil {
 			return http.StatusServiceUnavailable, "continuation account unavailable for this route"
 		}
-		return classifyNativeFailure(result, err, resolver.BridgeError)
+		return o.classifyNativeFailure(result, err, resolver.BridgeError)
 	} else {
 		slog.InfoContext(ctx, "native_execution_completed", "request_id", id, "bundle_id", snapshot.ID(), "group_id", info.GroupID, "protocol", iface.Protocol, "requested_model", model)
 	}
@@ -451,7 +471,7 @@ func nativeInputHeaders(src http.Header, info *auth.APIKeyInfo, id protocol.ID) 
 	return headers
 }
 
-func classifyNativeFailure(result execution.Result, err, bridgeErr error) (int, string) {
+func (o *nativeObservation) classifyNativeFailure(result execution.Result, err, bridgeErr error) (int, string) {
 	if errors.Is(err, attempt.ErrNoCandidate) {
 		switch {
 		case attempt.UnsupportedParameter(result):
@@ -459,7 +479,7 @@ func classifyNativeFailure(result execution.Result, err, bridgeErr error) (int, 
 		case bridgeErr != nil && result.Failure == nil:
 			return http.StatusBadRequest, bridgeErr.Error()
 		default:
-			return http.StatusServiceUnavailable, "no eligible upstream credential for this route"
+			return o.capacityFailure("no eligible upstream credential for this route")
 		}
 	}
 	if result.Failure != nil && result.Failure.Class == execution.InvalidRequest && (result.Evidence == execution.NotSent || result.Evidence == execution.Rejected) {

@@ -293,11 +293,13 @@ func (sess *nativeWSSession) runTurn(ctx context.Context, fields map[string]json
 	o = sess.server.observeNative(rm.SourceHTTP, "WS", sess.path)
 	ctx = sdk.WithRequestID(ctx, o.event.RequestID)
 
-	info, snapshot, authStatus, authMsg := sess.refreshTurnState(ctx)
+	info, snapshot, authStatus, authMsg := sess.refreshTurnState(ctx, &o)
 	if authStatus != 0 {
 		status = authStatus
-		o.event.Stage = "auth"
-		o.event.Message = boundedLabel(authMsg, 500)
+		if o.event.Message == "" {
+			o.event.Stage = "auth"
+			o.event.Message = boundedLabel(authMsg, 500)
+		}
 		_ = sess.writeError(authStatus, authMsg)
 		return
 	}
@@ -333,7 +335,7 @@ func (sess *nativeWSSession) runTurn(ctx context.Context, fields map[string]json
 	_ = sess.writeError(code, message)
 }
 
-func (sess *nativeWSSession) refreshTurnState(ctx context.Context) (*auth.APIKeyInfo, *routingbundle.Snapshot, int, string) {
+func (sess *nativeWSSession) refreshTurnState(ctx context.Context, o *nativeObservation) (*auth.APIKeyInfo, *routingbundle.Snapshot, int, string) {
 	info := sess.info
 	if sess.server.db != nil && sess.rawKey != "" {
 		fresh, err := auth.ValidateAPIKey(ctx, sess.server.db, sess.rawKey)
@@ -356,17 +358,15 @@ func (sess *nativeWSSession) refreshTurnState(ctx context.Context) (*auth.APIKey
 	if sess.server.routingRuntime != nil {
 		freshSnapshot, err := sess.server.routingRuntime.CaptureGroup(int64(info.GroupID), 0)
 		if err != nil {
-			status := http.StatusServiceUnavailable
-			if errors.Is(err, routingbundle.ErrDenied) {
-				status = http.StatusForbidden
-			}
-			return nil, nil, status, "group has no available published routing bundle"
+			status, message := o.routingFailure(err)
+			return nil, nil, status, message
 		}
 		snapshot = freshSnapshot
 		sess.snapshot = freshSnapshot
 	}
 	if snapshot == nil {
-		return nil, nil, http.StatusServiceUnavailable, "routing runtime unavailable"
+		status, message := o.routingFailure(routingbundle.ErrNotReady)
+		return nil, nil, status, message
 	}
 	return info, snapshot, 0, ""
 }

@@ -52,6 +52,23 @@ func (s *successObserver) RecordRequestTrace(context.Context, rm.EventInput, rm.
 	return true
 }
 
+func TestNativeCapacityFailureIsNotClientRejection(t *testing.T) {
+	for _, unavailable := range []bool{true, false} {
+		o := (&Server{}).observeNative(rm.SourceHTTP, "POST", "/v1/responses")
+		o.recorder = &successObserver{}
+		want := rm.TypeRejected
+		if unavailable {
+			o.event.Report.NoUpstream = true
+			o.capacityFailure("no available account")
+			want = rm.TypeFailed
+		}
+		o.finish(t.Context(), 429)
+		if o.event.Type != want || o.event.HTTPStatus != 429 {
+			t.Fatal(o.event.Type, o.event.HTTPStatus)
+		}
+	}
+}
+
 func TestNativePendingFirstPassSuccessIsVisible(t *testing.T) {
 	var recorder successObserver
 	o := (&Server{}).observeNative(rm.SourceHTTP, "POST", "/v1/responses")

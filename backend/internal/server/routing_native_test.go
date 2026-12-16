@@ -12,12 +12,51 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/DevilGenius/airgate-core/internal/attempt"
+	"github.com/DevilGenius/airgate-core/internal/auth"
 	"github.com/DevilGenius/airgate-core/internal/bridge"
+	"github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
+
+func TestRoutingFailureKeepsDetailsInternal(t *testing.T) {
+	s := &Server{routingRuntime: &routingbundle.Runtime{}, routingCatalog: catalog.New(nil)}
+	s.routingRuntime.Block("private bundle failure")
+	info := &auth.APIKeyInfo{GroupID: 1}
+	var o nativeObservation
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Set(middleware.CtxKeyKeyInfo, info)
+	s.handleNativeGeneration(c, &o)
+	var body struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 503 || body.Error.Type != "server_error" || body.Error.Message != "Service Unavailable" {
+		t.Fatal(w.Code, w.Body.String(), err)
+	}
+	sess := nativeWSSession{server: s, info: info}
+	var turn nativeObservation
+	_, _, status, message := sess.refreshTurnState(t.Context(), &turn)
+	if status != 503 || message != "Service Unavailable" {
+		t.Fatal(status, message)
+	}
+	for _, obs := range []*nativeObservation{&o, &turn} {
+		if obs.event.Stage != "routing" || !strings.Contains(obs.event.Message, "private bundle failure") {
+			t.Fatal(obs.event.Stage, obs.event.Message)
+		}
+	}
+	if status, message := o.routingFailure(routingbundle.ErrDenied); status != 403 || message != "Forbidden" {
+		t.Fatal(status, message)
+	}
+}
 
 func TestNativeOutputLimitAliases(t *testing.T) {
 	for _, key := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
@@ -56,14 +95,20 @@ func TestNativeFailureDistinguishesLimitsFromCapacity(t *testing.T) {
 		status int
 		want   string
 	}{
-		{execution.Result{}, 503, "no eligible"},
+		{execution.Result{}, 429, "Too Many Requests"},
 		{execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Unsupported, Scope: execution.ScopeEndpointParameter, Message: "unsupported max_output_tokens"}}, 400, "max_output_tokens"},
-		{execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.RateLimited}}, 503, "no eligible"},
+		{execution.Result{Status: execution.Failed, Evidence: execution.Rejected, Failure: &execution.Failure{Class: execution.RateLimited}}, 429, "Too Many Requests"},
 	} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		code, message := classifyNativeFailure(tc.result, attempt.ErrNoCandidate, nil)
+		var o nativeObservation
+		code, message := o.classifyNativeFailure(tc.result, attempt.ErrNoCandidate, nil)
 		nativeHTTPError(c, code, message)
+		if tc.status == 429 {
+			if message != "Too Many Requests" || !strings.Contains(w.Body.String(), `"type":"rate_limit_error"`) || !strings.Contains(o.event.Message, "no eligible") {
+				t.Fatal(w.Body.String(), o.event.Message)
+			}
+		}
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
 			t.Fatal(w.Code, w.Body.String())
 		}
@@ -77,8 +122,8 @@ func TestNativeFailureSharesDiagnosticsButNotClientMessages(t *testing.T) {
 		exhausted        bool
 	}{
 		{400, 400, "invalid_request_error", false},
-		{401, 503, "authentication_error", true},
-		{429, 503, "rate_limit_error", true},
+		{401, 429, "authentication_error", true},
+		{429, 429, "rate_limit_error", true},
 		{500, 502, "server_error", false},
 	} {
 		body := []byte(`{"error":{"type":"` + tc.kind + `","message":"private provider detail"}}`)
@@ -91,7 +136,8 @@ func TestNativeFailureSharesDiagnosticsButNotClientMessages(t *testing.T) {
 		if tc.exhausted {
 			err = attempt.ErrNoCandidate
 		}
-		status, public := classifyNativeFailure(result, err, nil)
+		var o nativeObservation
+		status, public := o.classifyNativeFailure(result, err, nil)
 		if status != tc.client || public == "" || strings.Contains(public, "private provider detail") {
 			t.Fatalf("upstream=%d client=%d message=%q", tc.upstream, status, public)
 		}
@@ -290,16 +336,16 @@ func TestNativeOutputOverridesNoRouteStatus(t *testing.T) {
 
 func TestIsNativeModelsPath(t *testing.T) {
 	for path, want := range map[string]bool{
-		"/v1/models":                                   true,
-		"/v1/models/gpt-5.4":                           true,
-		"/v1beta/models":                               true,
-		"/v1beta/models/gemini-2.5-pro":                true,
-		"/v1/models/":                                  false,
-		"/v1/models/a/b":                               false,
-		"/v1beta/models/":                              false,
+		"/v1/models":                    true,
+		"/v1/models/gpt-5.4":            true,
+		"/v1beta/models":                true,
+		"/v1beta/models/gemini-2.5-pro": true,
+		"/v1/models/":                   false,
+		"/v1/models/a/b":                false,
+		"/v1beta/models/":               false,
 		"/v1beta/models/gemini-2.5-pro:generateContent": false,
-		"/v1beta/models/a/b":                           false,
-		"/admin/models":                                false,
+		"/v1beta/models/a/b":                            false,
+		"/admin/models":                                 false,
 	} {
 		if got := isNativeModelsPath(path); got != want {
 			t.Fatalf("isNativeModelsPath(%q) = %v, want %v", path, got, want)

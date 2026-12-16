@@ -19,6 +19,12 @@ func EncodeError(id protocol.ID, status int, message string, committed bool) []b
 		return append(frame, '\n', '\n')
 	}
 	kind := "routing_error"
+	switch status {
+	case 429:
+		kind = "rate_limit_error"
+	case 503:
+		kind = "server_error"
+	}
 	if id == "messages" {
 		switch status {
 		case 401:

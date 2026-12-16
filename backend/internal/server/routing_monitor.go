@@ -27,6 +27,8 @@ type nativeObservation struct {
 	started  time.Time
 	body     []byte
 	recorder rm.Recorder
+	// Public 429s for missing routing capacity must still trigger outage monitoring.
+	capacityUnavailable bool
 }
 
 func (s *Server) observeNative(source, method, path string) nativeObservation {
@@ -97,7 +99,7 @@ func (o *nativeObservation) finish(ctx context.Context, status int) {
 		if e.Message == "" {
 			e.Message = "Client disconnected before the request completed"
 		}
-	case e.Report.Count() == 0 && status < 500:
+	case e.Report.Count() == 0 && status < 500 && !o.capacityUnavailable:
 		e.Type, e.Severity = rm.TypeRejected, rm.SeverityWarning
 	default:
 		e.Type, e.Severity, e.ErrorCode = rm.TypeFailed, rm.SeverityWarning, e.Report.FailureClass
