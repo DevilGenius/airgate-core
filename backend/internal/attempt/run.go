@@ -62,10 +62,63 @@ type Journal interface {
 	Finish(context.Context, AttemptRecord, execution.Result, *routingbundle.BaseCost, error) error
 }
 
+const (
+	defaultCapacityWaitTimeout = time.Second
+)
+
 type Runner struct {
-	Controller *Controller
-	Resolver   Resolver
-	Journal    Journal
+	Controller          *Controller
+	Resolver            Resolver
+	Journal             Journal
+	CapacityQueue       *scheduler.CapacityQueue
+	CapacityWaitTimeout time.Duration
+	TransientRetryDelay time.Duration
+}
+
+func (r *Runner) capacityWaitTimeout() time.Duration {
+	if r.CapacityWaitTimeout > 0 {
+		return r.CapacityWaitTimeout
+	}
+	return defaultCapacityWaitTimeout
+}
+
+func bindingCapacityPoolKey(groupID int, b routingbundle.Binding) scheduler.CapacityPoolKey {
+	return scheduler.NewCapacityPoolKey(groupID, b.Platform, scheduler.ModelFamily(b.Platform, b.UpstreamModel))
+}
+
+func mergeExcluded(hard, soft, capEx []string) []string {
+	total := len(hard) + len(soft) + len(capEx)
+	if total == 0 {
+		return nil
+	}
+	if len(soft) == 0 && len(capEx) == 0 {
+		return hard
+	}
+	if len(hard) == 0 && len(capEx) == 0 {
+		return soft
+	}
+	if len(hard) == 0 && len(soft) == 0 {
+		return capEx
+	}
+	out := make([]string, 0, total)
+	out = append(out, hard...)
+	out = append(out, soft...)
+	out = append(out, capEx...)
+	return out
+}
+
+func waitWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 type RunRequest struct {
@@ -144,8 +197,35 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	var lastErr error
 	// Selection exhaustion and spending an attempt budget are distinct.
 	selectionEmpty := false
-	var excluded []string
+	sawCapacityBlock := false
+	var hardExcluded []string
+	var softExcluded []string
+	var capacityExcluded []string
+	var capacityDeadline time.Time
 	start, index, repairs, layerAttempts := 0, 0, 0, 0
+	var generations []uint64
+	var blocked map[scheduler.CapacityPoolKey]uint64
+	markBlocked := func(i int) {
+		sawCapacityBlock = true
+		if r.CapacityQueue == nil {
+			return
+		}
+		if blocked == nil {
+			blocked = make(map[scheduler.CapacityPoolKey]uint64)
+		}
+		key := bindingCapacityPoolKey(int(req.GroupID), plan.Candidates[i])
+		blocked[key] = generations[i-start]
+	}
+	transientFallbackUsed := false
+	resetLayerState := func() {
+		layerAttempts = 0
+		hardExcluded = nil
+		softExcluded = nil
+		capacityExcluded = nil
+		generations = generations[:0]
+		blocked = nil
+		transientFallbackUsed = false
+	}
 	continuing, refresh := false, false
 	for count := 0; count < req.MaxAttempts; {
 		if err := ctx.Err(); err != nil {
@@ -156,6 +236,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 				break
 			}
 			start = 0
+			resetLayerState()
 		}
 		if !continuing && !refresh {
 			end := start + 1
@@ -165,14 +246,79 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			// Repairs are pinned to an existing execution. Only fresh selections
 			// draw from the layer budget; every physical send uses the root budget.
 			if layerAttempts >= plan.Candidates[start].LayerAttempts {
-				start, layerAttempts, excluded = end, 0, nil
+				start = end
+				resetLayerState()
 				continue
 			}
+			// Keep the release edges across admission failures and subsequent
+			// selections until we re-probe the excluded accounts.
+			if r.CapacityQueue != nil && len(generations) == 0 {
+				for _, b := range plan.Candidates[start:end] {
+					generations = append(generations, r.CapacityQueue.Generation(bindingCapacityPoolKey(int(req.GroupID), b)))
+				}
+			}
+			excluded := mergeExcluded(hardExcluded, softExcluded, capacityExcluded)
 			selected, err = r.Resolver.Select(ctx, plan.Candidates[start:end], excluded)
 			selectionEmpty = errors.Is(err, ErrNoCandidate)
 			if selectionEmpty {
-				start, layerAttempts, excluded = end, 0, nil
-				continue
+				var full *scheduler.CapacityBlockedError
+				if errors.As(err, &full) {
+					for i := range full.Bindings {
+						if i < 0 || i >= end-start {
+							return result, errors.New("invalid saturated binding index")
+						}
+						markBlocked(start + i)
+					}
+				}
+				if len(blocked) > 0 {
+					if capacityDeadline.IsZero() {
+						capacityDeadline = time.Now().Add(r.capacityWaitTimeout())
+					}
+					remaining := time.Until(capacityDeadline)
+					if untilReq := time.Until(req.Deadline); untilReq < remaining {
+						remaining = untilReq
+					}
+					if remaining > 0 {
+						waitErr := r.CapacityQueue.WaitAny(ctx, blocked, remaining)
+						if waitErr == nil {
+							capacityExcluded = nil
+							blocked = nil
+							generations = generations[:0]
+							continue
+						}
+						if ctx.Err() != nil {
+							return result, ctx.Err()
+						}
+					}
+				}
+				if end < len(plan.Candidates) {
+					start = end
+					resetLayerState()
+					continue
+				}
+				// A failed lazy scan can empty Candidates. Retain this layer
+				// and its pricing bindings for a final transient retry.
+				if next := plan; next.NextLayer() {
+					plan = next
+					start = 0
+					resetLayerState()
+					continue
+				}
+				// Final layer: after switching through all healthy accounts, allow
+				// one bounded backoff retry of soft-excluded Transient accounts.
+				if r.TransientRetryDelay > 0 && len(softExcluded) > 0 && !transientFallbackUsed && layerAttempts < plan.Candidates[start].LayerAttempts {
+					delay := r.TransientRetryDelay
+					if untilReq := time.Until(req.Deadline); untilReq < delay {
+						delay = untilReq
+					}
+					if err := waitWithContext(ctx, delay); err != nil {
+						return result, err
+					}
+					transientFallbackUsed = true
+					softExcluded = nil
+					continue
+				}
+				break
 			}
 			if err != nil {
 				return result, err
@@ -286,7 +432,12 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		}
 		if persistErr == nil && priceErr == nil && !continuing && !sink.Committed() && result.Evidence == execution.NotSent &&
 			(errors.Is(err, ErrNoCandidate) || errors.Is(err, ErrRPM) || errors.Is(err, scheduler.ErrConcurrencyLimit)) {
-			excluded = append(excluded, attempt.Account.ID)
+			if errors.Is(err, scheduler.ErrConcurrencyLimit) {
+				markBlocked(index)
+				capacityExcluded = append(capacityExcluded, attempt.Account.ID)
+			} else {
+				hardExcluded = append(hardExcluded, attempt.Account.ID)
+			}
 			lastErr = err
 			continue
 		}
@@ -340,10 +491,14 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			refresh = true
 			continue
 		}
-		excluded = append(excluded, attempt.Account.ID)
+		if result.Failure.Class == execution.Transient {
+			softExcluded = append(softExcluded, attempt.Account.ID)
+		} else {
+			hardExcluded = append(hardExcluded, attempt.Account.ID)
+		}
 	}
 	if report != nil {
-		report.NoUpstream = selectionEmpty && report.Blocked == 0 && !UnsupportedParameter(result)
+		report.NoUpstream = selectionEmpty && report.Blocked == 0 && !sawCapacityBlock && !UnsupportedParameter(result)
 	}
 	return result, errors.Join(ErrNoCandidate, lastErr)
 }

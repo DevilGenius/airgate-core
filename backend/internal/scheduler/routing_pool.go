@@ -41,7 +41,7 @@ func (s *Scheduler) SelectRoutingPoolPreferred(ctx context.Context, pools []Rout
 		if len(pool.Accounts) == 0 {
 			return RouteChoice{}, ErrNoAvailableAccount
 		}
-		err := s.scorePool(ctx, pool, nil, now, draw.add)
+		err := s.scorePool(ctx, pool, nil, now, draw.add, &draw.blocked)
 		if err != nil {
 			return RouteChoice{}, err
 		}
@@ -95,7 +95,7 @@ func (s *Scheduler) SelectRoutingPoolPreferred(ctx context.Context, pools []Rout
 		}
 	}
 	for _, group := range byModel {
-		if err := s.scorePool(ctx, group.RoutingPool, group.bindings, now, accept); err != nil {
+		if err := s.scorePool(ctx, group.RoutingPool, group.bindings, now, accept, &draw.blocked); err != nil {
 			return RouteChoice{}, err
 		}
 	}
@@ -114,38 +114,58 @@ func strictlyIncreasingIDs(accounts []*routegraph.AccountNode) bool {
 	return true
 }
 
-func (s *Scheduler) scorePool(ctx context.Context, pool RoutingPool, bindings []int, now time.Time, accept func(RouteChoice)) error {
+func (s *Scheduler) scorePool(ctx context.Context, pool RoutingPool, bindings []int, now time.Time, accept func(RouteChoice), blocked *CapacityBlockedError) error {
 	snapshot := s.loadedSelectionSnapshot(ctx, pool.Accounts, pool.Model, now)
 	if snapshot.err != nil {
 		return snapshot.err
 	}
 	normalized := normalizeSuccessRateModel(pool.Model)
 	for i, account := range pool.Accounts {
-		state := s.checkSchedulabilityResult(ctx, account.Account, pool.Model, now, false, snapshot).normal
-		if state == NotSchedulable {
+		binding := pool.Binding
+		if bindings != nil {
+			binding = bindings[i]
+		}
+		res := s.checkSchedulabilityResult(ctx, account.Account, pool.Model, now, false, snapshot)
+		if res.normal == NotSchedulable {
+			if res.capacityBlocked {
+				blocked.add(binding)
+			}
 			continue
 		}
 		id := account.ID
 		load := utilization(account, snapshot.currentLoad(s, ctx, id))
 		if load >= 1 {
+			blocked.add(binding)
 			continue
 		}
-		binding := pool.Binding
-		if bindings != nil {
-			binding = bindings[i]
-		}
 		accept(RouteChoice{
-			Account: account, Binding: binding, state: state, load: load,
+			Account: account, Binding: binding, state: res.normal, load: load,
 			demoted: s.modelSuccessRate != nil && s.modelSuccessRate.isDemotedAt(id, normalized, account.ModelDowngradeThreshold, now),
 		})
 	}
 	return nil
 }
 
+// CapacityBlockedError identifies the saturated bindings in the caller's layer.
+type CapacityBlockedError struct {
+	Bindings map[int]struct{}
+}
+
+func (e *CapacityBlockedError) Error() string { return ErrAccountCapacityExhausted.Error() }
+func (e *CapacityBlockedError) Unwrap() error { return ErrAccountCapacityExhausted }
+
+func (e *CapacityBlockedError) add(binding int) {
+	if e.Bindings == nil {
+		e.Bindings = make(map[int]struct{})
+	}
+	e.Bindings[binding] = struct{}{}
+}
+
 type routeDraw struct {
 	best      RouteChoice
 	ties      int
 	preferred int
+	blocked   CapacityBlockedError
 }
 
 func (d *routeDraw) add(candidate RouteChoice) {
@@ -167,6 +187,9 @@ func (d *routeDraw) add(candidate RouteChoice) {
 
 func (d *routeDraw) result() (RouteChoice, error) {
 	if d.best.Account == nil {
+		if len(d.blocked.Bindings) > 0 {
+			return RouteChoice{}, &d.blocked
+		}
 		return RouteChoice{}, ErrNoAvailableAccount
 	}
 	return d.best, nil

@@ -360,9 +360,20 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 			o.event.Report.NeedsReconciliation = true
 		}
 	}
-	runner := attempt.Runner{Resolver: resolver,
-		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{Slots: s.concurrency, RPM: nativeRPM{s.scheduler}, Lookup: resolver.Limits}},
-		Journal:    journal}
+	runner := attempt.Runner{
+		Resolver: resolver,
+		Controller: &attempt.Controller{Admission: &attempt.SchedulerAdmission{
+			Slots:         s.concurrency,
+			RPM:           nativeRPM{s.scheduler},
+			Lookup:        resolver.Limits,
+			CapacityQueue: s.capacityQueue,
+			GroupID:       info.GroupID,
+		}},
+		Journal:             journal,
+		CapacityQueue:       s.capacityQueue,
+		CapacityWaitTimeout: time.Second,
+		TransientRetryDelay: 250 * time.Millisecond,
+	}
 	call.writer.Header().Set("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	call.writer.Header().Set("X-Request-ID", id)
 	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver}

@@ -55,6 +55,7 @@ type Server struct {
 	// 核心服务组件
 	scheduler       *scheduler.Scheduler
 	concurrency     *scheduler.ConcurrencyManager
+	capacityQueue   *scheduler.CapacityQueue
 	calculator      *billing.Calculator
 	recorder        *billing.Recorder
 	monitor         *appmonitor.Service
@@ -95,6 +96,7 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 	sched.SetAccountEventPublisher(events)
 	concurrency := scheduler.NewConcurrencyManager(rdb)
 	concurrency.SetCapacityEventPublisher(events)
+	capacityQueue := scheduler.NewCapacityQueue(64, 1024)
 	calculator := billing.NewCalculator()
 	recorder := billing.NewRecorder(db, 0, rdb)
 	var sqlDB *stdsql.DB
@@ -174,6 +176,7 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 		extensionProxy:  extensionProxy,
 		scheduler:       sched,
 		concurrency:     concurrency,
+		capacityQueue:   capacityQueue,
 		calculator:      calculator,
 		recorder:        recorder,
 		monitor:         monitorService,

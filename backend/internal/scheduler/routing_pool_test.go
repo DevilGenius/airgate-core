@@ -9,6 +9,28 @@ import (
 	"github.com/go-redis/redismock/v9"
 )
 
+func TestRoutingPoolReportsOnlySaturatedBindings(t *testing.T) {
+	s := newSelectionTestScheduler(Normal)
+	b, c := newSelectionTestAccount(2), newSelectionTestAccount(3)
+	b.Platform, c.Platform = "claude", "openai"
+	b.MaxConcurrency, c.MaxConcurrency = 1, 1
+	s.currentLoad = func(context.Context, int) int { return 1 }
+	_, err := s.SelectRoutingPool(t.Context(), []RoutingPool{
+		{Model: "other", Binding: 0},
+		{Model: "shared", Accounts: []*routegraph.AccountNode{b}, Binding: 1},
+		{Model: "shared", Accounts: []*routegraph.AccountNode{c}, Binding: 2},
+	})
+	var full *CapacityBlockedError
+	if !errors.As(err, &full) || !errors.Is(err, ErrAccountCapacityExhausted) || len(full.Bindings) != 2 {
+		t.Fatalf("blocked bindings: %+v, err=%v", full, err)
+	}
+	for _, i := range []int{1, 2} {
+		if _, ok := full.Bindings[i]; !ok {
+			t.Fatalf("missing binding %d: %v", i, full.Bindings)
+		}
+	}
+}
+
 func TestRoutingPoolUsesScopedPriorityAcrossDifferentPlatforms(t *testing.T) {
 	sched := newSelectionTestScheduler(Normal)
 	first, second := newSelectionTestAccount(1), newSelectionTestAccount(2)

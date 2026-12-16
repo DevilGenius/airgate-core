@@ -51,3 +51,24 @@ func TestIsInactiveWorkspaceMemberError(t *testing.T) {
 		})
 	}
 }
+
+func TestIsRevokedTokenError(t *testing.T) {
+	tests := []struct {
+		name  string
+		parts []string
+		want  bool
+	}{
+		{name: "token_revoked code", parts: []string{"token_revoked", "Encountered invalidated oauth token for user, failing request"}, want: true},
+		{name: "invalidated oauth message only", parts: []string{"HTTP 401: Encountered invalidated oauth token for user, failing request"}, want: true},
+		{name: "normal expired token", parts: []string{"token_expired", "Provided authentication token is expired"}, want: false},
+		{name: "empty", parts: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsRevokedTokenError(tt.parts...); got != tt.want {
+				t.Fatalf("IsRevokedTokenError(%q) = %v, want %v", tt.parts, got, tt.want)
+			}
+		})
+	}
+}

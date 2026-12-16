@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,6 +69,7 @@ const (
 )
 
 type capacityWaiter struct {
+	keys     []CapacityPoolKey
 	ready    chan struct{}
 	queuedAt time.Time
 	state    capacityWaiterState
@@ -116,41 +118,54 @@ func NewCapacityQueue(maxWaitersPerPool, maxTotalWaiters int) *CapacityQueue {
 // caller is canceled, or the bounded wait expires. Queue saturation rejects
 // immediately and never creates another goroutine.
 func (q *CapacityQueue) Wait(ctx context.Context, key CapacityPoolKey, timeout time.Duration, observedGeneration ...uint64) error {
-	if q == nil || timeout <= 0 {
+	key = NewCapacityPoolKey(key.GroupID, key.Platform, key.Family)
+	var gen uint64
+	if len(observedGeneration) > 0 {
+		gen = observedGeneration[0]
+	}
+	return q.wait(ctx, map[CapacityPoolKey]uint64{key: gen}, timeout, len(observedGeneration) > 0)
+}
+
+// WaitAny registers a single request in every saturated pool. A release in
+// any of them removes all registrations under the same lock.
+func (q *CapacityQueue) WaitAny(ctx context.Context, observed map[CapacityPoolKey]uint64, timeout time.Duration) error {
+	return q.wait(ctx, observed, timeout, true)
+}
+
+func (q *CapacityQueue) wait(ctx context.Context, observed map[CapacityPoolKey]uint64, timeout time.Duration, checkGeneration bool) error {
+	if q == nil || timeout <= 0 || len(observed) == 0 {
 		return ErrCapacityQueueTimeout
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	key = NewCapacityPoolKey(key.GroupID, key.Platform, key.Family)
-	waiter := &capacityWaiter{
-		ready:    make(chan struct{}),
-		queuedAt: time.Now(),
-		state:    capacityWaiterQueued,
-	}
-
+	waiter := &capacityWaiter{ready: make(chan struct{}), queuedAt: time.Now(), keys: make([]CapacityPoolKey, 0, len(observed))}
 	q.mu.Lock()
-	if len(observedGeneration) > 0 && q.generations[key.scope()] != observedGeneration[0] {
-		// A slot was released during the caller's candidate probe. Do not enqueue
-		// behind an event that has already happened; the caller will re-select.
-		q.mu.Unlock()
-		return nil
+	for key, gen := range observed {
+		key = NewCapacityPoolKey(key.GroupID, key.Platform, key.Family)
+		if checkGeneration && q.generations[key.scope()] != gen {
+			q.mu.Unlock()
+			return nil
+		}
+		if pool := q.pools[key]; pool == nil || len(pool.waiters) < q.maxWaitersPerPool {
+			if !slices.Contains(waiter.keys, key) {
+				waiter.keys = append(waiter.keys, key)
+			}
+		}
 	}
-	pool := q.pools[key]
-	poolWaiters := 0
-	if pool != nil {
-		poolWaiters = len(pool.waiters)
-	}
-	if q.totalWaiters >= q.maxTotalWaiters || poolWaiters >= q.maxWaitersPerPool {
+	if q.totalWaiters >= q.maxTotalWaiters || len(waiter.keys) == 0 {
 		q.mu.Unlock()
 		q.rejectedTotal.Add(1)
 		return ErrCapacityQueueFull
 	}
-	if pool == nil {
-		pool = &capacityPoolQueue{}
-		q.pools[key] = pool
+	for _, key := range waiter.keys {
+		pool := q.pools[key]
+		if pool == nil {
+			pool = &capacityPoolQueue{}
+			q.pools[key] = pool
+		}
+		pool.waiters = append(pool.waiters, waiter)
 	}
-	pool.waiters = append(pool.waiters, waiter)
 	q.totalWaiters++
 	q.mu.Unlock()
 	q.enqueuedTotal.Add(1)
@@ -161,7 +176,7 @@ func (q *CapacityQueue) Wait(ctx context.Context, key CapacityPoolKey, timeout t
 	case <-waiter.ready:
 		return nil
 	case <-ctx.Done():
-		if q.removeWaiter(key, waiter, capacityWaiterCanceled) {
+		if q.removeWaiter(waiter, capacityWaiterCanceled) {
 			q.canceledTotal.Add(1)
 			q.recordWaitCompletion(waiter)
 			return ctx.Err()
@@ -170,7 +185,7 @@ func (q *CapacityQueue) Wait(ctx context.Context, key CapacityPoolKey, timeout t
 		<-waiter.ready
 		return nil
 	case <-timer.C:
-		if q.removeWaiter(key, waiter, capacityWaiterTimedOut) {
+		if q.removeWaiter(waiter, capacityWaiterTimedOut) {
 			q.timedOutTotal.Add(1)
 			q.recordWaitCompletion(waiter)
 			return ErrCapacityQueueTimeout
@@ -193,20 +208,14 @@ func (q *CapacityQueue) Notify(key CapacityPoolKey) bool {
 	q.generations[key.scope()]++
 	pool := q.pools[key]
 	if pool == nil || len(pool.waiters) == 0 {
-		key, pool = q.oldestPoolWaiterLocked(key.scope())
+		_, pool = q.oldestPoolWaiterLocked(key.scope())
 		if pool == nil {
 			q.mu.Unlock()
 			return false
 		}
 	}
 	waiter := pool.waiters[0]
-	pool.waiters[0] = nil
-	pool.waiters = pool.waiters[1:]
-	waiter.state = capacityWaiterWoken
-	q.totalWaiters--
-	if len(pool.waiters) == 0 {
-		delete(q.pools, key)
-	}
+	q.detachLocked(waiter, capacityWaiterWoken)
 	close(waiter.ready)
 	q.mu.Unlock()
 
@@ -247,31 +256,27 @@ func (q *CapacityQueue) Generation(key CapacityPoolKey) uint64 {
 	return generation
 }
 
-func (q *CapacityQueue) removeWaiter(key CapacityPoolKey, waiter *capacityWaiter, state capacityWaiterState) bool {
+func (q *CapacityQueue) removeWaiter(waiter *capacityWaiter, state capacityWaiterState) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if waiter.state != capacityWaiterQueued {
 		return false
 	}
-	pool := q.pools[key]
-	if pool == nil {
-		return false
-	}
-	for index, candidate := range pool.waiters {
-		if candidate != waiter {
-			continue
-		}
-		copy(pool.waiters[index:], pool.waiters[index+1:])
-		pool.waiters[len(pool.waiters)-1] = nil
-		pool.waiters = pool.waiters[:len(pool.waiters)-1]
-		waiter.state = state
-		q.totalWaiters--
+	q.detachLocked(waiter, state)
+	return true
+}
+
+func (q *CapacityQueue) detachLocked(waiter *capacityWaiter, state capacityWaiterState) {
+	waiter.state = state
+	q.totalWaiters--
+	for _, key := range waiter.keys {
+		pool := q.pools[key]
+		i := slices.Index(pool.waiters, waiter)
+		pool.waiters = slices.Delete(pool.waiters, i, i+1)
 		if len(pool.waiters) == 0 {
 			delete(q.pools, key)
 		}
-		return true
 	}
-	return false
 }
 
 func (q *CapacityQueue) recordWaitCompletion(waiter *capacityWaiter) {

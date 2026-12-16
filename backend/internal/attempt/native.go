@@ -233,6 +233,9 @@ func (r *NativeResolver) Select(ctx context.Context, bindings []routingbundle.Bi
 	var input protocol.RawRequest
 	for {
 		choice, err = r.Scheduler.SelectRoutingPoolPreferred(ctx, pools, r.Affinity.Preferred())
+		if errors.Is(err, scheduler.ErrAccountCapacityExhausted) {
+			return Selection{}, fmt.Errorf("%w: %w", ErrNoCandidate, err)
+		}
 		if errors.Is(err, scheduler.ErrNoAvailableAccount) {
 			return Selection{}, ErrNoCandidate
 		}

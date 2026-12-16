@@ -7,6 +7,48 @@ import (
 	"time"
 )
 
+func TestCapacityQueueWaitAnyDetachesAllPools(t *testing.T) {
+	a, b := NewCapacityPoolKey(1, "openai", "gpt"), NewCapacityPoolKey(1, "claude", "sonnet")
+	for _, mode := range []string{"wake", "timeout", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			q := NewCapacityQueue(1, 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			keys := map[CapacityPoolKey]uint64{a: 0, b: 0}
+			var err error
+			if mode == "timeout" {
+				err = q.WaitAny(ctx, keys, time.Millisecond)
+				if !errors.Is(err, ErrCapacityQueueTimeout) {
+					t.Fatal(err)
+				}
+			} else {
+				done := make(chan error, 1)
+				go func() { done <- q.WaitAny(ctx, keys, time.Second) }()
+				waitForCapacityQueueWaiters(t, q, 1)
+				if q.Stats().WaitingPools != 2 {
+					t.Fatal(q.Stats())
+				}
+				if mode == "cancel" {
+					cancel()
+					if err = <-done; !errors.Is(err, context.Canceled) {
+						t.Fatal(err)
+					}
+				} else {
+					if !q.Notify(b) {
+						t.Fatal("second platform did not wake waiter")
+					}
+					if err = <-done; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if stats := q.Stats(); stats.Waiters != 0 || stats.WaitingPools != 0 || stats.WaitCompletedTotal != 1 || q.Notify(a) || q.Notify(b) {
+				t.Fatalf("leaked or duplicate waiter: %+v", stats)
+			}
+		})
+	}
+}
+
 func TestCapacityQueueWakeIsPoolScopedAndBounded(t *testing.T) {
 	queue := NewCapacityQueue(1, 2)
 	pool := NewCapacityPoolKey(11, "openai", "gpt-5.6-sol")

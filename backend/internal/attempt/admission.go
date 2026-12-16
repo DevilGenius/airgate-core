@@ -37,10 +37,12 @@ type AccountRPM interface {
 // SchedulerAdmission reuses the scheduler's Redis primitives, but never takes
 // a user/root-request slot: holding those while repairing must not deadlock.
 type SchedulerAdmission struct {
-	Slots  AccountSlots
-	RPM    AccountRPM
-	Lookup LimitsLookup
-	TTL    time.Duration
+	Slots         AccountSlots
+	RPM           AccountRPM
+	Lookup        LimitsLookup
+	TTL           time.Duration
+	CapacityQueue *scheduler.CapacityQueue
+	GroupID       int
 }
 
 func (a *SchedulerAdmission) Acquire(ctx context.Context, req execution.Request) (context.Context, Permit, error) {
@@ -62,7 +64,7 @@ func (a *SchedulerAdmission) Acquire(ctx context.Context, req execution.Request)
 	if err := a.Slots.AcquireSlot(ctx, id, req.AttemptID, limits.Concurrency, ttl); err != nil {
 		return nil, nil, err
 	}
-	p := &accountPermit{owner: a, accountID: id, attemptID: req.AttemptID}
+	p := &accountPermit{owner: a, accountID: id, attemptID: req.AttemptID, platform: req.Account.Platform, model: req.Model}
 	leaseCtx := ctx
 	if limits.Concurrency > 0 {
 		leaseCtx, p.stop = scheduler.MaintainLease(ctx, ttl, func(ctx context.Context) (bool, error) {
@@ -87,6 +89,8 @@ type accountPermit struct {
 	owner       *SchedulerAdmission
 	accountID   int
 	attemptID   string
+	platform    string
+	model       string
 	reservation scheduler.RPMReservation
 	reserved    bool
 	stop        func()
@@ -101,6 +105,13 @@ func (p *accountPermit) Finish(evidence execution.Evidence) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		p.owner.Slots.ReleaseSlot(ctx, p.accountID, p.attemptID)
+		if p.owner.CapacityQueue != nil {
+			p.owner.CapacityQueue.Notify(scheduler.NewCapacityPoolKey(
+				p.owner.GroupID,
+				p.platform,
+				scheduler.ModelFamily(p.platform, p.model),
+			))
+		}
 		if p.reserved && evidence == execution.NotSent {
 			p.owner.RPM.DecrementRPM(ctx, p.accountID, &p.reservation)
 		}

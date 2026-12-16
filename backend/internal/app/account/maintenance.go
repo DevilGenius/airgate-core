@@ -148,6 +148,19 @@ func (e accountUsageError) limited() bool {
 	return usageErrorStatus(e.Message) == http.StatusTooManyRequests
 }
 
+func usageFailureReason(m *execution.MaintenanceFailure, p httperrors.Problem, fallback string) string {
+	if diag := safeDiagnostic(p.Diagnostic()); diag != "" {
+		return diag
+	}
+	if m != nil && m.Failure.HTTPStatus >= http.StatusBadRequest {
+		if m.Failure.Class != "" {
+			return fmt.Sprintf("HTTP %d: %s", m.Failure.HTTPStatus, m.Failure.Class)
+		}
+		return fmt.Sprintf("HTTP %d", m.Failure.HTTPStatus)
+	}
+	return fallback
+}
+
 func (s *accountUsageService) observeUsageFailure(ctx context.Context, item Account, e accountUsageError) {
 	m := e.Failure
 	if m != nil {
@@ -161,11 +174,13 @@ func (s *accountUsageService) observeUsageFailure(ctx context.Context, item Acco
 		return
 	}
 	f := m.Failure
+	p := maintenanceProblem(m)
 	switch {
-	case f.Class == execution.AccountDisabled || f.Class == execution.Authentication && httperrors.IsInactiveWorkspaceMemberError(maintenanceProblem(m).Message):
-		s.stateWriter.MarkDisabled(ctx, item.ID, "上游已确认账号或工作区成员不可用")
+	case f.Class == execution.AccountDisabled ||
+		f.Class == execution.Authentication && (f.HTTPStatus == http.StatusUnauthorized || httperrors.IsInactiveWorkspaceMemberError(p.Message) || httperrors.IsRevokedTokenError(p.Code, p.Message)):
+		s.stateWriter.MarkDisabled(ctx, item.ID, usageFailureReason(m, p, "上游已确认账号或工作区成员不可用"))
 	case f.Class == execution.Authentication && f.HTTPStatus == http.StatusForbidden:
-		s.stateWriter.MarkDegraded(ctx, item.ID, "上游拒绝访问 (HTTP 403)")
+		s.stateWriter.MarkDegraded(ctx, item.ID, usageFailureReason(m, p, "上游拒绝访问 (HTTP 403)"))
 	case f.Scope == execution.ScopeModelFamily && m.Model != "" && (f.Class == execution.Transient || f.Class == execution.ModelAccessDenied):
 		// The probe ran, but a stream error is never replay permission.
 		r := execution.Result{Status: execution.Failed, Evidence: execution.PossiblyExecuted, Failure: &f}

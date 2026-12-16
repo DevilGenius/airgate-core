@@ -22,3 +22,9 @@ func IsInactiveWorkspaceMemberError(reason string) bool {
 	return strings.Contains(reason, "not an active member of the selected workspace") ||
 		strings.Contains(reason, "personal access token owner is inactive")
 }
+
+func IsRevokedTokenError(parts ...string) bool {
+	combined := strings.ReplaceAll(strings.ToLower(strings.Join(parts, " ")), "_", " ")
+	return strings.Contains(combined, "token revoked") ||
+		strings.Contains(combined, "invalidated oauth token")
+}

@@ -122,7 +122,7 @@ func TestMaintenanceFailuresStayAccountScoped(t *testing.T) {
 	s.usage.applyUsageBatch(t.Context(), map[string]*Account{
 		"1": {ID: 1}, "2": {ID: 2}, "3": {ID: 3}, "4": {ID: 4, UpstreamIsPool: true},
 	}, batch, map[string]AccountUsageInfo{})
-	if len(writer.disabled) != 1 || writer.disabled[3] == "" || len(writer.rateLimited) != 1 || !writer.rateLimited[1].Equal(now.Add(180*time.Second)) {
+	if len(writer.disabled) != 2 || writer.disabled[2] == "" || writer.disabled[3] == "" || len(writer.rateLimited) != 1 || !writer.rateLimited[1].Equal(now.Add(180*time.Second)) {
 		t.Fatal(writer)
 	}
 	body, err := json.Marshal(batch)
@@ -156,5 +156,23 @@ func TestMaintenanceModelAndTokenErrorsAreSafe(t *testing.T) {
 		if !IsMaintenanceWarning(err) || !strings.Contains(err.Error(), "503") || strings.Contains(err.Error(), "private") || errors.Is(err, ErrReauthRequired) {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestObserveUsageFailureDisablesRevokedAndExpiredTokensWithReason(t *testing.T) {
+	writer, monitor := newStubStateWriter(), &captureMonitorRecorder{}
+	s := NewService(stubRepository{}, nil, nil, writer)
+	s.SetMonitorRecorder(monitor)
+
+	revoked := execution.MaintenanceHTTP(http.StatusUnauthorized, nil, []byte(`{"error":{"code":"token_revoked","message":"Encountered invalidated oauth token for user, failing request"}}`))
+	s.usage.observeUsageFailure(t.Context(), Account{ID: 9, Platform: "openai", Type: "oauth", State: "active"}, accountUsageError{ID: 9, Failure: revoked})
+	if got := writer.disabled[9]; !strings.HasPrefix(got, "HTTP 401:") || !strings.Contains(got, "token_revoked") {
+		t.Fatalf("expected revoked OAuth token to auto-disable with HTTP 401 reason, got %q", got)
+	}
+
+	expired := execution.MaintenanceHTTP(http.StatusUnauthorized, nil, []byte(`{"error":{"code":"token_expired","message":"Provided authentication token is expired"}}`))
+	s.usage.observeUsageFailure(t.Context(), Account{ID: 10, Platform: "openai", Type: "oauth", State: "active"}, accountUsageError{ID: 10, Failure: expired})
+	if got := writer.disabled[10]; !strings.HasPrefix(got, "HTTP 401:") || !strings.Contains(got, "token_expired") {
+		t.Fatalf("expected expired OAuth token on usage_probe to auto-disable with HTTP 401 reason, got %q", got)
 	}
 }
