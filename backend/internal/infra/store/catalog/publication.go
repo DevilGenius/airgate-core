@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	rb "github.com/DevilGenius/airgate-core/internal/routingbundle"
+	"github.com/DevilGenius/airgate-sdk/execution"
 )
 
 var _ rb.PublicationStore = (*Repository)(nil)
@@ -33,14 +34,16 @@ JOIN public.routing_bundles b ON b.id=e.bundle_id WHERE e.operation_id=$1::uuid 
 	return p, err == nil, err
 }
 
-// PublishedDigest reads just the immutable receipt for the expected head. A
-// different revision or title falls through to the locked replacement CAS.
+// Only a receipt for the current compiler and execution contract can make
+// publication a no-op. An upgrade must recompile even unchanged source.
 func (r *Repository) PublishedDigest(ctx context.Context, id, revision int64, title string) (int64, string, error) {
 	var version int64
 	var digest string
 	err := r.db.QueryRowContext(ctx, `SELECT b.id,b.source_digest FROM public.routing_bundles c
 JOIN public.routing_bundles b ON b.id=c.active_version_id
-WHERE c.id=$1 AND c.deleted_at IS NULL AND b.revision=$2 AND b.title=$3`, id, revision, title).Scan(&version, &digest)
+WHERE c.id=$1 AND c.deleted_at IS NULL AND b.revision=$2 AND b.title=$3
+AND b.compiler_version=$4 AND b.contract_requirements->'execution_contract'=to_jsonb($5::int)`,
+		id, revision, title, rb.CompilerVersion, execution.ContractVersion).Scan(&version, &digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", nil
 	}

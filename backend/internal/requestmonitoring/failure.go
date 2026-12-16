@@ -21,6 +21,7 @@ type AttemptError struct {
 	Platform     string `json:"platform,omitempty"`
 	Model        string `json:"model,omitempty"`
 	Class        string `json:"class"`
+	Phase        string `json:"phase,omitempty"`
 	Scope        string `json:"scope,omitempty"`
 	Evidence     string `json:"evidence"`
 	RetryAfterMS int64  `json:"retry_after_ms,omitzero"`
@@ -41,7 +42,7 @@ func (r *Report) AppendFailure(d Dispatch, req execution.Request, result executi
 	r.Errors = append(r.Errors, AttemptError{
 		Problem: p, Attempt: r.Count() + 1, AttemptID: d.ID, DurationMS: d.DurationMS, Committed: d.Committed,
 		AccountID: d.AccountID, AccountType: req.Account.Type, Platform: req.Account.Platform, Model: boundedField(req.Model, 256),
-		Class: string(f.Class), Scope: string(f.Scope), Evidence: string(result.Evidence), RetryAfterMS: f.RetryAfter.Milliseconds(),
+		Class: string(f.Class), Phase: string(f.Phase), Scope: string(f.Scope), Evidence: string(result.Evidence), RetryAfterMS: f.RetryAfter.Milliseconds(),
 	})
 	r.Append(d)
 }

@@ -118,7 +118,7 @@ func verifyPublication(c Catalog, stored StoredArtifact) error {
 		return err
 	}
 	if requirements.ExecutionContract != execution.ContractVersion {
-		return fmt.Errorf("unsupported execution contract %d", requirements.ExecutionContract)
+		return fmt.Errorf("published bundle %d requires execution contract v%d, Core uses v%d; republish the configuration", c.ID, requirements.ExecutionContract, execution.ContractVersion)
 	}
 	actualDigest, _, err := digest(stored.Artifact)
 	if err != nil || actualDigest != stored.ArtifactDigest {

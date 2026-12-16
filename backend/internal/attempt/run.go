@@ -107,15 +107,18 @@ func mergeExcluded(hard, soft, capEx []string) []string {
 	return out
 }
 
-// The OpenAI OAuth adapter marks rejected WS upgrades NotSent because it
-// never wrote response.create. Other NotSent errors include session failures.
-func transientHandshake(req execution.Request, result execution.Result) bool {
+// Only a confirmed pre-send transient can pin the next attempt to this account.
+func retrySameAccount(result execution.Result) bool {
 	f := result.Failure
 	if result.Status != execution.Failed || result.Evidence != execution.NotSent || f == nil || f.Class != execution.Transient {
 		return false
 	}
-	return f.Message == "OAuth handshake failed" ||
-		(req.Account.Platform == "openai" && req.Account.Type == "oauth" && f.HTTPStatus >= 500 && f.HTTPStatus < 600)
+	switch f.Phase {
+	case execution.PhaseSession, execution.PhaseConnect, execution.PhaseHandshake:
+		return true
+	default:
+		return false
+	}
 }
 
 func waitWithContext(ctx context.Context, d time.Duration) error {
@@ -237,7 +240,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		blocked = nil
 		transientFallbackUsed = false
 	}
-	continuing, refresh, retryHandshake := false, false, false
+	continuing, refresh, retryPinned := false, false, false
 	for count := 0; count < req.MaxAttempts; {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -249,7 +252,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			start = 0
 			resetLayerState()
 		}
-		if !continuing && !refresh && !retryHandshake {
+		if !continuing && !refresh && !retryPinned {
 			end := start + 1
 			for end < len(plan.Candidates) && plan.Candidates[start].Layer == plan.Candidates[end].Layer {
 				end++
@@ -346,7 +349,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		binding := plan.Candidates[index]
 		attempt := selected.Request
 		attempt.RefreshCredentials = refresh
-		refresh, retryHandshake = false, false
+		refresh, retryPinned = false, false
 		if !plan.Policy.Allows(attempt.Operation) {
 			return result, routingbundle.ErrDenied
 		}
@@ -409,10 +412,10 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		}
 		// Only validated terminal facts describe credential health. Admission,
 		// local output/transport errors and cancelled calls are not verdicts.
-		// A failed upgrade is recorded above and journaled below. Do not
+		// A pre-send failure is recorded above and journaled below. Do not
 		// cool down the credential before its next admission check.
-		handshake := transientHandshake(attempt, result)
-		if err == nil && ctx.Err() == nil && !handshake {
+		pinAccount := retrySameAccount(result)
+		if err == nil && ctx.Err() == nil && !pinAccount {
 			if dispatched && report != nil && result.Failure != nil {
 				var feedback monitoring.DispatchFeedback
 				r.Resolver.Observe(monitoring.WithDispatch(ctx, &feedback), attempt, result)
@@ -496,7 +499,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			return result, fmt.Errorf("execution cannot safely replay: %s: %s", result.Failure.Class, result.Failure.Message)
 		}
 		lastErr = fmt.Errorf("upstream %s: %s", result.Failure.Class, result.Failure.Message)
-		if handshake {
+		if pinAccount {
 			// Re-enter admission with the same binding and a fresh attempt ID.
 			// A continuation stays pinned and consumes its repair budget.
 			if count >= req.MaxAttempts || (!continuing && layerAttempts >= binding.LayerAttempts) || (continuing && repairs >= req.MaxRepairs) {
@@ -505,7 +508,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			if err := waitWithContext(ctx, r.TransientRetryDelay); err != nil {
 				return result, err
 			}
-			retryHandshake = true
+			retryPinned = true
 			continue
 		}
 		continuing, provisional = false, false

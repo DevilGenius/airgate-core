@@ -47,7 +47,7 @@ func routingLayerFixture(tb testing.TB, count int, sparse bool, depth int) (*rou
 	const alias = "gpt-6.2-sol"
 	iface := protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"}
 	d, err := routingbundle.NewDiscovery(map[string]execution.Description{"openai": {
-		ContractVersion: 1, MeterSchemes: []metering.Scheme{{ID: "tokens", Version: 1, Dimensions: []string{"input"}}},
+		ContractVersion: execution.ContractVersion, MeterSchemes: []metering.Scheme{{ID: "tokens", Version: 1, Dimensions: []string{"input"}}},
 		Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{{Interface: iface, MeterScheme: "tokens", MeterVersion: 1, Capabilities: protocol.Capabilities{Features: []string{"reasoning"}}}}}},
 	}})
 	if err != nil {

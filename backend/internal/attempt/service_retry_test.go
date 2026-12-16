@@ -78,15 +78,16 @@ func TestServiceFailureFollowsRouteBudgets(t *testing.T) {
 	}
 }
 
-func TestTransientHandshakePinsAccountAndSpendsBudget(t *testing.T) {
+func TestPreSendTransientPinsAccountAndSpendsBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
 		root, layer, want int
 		success           bool
+		phase             execution.FailurePhase
 	}{
-		{"success", 3, 3, 3, true},
-		{"layer exhausted", 3, 2, 2, false},
-		{"root exhausted", 2, 3, 2, false},
+		{"success", 3, 3, 3, true, execution.PhaseHandshake},
+		{"layer exhausted", 3, 2, 2, false, execution.PhaseSession},
+		{"root exhausted", 2, 3, 2, false, execution.PhaseConnect},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls int
@@ -98,7 +99,7 @@ func TestTransientHandshakePinsAccountAndSpendsBudget(t *testing.T) {
 				if tc.success && calls == tc.want {
 					return execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 				}
-				return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient, Message: "OAuth handshake failed"}}
+				return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient, Phase: tc.phase, Message: "provider-specific diagnostic"}}
 			}})
 			resolver.accounts = []execution.Account{{ID: "1", Type: "oauth"}, {ID: "2", Type: "oauth"}}
 			plan.Candidates[0].LayerAttempts = tc.layer
@@ -117,32 +118,31 @@ func TestTransientHandshakePinsAccountAndSpendsBudget(t *testing.T) {
 					t.Fatal("missing or reused attempt ID")
 				}
 			}
-			if len(resolver.observed) != len(j.delivered) || len(report.Errors)+len(j.delivered) != tc.want {
-				t.Fatal("handshake affected account health or billing")
+			if len(resolver.observed) != len(j.delivered) || len(report.Errors)+len(j.delivered) != tc.want || report.Errors[0].Phase != string(tc.phase) {
+				t.Fatal("incorrect pre-send health, billing or phase")
 			}
 		})
 	}
 }
 
-func TestTransientHandshakeClassification(t *testing.T) {
-	req := testRequest()
-	req.Account.Platform, req.Account.Type = "openai", "oauth"
+func TestRetrySameAccountRequiresPhaseAndEvidence(t *testing.T) {
 	r := execution.HTTPFailure(503, nil)
-	if transientHandshake(req, r) {
-		t.Fatal("possibly executed service failure treated as handshake")
+	r.Failure.Phase = execution.PhaseHandshake
+	if retrySameAccount(r) {
+		t.Fatal("possibly executed request pinned")
 	}
 	r.Evidence = execution.NotSent
-	if !transientHandshake(req, r) {
-		t.Fatal("missed failed WS upgrade")
+	r.Failure.Message = "OAuth handshake failed"
+	for _, phase := range []execution.FailurePhase{"", execution.PhaseSend, execution.PhaseResponse, execution.PhaseStream} {
+		r.Failure.Phase = phase
+		if retrySameAccount(r) {
+			t.Fatalf("message or HTTP status overrode phase %q", phase)
+		}
 	}
-	r.Failure.HTTPStatus = 0
-	r.Failure.Message = "OAuth session unavailable"
-	if transientHandshake(req, r) {
-		t.Fatal("session failure treated as handshake")
-	}
+	r.Failure.Phase = execution.PhaseHandshake
 	r.Failure.Class = execution.RateLimited
 	r.Failure.HTTPStatus = 429
-	if transientHandshake(req, r) {
+	if retrySameAccount(r) {
 		t.Fatal("rate limit treated as handshake")
 	}
 }
@@ -154,7 +154,7 @@ func TestOverloadThenHandshakeFailureHasNoMissingCharge(t *testing.T) {
 				Timing:  execution.Timing{WSDialMs: 1676, FirstEventMs: 2521},
 				Failure: &execution.Failure{Class: execution.Transient, Scope: execution.ScopeModelFamily, Message: "server_is_overloaded"}}
 		}
-		return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient, Message: "OAuth handshake failed"}}
+		return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient, Phase: execution.PhaseHandshake, Message: "connection negotiation failed"}}
 	}}
 	r, j, _, plan, req := runnerFixture(t, provider)
 	var report rm.Report

@@ -25,7 +25,7 @@ func (e discoveryExecutor) Describe(context.Context) (execution.Description, err
 }
 
 func TestDiscoverExecutionDescriptions(t *testing.T) {
-	d := execution.Description{ContractVersion: 1,
+	d := execution.Description{ContractVersion: execution.ContractVersion,
 		MeterSchemes: []metering.Scheme{{ID: "openai.api.tokens", Version: 1, Dimensions: metering.TokenDimensions()}},
 		Templates: []execution.Template{{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{{
 			Interface:   protocol.Interface{Protocol: "responses", Operation: "generate", Transport: "http"},
