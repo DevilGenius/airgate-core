@@ -157,6 +157,9 @@ func (s *Server) handleNativeGeneration(c *gin.Context, o *nativeObservation) in
 	}
 	o.event.Endpoint = lookupPath
 	if c.Request.Method != http.MethodPost {
+		if iface.Protocol == "responses" && isWebSocketUpgrade(c.Request) {
+			return s.handleNativeWebSocket(c, info, snapshot, iface, lookupPath)
+		}
 		c.Header("Allow", "POST")
 		return fail(405, "method not allowed")
 	}
