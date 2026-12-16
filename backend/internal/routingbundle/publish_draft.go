@@ -144,13 +144,14 @@ func unchangedPublication(ctx context.Context, r DraftStore, id, revision int64,
 }
 
 func (p *Publisher) publish(ctx context.Context, r DraftStore, source Catalog, publication Publication) (PublishResult, error) {
-	validation, executors, err := p.discover(ctx, source)
-	if err != nil {
-		return PublishResult{}, err
-	}
 	if p.Runtime != nil {
 		p.Runtime.writer.Lock()
 		defer p.Runtime.writer.Unlock()
+	}
+	// Serialize discovery too: a reload may retire the captured executors.
+	validation, executors, err := p.discover(ctx, source)
+	if err != nil {
+		return PublishResult{}, err
 	}
 	var snapshot *Snapshot
 	eventID, err := r.CommitPublication(ctx, publication, func(normalized Catalog) (StoredArtifact, error) {

@@ -104,6 +104,27 @@ func TestPriceOnlyPlatformSuppliesMeterNotExecution(t *testing.T) {
 	}
 }
 
+func TestDiscoverySubstitutesOnlyCandidateGeneration(t *testing.T) {
+	instance := func(name string) *PluginInstance {
+		d := testExecutionDescription()
+		d.Templates[0].ID = "api_key"
+		return &PluginInstance{Name: name, Platform: name, Gateway: &sdkgrpc.GatewayGRPCClient{}, executionSpec: &d}
+	}
+	old, other, candidate := instance("a"), instance("b"), instance("a")
+	m := &Manager{instances: map[string]*PluginInstance{"a": old, "b": other}}
+	catalog := routingbundle.Catalog{Requests: []routingbundle.RequestModel{{Layers: []routingbundle.RouteLayer{{
+		Routes: []routingbundle.Route{{Platform: "a"}, {Platform: "b"}},
+	}}}}}
+	_, staged, err := m.discoverExecution(t.Context(), catalog, candidate)
+	if err != nil || staged["a"] != candidate || staged["b"] != other {
+		t.Fatal("wrong candidate generation", err)
+	}
+	_, live, err := m.DiscoverExecution(t.Context(), catalog)
+	if err != nil || live["a"] != old || live["b"] != other {
+		t.Fatal("preflight changed live discovery", err)
+	}
+}
+
 func TestExecutionPlatformsReturnsDistinctGatewayPlatforms(t *testing.T) {
 	m := &Manager{instances: map[string]*PluginInstance{
 		"openai-a": {Platform: "openai", Gateway: &sdkgrpc.GatewayGRPCClient{}},

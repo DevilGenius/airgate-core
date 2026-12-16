@@ -82,6 +82,7 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 			routingCatalogError(c, err)
 			return
 		}
+		s.routingRuntime.InvalidateBindings(items)
 		applied := s.routingPublisher != nil && s.routingRuntime != nil && s.routingPublisher.Reconcile(c.Request.Context()) == nil
 		if applied {
 			for _, item := range items {

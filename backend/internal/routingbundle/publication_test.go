@@ -56,8 +56,8 @@ func TestReconcileSwapsConfigurationAndExecutorsTogether(t *testing.T) {
 	if err := p.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.CaptureGroup(1, 1); !errors.Is(err, ErrNotReady) {
-		t.Fatal("new requests not blocked")
+	if retained, err := runtime.CaptureGroup(1, 1); err != nil || retained != current || runtime.Validated(1) {
+		t.Fatal("failed discovery should retain the last usable snapshot without authorizing new bindings", err)
 	}
 	if oldPlan.Candidates[0].Executor() != first {
 		t.Fatal("inflight executor replaced")
@@ -202,7 +202,7 @@ func TestArtifactJSONBNormalizationAndContract(t *testing.T) {
 	}
 	stored.Requirements = []byte(`{"execution_contract":999}`)
 	if _, err := Verify(c, stored, testValidation{}); err == nil {
-		t.Fatal("unsupported contract accepted")
+		t.Fatal("receipt and requirements disagree")
 	}
 }
 

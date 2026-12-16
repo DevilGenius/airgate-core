@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/DevilGenius/airgate-core/internal/pricing"
+	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 )
 
@@ -23,6 +24,7 @@ type runtimeRoot struct {
 
 type groupRoute struct {
 	bundleID int64
+	revision int64
 	snapshot *Snapshot
 	failure  string
 }
@@ -95,30 +97,80 @@ func (r *Runtime) Replace(bundles map[int64]*Snapshot, bindings []GroupBinding) 
 }
 
 func (r *Runtime) replace(bundles map[int64]*Snapshot, bindings []GroupBinding, checks map[int64]string) error {
+	root, err := buildRoot(bundles, bindings, checks)
+	if err == nil {
+		r.root.Store(root)
+	}
+	return err
+}
+
+func buildRoot(bundles map[int64]*Snapshot, bindings []GroupBinding, checks map[int64]string) (*runtimeRoot, error) {
 	root := &runtimeRoot{groups: make(map[int64]groupRoute, len(bindings)), checks: make(map[int64]string, len(checks))}
 	maps.Copy(root.checks, checks)
 	for id, s := range bundles {
 		if s == nil || id != s.id || checks[id] != "" {
-			return errors.New("invalid bundle snapshot")
+			return nil, errors.New("invalid bundle snapshot")
 		}
 		root.checks[id] = ""
 	}
 	for _, b := range bindings {
 		view, failure := bundles[b.version()], checks[b.version()]
 		if b.GroupID <= 0 || b.Revision <= 0 || (view == nil && failure == "") {
-			return errors.New("invalid group binding")
+			return nil, errors.New("invalid group binding")
 		}
 		if _, exists := root.groups[b.GroupID]; exists {
-			return errors.New("duplicate group binding")
+			return nil, errors.New("duplicate group binding")
 		}
-		route := groupRoute{bundleID: b.BundleID, failure: failure}
+		route := groupRoute{bundleID: b.BundleID, revision: b.Revision, failure: failure}
 		if view != nil && failure == "" {
 			route.install(view)
 		}
 		root.groups[b.GroupID] = route
 	}
-	r.root.Store(root)
-	return nil
+	return root, nil
+}
+
+// A failed recompile may keep serving the prior plan for the same binding.
+// The failed validation verdict stays visible and prevents new bindings.
+func (root *runtimeRoot) retain(previous *runtimeRoot, binding GroupBinding) {
+	if previous == nil || previous.blocked != "" {
+		return
+	}
+	old := previous.groups[binding.GroupID]
+	if old.bundleID != binding.BundleID || old.revision != binding.Revision || old.snapshot == nil {
+		return
+	}
+	for _, executor := range old.snapshot.executors {
+		if live, ok := executor.(processExecutor); ok && !live.ExecutionAvailable() {
+			return
+		}
+	}
+	root.groups[binding.GroupID] = old
+}
+
+// InvalidateBindings removes superseded grants immediately after the database
+// commit, even if a subsequent refresh is canceled or the database goes down.
+func (r *Runtime) InvalidateBindings(changes []GroupBinding) {
+	r.writer.Lock()
+	defer r.writer.Unlock()
+	current := r.root.Load()
+	if current == nil || current.blocked != "" {
+		return
+	}
+	var groups map[int64]groupRoute
+	for _, change := range changes {
+		old, exists := current.groups[change.GroupID]
+		if !exists || old.revision >= change.Revision {
+			continue
+		}
+		if groups == nil {
+			groups = maps.Clone(current.groups)
+		}
+		delete(groups, change.GroupID)
+	}
+	if groups != nil {
+		r.root.Store(&runtimeRoot{groups: groups, checks: current.checks})
+	}
 }
 
 // swapPublished runs under the runtime writer lock after commit. Rebuild from
@@ -168,6 +220,42 @@ func (r *Runtime) CaptureGroup(groupID, expectedBundle int64) (*Snapshot, error)
 		return nil, fmt.Errorf("%w: bundle %d: %s", ErrNotReady, group.bundleID, group.failure)
 	}
 	return group.snapshot, nil
+}
+
+type processExecutor interface {
+	PinExecution() (execution.Executor, func(), bool)
+	ExecutionAvailable() bool
+}
+
+// PinExecutors returns a request-local view. A partial acquisition never
+// escapes, so a retry of the capture cannot mix gateway generations.
+func (s *Snapshot) PinExecutors() (*Snapshot, func(), bool) {
+	var releases []func()
+	release := func() {
+		for _, done := range releases {
+			done()
+		}
+	}
+	view := s
+	for platform, executor := range s.executors {
+		process, ok := executor.(processExecutor)
+		if !ok {
+			continue
+		}
+		pinned, done, ok := process.PinExecution()
+		if !ok {
+			release()
+			return nil, nil, false
+		}
+		if view == s {
+			copy := *s
+			copy.executors = maps.Clone(s.executors)
+			view = &copy
+		}
+		releases = append(releases, done)
+		view.executors[platform] = pinned
+	}
+	return view, release, true
 }
 
 type BaseCost struct {

@@ -35,6 +35,14 @@ type generationFixture struct {
 	host    sdk.Host
 }
 
+func (g *generationFixture) Describe(ctx context.Context) (execution.Description, error) {
+	d, err := g.pluginRuntimeGateway.Describe(ctx)
+	if g.version == "incompatible" {
+		d.ContractVersion++
+	}
+	return d, err
+}
+
 func (g *generationFixture) Info() sdk.PluginInfo {
 	return sdk.PluginInfo{ID: g.id, Name: g.id, Version: g.version, Type: sdk.PluginTypeGateway, Capabilities: []sdk.Capability{sdk.CapabilityForHostMethod(sdk.RuntimeStateMethod)}}
 }
@@ -89,7 +97,7 @@ func (g *generationFixture) Execute(ctx context.Context, req execution.Request, 
 	return execution.Result{Status: execution.Completed, Evidence: execution.Executed}, emit(":end\n")
 }
 
-func generationCall(ctx context.Context, inst *PluginInstance, w http.ResponseWriter, gate string) error {
+func generationCall(ctx context.Context, inst execution.Executor, w http.ResponseWriter, gate string) error {
 	deadline, _ := ctx.Deadline()
 	result, err := inst.Execute(ctx, execution.Request{
 		Interface: protocol.Interface{Protocol: "chat", Operation: "generate", Transport: "http"},
@@ -154,6 +162,14 @@ func assertGenerationReply(t *testing.T, inst *PluginInstance, version string) {
 func TestGenerationProcessCutoverAndFailureRecovery(t *testing.T) {
 	m, binary := generationTestManager(t)
 	old := m.GetInstance("generation-test")
+	t.Setenv("AIRGATE_GENERATION_TEST_VERSION", "incompatible")
+	if err := m.InstallFromBinary(t.Context(), old.Name, binary); err == nil || !strings.Contains(err.Error(), "handshake") {
+		t.Fatalf("expected contract rejection: %v", err)
+	}
+	if active, err := m.loadArtifact(old.Name); err != nil || active.Generation != old.Generation || m.GetInstance(old.Name) != old {
+		t.Fatal("failed handshake changed the active generation", err)
+	}
+	assertGenerationReply(t, old, "v1")
 	gate := filepath.Join(t.TempDir(), "release")
 	w := &generationWriter{ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{})}
 	done := make(chan error, 1)
@@ -167,17 +183,26 @@ func TestGenerationProcessCutoverAndFailureRecovery(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("old stream did not start")
 	}
+	pinned, release, ok := old.PinExecution()
+	if !ok {
+		t.Fatal("could not pin an admitted request")
+	}
 	t.Setenv("AIRGATE_GENERATION_TEST_VERSION", "v2")
 	if err := m.InstallFromBinary(ctx, "generation-test", binary); err != nil {
 		t.Fatal(err)
 	}
 	current := m.GetInstance("generation-test")
-	if current == old || current.Version != "v2" || old.activeRequestCount() != 1 {
+	if current == old || current.Version != "v2" || old.activeRequestCount() != 2 {
 		t.Fatal("generation did not switch with live old stream")
 	}
 	if err := generationCall(ctx, old, httptest.NewRecorder(), ""); err == nil {
 		t.Fatal("draining generation accepted a new attempt")
 	}
+	retry := httptest.NewRecorder()
+	if err := generationCall(ctx, pinned, retry, ""); err != nil || retry.Body.String() != "v1:start\nv1:end\n" {
+		t.Fatal("admitted request lost its generation during retry", err, retry.Body.String())
+	}
+	release()
 	assertGenerationReply(t, current, "v2")
 	if _, _, _, err := old.Gateway.HandleHTTPRequest(ctx, http.MethodPut, "state", "", nil, []byte("late old response")); err != nil {
 		t.Fatal(err)

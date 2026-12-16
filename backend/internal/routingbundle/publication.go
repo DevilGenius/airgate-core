@@ -2,9 +2,11 @@ package routingbundle
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -19,13 +21,15 @@ type PublicationStore interface {
 	Artifact(context.Context, int64) (StoredArtifact, error)
 }
 
+type DiscoverFunc func(context.Context, Catalog) (Validation, map[string]execution.Executor, error)
+
 type Publisher struct {
 	ExecutionChanges   <-chan struct{}
 	CatalogChanges     <-chan struct{}
 	RefreshCredentials func(context.Context) error
 	Store              PublicationStore
 	Validation         Validation
-	Discover           func(context.Context, Catalog) (Validation, map[string]execution.Executor, error)
+	Discover           DiscoverFunc
 	Runtime            *Runtime
 }
 
@@ -64,26 +68,19 @@ type PublishResult struct {
 	EventID  int64 `json:"event_id"`
 }
 
-// Reconcile is used at startup and after notifications; polling repairs lost
-// outbox notifications. Failure blocks NEW data-plane requests but does not
-// terminate management services or invalidate an already captured snapshot.
+// A failed control-plane read leaves the last complete root installed.
 func (p *Publisher) Reconcile(ctx context.Context) error {
 	return p.reconcile(ctx, true)
 }
 
-func (p *Publisher) reconcile(ctx context.Context, full bool) (err error) {
+func (p *Publisher) reconcile(ctx context.Context, full bool) error {
 	p.Runtime.writer.Lock()
 	defer p.Runtime.writer.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil && ctx.Err() == nil {
-			p.Runtime.Block(err.Error())
-		}
-	}()
 	if p.RefreshCredentials != nil {
-		if err = p.RefreshCredentials(ctx); err != nil {
+		if err := p.RefreshCredentials(ctx); err != nil {
 			return err
 		}
 	}
@@ -99,6 +96,7 @@ func (p *Publisher) reconcile(ctx context.Context, full bool) (err error) {
 	}
 	previous := p.Runtime.root.Load()
 	checks := make(map[int64]string, len(versions))
+	retain := make(map[int64]bool)
 	load := func(version int64, active bool) {
 		if _, seen := checks[version]; seen {
 			return
@@ -116,6 +114,7 @@ func (p *Publisher) reconcile(ctx context.Context, full bool) (err error) {
 		}
 		snapshot, loadErr := p.loadSnapshot(ctx, version)
 		if loadErr != nil {
+			retain[version] = errors.Is(loadErr, errRuntimeRefresh)
 			checks[version] = loadErr.Error()
 			if ctx.Err() == nil && (!checked || prior != checks[version]) {
 				slog.WarnContext(ctx, "routing_validation_failed", "version_id", version, "error", loadErr)
@@ -162,31 +161,107 @@ func (p *Publisher) reconcile(ctx context.Context, full bool) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return p.Runtime.replace(snapshots, live, checks)
+	next, err := buildRoot(snapshots, live, checks)
+	if err != nil {
+		return err
+	}
+	for _, binding := range live {
+		if retain[binding.version()] {
+			next.retain(previous, binding)
+		}
+	}
+	p.Runtime.root.Store(next)
+	return nil
 }
+
+var errRuntimeRefresh = errors.New("routing refresh failed")
+
+func publicationReadError(err error) error {
+	var invalid *DraftError
+	if errors.Is(err, sql.ErrNoRows) || errors.As(err, &invalid) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errRuntimeRefresh, err)
+}
+
 func (p *Publisher) loadSnapshot(ctx context.Context, id int64) (*Snapshot, error) {
 	c, err := p.Store.LoadPublished(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, publicationReadError(err)
 	}
 	if c.ID != id {
 		return nil, errors.New("published version identity mismatch")
 	}
 	stored, err := p.Store.Artifact(ctx, id)
 	if err != nil {
+		return nil, publicationReadError(err)
+	}
+	if err := verifyPublication(c, stored); err != nil {
 		return nil, err
 	}
 	v, executors, err := p.discover(ctx, c)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errRuntimeRefresh, err)
 	}
-	snapshot, err := Verify(c, stored, v)
+	snapshot, err := compileRuntime(c, stored.SourceDigest, v)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errRuntimeRefresh, err)
 	}
 	snapshot.executors = executors
 	return snapshot, nil
 }
+
+// ActivateGateway serializes the candidate probe and cutover with publications
+// and refreshes. The manager calls install under its lock after all fallible
+// activation steps succeed and before the previous instance begins draining.
+func (p *Publisher) ActivateGateway(ctx context.Context, discover DiscoverFunc, activate func(install func()) error) error {
+	p.Runtime.writer.Lock()
+	defer p.Runtime.writer.Unlock()
+	current := p.Runtime.root.Load()
+	if current == nil || current.blocked != "" {
+		return activate(func() {})
+	}
+	// A gateway may contribute price meters even to catalogs without a
+	// route on its platform. Probe every serving version once, including
+	// retained versions, then check currently valid idle publications.
+	probe := Publisher{Store: p.Store, Discover: discover}
+	next := &runtimeRoot{groups: maps.Clone(current.groups), checks: current.checks}
+	compiled := make(map[int64]*Snapshot)
+	for id, group := range current.groups {
+		if group.snapshot == nil {
+			continue
+		}
+		version := group.snapshot.ID()
+		snapshot := compiled[version]
+		if snapshot == nil {
+			var err error
+			snapshot, err = probe.loadSnapshot(ctx, version)
+			if err != nil {
+				return fmt.Errorf("gateway candidate failed serving version %d: %w", version, err)
+			}
+			compiled[version] = snapshot
+		}
+		group.install(snapshot)
+		next.groups[id] = group
+	}
+	versions, err := p.Store.PublishedVersions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, version := range versions {
+		if reason, ok := current.checks[version]; !ok || reason != "" || compiled[version] != nil {
+			continue
+		}
+		if _, err := probe.loadSnapshot(ctx, version); err != nil {
+			return fmt.Errorf("gateway candidate failed published version %d: %w", version, err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return activate(func() { p.Runtime.root.Store(next) })
+}
+
 func (p *Publisher) Watch(ctx context.Context, interval time.Duration, onError func(error)) {
 	if interval < time.Second {
 		interval = time.Second

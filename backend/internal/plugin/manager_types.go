@@ -160,6 +160,7 @@ type Manager struct {
 	devPaths       map[string]string
 
 	routingRuntime    *routingbundle.Runtime
+	routingPublisher  *routingbundle.Publisher
 	routeCache        map[string][]sdk.RouteDefinition
 	credCache         map[string][]sdk.CredentialField
 	accountTypeCache  map[string][]sdk.AccountType

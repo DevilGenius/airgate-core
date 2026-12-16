@@ -51,8 +51,10 @@ func (m *Manager) GetAccountTypes(platform string) []sdk.AccountType {
 	return cloneAccountTypes(m.accountTypeCache[platform])
 }
 
-// SetRoutingRuntime runs during server construction, before loading plugins.
-func (m *Manager) SetRoutingRuntime(runtime *routingbundle.Runtime) { m.routingRuntime = runtime }
+// SetRoutingPublisher runs during server construction, before loading plugins.
+func (m *Manager) SetRoutingPublisher(p *routingbundle.Publisher) {
+	m.routingPublisher, m.routingRuntime = p, p.Runtime
+}
 
 // GetModels is used by the account administration service for probe choices.
 // Public request catalogs must use the authorized group view instead.

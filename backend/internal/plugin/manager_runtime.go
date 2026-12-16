@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
 	pb "github.com/DevilGenius/airgate-sdk/protocol/proto"
 	sdkgrpc "github.com/DevilGenius/airgate-sdk/runtimego/grpc"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
@@ -27,6 +28,7 @@ import (
 	settingent "github.com/DevilGenius/airgate-core/ent/setting"
 	"github.com/DevilGenius/airgate-core/internal/dispatchresolver"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 )
 
 // pluginGRPCMaxMessageBytes 是与插件之间 gRPC 单条消息的最大字节数（收/发同值）。
@@ -427,7 +429,26 @@ func (m *Manager) preparePlugin(ctx context.Context, op *pluginUpdate, requested
 	}
 	return p, nil
 }
+
 func (m *Manager) publishPlugin(ctx context.Context, op *pluginUpdate, p *preparedPlugin) error {
+	inst := p.instance
+	if inst.Gateway != nil {
+		if _, err := inst.Describe(ctx); err != nil {
+			return fmt.Errorf("platform %s candidate handshake: %w", inst.Platform, err)
+		}
+		if op.previous != nil && m.routingPublisher != nil {
+			discover := func(ctx context.Context, catalog routingbundle.Catalog) (routingbundle.Validation, map[string]execution.Executor, error) {
+				return m.discoverExecution(ctx, catalog, inst)
+			}
+			return m.routingPublisher.ActivateGateway(ctx, discover, func(install func()) error {
+				return m.activatePlugin(ctx, op, p, install)
+			})
+		}
+	}
+	return m.activatePlugin(ctx, op, p, nil)
+}
+
+func (m *Manager) activatePlugin(ctx context.Context, op *pluginUpdate, p *preparedPlugin, install func()) error {
 	inst, old := p.instance, op.previous
 	var prior *pluginArtifact
 	if old != nil {
@@ -458,7 +479,7 @@ func (m *Manager) publishPlugin(ctx context.Context, op *pluginUpdate, p *prepar
 		return err
 	}
 	m.mu.Lock()
-	if m.closing || ctx.Err() != nil || !p.detachPreparation() {
+	if m.closing || m.instances[inst.Name] != old || ctx.Err() != nil || !p.detachPreparation() {
 		m.mu.Unlock()
 		if prior != nil {
 			_ = m.writeActiveArtifact(inst.Name, prior)
@@ -487,6 +508,9 @@ func (m *Manager) publishPlugin(ctx context.Context, op *pluginUpdate, p *prepar
 		delete(m.devPaths, inst.Name)
 	}
 	var idle <-chan struct{}
+	if install != nil {
+		install()
+	}
 	if old != nil {
 		idle = old.beginDrain()
 		if m.retiring == nil {

@@ -13,7 +13,7 @@ import (
 var _ execution.Executor = (*PluginInstance)(nil)
 
 // ExecutionChanges is a coalescing wakeup for the routing reconciler. Never
-// run discovery under the manager lock or block plugin publication on it.
+// run discovery under the manager lock.
 func (m *Manager) ExecutionChanges() <-chan struct{} { return m.executionChanges }
 
 func (m *Manager) notifyExecutionChange() {
@@ -49,10 +49,14 @@ func (m *Manager) ExecutionPlatforms() []string {
 // it describes. Callers must retain them together; platform lookup at each
 // attempt would bypass capability checks after a plugin reload.
 func (m *Manager) DiscoverExecution(ctx context.Context, catalog routingbundle.Catalog) (*routingbundle.Discovery, map[string]execution.Executor, error) {
+	return m.discoverExecution(ctx, catalog, nil)
+}
+
+func (m *Manager) discoverExecution(ctx context.Context, catalog routingbundle.Catalog, candidate *PluginInstance) (*routingbundle.Discovery, map[string]execution.Executor, error) {
 	platforms := catalog.ExecutionPlatforms()
 	// Capture the active executors first. A price-only model may reference a
 	// meter supplied by another loaded plugin with no target in this bundle.
-	candidates, err := m.executionCandidates(platforms)
+	candidates, err := m.executionCandidates(platforms, candidate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -70,7 +74,7 @@ func (m *Manager) DiscoverExecution(ctx context.Context, catalog routingbundle.C
 			additional = append(additional, platform)
 		}
 	}
-	sources, err := m.executionCandidates(additional)
+	sources, err := m.executionCandidates(additional, candidate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,7 +86,7 @@ func (m *Manager) DiscoverExecution(ctx context.Context, catalog routingbundle.C
 	return discovery, executors, err
 }
 
-func (m *Manager) executionCandidates(platforms []string) (map[string]execution.Executor, error) {
+func (m *Manager) executionCandidates(platforms []string, candidate *PluginInstance) (map[string]execution.Executor, error) {
 	instances := make(map[string]execution.Executor, len(platforms))
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -98,6 +102,9 @@ func (m *Manager) executionCandidates(platforms []string) (map[string]execution.
 		}
 		if found == nil {
 			return nil, fmt.Errorf("executor unavailable for platform %s", platform)
+		}
+		if candidate != nil && candidate.Name == found.Name {
+			found = candidate
 		}
 		instances[platform] = found
 	}
@@ -154,19 +161,40 @@ func (inst *PluginInstance) Describe(ctx context.Context) (execution.Description
 	return result, err
 }
 
+func (inst *PluginInstance) ExecutionAvailable() bool {
+	inst.lifecycleMu.Lock()
+	defer inst.lifecycleMu.Unlock()
+	return !inst.draining && inst.Gateway != nil && (inst.Client == nil || !inst.Client.Exited())
+}
+
+// A request can spend time in admission or between attempts. Hold its process
+// through that entire interval, even if a reload starts draining it.
+type pinnedExecutor struct{ *PluginInstance }
+
+func (inst *PluginInstance) PinExecution() (execution.Executor, func(), bool) {
+	if !inst.acquireRequest() {
+		return nil, nil, false
+	}
+	return pinnedExecutor{inst}, inst.releaseRequest, true
+}
+
 func (inst *PluginInstance) Execute(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
-	notSent := execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Transient}}
 	// Never acquire a replacement process for an already authorized attempt.
 	// The resolver selected this generation and its verified capabilities.
 	if !inst.acquireRequest() {
-		notSent.Failure.Message = errPluginInstanceDraining.Error()
-		return notSent, nil
+		return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{
+			Class: execution.Transient, Message: errPluginInstanceDraining.Error(),
+		}}, nil
 	}
 	defer inst.releaseRequest()
+	return pinnedExecutor{inst}.Execute(ctx, req, sink)
+}
+
+func (inst pinnedExecutor) Execute(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
 	if inst.Gateway == nil || inst.Gateway.ExecutionClient == nil || req.Account.Platform != inst.Platform {
-		notSent.Failure.Class = execution.InvalidRequest
-		notSent.Failure.Message = "executor platform mismatch or unavailable"
-		return notSent, nil
+		return execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{
+			Class: execution.InvalidRequest, Message: "executor platform mismatch or unavailable",
+		}}, nil
 	}
 	return inst.Gateway.Execute(ctx, req, sink)
 }

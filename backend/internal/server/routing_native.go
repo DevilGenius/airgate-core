@@ -224,6 +224,22 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 			o.event.Message = boundedLabel(message, 500)
 		}
 	}()
+	// Pin once per HTTP/Host request or WS turn, never for an idle socket.
+	pinned, releaseExecutors, ok := snapshot.PinExecutors()
+	if !ok && s.routingRuntime != nil {
+		// The request body may have arrived while its gateway was replaced.
+		fresh, err := s.routingRuntime.CaptureGroup(int64(info.GroupID), 0)
+		if err == nil && fresh.ID() == snapshot.ID() {
+			if current, exists := fresh.NativeHTTP(call.path); exists && current == iface {
+				pinned, releaseExecutors, ok = fresh.PinExecutors()
+			}
+		}
+	}
+	if !ok {
+		return http.StatusServiceUnavailable, "routing generation unavailable"
+	}
+	defer releaseExecutors()
+	snapshot = pinned
 	o.event.BundleID = snapshot.ID()
 	o.event.Operation = string(iface.Operation)
 	if len(body) > protocol.MaxPayloadBytes {

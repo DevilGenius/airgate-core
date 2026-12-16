@@ -110,15 +110,15 @@ type StoredArtifact struct {
 // input. Verify its checksum and link to the frozen source before discovery.
 // Only the current compiler and current plugin descriptions build live plans.
 func verifyPublication(c Catalog, stored StoredArtifact) error {
-	if stored.Compiler != CompilerVersion {
-		return fmt.Errorf("unsupported compiler %q", stored.Compiler)
+	if stored.Compiler == "" {
+		return fmt.Errorf("missing publication compiler")
 	}
 	var requirements Requirements
 	if err := decodeStrict(stored.Requirements, &requirements); err != nil {
 		return err
 	}
-	if requirements.ExecutionContract != execution.ContractVersion {
-		return fmt.Errorf("published bundle %d requires execution contract v%d, Core uses v%d; republish the configuration", c.ID, requirements.ExecutionContract, execution.ContractVersion)
+	if requirements.ExecutionContract <= 0 {
+		return fmt.Errorf("invalid publication execution contract")
 	}
 	actualDigest, _, err := digest(stored.Artifact)
 	if err != nil || actualDigest != stored.ArtifactDigest {
