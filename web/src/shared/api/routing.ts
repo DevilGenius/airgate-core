@@ -150,7 +150,7 @@ export interface RoutingDraftSummary {
 
 const base = '/api/v1/admin/routing';
 export const routingApi = {
-  pools: () => get<{ items: PoolScope[] }>(`${base}/pools`),
+  pools: (groupID?: number) => get<{ items: PoolScope[] }>(`${base}/pools${groupID === undefined ? '' : `?group_id=${groupID}`}`),
   groupMembers: (groupID: number) => get<{ items: GroupMember[] }>(`${base}/groups/${groupID}/members`),
   applyMemberPriorities: (groupID: number, accountIDs: number[], operation: MemberPriorityOperation & { pool?: string }) =>
     post<{ snapshot_loaded: boolean }>(`${base}/groups/${groupID}/members/priority`, { account_ids: accountIDs, ...operation }),

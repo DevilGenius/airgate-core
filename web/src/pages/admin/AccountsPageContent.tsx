@@ -27,8 +27,9 @@ import { AccountStatsModal } from './AccountStatsModal';
 import { usePlatforms } from '../../shared/hooks/usePlatforms';
 import { useCrudMutation } from '../../shared/hooks/useCrudMutation';
 import { useDebouncedValue } from '../../shared/hooks/useDebouncedValue';
+import { AccountGroupFilter } from './accounts/AccountGroupFilter';
 import { useAccountFilters } from './accounts/useAccountFilters';
-import { accountFiltersToQuery, accountPlanFilterId, parseAccountPlanFilterIds } from './accounts/accountFilters';
+import { accountFiltersToQuery, accountPlanFilterId, parseAccountPlanFilterIds, type AccountFilters } from './accounts/accountFilters';
 import { usePagination } from '../../shared/hooks/usePagination';
 import { usePersistentAutoRefresh } from '../../shared/hooks/usePersistentAutoRefresh';
 import { queryKeys } from '../../shared/queryKeys';
@@ -42,7 +43,7 @@ import refreshControlStyles from '../../shared/components/RefreshControl.module.
 import { ToolbarMenu, ToolbarMenuItem } from '../../shared/components/ToolbarMenu';
 import { SimpleMultiSelect } from '../../shared/components/SimpleMultiSelect';
 import { AccountFilterIcons } from './accounts/AccountFilterIcons';
-import { SimpleSelect, type SimpleSelectOption } from '../../shared/components/SimpleSelect';
+import type { SimpleSelectOption } from '../../shared/components/SimpleSelect';
 import { MonitorMultiFilterSelect as MultiFilterSelect } from './monitor/MonitorFilterSelect';
 import { TablePage } from '../../shared/components/TablePage';
 import { STORAGE_KEYS } from '../../shared/storageKeys';
@@ -233,12 +234,6 @@ export default function AccountsPageContent() {
   const { keyword, platforms: selectedPlatformFilters, states: selectedStateFilters, accountTypes: selectedAuthFilters, prioritySort: prioritySortDir } = filters;
   const selectedPlanFilters = useMemo(() => filters.plans.map(accountPlanFilterId), [filters.plans]);
   const groupID = typeof filters.group === 'number' ? filters.group : null;
-  const { data: poolScopes } = useQuery({
-    queryKey: queryKeys.accountPools(),
-    queryFn: routingApi.pools,
-    enabled: filters.group !== 'ungrouped',
-    meta: { globalLoading: false },
-  });
   const refreshPoolOptions = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.accountPools() });
   }, [queryClient]);
@@ -1299,26 +1294,43 @@ export default function AccountsPageContent() {
     ...oauthPlanOptions.map((option) => [option.id, option.label] as const),
   ]), [oauthPlanOptions]);
   const selectedPlanLabel = joinAccountFilterLabels(selectedPlanFilters, typeLabelByKey, t('accounts.plan_filter', '账号计划'));
-  const poolOptions = useMemo(() => {
-    const pools = new Set(poolScopes?.items.map((item) => item.pool));
-    for (const pool of filters.pools) pools.add(pool);
-    return [...pools].sort().map((id) => ({ id, label: id }));
-  }, [poolScopes, filters.pools]);
   const updatePlatformFilters = useCallback((platforms: string[]) => {
     updateFilters({ platforms });
     setPage(1);
   }, [setPage, updateFilters]);
-  const updateGroupFilter = useCallback((key: string) => {
-    updateFilters({ group: key === 'all' ? null : key === 'ungrouped' ? key : Number(key), prioritySort: '' });
-    setPage(1);
-  }, [setPage, updateFilters]);
+  const selectedGroupID = typeof filters.group === 'number' ? filters.group : undefined;
+  const { data: groupPoolsData, isLoading: groupPoolsLoading, isError: groupPoolsError } = useQuery({
+    queryKey: [...queryKeys.accountPools(), selectedGroupID],
+    queryFn: () => routingApi.pools(selectedGroupID),
+    enabled: selectedGroupID !== undefined,
+    meta: { globalLoading: false },
+  });
+  const poolOptions = useMemo(() => {
+    if (selectedGroupID === undefined) return [];
+    return [...new Set((groupPoolsData?.items ?? []).map((item) => item.pool))]
+      .sort()
+      .map((pool) => ({ id: pool, label: pool }));
+  }, [groupPoolsData?.items, selectedGroupID]);
   const combinedFilterGroups = useMemo(() => [
-    ...(filters.group === 'ungrouped' ? [] : [
-      { id: 'pool', label: t('accounts.group_pool'), options: poolOptions, selectedValues: filters.pools },
-    ]),
     { id: 'state', label: t('common.status'), options: STATE_OPTIONS, selectedValues: selectedStateFilters },
+    ...(selectedGroupID !== undefined
+      ? [{
+          id: 'pool',
+          label: t('accounts.group_pool'),
+          options: poolOptions,
+          selectedValues: filters.pools,
+          emptyLabel: groupPoolsLoading
+            ? t('common.loading')
+            : groupPoolsError
+              ? t('accounts.pool_load_failed')
+              : t('common.no_data'),
+        }]
+      : []),
     { id: 'proxy', label: t('accounts.proxy'), options: proxyOptions, selectedValues: selectedProxyFilters },
-  ], [filters.group, filters.pools, poolOptions, proxyOptions, selectedProxyFilters, selectedStateFilters, STATE_OPTIONS, t]);
+  ], [
+    filters.pools, groupPoolsError, groupPoolsLoading, poolOptions,
+    proxyOptions, selectedGroupID, selectedProxyFilters, selectedStateFilters, STATE_OPTIONS, t,
+  ]);
   const clearCombinedFilters = useCallback(() => {
     updateFilters({ pools: [], states: [], proxyIds: [] });
     setPage(1);
@@ -1330,6 +1342,10 @@ export default function AccountsPageContent() {
       if (key === 'state') return { states: toggle(current.states, value) };
       return { proxyIds: toggle(current.proxyIds, Number(value)) };
     });
+    setPage(1);
+  }, [setPage, updateFilters]);
+  const handleGroupChange = useCallback((group: AccountFilters['group']) => {
+    updateFilters({ group });
     setPage(1);
   }, [setPage, updateFilters]);
   const updatePlanFilters = useCallback((keys: string[]) => {
@@ -1377,8 +1393,12 @@ export default function AccountsPageContent() {
       </div>
 
       <div className="ag-toolbar-control">
-        <SimpleSelect fullWidth ariaLabel={t('accounts.group')} items={groupOptions}
-          selectedKey={String(filters.group ?? 'all')} onSelectionChange={updateGroupFilter} />
+        <AccountGroupFilter
+          options={groupOptions}
+          group={filters.group}
+          onChange={handleGroupChange}
+          onOpenChange={(isOpen) => handleToolbarMenuOpenChange('group', isOpen)}
+        />
       </div>
       <MultiFilterSelect
         allLabel={t('accounts.combined_filters')}
@@ -1390,7 +1410,7 @@ export default function AccountsPageContent() {
         onClear={clearCombinedFilters}
         onToggle={toggleCombinedFilter}
       />
-      <div className="ag-toolbar-control">
+      <div className="ag-toolbar-control ag-account-plan-filter">
         <SimpleMultiSelect
           allLabel={t('accounts.plan_filter', '账号计划')}
           ariaLabel={t('accounts.plan_filter', '账号计划')}
@@ -1413,7 +1433,7 @@ export default function AccountsPageContent() {
       />
     </div>
   ), [
-    clearCombinedFilters, combinedFilterGroups, filters.group, groupOptions, updateGroupFilter, handleToolbarMenuOpenChange, keyword,
+    clearCombinedFilters, combinedFilterGroups, filters.group, groupOptions, handleGroupChange, handleToolbarMenuOpenChange, keyword,
     platformIconOptions, selectedAuthFilters, selectedPlanFilters, selectedPlanLabel,
     selectedPlatformFilters, setKeyword, setPage, t, toggleCombinedFilter,
     typeFilterItems, updateAuthFilters, updatePlanFilters, updatePlatformFilters,

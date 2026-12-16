@@ -26,9 +26,11 @@ it('applies plans only when OAuth is enabled and preserves explicit empty select
 });
 
 it('combines multiple exact pool names with state and proxy filters and clears them for ungrouped accounts', () => {
-  const filters = normalizeAccountFilters({ pools: ['main', 'api-1', 'main', '*', 'a,b', 'UPPER'], states: ['active'], proxyIds: [9, 2] });
+  const filters = normalizeAccountFilters({ group: 7, pools: ['main', 'api-1', 'main', '*', 'a,b', 'UPPER'], states: ['active'], proxyIds: [9, 2] });
   expect(accountFiltersToQuery(filters)).toMatchObject({ pool: 'api-1,main', state: 'active', proxy_id: '2,9' });
-  expect(accountFiltersToQuery({ ...filters, group: 7 })).toMatchObject({ group_id: 7, pool: 'api-1,main' });
+  expect(accountFiltersToQuery(filters).group_id).toBe(7);
+  expect(normalizeAccountFilters({ ...filters, group: null }).pools).toEqual([]);
+  expect(accountFiltersToQuery({ ...filters, group: null }).pool).toBeUndefined();
   expect(normalizeAccountFilters({ ...filters, group: 'ungrouped' }).pools).toEqual([]);
 });
 

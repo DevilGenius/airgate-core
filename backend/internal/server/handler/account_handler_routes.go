@@ -61,8 +61,8 @@ func accountListFilter(c *gin.Context) (appaccount.ListFilter, bool) {
 	for _, raw := range c.QueryArray("pool") {
 		for _, part := range strings.Split(raw, ",") {
 			pool := strings.TrimSpace(part)
-			if !routingbundle.ValidPool(pool) || ungrouped {
-				response.BadRequest(c, "invalid pool filter or incompatible ungrouped selection")
+			if groupID <= 0 || !routingbundle.ValidPool(pool) {
+				response.BadRequest(c, "pool filters require one group_id and valid pool names")
 				return appaccount.ListFilter{}, false
 			}
 			filter.Pools = append(filter.Pools, pool)

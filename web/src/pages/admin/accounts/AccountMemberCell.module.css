@@ -68,6 +68,15 @@ td > .cell > .content {
 }
 
 .input::-webkit-inner-spin-button, .input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.input:focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--ag-focus-ring);
+}
 .input[aria-invalid='true'] { border-color: var(--danger); }
 
 .trigger:hover { background: var(--ag-glass-border); }
+.trigger:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -2px;
+}

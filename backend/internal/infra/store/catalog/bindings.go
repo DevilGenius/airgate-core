@@ -37,8 +37,14 @@ type PoolScope struct {
 
 // PoolScopes is advisory editor data. It grants no access and is not a
 // publication dependency. Do not send the credential inventory to the editor.
-func (r *Repository) PoolScopes(ctx context.Context) ([]PoolScope, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT m.pool_key,a.platform,a.type FROM public.account_groups m JOIN public.accounts a ON a.id=m.account_id WHERE a.deleted_at IS NULL ORDER BY 1,2,3`)
+func (r *Repository) PoolScopes(ctx context.Context, groupID int64) ([]PoolScope, error) {
+	query := `SELECT DISTINCT m.pool_key,a.platform,a.type FROM public.account_groups m JOIN public.accounts a ON a.id=m.account_id WHERE a.deleted_at IS NULL`
+	var args []any
+	if groupID != 0 {
+		query += " AND m.group_id = $1"
+		args = append(args, groupID)
+	}
+	rows, err := r.db.QueryContext(ctx, query+" ORDER BY 1,2,3", args...)
 	if err != nil {
 		return nil, err
 	}

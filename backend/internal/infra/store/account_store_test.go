@@ -794,8 +794,6 @@ func TestAccountStoreListSortsGroupPriorityBeforePagination(t *testing.T) {
 		{selected, []string{"backup"}, 0},
 		{selected, []string{"default", "backup"}, 3},
 		{other, []string{"backup"}, 2},
-		{0, []string{"backup"}, 2},
-		{0, []string{"default", "backup"}, 4},
 	} {
 		filter := account.ListFilter{GroupID: test.group, Pools: test.pools, Page: 1, PageSize: 1}
 		items, total, err := store.List(ctx, filter)

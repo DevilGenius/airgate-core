@@ -26,7 +26,13 @@ export function useAccountFilters() {
   const [filters, setFilters] = useState(readAccountFilters);
   const current = useRef(filters);
   const updateFilters = useCallback((update: Update) => {
-    const next = normalizeAccountFilters({ ...current.current, ...(typeof update === 'function' ? update(current.current) : update) });
+    const patch = typeof update === 'function' ? update(current.current) : update;
+    const changedGroup = patch.group !== undefined && patch.group !== current.current.group;
+    const next = normalizeAccountFilters({
+      ...current.current,
+      ...(changedGroup ? { pools: [], prioritySort: '' } : {}),
+      ...patch,
+    });
     if (JSON.stringify(next) === JSON.stringify(current.current)) return;
     current.current = next;
     setFilters(next);

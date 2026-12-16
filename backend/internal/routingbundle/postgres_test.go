@@ -260,7 +260,10 @@ func TestPostgresPublicationAndGroupPriority(t *testing.T) {
 	if routegraph.Group(2).CredentialAccount(10, "openai", "apikey", pool, "m") != nil {
 		t.Fatal("pool leaked across groups")
 	}
-	if items, err := repo.PoolScopes(ctx); err != nil || len(items) != 2 || items[0].Pool != pool {
+	if items, err := repo.PoolScopes(ctx, 0); err != nil || len(items) != 2 || items[0].Pool != pool {
+		t.Fatal(items, err)
+	}
+	if items, err := repo.PoolScopes(ctx, 2); err != nil || len(items) != 1 || items[0].Pool != "default" {
 		t.Fatal(items, err)
 	}
 	if err = pub.Reconcile(ctx); err != nil {

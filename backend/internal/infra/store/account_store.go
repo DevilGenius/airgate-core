@@ -79,9 +79,6 @@ func applyAccountListFilters(query *ent.AccountQuery, filter appaccount.ListFilt
 	if filter.Ungrouped {
 		query = query.Where(entaccount.Not(entaccount.HasGroups()))
 	}
-	if filter.GroupID <= 0 && len(filter.Pools) > 0 {
-		query = query.Where(accountInPools(filter))
-	}
 	if len(filter.ProxyIDs) > 0 {
 		query = query.Where(entaccount.HasProxyWith(entproxy.IDIn(filter.ProxyIDs...)))
 	}
@@ -114,14 +111,12 @@ func poolPredicate(m *sql.SelectTable, pools []string) *sql.Predicate {
 	return sql.In(m.C("pool_key"), values...)
 }
 
-// A semi-join keeps the list and count unique across matching groups.
+// Count only memberships in the same group as the page query.
 func accountInPools(filter appaccount.ListFilter) predicate.Account {
 	return func(s *sql.Selector) {
 		m := sql.Table(entaccount.GroupsTable)
 		members := sql.Select(m.C("account_id")).From(m).Where(poolPredicate(m, filter.Pools))
-		if filter.GroupID > 0 {
-			members.Where(sql.EQ(m.C("group_id"), filter.GroupID))
-		}
+		members.Where(sql.EQ(m.C("group_id"), filter.GroupID))
 		s.Where(sql.In(s.C(entaccount.FieldID), members))
 	}
 }
@@ -255,6 +250,9 @@ func nonEmptyStrings(values []string) []string {
 
 // List 查询账号列表。
 func (s *AccountStore) List(ctx context.Context, filter appaccount.ListFilter) ([]appaccount.Account, int64, error) {
+	if filter.GroupID <= 0 && len(filter.Pools) > 0 {
+		return nil, 0, errors.New("pool filter requires a group")
+	}
 	query := applyAccountListFilters(accountscope.Query(s.db), filter)
 
 	// Count does not run the page's membership join. Avoid a redundant
@@ -315,6 +313,9 @@ func mapAccountList(accounts []*ent.Account, groupID int) ([]appaccount.Account,
 
 // ListAll 查询符合筛选条件的全部账号（不分页，用于导出）。
 func (s *AccountStore) ListAll(ctx context.Context, filter appaccount.ListFilter) ([]appaccount.Account, error) {
+	if filter.GroupID <= 0 && len(filter.Pools) > 0 {
+		return nil, errors.New("pool filter requires a group")
+	}
 	query := applyAccountListFilters(accountscope.Query(s.db), filter)
 
 	accounts, err := applyAccountListOrder(query, filter).

@@ -5,6 +5,7 @@ import type { SelectOption } from './types';
 
 export type MonitorMultiFilterGroup = {
   defaultValue?: string;
+  emptyLabel?: string;
   id: string;
   label: string;
   options: SelectOption[];
@@ -66,6 +67,7 @@ export function MonitorMultiFilterSelect({
 }) {
   const selectedLabels = groups.flatMap((group) => {
     const selectedValues = new Set(group.selectedValues);
+    const optionById = new Map(group.options.map((option) => [option.id, option] as const));
     const selectedOptions = group.options.filter((option) => selectedValues.has(option.id));
     const selectedOption = selectedOptions[0];
     if (group.showInSummary === false) {
@@ -80,10 +82,10 @@ export function MonitorMultiFilterSelect({
     ) {
       return [];
     }
-    if (group.summaryLabel && selectedOptions.length > 0) {
+    if (group.summaryLabel && group.selectedValues.length > 0) {
       return [group.summaryLabel];
     }
-    return selectedOptions.map((option) => option.label);
+    return group.selectedValues.map((value) => optionById.get(value)?.label ?? value);
   });
   const selectionSummary = selectedLabels.length > 0 ? selectedLabels.join(', ') : allLabel;
   const triggerLabel = collapsePlaceholder
@@ -131,6 +133,11 @@ export function MonitorMultiFilterSelect({
                       {option.label}
                     </ToolbarMenuItem>
                   ))}
+                  {group.options.length === 0 && group.emptyLabel ? (
+                    <ToolbarMenuItem isDisabled onSelect={() => {}}>
+                      {group.emptyLabel}
+                    </ToolbarMenuItem>
+                  ) : null}
                 </div>
               );
             })}

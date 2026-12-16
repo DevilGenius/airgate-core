@@ -132,9 +132,11 @@ func TestImportAccountsAppliesConfiguredDSL(t *testing.T) {
 		if strings.Contains(body, `"group_pool":"plus"`) != (path == "/accounts") {
 			t.Fatalf("membership projection on %s: %s", path, body)
 		}
-		invalid := invokeHandlerForValidation(http.MethodGet, path+"?page=1&page_size=10&pool=bad*", "", nil, nil, handler)
-		if invalid.Code != http.StatusBadRequest {
-			t.Fatalf("%s accepted invalid pool", path)
+		for _, query := range []string{"pool=plus", "ungrouped=true&pool=plus", "group_id=1&group_id=2&pool=plus", "group_id=1&pool=bad*"} {
+			invalid := invokeHandlerForValidation(http.MethodGet, path+"?page=1&page_size=10&"+query, "", nil, nil, handler)
+			if invalid.Code != http.StatusBadRequest {
+				t.Fatalf("%s accepted invalid filter %s", path, query)
+			}
 		}
 	}
 }

@@ -4,6 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { STORAGE_KEYS } from '../../../shared/storageKeys';
 import { accountsApi } from '../../../shared/api/accounts';
+import { routingApi } from '../../../shared/api/routing';
+import { AccountGroupFilter } from './AccountGroupFilter';
+import { MonitorMultiFilterSelect as MultiFilterSelect } from '../monitor/MonitorFilterSelect';
 import { accountFiltersToQuery, normalizeAccountFilters } from './accountFilters';
 import { useAccountFilters } from './useAccountFilters';
 import { AccountFilterIcons } from './AccountFilterIcons';
@@ -14,6 +17,89 @@ vi.mock('../../../shared/api/client', () => ({ get: api.get, post: vi.fn(), put:
 const storageKey = STORAGE_KEYS.ui.adminAccountsFilters;
 beforeEach(() => { window.history.replaceState(null, '', '/admin/accounts'); api.get.mockClear(); });
 afterEach(() => { cleanup(); window.localStorage.clear(); window.history.replaceState(null, '', '/'); vi.restoreAllMocks(); });
+
+it('selects one group in AccountGroupFilter and multiple pools in MultiFilterSelect, clearing them on group changes', async () => {
+  const user = userEvent.setup();
+  const load = vi.spyOn(routingApi, 'pools').mockImplementation(async (groupID) => ({
+    items: (groupID === 1 ? ['alpha', 'beta', 'alpha'] : ['other']).map((pool) => ({ pool, platform: 'test', type: 'apikey' })),
+  }));
+  function Harness() {
+    const { filters, updateFilters } = useAccountFilters();
+    const groupID = typeof filters.group === 'number' ? filters.group : undefined;
+    const { data } = useQuery({
+      queryKey: ['account-pools', groupID],
+      queryFn: () => routingApi.pools(groupID),
+      enabled: groupID !== undefined,
+    });
+    const poolOptions = groupID !== undefined
+      ? [...new Set((data?.items ?? []).map((item) => item.pool))].sort().map((pool) => ({ id: pool, label: pool }))
+      : [];
+    return (
+      <>
+        <AccountGroupFilter
+          group={filters.group}
+          onChange={(group) => updateFilters({ group })}
+          options={[{ key: 'all', label: 'All' }, { key: '1', label: 'First' }, { key: '2', label: 'Second' }, { key: 'ungrouped', label: 'None' }]}
+        />
+        <MultiFilterSelect
+          allLabel="All Filters"
+          ariaLabel="Combined Filters"
+          label="Filters"
+          groups={[
+            ...(groupID !== undefined ? [{ id: 'pool', label: 'Pool', options: poolOptions, selectedValues: filters.pools }] : []),
+            { id: 'state', label: 'Status', options: [{ id: 'active', label: 'Active' }], selectedValues: filters.states },
+          ]}
+          onClear={() => updateFilters({ pools: [], states: [] })}
+          onToggle={(key, value) => updateFilters((cur) => {
+            const toggle = (items: string[], item: string) => items.includes(item) ? items.filter((v) => v !== item) : [...items, item];
+            return key === 'pool' ? { pools: toggle(cur.pools, value) } : { states: toggle(cur.states, value) };
+          })}
+        />
+      </>
+    );
+  }
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+
+  const openMenu = async (label: string) => {
+    await user.click(screen.getByRole('button', { name: label }));
+    for (const menu of screen.getAllByRole('menu', { hidden: true })) {
+      menu.parentElement?.removeAttribute('popover');
+    }
+  };
+
+  // Before choosing a concrete group, Pool section is hidden in Combined Filters.
+  await openMenu('Combined Filters');
+  expect(load).not.toHaveBeenCalled();
+  expect(screen.queryByRole('group', { name: 'Pool' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Combined Filters' }));
+
+  // Selecting group 1 closes group menu cleanly and enables Pool section in Combined Filters.
+  await openMenu('accounts.group');
+  await user.click(screen.getByRole('menuitemradio', { name: 'First' }));
+  await openMenu('Combined Filters');
+  await user.click(await screen.findByRole('menuitemcheckbox', { name: 'alpha' }));
+  await user.click(screen.getByRole('menuitemcheckbox', { name: 'beta' }));
+  const query = () => accountFiltersToQuery(JSON.parse(window.localStorage.getItem(storageKey)!));
+  expect(query()).toMatchObject({ group_id: 1, pool: 'alpha,beta' });
+  await user.click(screen.getByRole('button', { name: 'Combined Filters' }));
+
+  // Switching to group 2 clears group 1 pools and loads group 2 pools.
+  await openMenu('accounts.group');
+  await user.click(screen.getByRole('menuitemradio', { name: 'Second' }));
+  expect(query()).toMatchObject({ group_id: 2, pool: undefined });
+  await openMenu('Combined Filters');
+  expect(screen.queryByRole('menuitemcheckbox', { name: 'alpha' })).toBeNull();
+  await user.click(await screen.findByRole('menuitemcheckbox', { name: 'other' }));
+  expect(query().pool).toBe('other');
+  await user.click(screen.getByRole('button', { name: 'Combined Filters' }));
+
+  // Selecting ungrouped clears group and pool and hides Pool section.
+  await openMenu('accounts.group');
+  await user.click(screen.getByRole('menuitemradio', { name: 'None' }));
+  expect(query()).toMatchObject({ ungrouped: true, group_id: undefined, pool: undefined });
+  expect(load.mock.calls).toEqual([[1], [2]]);
+});
 
 it('persists all structured filter dimensions and restores them without a URL', () => {
   const expected = normalizeAccountFilters({ keyword: 'alice', platforms: ['kiro', 'openai'], accountTypes: ['apikey'],

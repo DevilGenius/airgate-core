@@ -46,7 +46,7 @@ export function normalizeAccountFilters(value: unknown): AccountFilters {
     accountTypes: accountTypes.length === 0 && types.has(NO_ACCOUNT_FILTER) ? [NO_ACCOUNT_FILTER] : accountTypes,
     plans: [...plans.values()].sort((a, b) => compareAccountFilterPlatforms(a.platform, b.platform) || a.key.localeCompare(b.key, 'en')),
     group,
-    pools: group === 'ungrouped' ? [] : strings(raw.pools).filter(validPool).sort(),
+    pools: typeof group === 'number' ? strings(raw.pools).filter(validPool).sort() : [],
     states: ACCOUNT_FILTER_STATES.filter((key) => states.has(key)),
     proxyIds: ids(raw.proxyIds),
     prioritySort: typeof group === 'number' && (raw.prioritySort === 'asc' || raw.prioritySort === 'desc') ? raw.prioritySort : '',
@@ -73,7 +73,7 @@ export function accountFiltersToQuery(filters: AccountFilters): AccountListFilte
     ? filters.plans.map(accountPlanFilterId) : [type]);
   return {
     platform: filters.platforms.join(',') || undefined,
-    pool: filters.pools.join(',') || undefined,
+    pool: typeof filters.group === 'number' ? filters.pools.join(',') || undefined : undefined,
     state: filters.states.join(',') || undefined,
     account_type: filters.accountTypes.length === 0 && filters.plans.length === 0 ? undefined : accountTypes.join(','),
     auth_type: undefined,

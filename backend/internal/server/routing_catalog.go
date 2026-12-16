@@ -99,7 +99,16 @@ func (s *Server) registerRoutingCatalogRoutes(admin *gin.RouterGroup) {
 		response.Success(c, gin.H{"generation_ingress_attached": s.routingRuntime != nil})
 	})
 	routes.GET("/pools", func(c *gin.Context) {
-		items, err := s.routingCatalog.PoolScopes(c.Request.Context())
+		var groupID int64
+		if ids := c.QueryArray("group_id"); len(ids) > 0 {
+			id, err := strconv.ParseInt(ids[0], 10, 64)
+			if len(ids) != 1 || err != nil || id <= 0 {
+				response.BadRequest(c, "select one positive group_id")
+				return
+			}
+			groupID = id
+		}
+		items, err := s.routingCatalog.PoolScopes(c.Request.Context(), groupID)
 		if err != nil {
 			routingCatalogError(c, err)
 			return

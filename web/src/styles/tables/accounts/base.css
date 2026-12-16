@@ -13,9 +13,15 @@
 }
 
 @media (min-width: 640px) {
-  .ag-page-toolbar-filter-row > .ag-account-combined-filters {
-    flex-basis: max(12rem, var(--ag-toolbar-control-width));
+  .ag-page-toolbar-filter-row > .ag-account-combined-filters,
+  .ag-page-toolbar-filter-row > .ag-account-plan-filter {
+    flex-basis: max(13.5rem, var(--ag-toolbar-control-width));
   }
+}
+
+.ag-account-combined-filters .ag-toolbar-menu-popover,
+.ag-account-plan-filter .ag-toolbar-menu-popover {
+  max-height: min(42rem, calc(100dvh - 9rem));
 }
 
 .ag-accounts-table-content {
