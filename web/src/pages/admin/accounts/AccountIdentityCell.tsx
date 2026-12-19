@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import type { PluginPlatformIconProps } from '@devilgenius/airgate-theme/plugin';
+import type { PluginPlatformIconProps } from '#sdk/plugin';
 import type { AccountResp } from '../../../shared/types';
 import { normalizeAccountPlan } from '../../../shared/utils/accountPlan';
 import { AccountTypeIcon } from './AccountTypeIcon';

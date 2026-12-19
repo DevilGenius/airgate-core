@@ -1,5 +1,5 @@
 import { Suspense, createElement, type ComponentType, type ReactNode } from 'react';
-import type { PluginFrontendModule } from '@devilgenius/airgate-theme/plugin';
+import type { PluginFrontendModule } from '#sdk/plugin';
 import { ErrorBoundary } from './providers/ErrorBoundary';
 
 type PluginSurfaceKind = 'page' | 'form' | 'inline';

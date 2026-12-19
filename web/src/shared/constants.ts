@@ -43,4 +43,4 @@ export const DISTRIBUTION_COLORS = [
 ] as const;
 
 /** 头像颜色池（引用 SDK 装饰色） */
-export { decorativePalette as AVATAR_COLORS } from '@devilgenius/airgate-theme';
+export { decorativePalette as AVATAR_COLORS } from '#sdk/tokens';

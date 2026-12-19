@@ -1,5 +1,5 @@
 import { memo, type ComponentType } from 'react';
-import type { PluginPlatformIconProps } from '@devilgenius/airgate-theme/plugin';
+import type { PluginPlatformIconProps } from '#sdk/plugin';
 import { AccountTypeIcon } from './AccountTypeIcon';
 import styles from './AccountIdentityCell.module.css';
 

@@ -1,4 +1,4 @@
-import { decorativePalette } from '@devilgenius/airgate-theme';
+import { decorativePalette } from '#sdk/tokens';
 import type { DashboardAPIKeyTrend } from '../types';
 import type { TimeSeriesModel } from './timeSeries';
 

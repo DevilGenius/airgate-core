@@ -6,7 +6,7 @@ import { IdCard, Gauge } from 'lucide-react';
 import type {
   PluginBatchAccountInput,
   PluginBatchImportResult,
-} from '@devilgenius/airgate-theme/plugin';
+} from '#sdk/plugin';
 import { accountsApi } from '../../../shared/api/accounts';
 import { groupsApi } from '../../../shared/api/groups';
 import { proxiesApi } from '../../../shared/api/proxies';

@@ -1,5 +1,9 @@
 **/.git
 **/node_modules
+**/.airgate-sdk
+**/.bun-cache
+**/.tools
+**/.gocache
 **/tmp
 **/.env
 **/.env.*

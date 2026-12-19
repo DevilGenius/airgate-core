@@ -33,19 +33,18 @@ services:
       retries: 20
 
   frontend-builder:
-    image: node:22-bookworm
-    working_dir: /workspace
+    build:
+      context: ../..
+      dockerfile: airgate-core/deploy/Dockerfile
+      target: web-tools
+    working_dir: /workspace/airgate-core/web
     volumes:
       - ../..:/workspace
-      - ../data/pnpm_store:/root/.local/share/pnpm/store
-    command:
-      - bash
-      - -lc
-      - >-
-        set -e;
-        corepack enable;
-        corepack prepare pnpm@12.15.0 --activate;
-        cd /workspace/airgate-core/web && pnpm install --frozen-lockfile && pnpm build
+      - /workspace/airgate-core/web/node_modules
+      - /workspace/airgate-core/web/.airgate-sdk
+      - ../data/bun_cache:/root/.bun/install/cache
+      - ../data/go_pkg_mod:/go/pkg/mod
+    command: ["bash", "-ec", "bun install --frozen-lockfile && bun run build"]
     restart: "no"
 
   core:

@@ -26,7 +26,6 @@ if ($Db -and $Action -notin @('start', 'stop')) { throw '-Db is only supported w
 
 $CoreRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $WorkspaceRoot = Split-Path -Parent $CoreRoot
-$SdkTheme = Join-Path $WorkspaceRoot 'airgate-sdk\theme'
 $PostgresData = Join-Path $WorkspaceRoot 'data\postgres'
 $ServiceName = 'airgate-postgres'
 $WebDir = Join-Path $CoreRoot "web"
@@ -145,28 +144,13 @@ function Assert-Command([string]$Name) {
   }
 }
 
-function Invoke-PnpmInstall([string]$Directory, [switch]$Force) {
-  $command = if ($Force) { "pnpm install --force --config.confirmModulesPurge=false" } else { "pnpm install --config.confirmModulesPurge=false" }
-  try {
-    Invoke-InDir $Directory $command
-  } catch {
-    Write-Step "pnpm install failed; approving esbuild build script and retrying"
-    Invoke-InDir $Directory "pnpm approve-builds esbuild"
-    Invoke-InDir $Directory $command
-  }
-}
-
 function Assert-WebDepsInstalled([string]$Directory, [string]$Name) {
-  $themeTypes = Join-Path $Directory "node_modules\@devilgenius\airgate-theme\dist\index.d.ts"
-  if (-not (Test-Path $themeTypes)) {
+  if (-not (Test-Path (Join-Path $Directory 'node_modules\vite\package.json'))) {
     throw "$Name web dependencies are missing or incomplete. Run: .\deploy\$EntryPoint start -Install -Build"
   }
 }
 
 function Assert-Paths {
-  if (-not (Test-Path $SdkTheme)) {
-    throw "SDK theme not found: $SdkTheme"
-  }
   if (-not (Test-Path $WebDir)) {
     throw "Core web not found: $WebDir"
   }
@@ -198,15 +182,13 @@ function Ensure-Dirs {
 }
 
 function Install-Deps {
-  Assert-Command "pnpm"
+  Assert-Command "bun"
   Assert-Command "go"
-  Invoke-PnpmInstall $SdkTheme
-  Invoke-InDir $SdkTheme "pnpm build"
-  Invoke-PnpmInstall $WebDir -Force
+  Invoke-InDir $WebDir 'bun install --frozen-lockfile'
   Invoke-InDir $BackendDir 'go mod download'
   foreach ($plugin in $PluginSpecs) {
     Ensure-PluginGoWork $plugin
-    Invoke-PnpmInstall $plugin.WebDir -Force
+    Invoke-InDir $plugin.WebDir 'bun install --frozen-lockfile'
     Invoke-InDir $plugin.BackendDir 'go mod download'
   }
 }
@@ -358,7 +340,7 @@ function Build-Plugin($Plugin) {
   Ensure-PluginGoWork $Plugin
   Assert-WebDepsInstalled $Plugin.WebDir $Plugin.Name
 
-  Invoke-InDir $Plugin.WebDir "pnpm build"
+  Invoke-InDir $Plugin.WebDir "bun run build"
   Sync-Webdist $Plugin.Root $Plugin.WebDist $Plugin.EmbedDir 'index.js'
 
   New-Item -ItemType Directory -Force -Path (Join-Path $Plugin.Root "bin") | Out-Null
@@ -366,12 +348,11 @@ function Build-Plugin($Plugin) {
 }
 
 function Build-All {
-  Assert-Command "pnpm"
+  Assert-Command "bun"
   Invoke-CoreUnusedLint
-  Invoke-InDir $SdkTheme "pnpm build"
   Assert-WebDepsInstalled $WebDir "core"
 
-  Invoke-InDir $WebDir "pnpm build"
+  Invoke-InDir $WebDir "bun run build"
   Sync-Webdist $CoreRoot $WebDist $WebDistEmbed 'index.html'
   foreach ($plugin in $PluginSpecs) {
     Build-Plugin $plugin
@@ -647,7 +628,7 @@ function Start-PluginWatchers {
   foreach ($plugin in $PluginSpecs) {
     Remove-Item -Force $plugin.WatchOut, $plugin.WatchErr -ErrorAction SilentlyContinue
     $embedOutput = $plugin.EmbedDir.Replace("'", "''")
-    $watchCommand = "pnpm exec vite build --watch --outDir '$embedOutput' --emptyOutDir"
+    $watchCommand = "bun run dev --outDir '$embedOutput' --emptyOutDir"
     $watch = Start-Process `
       -FilePath "pwsh" `
       -ArgumentList @("-NoLogo", "-NoProfile", "-Command", $watchCommand) `
@@ -662,7 +643,7 @@ function Start-PluginWatchers {
 }
 
 function Start-DevProcesses {
-  Assert-Command "pnpm"
+  Assert-Command "bun"
   Assert-Command "go"
 
   if ($Install) {
@@ -701,7 +682,7 @@ function Start-DevProcesses {
 
   $frontend = Start-Process `
     -FilePath "pwsh" `
-    -ArgumentList @("-NoLogo", "-NoProfile", "-Command", "pnpm dev --port $FrontendDevPort --strictPort") `
+    -ArgumentList @("-NoLogo", "-NoProfile", "-Command", "bun run dev --port $FrontendDevPort --strictPort") `
     -WorkingDirectory $WebDir `
     -WindowStyle Hidden `
     -RedirectStandardOutput $FrontendOut `

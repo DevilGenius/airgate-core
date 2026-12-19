@@ -4,7 +4,7 @@ import type {
   PluginFrontendModule,
   PluginPlatformIconProps,
   UsageRecordSurfaceProps,
-} from '@devilgenius/airgate-theme/plugin';
+} from '#sdk/plugin';
 
 type RegistryListener = () => void;
 

@@ -5,15 +5,20 @@
 # ============================================================
 
 # ---- 阶段 1: 构建前端 ----
-FROM node:22-alpine AS frontend
-WORKDIR /build
-RUN corepack enable && corepack prepare pnpm@12.15.0 --activate
+FROM oven/bun:1.5.0 AS bun-bin
+FROM node:22-bookworm-slim AS node-bin
+FROM golang:1.27.3-bookworm AS web-tools
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
+ENV GOPRIVATE=github.com/DevilGenius/airgate-sdk
 
-# 构建 Core 前端
-COPY airgate-core/web/package.json airgate-core/web/pnpm-lock.yaml airgate-core/web/pnpm-workspace.yaml ./airgate-core/web/
-RUN cd airgate-core/web && pnpm install --frozen-lockfile
-COPY airgate-core/web ./airgate-core/web
-RUN cd airgate-core/web && pnpm build
+FROM web-tools AS frontend
+WORKDIR /build/airgate-core/web
+COPY airgate-core/backend/go.mod airgate-core/backend/go.sum ../backend/
+COPY airgate-core/web/package.json airgate-core/web/bun.lock airgate-core/web/bunfig.toml airgate-core/web/prepare-sdk.mjs ./
+RUN bun install --frozen-lockfile
+COPY airgate-core/web ./
+RUN bun run build
 
 # ---- 阶段 2: 构建后端 ----
 FROM golang:1.27.3-alpine AS backend

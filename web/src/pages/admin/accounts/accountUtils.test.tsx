@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AccountFormProps } from '@devilgenius/airgate-theme/plugin';
+import type { AccountFormProps } from '#sdk/plugin';
 import type { ComponentType } from 'react';
 import {
   clearPluginAccountFormCache,

@@ -103,49 +103,49 @@ dev-plugins: ## 启动所有插件前端 watch 模式
 
 dev-plugin-openai: ## 单独 watch openai 插件前端（输出到 ../airgate-openai/web/dist）
 	@if [ -d $(OPENAI_PLUGIN) ]; then \
-		cd $(OPENAI_PLUGIN) && pnpm dev; \
+		cd $(OPENAI_PLUGIN) && bun run dev; \
 	else \
 		echo "跳过 openai 插件前端 watch：$(OPENAI_PLUGIN) 不存在"; \
 	fi
 
 dev-plugin-claude: ## 单独 watch claude 插件前端（输出到 ../airgate-claude/web/dist）
 	@if [ -d $(CLAUDE_PLUGIN) ]; then \
-		cd $(CLAUDE_PLUGIN) && pnpm dev; \
+		cd $(CLAUDE_PLUGIN) && bun run dev; \
 	else \
 		echo "跳过 claude 插件前端 watch：$(CLAUDE_PLUGIN) 不存在"; \
 	fi
 
 dev-plugin-playground: ## 单独 watch playground 插件前端（输出到 ../airgate-playground/web/dist）
 	@if [ -d $(PLAYGROUND_PLUGIN) ]; then \
-		cd $(PLAYGROUND_PLUGIN) && pnpm dev; \
+		cd $(PLAYGROUND_PLUGIN) && bun run dev; \
 	else \
 		echo "跳过 playground 插件前端 watch：$(PLAYGROUND_PLUGIN) 不存在"; \
 	fi
 
 dev-plugin-epay: ## 单独 watch epay 插件前端（输出到 ../airgate-epay/web/dist）
 	@if [ -d $(EPAY_PLUGIN) ]; then \
-		cd $(EPAY_PLUGIN) && pnpm dev; \
+		cd $(EPAY_PLUGIN) && bun run dev; \
 	else \
 		echo "跳过 epay 插件前端 watch：$(EPAY_PLUGIN) 不存在"; \
 	fi
 
 dev-plugin-health: ## 单独 watch health 插件前端（同时 watch admin index.js + status standalone）
 	@if [ -d $(HEALTH_PLUGIN) ]; then \
-		cd $(HEALTH_PLUGIN) && pnpm dev; \
+		cd $(HEALTH_PLUGIN) && bun run dev; \
 	else \
 		echo "跳过 health 插件前端 watch：$(HEALTH_PLUGIN) 不存在"; \
 	fi
 
 dev-plugin-kiro: ## 单独 watch kiro 插件前端（输出到 ../airgate-kiro/web/dist）
 	@if [ -d $(KIRO_PLUGIN) ]; then \
-		cd $(KIRO_PLUGIN) && pnpm dev; \
+		cd $(KIRO_PLUGIN) && bun run dev; \
 	else \
 		echo "跳过 kiro 插件前端 watch：$(KIRO_PLUGIN) 不存在"; \
 	fi
 
 dev-plugin-studio: ## 单独 watch studio 插件前端（输出到 ../airgate-studio/web/dist）
 	@if [ -d $(STUDIO_PLUGIN) ]; then \
-		cd $(STUDIO_PLUGIN) && pnpm dev; \
+		cd $(STUDIO_PLUGIN) && bun run dev; \
 	else \
 		echo "跳过 studio 插件前端 watch：$(STUDIO_PLUGIN) 不存在"; \
 	fi
@@ -161,7 +161,7 @@ dev-backend: ## 启动后端（带热重载，需要 air）
 	fi
 
 dev-frontend: ## 启动前端开发服务器
-	@cd $(WEB_DIR) && pnpm dev
+	@cd $(WEB_DIR) && bun run dev
 
 # ===================== 构建 =====================
 
@@ -184,7 +184,7 @@ build-backend: ensure-webdist ## 编译后端二进制（自动嵌入最新前�
 	@echo "后端编译完成: $(BINARY) (version: $(VERSION))"
 
 build-frontend: ## 构建前端产物
-	@cd $(WEB_DIR) && pnpm build
+	@cd $(WEB_DIR) && bun run build
 	@echo "前端构建完成: $(WEB_DIR)/dist/"
 
 build-plugins: sync-plugins ## 构建插件前端并同步到 core
@@ -194,7 +194,7 @@ sync-plugins: ## 构建插件前端并同步 admin 资源到 data/plugins/
 	@if [ -d $(OPENAI_PLUGIN) ]; then \
 		set -e; \
 		echo "构建并同步 openai 插件前端..."; \
-		(cd $(OPENAI_PLUGIN) && pnpm build); \
+		(cd $(OPENAI_PLUGIN) && bun run build); \
 		mkdir -p $(OPENAI_ASSETS); \
 		cp $(OPENAI_PLUGIN)/dist/index.js $(OPENAI_ASSETS)/index.js; \
 		echo "openai 插件前端已同步到 $(OPENAI_ASSETS)/"; \
@@ -204,7 +204,7 @@ sync-plugins: ## 构建插件前端并同步 admin 资源到 data/plugins/
 	@if [ -d $(CLAUDE_PLUGIN) ]; then \
 		set -e; \
 		echo "构建并同步 claude 插件前端..."; \
-		(cd $(CLAUDE_PLUGIN) && pnpm build); \
+		(cd $(CLAUDE_PLUGIN) && bun run build); \
 		mkdir -p $(CLAUDE_ASSETS); \
 		cp $(CLAUDE_PLUGIN)/dist/index.js $(CLAUDE_ASSETS)/index.js; \
 		echo "claude 插件前端已同步到 $(CLAUDE_ASSETS)/"; \
@@ -224,7 +224,7 @@ sync-plugins: ## 构建插件前端并同步 admin 资源到 data/plugins/
 	@if [ -d $(EPAY_PLUGIN) ]; then \
 		set -e; \
 		echo "构建并同步 epay 插件前端..."; \
-		(cd $(EPAY_PLUGIN) && pnpm build); \
+		(cd $(EPAY_PLUGIN) && bun run build); \
 		mkdir -p $(EPAY_ASSETS); \
 		cp $(EPAY_PLUGIN)/dist/index.js $(EPAY_ASSETS)/index.js; \
 		echo "epay 插件前端已同步到 $(EPAY_ASSETS)/"; \
@@ -234,7 +234,7 @@ sync-plugins: ## 构建插件前端并同步 admin 资源到 data/plugins/
 	@if [ -d $(HEALTH_PLUGIN) ]; then \
 		set -e; \
 		echo "构建并同步 health 插件前端..."; \
-		(cd $(HEALTH_PLUGIN) && pnpm build); \
+		(cd $(HEALTH_PLUGIN) && bun run build); \
 		mkdir -p $(HEALTH_ASSETS); \
 		cp $(HEALTH_PLUGIN)/dist/index.js $(HEALTH_ASSETS)/index.js; \
 		echo "health 插件 admin 前端已同步到 $(HEALTH_ASSETS)/"; \
@@ -244,7 +244,7 @@ sync-plugins: ## 构建插件前端并同步 admin 资源到 data/plugins/
 	@if [ -d $(KIRO_PLUGIN) ]; then \
 		set -e; \
 		echo "构建并同步 kiro 插件前端..."; \
-		(cd $(KIRO_PLUGIN) && pnpm build); \
+		(cd $(KIRO_PLUGIN) && bun run build); \
 		mkdir -p $(KIRO_ASSETS); \
 		cp $(KIRO_PLUGIN)/dist/index.js $(KIRO_ASSETS)/index.js; \
 		echo "kiro 插件前端已同步到 $(KIRO_ASSETS)/"; \
@@ -254,7 +254,7 @@ sync-plugins: ## 构建插件前端并同步 admin 资源到 data/plugins/
 	@if [ -d $(STUDIO_PLUGIN) ]; then \
 		set -e; \
 		echo "构建并同步 studio 插件前端..."; \
-		(cd $(STUDIO_PLUGIN) && pnpm build); \
+		(cd $(STUDIO_PLUGIN) && bun run build); \
 		mkdir -p $(STUDIO_ASSETS); \
 		cp $(STUDIO_PLUGIN)/dist/index.js $(STUDIO_ASSETS)/index.js; \
 		echo "studio 插件前端已同步到 $(STUDIO_ASSETS)/"; \
@@ -276,8 +276,8 @@ lint-tools: ## 安装本地 lint 工具（版本与 CI 固定一致）
 
 lint: lint-tools ## 代码检查
 	@cd $(BACKEND_DIR) && $(LINT_ENV) "$(GOLANGCI_LINT)" run ./...
-	@cd $(WEB_DIR) && pnpm exec tsc -b --noEmit
-	@cd $(WEB_DIR) && pnpm lint
+	@cd $(WEB_DIR) && bun run type-check
+	@cd $(WEB_DIR) && bun run lint
 	@echo "代码检查通过"
 
 lint-unused: lint-tools ## 仅检查 Go 未使用代码和 staticcheck
@@ -298,7 +298,7 @@ test: ensure-webdist test-frontend ## 运行测试
 	@echo "后端测试完成"
 
 test-frontend: ## 运行前端测试
-	@cd $(WEB_DIR) && pnpm test
+	@cd $(WEB_DIR) && bun run test
 	@echo "前端测试完成"
 
 
@@ -332,11 +332,11 @@ setup-hooks: ## 安装 Git pre-commit hook
 install: setup-hooks ## 安装全部依赖（含插件前端依赖、首次 webdist 构建）
 	@cd $(BACKEND_DIR) && $(GO) mod download
 	@rm -rf $(WEB_DIR)/node_modules/.vite
-	@cd $(WEB_DIR) && pnpm install
+	@cd $(WEB_DIR) && bun install --frozen-lockfile
 	@for p in $(OPENAI_PLUGIN) $(CLAUDE_PLUGIN) $(PLAYGROUND_PLUGIN) $(EPAY_PLUGIN) $(HEALTH_PLUGIN) $(KIRO_PLUGIN) $(STUDIO_PLUGIN); do \
 		if [ -d $$p ]; then \
 			echo "安装插件前端依赖: $$p"; \
-			cd $$p && pnpm install && cd - > /dev/null; \
+			cd $$p && bun install --frozen-lockfile && cd - > /dev/null; \
 		fi; \
 	done
 	@command -v air > /dev/null 2>&1 || (echo "安装 air（热重载工具）..."; $(GO) install github.com/air-verse/air@latest)
