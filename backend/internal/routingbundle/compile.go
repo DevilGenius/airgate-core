@@ -328,7 +328,7 @@ func Compile(catalog Catalog, validation Validation) (*Snapshot, error) {
 				if !model.Enabled {
 					return nil, fmt.Errorf("%s: disabled model %q", location, model.Key)
 				}
-				if !contract.accepts(model) || EffortLevel(route.MaxEffort) < EffortLevel(contract.MinEffort) {
+				if missingPlatform(validation, route.Platform) || !contract.accepts(model) || EffortLevel(route.MaxEffort) < EffortLevel(contract.MinEffort) {
 					continue
 				}
 				profile, schema, err := validation.ResolveBinding(route, model)

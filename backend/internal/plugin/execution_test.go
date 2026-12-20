@@ -103,6 +103,23 @@ func TestPriceOnlyPlatformSuppliesMeterNotExecution(t *testing.T) {
 	}
 }
 
+func TestDiscoveryWithoutClaudeGateway(t *testing.T) {
+	manager := &Manager{}
+	catalog := routingbundle.Catalog{
+		Models: []routingbundle.Model{{Pricing: routingbundle.Price{Scheme: "claude.messages.tokens", Version: 1}}},
+		Requests: []routingbundle.RequestModel{{Layers: []routingbundle.RouteLayer{{
+			Routes: []routingbundle.Route{{Platform: "claude"}},
+		}}}},
+	}
+	d, executors, err := manager.DiscoverExecution(t.Context(), catalog)
+	if err != nil || len(executors) != 0 || !d.CoversPrices(catalog) {
+		t.Fatal(executors, err)
+	}
+	if _, err := d.MeterScheme("claude.messages.tokens", 99); err == nil {
+		t.Fatal("accepted unknown meter version")
+	}
+}
+
 func TestDiscoverySubstitutesOnlyCandidateGeneration(t *testing.T) {
 	instance := func(name string) *PluginInstance {
 		d := testExecutionDescription()

@@ -43,7 +43,7 @@ func (p *Publisher) discover(ctx context.Context, catalog Catalog) (Validation, 
 			return nil, nil, errors.New("discovery returned no validator")
 		}
 		for target := range catalog.Routes() {
-			if target.Disabled {
+			if target.Disabled || missingPlatform(v, target.Platform) {
 				continue
 			}
 			if target.Platform == "" || executors[target.Platform] == nil {

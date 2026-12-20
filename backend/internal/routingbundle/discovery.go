@@ -14,6 +14,7 @@ import (
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 type discoveredPlatform struct {
@@ -28,6 +29,37 @@ type Discovery struct {
 }
 
 func schemeKey(id string, version int) string { return fmt.Sprintf("%s/%d", id, version) }
+
+// A missing platform is dormant. A discovered platform with a missing handle,
+// invalid template or incompatible endpoint still fails publication.
+func missingPlatform(v Validation, platform string) bool {
+	d, ok := v.(*Discovery)
+	if !ok || platform == "" {
+		return false
+	}
+	_, loaded := d.platforms[platform]
+	return !loaded
+}
+
+// The SDK defines standard token prices' metering contracts independently
+// of installed gateways. Plugin-specific meters still require discovery.
+var standardTokenMeters = func() map[string]metering.Scheme {
+	meters := make(map[string]metering.Scheme)
+	for _, id := range tokenIngress {
+		s := generation.TokenMeter(id)
+		meters[schemeKey(s.ID, s.Version)] = s.Canonical()
+	}
+	return meters
+}()
+
+func (d *Discovery) lookupMeter(id string, version int) (metering.Scheme, bool) {
+	key := schemeKey(id, version)
+	if s, ok := d.schemes[key]; ok {
+		return s, true
+	}
+	s, ok := standardTokenMeters[key]
+	return s, ok
+}
 
 func NewDiscovery(descriptions map[string]execution.Description) (*Discovery, error) {
 	d := &Discovery{platforms: map[string]discoveredPlatform{}, schemes: map[string]metering.Scheme{}}
@@ -114,7 +146,7 @@ func (d *Discovery) CoversPrices(c Catalog) bool {
 		if p == nil || p.automatic() {
 			return false
 		}
-		_, ok := d.schemes[schemeKey(p.Scheme, p.Version)]
+		_, ok := d.lookupMeter(p.Scheme, p.Version)
 		return !ok
 	}
 	for route := range c.Routes() {
@@ -127,7 +159,7 @@ func (d *Discovery) CoversPrices(c Catalog) bool {
 }
 
 func (d *Discovery) MeterScheme(id string, version int) (metering.Scheme, error) {
-	s, ok := d.schemes[schemeKey(id, version)]
+	s, ok := d.lookupMeter(id, version)
 	if !ok {
 		return metering.Scheme{}, fmt.Errorf("unimplemented metering scheme %s/%d", id, version)
 	}

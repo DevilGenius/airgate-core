@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 type memoryPublication struct {
@@ -63,6 +64,64 @@ func TestReconcileSwapsConfigurationAndExecutorsTogether(t *testing.T) {
 	if oldPlan.Candidates[0].Executor() != first {
 		t.Fatal("inflight executor replaced")
 	}
+}
+
+func TestPublishWithDormantPlatformAndReconcile(t *testing.T) {
+	c, full := automaticFixture(t)
+	c.Models[0].Pricing.Scheme = generation.MessagesTokens
+	c.Models[0].Pricing.Version = 1
+	store := &memoryPublication{catalog: c, state: "published", bindings: []GroupBinding{{GroupID: 1, BundleID: 1, Revision: 1}}}
+	openai := "provider-responses"
+	claude := "provider-messages"
+	current, err := NewDiscovery(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.platforms[openai] = full.platforms[openai]
+	key := schemeKey(generation.ChatTokens, 1)
+	current.schemes[key] = full.schemes[key]
+	handles := map[string]execution.Executor{openai: &capturedExecutor{}}
+	p := &Publisher{Store: store, Runtime: &Runtime{}, Discover: func(context.Context, Catalog) (Validation, map[string]execution.Executor, error) {
+		return current, handles, nil
+	}}
+	if err := prepareTestArtifact(p, store); err != nil {
+		t.Fatal(err)
+	}
+	check := func(platforms ...string) {
+		t.Helper()
+		if err := p.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := p.Runtime.CaptureGroup(1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := snapshot.Resolve(Request{Model: "retail", Protocol: "messages"})
+		if len(platforms) == 0 {
+			if !errors.Is(err, ErrDenied) {
+				t.Fatalf("expected no available route, got %v", err)
+			}
+			return
+		}
+		if err != nil || len(plan.Candidates) != len(platforms) {
+			t.Fatalf("got %d candidates, want %v: %v", len(plan.Candidates), platforms, err)
+		}
+		for i, platform := range platforms {
+			if plan.Candidates[i].Platform != platform || plan.Candidates[i].Executor() != handles[platform] {
+				t.Fatalf("wrong binding for %s", platform)
+			}
+		}
+	}
+	check(openai)
+	current = full
+	handles[claude] = &capturedExecutor{}
+	check(claude, openai)
+	current, err = NewDiscovery(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(handles)
+	check()
 }
 
 func TestCanceledReconcileKeepsLoadedGroup(t *testing.T) {

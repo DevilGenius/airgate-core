@@ -101,7 +101,8 @@ func (m *Manager) executionCandidates(platforms []string, candidate *PluginInsta
 			}
 		}
 		if found == nil {
-			return nil, fmt.Errorf("executor unavailable for platform %s", platform)
+			// Keep the route in the catalog until its gateway is loaded.
+			continue
 		}
 		if candidate != nil && candidate.Name == found.Name {
 			found = candidate
