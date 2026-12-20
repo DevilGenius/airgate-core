@@ -8,8 +8,9 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
-	"github.com/DevilGenius/airgate-core/ent/usagelog"
 	"github.com/lib/pq"
+
+	"github.com/DevilGenius/airgate-core/ent/usagelog"
 )
 
 type Row struct {

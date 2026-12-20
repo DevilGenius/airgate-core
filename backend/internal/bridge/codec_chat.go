@@ -13,11 +13,11 @@ func parseChatRequest(m object) (*irRequest, error) {
 		return nil, unsupported("ambiguous input")
 	}
 	req := &irRequest{
-		Model:       str(m["model"]),
-		Stream:      m["stream"],
-		Temperature: m["temperature"],
-		TopP:        m["top_p"],
-		Stop:        parseStopField(m["stop"]),
+		Model:          str(m["model"]),
+		Stream:         m["stream"],
+		Temperature:    m["temperature"],
+		TopP:           m["top_p"],
+		Stop:           parseStopField(m["stop"]),
 		ServiceTier:    m["service_tier"],
 		Store:          m["store"],
 		User:           m["user"],

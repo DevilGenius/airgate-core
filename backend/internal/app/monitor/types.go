@@ -179,28 +179,28 @@ type ListResult struct {
 type RequestListFilter struct {
 	EventKind, Sort, Search, Execution string
 	Retried                            bool
-	ID                      int
-	Compact                 bool
-	RequestID               string
-	Severity                string
-	Type                    string
-	Source                  string
-	APIKeyID                *int
-	UserID                  *int
-	GroupID                 *int
-	AccountID               *int
-	Platform                string
-	PluginID                string
-	Method                  string
-	Endpoint                string
-	Model                   string
-	HTTPStatus              string
-	UpstreamStatus          *int
-	ErrorCode               string
-	From                    *time.Time
-	To                      *time.Time
-	Limit                   int
-	Cursor                  *RequestListCursor
+	ID                                 int
+	Compact                            bool
+	RequestID                          string
+	Severity                           string
+	Type                               string
+	Source                             string
+	APIKeyID                           *int
+	UserID                             *int
+	GroupID                            *int
+	AccountID                          *int
+	Platform                           string
+	PluginID                           string
+	Method                             string
+	Endpoint                           string
+	Model                              string
+	HTTPStatus                         string
+	UpstreamStatus                     *int
+	ErrorCode                          string
+	From                               *time.Time
+	To                                 *time.Time
+	Limit                              int
+	Cursor                             *RequestListCursor
 }
 
 // RequestListCursor.CreatedAt carries the selected timestamp (finish by default).

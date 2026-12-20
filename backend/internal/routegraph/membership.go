@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	entsql "entgo.io/ent/dialect/sql"
+
 	"github.com/DevilGenius/airgate-core/ent"
 )
 

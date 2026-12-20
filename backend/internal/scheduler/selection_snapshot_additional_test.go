@@ -3,9 +3,10 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"testing"
 	"time"
+
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 
 	"github.com/go-redis/redismock/v9"
 

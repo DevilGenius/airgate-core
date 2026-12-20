@@ -5,8 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"github.com/go-redis/redismock/v9"
+
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 )
 
 func TestRoutingPoolReportsOnlySaturatedBindings(t *testing.T) {

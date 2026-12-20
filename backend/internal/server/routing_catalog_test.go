@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
 	"github.com/gin-gonic/gin"
+
+	"github.com/DevilGenius/airgate-core/internal/infra/store/catalog"
 )
 
 func TestRoutingCatalogUnavailableDoesNotPanic(t *testing.T) {

@@ -2,8 +2,9 @@ package scheduler
 
 import (
 	"context"
-	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"time"
+
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 
 	"github.com/redis/go-redis/v9"
 

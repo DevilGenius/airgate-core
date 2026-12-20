@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-redis/redismock/v9"
+
 	"github.com/DevilGenius/airgate-core/internal/infra/accountcache"
 	"github.com/DevilGenius/airgate-core/internal/routingbundle"
-	"github.com/go-redis/redismock/v9"
 )
 
 func TestReviewUsesPostedRateAndIndependentRounding(t *testing.T) {

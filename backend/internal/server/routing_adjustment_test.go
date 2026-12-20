@@ -5,8 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 	"github.com/gin-gonic/gin"
+
+	"github.com/DevilGenius/airgate-core/internal/server/middleware"
 )
 
 func TestOnlyFailedAdjustmentConfirmationsIncrementCounter(t *testing.T) {

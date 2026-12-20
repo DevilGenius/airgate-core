@@ -8,6 +8,7 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+
 	"github.com/DevilGenius/airgate-core/ent"
 	monitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
 	"github.com/DevilGenius/airgate-core/internal/bootstrap"

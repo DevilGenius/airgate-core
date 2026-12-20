@@ -7,8 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DevilGenius/airgate-core/internal/infra/accountcache"
 	"github.com/google/uuid"
+
+	"github.com/DevilGenius/airgate-core/internal/infra/accountcache"
 )
 
 // Correction is a reviewed final sale base for the delivered chain, not a

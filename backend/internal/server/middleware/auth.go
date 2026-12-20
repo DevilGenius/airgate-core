@@ -20,10 +20,10 @@ import (
 
 // Context Key 常量
 const (
-	CtxKeyUserID   = "user_id"
-	CtxKeyRole     = "role"
-	CtxKeyEmail    = "email"
-	CtxKeyKeyInfo  = "api_key_info"
+	CtxKeyUserID           = "user_id"
+	CtxKeyRole             = "role"
+	CtxKeyEmail            = "email"
+	CtxKeyKeyInfo          = "api_key_info"
 	CtxKeyAPIKeyID         = "jwt_api_key_id" // JWT 中的 API Key ID（API Key 登录场景）
 	CtxKeyAuthKind         = "auth_kind"
 	CtxKeyAuthErrorCode    = "auth_error_code"

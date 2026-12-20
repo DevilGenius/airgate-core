@@ -8,9 +8,10 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	_ "github.com/lib/pq"
+
 	"github.com/DevilGenius/airgate-core/ent"
 	appmonitor "github.com/DevilGenius/airgate-core/internal/app/monitor"
-	_ "github.com/lib/pq"
 )
 
 // setupMonitorPostgres only creates session-local tables. Pin the session

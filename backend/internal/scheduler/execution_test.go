@@ -2,11 +2,12 @@ package scheduler
 
 import (
 	"errors"
-	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 
 	"github.com/DevilGenius/airgate-core/ent/account"
 	"github.com/DevilGenius/airgate-core/internal/monitoring"

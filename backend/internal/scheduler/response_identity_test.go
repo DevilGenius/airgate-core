@@ -2,8 +2,9 @@ package scheduler
 
 import (
 	"errors"
-	"github.com/DevilGenius/airgate-core/internal/routegraph"
 	"testing"
+
+	"github.com/DevilGenius/airgate-core/internal/routegraph"
 )
 
 func TestResponseAffinityIsScopedByUserAndKey(t *testing.T) {

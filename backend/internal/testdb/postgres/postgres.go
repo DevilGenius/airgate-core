@@ -10,9 +10,10 @@ import (
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/schema"
+	_ "github.com/lib/pq"
+
 	"github.com/DevilGenius/airgate-core/ent"
 	"github.com/DevilGenius/airgate-core/internal/bootstrap"
-	_ "github.com/lib/pq"
 )
 
 func Open(t *testing.T, env, database string, beforeUpgrade func(*sql.DB)) (*sql.DB, *ent.Client) {
