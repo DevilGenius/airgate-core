@@ -67,7 +67,7 @@ func (r *Repository) Drafts(ctx context.Context, limit int) ([]rb.DraftSummary, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	drafts := make([]rb.DraftSummary, 0, limit)
 	for rows.Next() {
 		var d rb.DraftSummary
@@ -91,7 +91,7 @@ ORDER BY m.model_key`, prefix)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var keys []string
 	for rows.Next() {
 		var key string
@@ -110,7 +110,7 @@ func (r *Repository) PublishedVersions(ctx context.Context) ([]int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var id int64
@@ -133,7 +133,7 @@ func (r *Repository) Bundles(ctx context.Context, before int64, limit int) ([]rb
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]rb.DraftSummary, 0, limit)
 	for rows.Next() {
 		var d rb.DraftSummary

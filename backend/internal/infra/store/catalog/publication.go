@@ -55,7 +55,7 @@ func (r *Repository) CommitPublication(ctx context.Context, p rb.Publication, pr
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	id := p.DraftID
 	if change := p.Replacement; change != nil {
 		if err := tx.QueryRowContext(ctx, `SELECT public.routing_stage_replacement($1,$2,$3::jsonb,$4,$5)`, p.BundleID, change.Revision, string(change.Payload), change.Title, change.Actor).Scan(&id); err != nil {

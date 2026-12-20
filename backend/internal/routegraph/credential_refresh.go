@@ -22,7 +22,7 @@ func RefreshCredentialGroups(ctx context.Context, db *ent.Client) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	groups, err := tx.Group.Query().WithAllowedUsers(func(query *ent.UserQuery) { query.Select(entuser.FieldID) }).WithAccounts(func(query *ent.AccountQuery) { query.Where(accountscope.NotDeleted()).WithProxy() }).All(ctx)
 	if err != nil {
 		return err

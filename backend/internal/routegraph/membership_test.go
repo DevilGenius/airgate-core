@@ -13,7 +13,7 @@ func TestGroupPoolMembershipAcrossFullAndIncrementalRefresh(t *testing.T) {
 	ctx := t.Context()
 	defer SetSnapshotForTesting(nil)()
 	db := testdb.OpenMemoryEnt(t, "named-pool-refresh", migrate.WithGlobalUniqueID(false))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	a := db.Group.Create().SetName("A").SaveX(ctx)
 	b := db.Group.Create().SetName("B").SaveX(ctx)
 	first := db.Account.Create().SetName("one").SetPlatform("openai").SetType("apikey").AddGroupIDs(a.ID, b.ID).SaveX(ctx)

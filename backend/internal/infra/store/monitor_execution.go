@@ -39,7 +39,7 @@ func (s *MonitorStore) RequestSummary(ctx context.Context) (out appmonitor.Reque
 	if err = s.db.Driver().Query(ctx, query, []any{time.Now().UTC().Add(-time.Hour)}, &rows); err != nil {
 		return out, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	if rows.Next() {
 		err = rows.Scan(&out.Requests, &out.Succeeded, &out.Failed, &out.Rejected, &out.Canceled, &out.Attempts, &out.Completed, &out.Retries, &out.Repairs, &out.Blocked, &out.Events)
 	}
@@ -103,7 +103,7 @@ func (s *MonitorStore) loadExecutions(ctx context.Context, items []appmonitor.Re
 	if err := s.db.Driver().Query(ctx, query, args, &rows); err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id, state string
 		var a appmonitor.ExecutionAttempt

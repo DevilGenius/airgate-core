@@ -104,7 +104,7 @@ func assertLogIDs(t *testing.T, got []appusage.LogRecord, want ...int64) {
 
 func TestUsageRequestedModelVisibility(t *testing.T) {
 	db := enttestOpen(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	ctx := t.Context()
 	uid := createTestUser(t, db, "mapped@example.com").ID
 	for _, model := range []string{"private-a", "private-b"} {

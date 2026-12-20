@@ -81,7 +81,7 @@ func fullImportLevels(ctx context.Context, tx *ent.Tx, accountID int, p appaccou
 	if err := tx.Driver().Query(ctx, query, args, &rows); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	full := make(map[int]bool)
 	for rows.Next() {
 		var level int

@@ -16,7 +16,7 @@ import (
 
 func TestRequestProjectionUsesJournalWithoutOwningIt(t *testing.T) {
 	db := enttestOpen(t)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	ctx := t.Context()
 	exec := func(q string) {
 		t.Helper()
@@ -136,7 +136,7 @@ func TestRequestProjectionUsesJournalWithoutOwningIt(t *testing.T) {
 	if err := db.Driver().Query(ctx, `SELECT COUNT(*) FROM routing_execution_requests r JOIN routing_execution_attempts a ON a.request_id=r.request_id WHERE r.state='settled'`, []any{}, &rows); err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var n int
 	if !rows.Next() || rows.Scan(&n) != nil || n != 4 {
 		t.Fatal("monitor cleanup modified execution ledger")

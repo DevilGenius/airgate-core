@@ -21,7 +21,7 @@ import (
 
 func TestChainOrderingAndEventFilters(t *testing.T) {
 	client := testdb.OpenMemoryEnt(t, "monitor_chain_filters")
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	checkChains(t, client)
 }
 

@@ -33,7 +33,7 @@ func TestReviewUsesPostedRateAndIndependentRounding(t *testing.T) {
 
 func TestCorrectionInvalidatesOnlyOriginalAccountDay(t *testing.T) {
 	rdb, mock := redismock.NewClientMock()
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	r := &Recorder{rdb: rdb}
 	at := time.Date(2026, 1, 7, 1, 2, 3, 0, time.UTC)
 	effect := AdjustmentEffect{OccurredAt: at, AccountID: 17}

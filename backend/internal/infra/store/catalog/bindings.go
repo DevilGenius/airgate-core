@@ -17,7 +17,7 @@ func (r *Repository) Bindings(ctx context.Context) ([]rb.GroupBinding, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []rb.GroupBinding{}
 	for rows.Next() {
 		var b rb.GroupBinding
@@ -48,7 +48,7 @@ func (r *Repository) PoolScopes(ctx context.Context, groupID int64) ([]PoolScope
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []PoolScope{}
 	for rows.Next() {
 		var scope PoolScope
@@ -70,7 +70,7 @@ func (r *Repository) GroupMembers(ctx context.Context, group int64) ([]rb.GroupM
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []rb.GroupMember{}
 	for rows.Next() {
 		var item rb.GroupMember
@@ -102,7 +102,7 @@ func (r *Repository) saveMembers(ctx context.Context, group int64, ids []int64, 
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if batch != nil && batch.Sequence != nil {
 		// Serialize sequences even when their target sets are disjoint. Read
 		// occupancy in a subsequent statement to see the preceding commit.
@@ -156,7 +156,7 @@ func lockedPriorities(ctx context.Context, tx *sql.Tx, group int64, ids []int64)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make(map[int64]int, len(ids))
 	for rows.Next() {
 		var id int64
@@ -178,7 +178,7 @@ func occupiedPriorities(ctx context.Context, tx *sql.Tx, group int64, ids []int6
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make(map[int]int)
 	for rows.Next() {
 		var priority, count int
@@ -199,7 +199,7 @@ func (r *Repository) ChangeBindings(ctx context.Context, bundleID int64, changes
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var locked int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT id FROM public.groups WHERE id=ANY($1) ORDER BY id FOR UPDATE) AS locked`, pq.Array(ids)).Scan(&locked); err != nil {
 		return nil, err
@@ -247,7 +247,7 @@ func applyBindingChanges(ctx context.Context, tx *sql.Tx, ids []int64, attach []
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]rb.GroupBinding, 0, len(ids))
 	for rows.Next() {
 		var item rb.GroupBinding

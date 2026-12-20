@@ -33,7 +33,7 @@ func readMemberships(ctx context.Context, db *ent.Client, groupID, accountID int
 	if err := db.Driver().Query(ctx, query, args, &rows); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	index := membershipIndex{}
 	for rows.Next() {
 		var g, id int
@@ -70,7 +70,7 @@ func refreshMemberEntity[T any](ctx context.Context, db *ent.Client, groupID, ac
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 		item, err := read(tx.Client())
 		if ent.IsNotFound(err) {
 			item = nil

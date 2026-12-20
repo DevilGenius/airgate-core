@@ -227,7 +227,7 @@ func RefreshSync(ctx context.Context, db *ent.Client) error {
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 		next, err := loadSnapshot(ctx, tx.Client())
 		if err != nil {
 			return nil, err

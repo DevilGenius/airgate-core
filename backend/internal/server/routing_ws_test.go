@@ -189,7 +189,7 @@ func TestNativeWSTurnPanicDoesNotEndSession(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		sess := &nativeWSSession{conn: conn, server: &Server{}, path: "/v1/responses", warmups: make(map[string]nativeWSWarmup)}
 		var wg sync.WaitGroup
 		// Inject a panic during stream flag assignment, before monitoring starts.
@@ -206,7 +206,7 @@ func TestNativeWSTurnPanicDoesNotEndSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for _, want := range []string{"error", "response.created", "response.completed"} {
 		_, data, err := conn.ReadMessage()

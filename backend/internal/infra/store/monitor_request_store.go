@@ -79,12 +79,12 @@ func copyMonitorRequests(ctx context.Context, db *stdsql.DB, events []appmonitor
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx, pq.CopyIn(entmonitorrequestevent.Table, requestColumns...))
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer func() { _ = stmt.Close() }()
 	for i := range events {
 		if events[i].Hash == "" {
 			continue

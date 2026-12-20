@@ -29,7 +29,7 @@ func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) error 
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if err = run(tx); err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ WHERE request_id=$1 ORDER BY created_at,attempt_id FOR UPDATE`, id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var result []attempt.RecordedAttempt
 	for rows.Next() {
 		var row attempt.RecordedAttempt
@@ -175,7 +175,7 @@ ORDER BY p.created_at,p.cursor_id LIMIT $2`, before, limit, after.CreatedAt, aft
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var pending []attempt.PendingAttempt
 	for rows.Next() {
 		var entry attempt.PendingAttempt
