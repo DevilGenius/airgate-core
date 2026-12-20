@@ -586,8 +586,13 @@ function Stop-PortListeners([int[]]$Ports, [string[]]$ExpectedProcessNames = @()
       }
 
       $proc = Get-Process -Id $listenerPid -ErrorAction SilentlyContinue
-      if ($ExpectedProcessNames.Count -gt 0 -and (-not $proc -or $ExpectedProcessNames -notcontains $proc.ProcessName)) {
-        $processName = if ($proc) { $proc.ProcessName } else { "unknown" }
+      $processName = if ($proc) { $proc.ProcessName } else { "unknown" }
+      # Bun may run a CLI through a node.exe hardlink. Never match real Node.js by name.
+      if ($processName -eq 'node' -and $ExpectedProcessNames -contains 'bun' -and
+          $proc.FileVersionInfo.ProductName -eq 'Bun') {
+        $processName = 'bun'
+      }
+      if ($ExpectedProcessNames.Count -gt 0 -and $ExpectedProcessNames -notcontains $processName) {
         Write-Step "skipping listener on port $port pid $listenerPid process $processName"
         continue
       }
@@ -602,7 +607,7 @@ function Stop-DevProcesses {
   foreach ($plugin in $PluginSpecs) {
     Stop-FromPidFile "$($plugin.Name) web watch" $plugin.WatchPidFile -Tree
   }
-  Stop-FromPidFile "frontend" $FrontendPidFile -Tree -FallbackPorts @($FrontendDevPort) -FallbackProcessNames @("node")
+  Stop-FromPidFile "frontend" $FrontendPidFile -Tree -FallbackPorts @($FrontendDevPort) -FallbackProcessNames @("bun")
   Stop-FromPidFile "backend" $BackendPidFile -Tree -FallbackPorts @(9517) -FallbackProcessNames @("airgate-core-dev", "server")
 
   if ($ForcePortStop) {

@@ -6,10 +6,8 @@
 
 # ---- 阶段 1: 构建前端 ----
 FROM oven/bun:1.5.0 AS bun-bin
-FROM node:22-bookworm-slim AS node-bin
 FROM golang:1.27.3-bookworm AS web-tools
 COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
-COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
 ENV GOPRIVATE=github.com/DevilGenius/airgate-sdk
 
 FROM web-tools AS frontend
