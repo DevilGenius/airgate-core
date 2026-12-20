@@ -3,11 +3,13 @@ package pricing
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"strconv"
 
 	"github.com/DevilGenius/airgate-sdk/metering"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 )
 
 // meter is the frozen contract of a producer. Its domains (including defaults)
@@ -111,7 +113,7 @@ func (m *meter) check(price *Plan) error {
 // Binding connects both independent price cards to the physical meter. Bind
 // every enabled target first, including targets not yet exposed by a request.
 type Binding struct {
-	source               *meter
+	source, chargeSource *meter
 	actual, charge       *Plan
 	saleTools, costTools map[string]*big.Rat
 }
@@ -132,7 +134,19 @@ func BindCost(schema metering.Scheme, actual *Plan) (Binding, error) {
 
 // WithCharge returns a new binding; the target can serve many request prices.
 func (b Binding) WithCharge(charge *Plan) (Binding, error) {
-	if err := b.source.check(charge); err != nil {
+	b.chargeSource = b.source
+	// OpenAI reports cache writes without a lifetime. Use the Claude sale
+	// card's default TTL only for pricing, never for validation or upstream cost.
+	if b.source != nil && charge != nil && charge.meter != nil && charge.selectors[metering.TTLAttribute] &&
+		b.source.definition.ID == generation.ChatTokens && b.source.definition.CacheTTL == nil &&
+		charge.meter.definition.ID == generation.MessagesTokens {
+		sale := *b.source
+		sale.domains = maps.Clone(b.source.domains)
+		def := charge.meter.domains[metering.TTLAttribute].Default
+		sale.domains[metering.TTLAttribute] = metering.Attribute{Values: []string{*def}, Default: def}
+		b.chargeSource = &sale
+	}
+	if err := b.chargeSource.check(charge); err != nil {
 		return Binding{}, err
 	}
 	b.charge = charge
@@ -150,7 +164,7 @@ func (b Binding) Calculate(usage metering.Measurement) (charge, actual Cost, err
 	if err := b.source.validate(usage); err != nil {
 		return Cost{}, Cost{}, err
 	}
-	charge, err = b.charge.calculate(b.source, usage, b.saleTools)
+	charge, err = b.charge.calculate(b.chargeSource, usage, b.saleTools)
 	if err != nil {
 		return Cost{}, Cost{}, err
 	}

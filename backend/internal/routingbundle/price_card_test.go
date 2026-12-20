@@ -87,6 +87,42 @@ func TestAutoMetersFollowIngressAndPhysicalTarget(t *testing.T) {
 	}
 }
 
+func TestClaudeSaleOnOpenAIExecution(t *testing.T) {
+	c, d := automaticFixture(t)
+	sale := &c.Models[0].Pricing
+	sale.Scheme, sale.Version = generation.MessagesTokens, 1
+	for i, rate := range sale.Rates {
+		if rate.Dimension == "cache_write" {
+			sale.Rates[i].When = map[string]string{metering.TTLAttribute: "300"}
+		}
+	}
+	sale.Rates = append(sale.Rates, pricing.Rate{Dimension: "cache_write", Amount: "8", Per: "1", When: map[string]string{metering.TTLAttribute: "3600"}})
+	s, err := Compile(c, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Resolve(Request{Model: "retail", Protocol: "messages"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := metering.Measurement{Scheme: generation.ChatTokens, Version: 1, Complete: true, Items: []metering.Item{
+		{Dimensions: map[string]string{"input": "1", "output": "2", "cache_read": "3", "cache_write": "4"}},
+	}}
+	cost, err := p.Calculate(1, usage)
+	if err != nil || cost.Charge.Amount.RatString() != "30" || cost.Actual.Amount.RatString() != "10" {
+		t.Fatal(cost, err)
+	}
+	usage.CacheTTLSeconds = new(int64(3600))
+	if _, err := p.Calculate(1, usage); err == nil {
+		t.Fatal("accepted undeclared TTL from OpenAI")
+	}
+	usage.Scheme = generation.MessagesTokens
+	cost, err = p.Calculate(0, usage)
+	if err != nil || cost.Charge.Amount.RatString() != "50" {
+		t.Fatal(cost, err)
+	}
+}
+
 func TestAutoMeterCannotMaskDefinitionConflictOnSharedCard(t *testing.T) {
 	c, d := automaticFixture(t)
 	c.Requests[0].PriceModel = "upstream"
