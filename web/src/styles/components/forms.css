@@ -152,7 +152,8 @@
   color: var(--muted);
   appearance: none;
   transform: none;
-  translate: none;
+  /* Keep HeroUI's translate reset separate from transform during CSS minification. */
+  translate: initial;
   cursor: pointer;
 }
 
