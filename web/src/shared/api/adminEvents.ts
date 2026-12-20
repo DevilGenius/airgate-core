@@ -153,6 +153,7 @@ class AdminEventStream {
       } catch {
         break;
       }
+      // oxlint-disable-next-line no-useless-assignment -- The next failed fetch uses this backoff; only a successful connection resets it.
       retryDelayMs = Math.min(Math.round(retryDelayMs * 1.7), 15000);
     }
 

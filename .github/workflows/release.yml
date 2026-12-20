@@ -11,10 +11,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
+  GOWORK: 'off'
   GOPRIVATE: github.com/DevilGenius/airgate-sdk
   REGISTRY: ghcr.io
   IMAGE_NAME: devilgenius/airgate-core
@@ -25,29 +30,54 @@ jobs:
   # Job 1: 构建前端（只跑一次，供后续 job 复用）
   # ------------------------------------------------------------
   build-frontend:
-    name: Build Frontend
+    name: Check and build frontend
     runs-on: ubuntu-latest
     steps:
+      - name: Require successful master push CI for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo '::error::Expected a vX.Y.Z tag'; exit 1;
+          }
+          # Inspect the newest run, not just the newest success. PRs and manual runs do not count.
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/continuous-integration.yml/runs?branch=master&event=push&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] |
+              .head_sha == $sha and .head_branch == "master" and .event == "push" and
+              .status == "completed" and .conclusion == "success"' || {
+                echo "::error::No passing master push CI for $GITHUB_SHA"; exit 1;
+              }
       - uses: actions/checkout@v6
-
       - uses: actions/setup-go@v6
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
-
-      - name: Build core frontend
-        run: cd web && bun install --frozen-lockfile && bun run build
-
-      - name: Upload web/dist artifact
-        uses: actions/upload-artifact@v6
+      - name: Cache Bun downloads
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-1.5.0-
+      - name: Check and build frontend
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run lint
+          # Core build runs tsc -b before Vite.
+          bun run build
+          test -s dist/index.html
+      - uses: actions/upload-artifact@v6
         with:
           name: web-dist
-          path: web/dist
+          path: web/dist/
+          if-no-files-found: error
           retention-days: 1
+          overwrite: true
 
   # ------------------------------------------------------------
   # Job 2: 多架构 Docker 镜像（原生 runner 并行构建，无 QEMU）
@@ -55,6 +85,9 @@ jobs:
   build-image:
     name: Build Image (${{ matrix.platform }})
     needs: build-frontend
+    permissions:
+      contents: read
+      packages: write
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -70,14 +103,10 @@ jobs:
         with:
           path: airgate-core
 
-      - name: Download frontend artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          rm -rf /tmp/web-dist airgate-core/web/dist
-          mkdir -p /tmp/web-dist airgate-core/web/dist
-          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name web-dist --dir /tmp/web-dist
-          cp -r /tmp/web-dist/. airgate-core/web/dist/
+      - uses: actions/download-artifact@v7
+        with:
+          name: web-dist
+          path: airgate-core/web/dist
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -104,6 +133,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           build-args: |
             VERSION=${{ github.ref_name }}
+            FRONTEND_STAGE=frontend-prebuilt
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.platform }}
@@ -124,24 +154,26 @@ jobs:
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
 
   # ------------------------------------------------------------
   # Job 3: 合并多架构 manifest
   # ------------------------------------------------------------
   merge-manifests:
     name: Merge Multi-arch Manifest
-    needs: build-image
+    needs: [build-image, build-binaries]
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     steps:
-      - name: Download digests
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          rm -rf /tmp/digest-artifacts /tmp/digests
-          mkdir -p /tmp/digest-artifacts /tmp/digests
-          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name digests-amd64 --dir /tmp/digest-artifacts
-          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name digests-arm64 --dir /tmp/digest-artifacts
-          find /tmp/digest-artifacts -type f -exec mv -t /tmp/digests {} +
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+      - name: Require both image digests
+        run: test "$(find /tmp/digests -type f | wc -l)" -eq 2
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -165,6 +197,17 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
 
+      - name: Reject stale runs after a tag move
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object')
+          commit=$(jq -er '.sha' <<< "$object")
+          if [[ $(jq -r '.type' <<< "$object") == tag ]]; then
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$commit" --jq '.object.sha')
+          fi
+          [[ "$commit" == "$GITHUB_SHA" ]] || { echo '::error::Release tag changed'; exit 1; }
       - name: Create manifest list and push
         working-directory: /tmp/digests
         run: |
@@ -200,20 +243,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Download frontend artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          rm -rf /tmp/web-dist web/dist
-          mkdir -p /tmp/web-dist web/dist
-          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name web-dist --dir /tmp/web-dist
-          cp -r /tmp/web-dist/. web/dist/
-
-      - name: Embed web/dist into backend
-        run: |
-          rm -rf backend/internal/web/webdist
-          mkdir -p backend/internal/web/webdist
-          cp -r web/dist/. backend/internal/web/webdist/
+      - name: Remove embed placeholders
+        run: rm -rf backend/internal/web/webdist
+      - uses: actions/download-artifact@v7
+        with:
+          name: web-dist
+          path: backend/internal/web/webdist
+      - name: Verify frontend entry point
+        run: test -s backend/internal/web/webdist/index.html
 
       - uses: actions/setup-go@v6
         with:
@@ -242,16 +279,20 @@ jobs:
       - name: Upload binary artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: airgate-core-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
+          if-no-files-found: error
           path: |
             bin/airgate-core-${{ matrix.goos }}-${{ matrix.goarch }}
             bin/airgate-core-${{ matrix.goos }}-${{ matrix.goarch }}.sha256
           retention-days: 1
+          overwrite: true
 
   # ------------------------------------------------------------
   # Job 5: 创建 GitHub Release，把 docker tag 与原生二进制聚合发布
   # ------------------------------------------------------------
   release-notes:
+    permissions:
+      contents: write
     name: Create GitHub Release
     needs:
       - merge-manifests
@@ -262,25 +303,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download all binary artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Collect only release binaries and checksums
+        uses: actions/download-artifact@v7
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist
+      - name: Verify all four targets
+        working-directory: dist
         run: |
-          rm -rf artifacts dist
-          mkdir -p artifacts dist
-          for artifact in \
-            airgate-core-linux-amd64 \
-            airgate-core-linux-arm64 \
-            airgate-core-darwin-amd64 \
-            airgate-core-darwin-arm64
-          do
-            gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name "${artifact}" --dir artifacts
+          for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            test -s "airgate-core-$target"
+            sha256sum --check "airgate-core-$target.sha256"
           done
-          find artifacts -type f -exec mv -t dist {} +
-          rm -rf artifacts
-
-      - name: List collected artifacts
-        run: ls -la dist/
 
       - name: Generate release body
         env:
@@ -364,11 +399,23 @@ jobs:
             printf -- '- 本版本没有检测到可汇总的提交记录。\n\n' >> release_body.md
           fi
 
+      - name: Reject stale runs after a tag move
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object')
+          commit=$(jq -er '.sha' <<< "$object")
+          if [[ $(jq -r '.type' <<< "$object") == tag ]]; then
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$commit" --jq '.object.sha')
+          fi
+          [[ "$commit" == "$GITHUB_SHA" ]] || { echo '::error::Release tag changed'; exit 1; }
       - name: Create release with generated changelog
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           body_path: release_body.md
+          fail_on_unmatched_files: true
           files: |
             dist/airgate-core-*

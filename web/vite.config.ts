@@ -108,7 +108,6 @@ const MANUAL_CHUNK_PACKAGES: Record<string, string[]> = {
   floating: ['@floating-ui'],
   intlDate: ['@internationalized/date', '@internationalized/number'],
   icons: ['lucide-react'],
-  motion: ['motion'],
   charts: ['echarts', 'zrender'],
 };
 
