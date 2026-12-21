@@ -9,6 +9,9 @@ import (
 // ---- OpenAI Chat Completions codec ------------------------------------------
 
 func parseChatRequest(m object) (*irRequest, error) {
+	if n := m["n"]; n != nil && n != protocol.JSONNumber("1") {
+		return nil, unsupported("n")
+	}
 	if m["input"] != nil || m["instructions"] != nil {
 		return nil, unsupported("ambiguous input")
 	}
@@ -574,7 +577,7 @@ func parseOpenAIToolResultContent(result any, in protocol.ID) (string, []irPart,
 			if in != "responses" {
 				return "", nil, unsupported("tool result block")
 			}
-			img, err := parseImageURI(str(p["image_url"]), str(p["detail"]))
+			img, err := parseResponsesImage(p)
 			if err != nil {
 				return "", nil, err
 			}

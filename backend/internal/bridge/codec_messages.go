@@ -274,9 +274,7 @@ func parseMessagesToolResultContent(result any) (string, []irPart, error) {
 }
 
 func buildMessagesImageBlock(p irPart) (object, error) {
-	if p.Detail != "" && p.Detail != "auto" {
-		return nil, unsupported("image detail")
-	}
+	// Messages has no OpenAI detail hint. Send the original image unchanged.
 	var src object
 	if p.Data != "" {
 		mime := p.MediaType

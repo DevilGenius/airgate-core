@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 // ---- Google Gemini API codec ------------------------------------------------
@@ -218,6 +220,9 @@ func parseGeminiRequest(m object) (*irRequest, error) {
 
 	// GenerationConfig
 	if gc := obj(m["generationConfig"]); gc != nil {
+		if count := gc["candidateCount"]; count != nil && count != protocol.JSONNumber("1") {
+			return nil, unsupported("candidateCount")
+		}
 		req.MaxTokens = gc["maxOutputTokens"]
 		req.Temperature = gc["temperature"]
 		req.TopP = gc["topP"]
@@ -439,25 +444,20 @@ func buildGeminiRequest(r *irRequest) (object, error) {
 	// Contents
 	callNames := map[string]string{}
 	contents := make([]any, 0, len(r.Messages))
-	hasResponse := func(parts []any) bool {
-		for _, p := range parts {
-			if obj(p)["functionResponse"] != nil {
-				return true
-			}
-		}
-		return false
-	}
-	pushTurn := func(role string, parts []any) {
+	// Track the merged turn's kind instead of rescanning its growing parts.
+	var lastToolTurn bool
+	pushTurn := func(role string, parts []any, toolTurn bool) {
 		if len(parts) == 0 {
 			return
 		}
 		if n := len(contents); n > 0 {
 			last := obj(contents[n-1])
-			if last["role"] == role && (role != "user" || hasResponse(list(last["parts"])) == hasResponse(parts)) {
+			if last["role"] == role && (role != "user" || lastToolTurn == toolTurn) {
 				last["parts"] = append(list(last["parts"]), parts...)
 				return
 			}
 		}
+		lastToolTurn = toolTurn
 		contents = append(contents, object{"role": role, "parts": parts})
 	}
 	for _, m := range r.Messages {
@@ -546,8 +546,8 @@ func buildGeminiRequest(r *irRequest) (object, error) {
 			}
 		}
 		// Keep functionResponse turns separate from user text turns.
-		pushTurn(role, toolParts)
-		pushTurn(role, plainParts)
+		pushTurn(role, toolParts, true)
+		pushTurn(role, plainParts, false)
 	}
 	dst["contents"] = contents
 
@@ -658,17 +658,39 @@ func (r *Response) readGeminiMetadata(m object) {
 	}
 }
 
+// The IR has one output lane. A later SSE frame can introduce a second
+// candidate even when each frame contains only one entry.
+func geminiCandidate(m object) (object, error) {
+	cands := list(m["candidates"])
+	if len(cands) == 0 {
+		return nil, nil // metadata-only stream frame
+	}
+	if len(cands) != 1 {
+		return nil, unsupported("multiple candidates")
+	}
+	cand := obj(cands[0])
+	if cand == nil {
+		return nil, unsupported("candidate")
+	}
+	if index := cand["index"]; index != nil && index != protocol.JSONNumber("0") {
+		return nil, unsupported("candidate index")
+	}
+	return cand, nil
+}
+
 func readGeminiDoc(r *Response, raw object) error {
 	m := unwrapGeminiEnvelope(raw)
 	if m["error"] != nil {
 		return unsupported("response failed")
 	}
-	r.readGeminiMetadata(m)
-	cands := list(m["candidates"])
-	if len(cands) == 0 {
+	cand, err := geminiCandidate(m)
+	if err != nil {
+		return err
+	}
+	if cand == nil {
 		return unsupported("response output")
 	}
-	cand := obj(cands[0])
+	r.readGeminiMetadata(m)
 	if fr := str(cand["finishReason"]); fr != "" {
 		reason, err := stopFromGemini(fr)
 		if err != nil {
@@ -710,10 +732,13 @@ func consumeGeminiEvent(r *Response, raw object) (bool, error) {
 	if m["error"] != nil {
 		return false, unsupported("upstream error")
 	}
+	cand, err := geminiCandidate(m)
+	if err != nil {
+		return false, err
+	}
 	r.readGeminiMetadata(m)
 	terminal := false
-	for _, rawCand := range list(m["candidates"]) {
-		cand := obj(rawCand)
+	if cand != nil {
 		content := obj(cand["content"])
 		for _, v := range list(content["parts"]) {
 			p := obj(v)

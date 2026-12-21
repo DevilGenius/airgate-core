@@ -144,6 +144,45 @@ func TestResponsesParallelDeltasWithPartialTerminal(t *testing.T) {
 	}
 }
 
+func TestResponsesInterleavedItemsDuringToolArguments(t *testing.T) {
+	const start = `{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"read","id":"f","call_id":"c"}}`
+	const prefix = `{"type":"response.function_call_arguments.delta","item_id":"f","delta":"{\"x\":1"}`
+	const closeArgs = `{"type":"response.function_call_arguments.delta","item_id":"f","delta":"}"}`
+	const reasoning = `{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","encrypted_content":"private-token"}}`
+	const search = `{"type":"response.output_item.done","output_index":0,"item":{"type":"web_search_call","status":"completed"}}`
+	const done = `{"type":"response.function_call_arguments.done","item_id":"f"}`
+	const terminal = `{"type":"response.completed","response":{"status":"completed"}}`
+	// No final argument snapshot: a dropped closing brace cannot be repaired.
+	for _, events := range [][]string{
+		{start, prefix, reasoning, closeArgs, done, terminal},
+		{start, prefix, closeArgs, reasoning, done, terminal},
+	} {
+		r := Response{From: "responses", To: "messages"}
+		var wire strings.Builder
+		for _, event := range events {
+			out, err := r.Frame([]byte("data: " + event))
+			if err != nil {
+				t.Fatal(event, err)
+			}
+			wire.Write(out)
+		}
+		if !r.Finished() || strings.Contains(wire.String(), "private-token") || strings.Count(wire.String(), `"partial_json":"{\"x\":1}"`) != 1 {
+			t.Fatal(wire.String())
+		}
+	}
+	// A hosted search item has no Messages mapping. Fail without emitting
+	// a truncated call or falsely marking the stream complete.
+	r := Response{From: "responses", To: "messages"}
+	for _, event := range []string{start, prefix} {
+		if _, err := r.Frame([]byte("data: " + event)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := r.Frame([]byte("data: " + search)); !errors.Is(err, protocol.ErrUnsupportedSemantics) || len(out) != 0 || r.Finished() {
+		t.Fatal(string(out), err)
+	}
+}
+
 func TestResponsesTextSnapshotsOnlyEmitMissingSuffix(t *testing.T) {
 	r := Response{From: "responses", To: "messages"}
 	for i, tc := range []struct{ event, want string }{

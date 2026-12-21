@@ -6,6 +6,22 @@ import (
 
 // ---- OpenAI Responses API codec ---------------------------------------------
 
+// Some clients use Chat's nested image_url on Responses input_image blocks,
+// including inside function_call_output. Keep the same URI validation for both.
+func parseResponsesImage(p object) (irPart, error) {
+	uri, detail := str(p["image_url"]), str(p["detail"])
+	if ref := obj(p["image_url"]); ref != nil {
+		uri = str(ref["url"])
+		if inner := str(ref["detail"]); inner != "" {
+			if detail != "" && detail != inner {
+				return irPart{}, unsupported("conflicting image detail")
+			}
+			detail = inner
+		}
+	}
+	return parseImageURI(uri, detail)
+}
+
 func parseResponsesRequest(m object) (*irRequest, error) {
 	if m["messages"] != nil || m["system"] != nil {
 		return nil, unsupported("ambiguous input")
@@ -137,7 +153,7 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 					if role != "user" {
 						return nil, unsupported("image role")
 					}
-					img, err := parseImageURI(str(p["image_url"]), str(p["detail"]))
+					img, err := parseResponsesImage(p)
 					if err != nil {
 						return nil, err
 					}
