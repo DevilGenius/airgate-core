@@ -202,10 +202,13 @@ func TestPDFConversionMatrix(t *testing.T) {
 			if from == to {
 				continue
 			}
-			m := convertControl(t, from, to, body)
-			req, err := parseRequest(to, m)
+			wire, err := Convert(from, to, protocol.RawRequest{Body: []byte(body)}, Conversion{})
+			if err != nil {
+				t.Fatal(from, to, err)
+			}
+			req, err := parseRequest(to, wire.Body)
 			if err != nil || len(req.Messages) != 1 || len(req.Messages[0].Parts) != 1 {
-				t.Fatal(from, to, m, err)
+				t.Fatal(from, to, string(wire.Body), err)
 			}
 			if p := req.Messages[0].Parts[0]; p.Kind != kindFile || p.MediaType != pdfMIME || p.Data != data {
 				t.Fatal(from, to, p)

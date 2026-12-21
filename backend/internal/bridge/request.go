@@ -197,18 +197,7 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 		raw.Body = body
 		return raw, nil
 	}
-	m, err := decode(raw.Body)
-	if err != nil {
-		return protocol.RawRequest{}, err
-	}
-	if m["previous_response_id"] != nil {
-		return protocol.RawRequest{}, unsupported("previous_response_id")
-	}
-	req, err := parseRequest(in, m)
-	if err != nil {
-		return protocol.RawRequest{}, err
-	}
-	req.OutputFormat, err = parseOutputFormat(in, m)
+	req, err := parseRequest(in, raw.Body)
 	if err != nil {
 		return protocol.RawRequest{}, err
 	}
@@ -244,19 +233,39 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 	return protocol.RawRequest{Body: data}, err
 }
 
-func parseRequest(in protocol.ID, m object) (*irRequest, error) {
+func parseRequest(in protocol.ID, body []byte) (*irRequest, error) {
+	var m object
+	var input []responseInputItem
+	var err error
+	if in == "responses" {
+		m, input, err = decodeResponsesEnvelope(body)
+	} else {
+		m, err = decode(body)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if m["previous_response_id"] != nil {
+		return nil, unsupported("previous_response_id")
+	}
+	var req *irRequest
 	switch in {
 	case "chat":
-		return parseChatRequest(m)
+		req, err = parseChatRequest(m)
 	case "responses":
-		return parseResponsesRequest(m)
+		req, err = parseResponsesRequest(m, input)
 	case "messages":
-		return parseMessagesRequest(m)
+		req, err = parseMessagesRequest(m)
 	case "gemini":
-		return parseGeminiRequest(m)
+		req, err = parseGeminiRequest(m)
 	default:
 		return nil, unsupported("protocol")
 	}
+	if err != nil {
+		return nil, err
+	}
+	req.OutputFormat, err = parseOutputFormat(in, m)
+	return req, err
 }
 
 func buildRequest(out protocol.ID, req *irRequest) (object, error) {
@@ -276,8 +285,8 @@ func buildRequest(out protocol.ID, req *irRequest) (object, error) {
 
 // Same-wire extensions (including reasoning.summary) survive the rewrite.
 func rewriteEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
-	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+	fields, err := DecodeFields(body)
+	if err != nil || fields == nil {
 		return nil, unsupported("expected JSON object")
 	}
 	value, _ := json.Marshal(effort)

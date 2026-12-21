@@ -1,7 +1,13 @@
 package bridge
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"io"
 	"strings"
+
+	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
 // ---- OpenAI Responses API codec ---------------------------------------------
@@ -22,7 +28,60 @@ func parseResponsesImage(p object) (irPart, error) {
 	return parseImageURI(uri, detail)
 }
 
-func parseResponsesRequest(m object) (*irRequest, error) {
+// Only these item fields can reach the cross-protocol IR. In particular, do
+// not allocate encrypted_content, replay summaries or vendor metadata. Keep
+// union-valued content/output and tool arguments on their original type path.
+type responseInputItem struct {
+	Type      any `json:"type"`
+	Role      any `json:"role"`
+	Content   any `json:"content"`
+	CallID    any `json:"call_id"`
+	Name      any `json:"name"`
+	Arguments any `json:"arguments"`
+	Output    any `json:"output"`
+}
+
+func decodeResponsesEnvelope(body []byte) (object, []responseInputItem, error) {
+	d := jsontext.NewDecoder(bytes.NewBuffer(body))
+	if start, err := d.ReadToken(); err != nil || start.Kind() != '{' {
+		return nil, nil, unsupported("expected JSON object")
+	}
+	fields := object{}
+	var items []responseInputItem
+	for d.PeekKind() != '}' {
+		key, err := d.ReadToken()
+		if err != nil || key.Kind() != '"' {
+			return nil, nil, unsupported("invalid Responses request")
+		}
+		name := key.String()
+		if name == "input" {
+			if d.PeekKind() == '"' {
+				text, err := d.ReadToken()
+				if err != nil {
+					return nil, nil, unsupported("input")
+				}
+				items = []responseInputItem{{Role: "user", Content: text.String()}}
+			} else if err := json.UnmarshalDecode(d, &items, protocol.PreserveNumbers()); err != nil {
+				return nil, nil, unsupported("input items")
+			}
+			continue
+		}
+		var value any
+		if err := json.UnmarshalDecode(d, &value, protocol.PreserveNumbers()); err != nil {
+			return nil, nil, unsupported("invalid Responses field")
+		}
+		fields[name] = value
+	}
+	if _, err := d.ReadToken(); err != nil {
+		return nil, nil, unsupported("invalid Responses request")
+	}
+	if _, err := d.ReadToken(); err != io.EOF {
+		return nil, nil, unsupported("trailing JSON")
+	}
+	return fields, items, nil
+}
+
+func parseResponsesRequest(m object, rawItems []responseInputItem) (*irRequest, error) {
 	if m["messages"] != nil || m["system"] != nil {
 		return nil, unsupported("ambiguous input")
 	}
@@ -78,34 +137,29 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 			return nil, unsupported("system")
 		}
 	}
-	input := m["input"]
-	if s, ok := input.(string); ok {
-		input = []any{object{"role": "user", "content": s}}
-	}
-	rawItems := list(input)
 	if len(rawItems) == 0 {
 		return nil, unsupported("empty history")
 	}
 	req.Messages = make([]irMessage, 0, len(rawItems))
-	for _, v := range rawItems {
-		item := obj(v)
-		switch str(item["type"]) {
+	for i := range rawItems {
+		item := &rawItems[i]
+		switch str(item.Type) {
 		case "function_call":
-			id, name := str(item["call_id"]), str(item["name"])
+			id, name := str(item.CallID), str(item.Name)
 			if id == "" || name == "" {
 				return nil, unsupported("tool identity")
 			}
 			req.Messages = append(req.Messages, irMessage{
 				Role:  "assistant",
-				Parts: []irPart{{Kind: kindToolCall, ID: id, Name: name, Arguments: str(item["arguments"])}},
+				Parts: []irPart{{Kind: kindToolCall, ID: id, Name: name, Arguments: str(item.Arguments)}},
 			})
 			continue
 		case "function_call_output":
-			id := str(item["call_id"])
+			id := str(item.CallID)
 			if id == "" {
 				return nil, unsupported("tool result")
 			}
-			text, imgs, err := parseOpenAIToolResultContent(item["output"], "responses")
+			text, imgs, err := parseOpenAIToolResultContent(item.Output, "responses")
 			if err != nil {
 				return nil, err
 			}
@@ -121,12 +175,12 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 		default:
 			return nil, unsupported("input item")
 		}
-		role := str(item["role"])
+		role := str(item.Role)
 		if role == "system" || role == "developer" {
 			if len(req.Messages) != 0 {
 				return nil, unsupported("mid-conversation instructions")
 			}
-			text, err := extractTextOnlyContent(item["content"])
+			text, err := extractTextOnlyContent(item.Content)
 			if err != nil {
 				return nil, err
 			}
@@ -137,9 +191,9 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 			return nil, unsupported("message role")
 		}
 		var parts []irPart
-		if text, ok := item["content"].(string); ok {
+		if text, ok := item.Content.(string); ok {
 			parts = append(parts, irPart{Kind: kindText, Text: text})
-		} else if blocks := list(item["content"]); blocks != nil {
+		} else if blocks := list(item.Content); blocks != nil {
 			for _, b := range blocks {
 				p := obj(b)
 				switch p["type"] {

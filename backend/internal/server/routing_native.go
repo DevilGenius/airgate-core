@@ -265,8 +265,8 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if len(body) > protocol.MaxPayloadBytes {
 		return 413, "request body exceeds limit"
 	}
-	var fields map[string]jsontext.Value
-	if json.Unmarshal(body, &fields) != nil {
+	fields, err := bridge.DecodeFields(body)
+	if err != nil {
 		return 400, "invalid JSON request"
 	}
 	if fields == nil {
@@ -286,7 +286,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if o.recorder != nil && o.recorder.RequestTraceEnabled() {
 		o.body = body
 	}
-	body, err := bridge.Normalize(iface.Protocol, body, fields)
+	body, err = bridge.Normalize(iface.Protocol, body, fields)
 	if err != nil {
 		return 400, err.Error()
 	}

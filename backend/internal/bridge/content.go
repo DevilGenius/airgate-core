@@ -54,10 +54,10 @@ func inspectBlocks(raw jsontext.Value, add func(string), depth int) error {
 	var blocks []block
 	if raw[0] == '{' {
 		blocks = make([]block, 1)
-		if err := json.Unmarshal(raw, &blocks[0]); err != nil {
+		if err := unmarshalView(raw, &blocks[0]); err != nil {
 			return unsupported("input item")
 		}
-	} else if err := json.Unmarshal(raw, &blocks); err != nil {
+	} else if err := unmarshalView(raw, &blocks); err != nil {
 		return unsupported("input items")
 	}
 	for _, b := range blocks {

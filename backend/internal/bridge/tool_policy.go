@@ -121,7 +121,9 @@ func (f *toolFilter) filter(raw jsontext.Value, declaration, choice bool, depth 
 	if depth > 32 {
 		return nil, unsupported("nested tools")
 	}
-	if !declaration && !bytes.Contains(raw, []byte("tools")) && !bytes.Contains(raw, []byte(`\u`)) {
+	// Only a member named "tools" can declare history tools. An escaped
+	// name still needs the decoder, but mentions of tools in prose do not.
+	if !declaration && !bytes.Contains(raw, []byte(`"tools"`)) && !bytes.Contains(raw, []byte(`\u`)) {
 		return raw, nil
 	}
 	switch raw.Kind() {
@@ -138,7 +140,7 @@ func (f *toolFilter) filter(raw jsontext.Value, declaration, choice bool, depth 
 		}
 	case '[':
 		var items []jsontext.Value
-		if err := json.Unmarshal(raw, &items); err != nil {
+		if err := unmarshalView(raw, &items); err != nil {
 			return nil, err
 		}
 		kept := items[:0]
@@ -161,7 +163,7 @@ func (f *toolFilter) filter(raw jsontext.Value, declaration, choice bool, depth 
 		}
 	case '{':
 		var object map[string]jsontext.Value
-		if err := json.Unmarshal(raw, &object); err != nil {
+		if err := unmarshalView(raw, &object); err != nil {
 			return nil, err
 		}
 		kind, name := fieldString(object["type"]), fieldString(object["name"])
