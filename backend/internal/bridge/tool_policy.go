@@ -56,6 +56,15 @@ func ApplyToolPolicy(body []byte, fields map[string]jsontext.Value, action func(
 		}
 		changed = true
 		if v == nil {
+			if key == "tool_choice" && !emptied && raw.Kind() == '{' {
+				var choice struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(raw, &choice) == nil && choice.Type == "allowed_tools" {
+					// Stripping an exhausted allow-list must not enable other tools.
+					return nil, ErrToolDenied
+				}
+			}
 			if key == "tools" {
 				emptied = true
 			}

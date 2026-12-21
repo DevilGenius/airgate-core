@@ -190,9 +190,18 @@ func (r *Response) document() (object, error) {
 		reason = "length"
 	}
 	var tools []any
+	var seen map[string]bool
+	if r.Names.allowed != nil && len(r.calls) > 1 {
+		seen = make(map[string]bool, len(r.calls))
+	}
 	for _, c := range r.calls {
-		c.Name = r.Names.restore(c.Name)
-		wire, err := c.wire(r.To)
+		if seen != nil {
+			if seen[c.ID] {
+				return nil, unsupported("duplicate tool call id")
+			}
+			seen[c.ID] = true
+		}
+		wire, err := r.clientCall(c)
 		if err != nil {
 			return nil, err
 		}

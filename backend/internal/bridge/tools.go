@@ -11,7 +11,12 @@ type Prepared struct {
 	Names ToolNames
 }
 
-type ToolNames struct{ original map[string]string }
+// All lookups use the exact upstream name, never a split on a delimiter.
+type ToolNames struct {
+	original map[string]string
+	special  map[string]toolIdentity
+	allowed  map[string]bool
+}
 
 func (n ToolNames) restore(wire string) string {
 	if name, ok := n.original[wire]; ok {

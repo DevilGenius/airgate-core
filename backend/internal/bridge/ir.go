@@ -43,6 +43,7 @@ type irPart struct {
 	// Tool call
 	ID        string
 	Name      string
+	Namespace string
 	Arguments string // JSON object string
 
 	// Tool result
@@ -58,14 +59,19 @@ type irMessage struct {
 
 type irTool struct {
 	Name        string
+	Namespace   string
+	Kind        string // empty for ordinary functions
 	Description string
 	Schema      object // JSON Schema object (optional; nil means omitted)
 	Strict      *bool
 }
 
 type irToolChoice struct {
-	Mode string // "" | "auto" | "none" | "required" | "tool"
-	Name string
+	Mode       string // "" | "auto" | "none" | "required" | "tool"
+	Name       string
+	Namespace  string
+	Restricted bool      // allowed_tools narrowed the declarations
+	Excluded   []toolRef // reserve excluded names against alias collisions
 }
 
 type irRequest struct {
@@ -81,7 +87,8 @@ type irRequest struct {
 	TopP          any
 	Stop          []string
 	irReasoning
-	OutputFormat *irOutputFormat
+	searchResults map[int][]toolRef // message index -> tools found in that turn
+	OutputFormat  *irOutputFormat
 
 	// OpenAI-family optional controls (forwarded to chat/responses, filtered elsewhere)
 	ServiceTier    any
@@ -212,60 +219,116 @@ func validToolNameChar(c rune) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 }
 
-// projectIRToolNames validates and bijectively shortens tool names > 64 chars
-// for wire targets that enforce a 64-character identifier ceiling (chat,
-// responses, gemini). Messages retains full tool names.
+// Resolve qualified names and length limits in one projection. Reserve literal
+// names first, even those excluded by allowed_tools. Neither tool ordering nor
+// choice filtering should change which tool a wire name refers to.
 func projectIRToolNames(req *irRequest, out protocol.ID) (ToolNames, error) {
 	var names ToolNames
-	if out == "messages" {
-		return names, nil
+	type slot struct {
+		ref  toolRef
+		name *string
 	}
-	var slots []*string
+	var slots []slot
+	reserved := make(map[string]bool)
+	aliases := make(map[toolRef]string)
+	var pending []toolRef
+	reserve := func(ref toolRef) {
+		if ref.namespace == "" && (len(ref.name) <= 64 || out == "messages") {
+			reserved[ref.name] = true
+		} else if _, seen := aliases[ref]; !seen {
+			aliases[ref] = ""
+			pending = append(pending, ref)
+		}
+	}
+	var invalid bool
+	add := func(ns string, name *string) {
+		ref := toolRef{ns, *name}
+		if !portableName(ref.name) || ns != "" && !portableName(ns) {
+			invalid = true
+			return
+		}
+		reserve(ref)
+		if _, ok := aliases[ref]; ok {
+			slots = append(slots, slot{ref, name})
+		}
+	}
 	for i := range req.Tools {
-		slots = append(slots, &req.Tools[i].Name)
+		t := &req.Tools[i]
+		add(t.Namespace, &t.Name)
 	}
-	if req.ToolChoice.Name != "" {
-		slots = append(slots, &req.ToolChoice.Name)
+	if c := &req.ToolChoice; c.Name != "" {
+		add(c.Namespace, &c.Name)
 	}
 	for i := range req.Messages {
 		for j := range req.Messages[i].Parts {
 			p := &req.Messages[i].Parts[j]
-			if p.Kind == kindToolCall || (p.Kind == kindToolResult && p.Name != "") {
-				slots = append(slots, &p.Name)
+			if p.Kind == kindToolCall || p.Kind == kindToolResult && p.Name != "" {
+				add(p.Namespace, &p.Name)
 			}
 		}
 	}
-	reserved := make(map[string]bool)
-	var long []string
-	for _, slot := range slots {
-		name := *slot
-		if name == "" || strings.IndexFunc(name, func(c rune) bool { return !validToolNameChar(c) }) >= 0 {
-			return names, unsupported("tool name")
-		}
-		if len(name) > 64 && !reserved[name] {
-			long = append(long, name)
-		}
-		reserved[name] = true
+	if invalid {
+		return names, unsupported("tool name")
 	}
-	if len(long) == 0 {
-		return names, nil
+	for _, ref := range req.ToolChoice.Excluded {
+		reserve(ref)
 	}
-	slices.Sort(long)
-	alias := make(map[string]string, len(long))
-	names.original = make(map[string]string, len(long))
-	for _, name := range long {
-		for salt := 0; ; salt++ {
-			digest := sha256.Sum256([]byte(fmt.Sprintf("%d:%s", salt, name)))
-			short := fmt.Sprintf("%s_%x", name[:47], digest[:8])
-			if !reserved[short] {
-				reserved[short], alias[name], names.original[short] = true, short, name
-				break
+	slices.SortFunc(pending, func(a, b toolRef) int {
+		if n := strings.Compare(a.namespace, b.namespace); n != 0 {
+			return n
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	for _, ref := range pending {
+		base, seed := ref.name, ref.name
+		if ref.namespace != "" {
+			base = ref.namespace + "__" + ref.name
+			seed = ref.namespace + "\x00" + ref.name
+		}
+		wire := base
+		for salt := 0; len(wire) > 64 || reserved[wire]; salt++ {
+			digest := sha256.Sum256([]byte(fmt.Sprintf("%d:%s", salt, seed)))
+			wire = fmt.Sprintf("%.47s_%x", base, digest[:8])
+		}
+		reserved[wire], aliases[ref] = true, wire
+	}
+	for _, s := range slots {
+		wire := aliases[s.ref]
+		if wire != s.ref.name {
+			if names.original == nil {
+				names.original = make(map[string]string)
+			}
+			names.original[wire] = s.ref.name
+			*s.name = wire
+		}
+	}
+	for _, t := range req.Tools {
+		if t.Namespace != "" || t.Kind != "" {
+			if names.special == nil {
+				names.special = make(map[string]toolIdentity)
+			}
+			names.special[t.Name] = toolIdentity{namespace: t.Namespace, kind: t.Kind}
+		}
+	}
+	if names.special != nil || req.ToolChoice.Restricted || req.searchResults != nil {
+		names.allowed = make(map[string]bool, len(req.Tools))
+		for _, t := range req.Tools {
+			names.allowed[t.Name] = req.ToolChoice.Mode != "none" && (req.ToolChoice.Mode != "tool" || req.ToolChoice.Name == t.Name)
+		}
+	}
+	for index, refs := range req.searchResults {
+		var found []string
+		for _, ref := range refs {
+			wire := aliases[ref]
+			if wire == "" {
+				wire = ref.name
+			}
+			if names.allowed[wire] {
+				found = append(found, wire)
 			}
 		}
-	}
-	for _, slot := range slots {
-		if short := alias[*slot]; short != "" {
-			*slot = short
+		if len(found) != 0 {
+			req.Messages[index].Parts[0].Text = "Available tools: " + strings.Join(found, ", ")
 		}
 	}
 	return names, nil

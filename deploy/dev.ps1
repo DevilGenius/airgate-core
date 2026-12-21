@@ -629,7 +629,28 @@ function Ensure-PluginDists {
   }
 }
 
+function Wait-DevReady($Process, [string]$Name, [scriptblock]$Ready, [string]$ErrorLog) {
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  while (-not $Process.HasExited) {
+    if (& $Ready) { return }
+    if ($timer.Elapsed.TotalSeconds -ge 90) {
+      throw "$Name was not ready after 90s. Check $ErrorLog"
+    }
+    Start-Sleep -Milliseconds 250
+  }
+  throw "$Name exited during startup (code $($Process.ExitCode)). Check $ErrorLog"
+}
+
+function Wait-DevListener($Process, [int]$Port, [string]$ErrorLog) {
+  $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+  Wait-DevReady $Process "port $Port" {
+    $network.GetActiveTcpListeners().Port -contains $Port
+  } $ErrorLog
+}
+
 function Start-PluginWatchers {
+  # Limit concurrent SDK resolution and Vite builds, not the long-running watches.
+  $pending = [Collections.Generic.Queue[object]]::new()
   foreach ($plugin in $PluginSpecs) {
     Remove-Item -Force $plugin.WatchOut, $plugin.WatchErr -ErrorAction SilentlyContinue
     $embedOutput = $plugin.EmbedDir.Replace("'", "''")
@@ -642,9 +663,26 @@ function Start-PluginWatchers {
       -RedirectStandardOutput $plugin.WatchOut `
       -RedirectStandardError $plugin.WatchErr `
       -PassThru
+    $started.Add($watch)
     Write-PidFile $plugin.WatchPidFile $watch.Id "$($plugin.Name) web watch"
     Write-Step "$($plugin.Name) web watch starting, pid $($watch.Id), logs: $($plugin.WatchOut)"
+    $pending.Enqueue(@{ Plugin = $plugin; Process = $watch })
+    if ($pending.Count -eq 2) {
+      Wait-PluginBuild $pending.Dequeue()
+    }
   }
+  while ($pending.Count) { Wait-PluginBuild $pending.Dequeue() }
+}
+
+function Wait-PluginBuild($Job) {
+  # The embedded index may be left over from a previous run. Wait for this
+  # watch's first completed write before the backend snapshots plugin sources.
+  $spec = $Job.Plugin
+  $index = Join-Path $spec.EmbedDir 'index.js'
+  Wait-DevReady $Job.Process $spec.Name {
+    (Test-Path -LiteralPath $index -PathType Leaf) -and
+      (Select-String -LiteralPath $spec.WatchOut -SimpleMatch 'built in ' -Quiet)
+  } $spec.WatchErr
 }
 
 function Start-DevProcesses {
@@ -673,8 +711,20 @@ function Start-DevProcesses {
   $configArg = "`"$runtimeConfig`""
   Remove-Item -Force $BackendOut, $BackendErr, $FrontendOut, $FrontendErr -ErrorAction SilentlyContinue
   Build-BackendDevBinary
-  Start-PluginWatchers
+  $started = [Collections.Generic.List[Diagnostics.Process]]::new()
+  try {
+    Start-PluginWatchers
+    Start-DevServers $configArg
+  } catch {
+    foreach ($child in $started) {
+      if (-not $child.HasExited) { Stop-ProcessId $child.Id -Tree }
+    }
+    throw
+  }
+  Show-Status
+}
 
+function Start-DevServers([string]$ConfigArg) {
   $backend = Start-Process `
     -FilePath $BackendDevExe `
     -ArgumentList @("--config", $configArg) `
@@ -683,6 +733,7 @@ function Start-DevProcesses {
     -RedirectStandardOutput $BackendOut `
     -RedirectStandardError $BackendErr `
     -PassThru
+  $started.Add($backend)
   Write-PidFile $BackendPidFile $backend.Id "backend"
 
   $frontend = Start-Process `
@@ -693,12 +744,13 @@ function Start-DevProcesses {
     -RedirectStandardOutput $FrontendOut `
     -RedirectStandardError $FrontendErr `
     -PassThru
+  $started.Add($frontend)
   Write-PidFile $FrontendPidFile $frontend.Id "frontend"
 
   Write-Step "backend starting, pid $($backend.Id), logs: $BackendOut"
   Write-Step "frontend starting, pid $($frontend.Id), logs: $FrontendOut"
-  Start-Sleep -Seconds 3
-  Show-Status
+  Wait-DevListener $backend 9517 $BackendErr
+  Wait-DevListener $frontend $FrontendDevPort $FrontendErr
 }
 
 function Show-Status {

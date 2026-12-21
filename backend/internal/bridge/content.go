@@ -10,13 +10,19 @@ import (
 // Inspect content and tool collections, never schemas, arbitrary arguments or
 // the text of a prompt. The original media payload stays on the wire.
 type toolDeclaration struct {
-	Type  string            `json:"type"`
-	Tools []toolDeclaration `json:"tools"`
+	Type   string            `json:"type"`
+	Strict bool              `json:"strict"`
+	Tools  []toolDeclaration `json:"tools"`
 }
 
 func inspectTools(tools []toolDeclaration, add func(string)) {
 	for _, t := range tools {
 		switch kind := canonicalTool(t.Type); kind {
+		case "function", "custom", "tool_search":
+			add("tools")
+			if t.Strict {
+				add("strict_tools")
+			}
 		case "image_generation", "file_search", "code_interpreter", "web_fetch", "mcp":
 			add(kind)
 		case "web_search":

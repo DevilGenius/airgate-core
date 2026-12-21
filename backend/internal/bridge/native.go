@@ -101,7 +101,6 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 	if raw := fields["tools"]; len(raw) > 0 {
 		var tools []struct {
 			toolDeclaration
-			Strict   bool `json:"strict"`
 			Function struct {
 				Strict bool `json:"strict"`
 			} `json:"function"`

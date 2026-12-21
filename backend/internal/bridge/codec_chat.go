@@ -37,11 +37,8 @@ func parseChatRequest(m object) (*irRequest, error) {
 	extractCommonEffort(m, req)
 
 	// Tools
-	declared, err := parseChatTools(m, req)
+	tools, err := readOpenAITools(m, nil, req, true)
 	if err != nil {
-		return nil, err
-	}
-	if err := parseOpenAIToolChoice(m, req, declared); err != nil {
 		return nil, err
 	}
 
@@ -128,16 +125,11 @@ func parseChatRequest(m object) (*irRequest, error) {
 				return nil, unsupported("tool calls")
 			}
 			for _, rawCall := range list(item["tool_calls"]) {
-				t := obj(rawCall)
-				if t["type"] != "function" {
-					return nil, unsupported("tool call type")
+				p, err := tools.chatHistoryCall(obj(rawCall))
+				if err != nil {
+					return nil, err
 				}
-				f := obj(t["function"])
-				id, name := str(t["id"]), str(f["name"])
-				if id == "" || name == "" {
-					return nil, unsupported("tool identity")
-				}
-				parts = append(parts, irPart{Kind: kindToolCall, ID: id, Name: name, Arguments: str(f["arguments"])})
+				parts = append(parts, p)
 			}
 		}
 		if len(parts) > 0 {
@@ -150,30 +142,30 @@ func parseChatRequest(m object) (*irRequest, error) {
 	return req, nil
 }
 
-func parseChatTools(m object, req *irRequest) (map[string]bool, error) {
-	if m["tools"] != nil && list(m["tools"]) == nil {
-		return nil, unsupported("tools")
+func (s *openAITools) chatHistoryCall(t object) (irPart, error) {
+	p := irPart{Kind: kindToolCall, ID: str(t["id"])}
+	var err error
+	switch t["type"] {
+	case "function":
+		f := obj(t["function"])
+		p.Name, p.Arguments = str(f["name"]), str(f["arguments"])
+		if s.defs[toolRef{"", p.Name}].Kind == flatChatCustom {
+			p.Arguments, err = wrapCustomInput(f["arguments"])
+		}
+	case customTool:
+		c := obj(t["custom"])
+		if c == nil {
+			c = t
+		}
+		p.Name = str(c["name"])
+		p.Arguments, err = wrapCustomInput(c["input"])
+	default:
+		return irPart{}, unsupported("tool call type")
 	}
-	declared := make(map[string]bool)
-	for _, v := range list(m["tools"]) {
-		t := obj(v)
-		if t["type"] != "function" {
-			return nil, unsupported("tool type")
-		}
-		fn := obj(t["function"])
-		if fn == nil || str(fn["name"]) == "" {
-			return nil, unsupported("tool definition")
-		}
-		if fn["input_schema"] != nil {
-			return nil, unsupported("input_schema")
-		}
-		tool, err := parseToolDef(fn, declared)
-		if err != nil {
-			return nil, err
-		}
-		req.Tools = append(req.Tools, tool)
+	if p.ID == "" || !portableName(p.Name) {
+		return irPart{}, unsupported("tool identity")
 	}
-	return declared, nil
+	return p, err
 }
 
 func buildChatRequest(r *irRequest) (object, error) {
@@ -443,10 +435,12 @@ func firstNonNil(vals ...any) any {
 
 func parseToolDef(t object, declared map[string]bool) (irTool, error) {
 	name := str(t["name"])
-	if declared[name] {
-		return irTool{}, unsupported("duplicate tool name")
+	if declared != nil {
+		if declared[name] {
+			return irTool{}, unsupported("duplicate tool name")
+		}
+		declared[name] = true
 	}
-	declared[name] = true
 	var strict *bool
 	if t["strict"] != nil {
 		b, ok := t["strict"].(bool)
@@ -465,44 +459,6 @@ func parseToolDef(t object, declared map[string]bool) (irTool, error) {
 		Schema:      schema,
 		Strict:      strict,
 	}, nil
-}
-
-func parseOpenAIToolChoice(m object, req *irRequest, declared map[string]bool) error {
-	v := m["tool_choice"]
-	if v == nil {
-		return nil
-	}
-	choice, name := str(v), ""
-	if t := obj(v); t != nil {
-		choice = str(t["type"])
-		name = str(t["name"])
-		if f := obj(t["function"]); f != nil {
-			if name != "" {
-				return unsupported("tool_choice function")
-			}
-			name = str(f["name"])
-		}
-	}
-	switch choice {
-	case "any":
-		choice = "required"
-	case "required", "auto", "none":
-	case "tool", "function":
-		if name == "" {
-			return unsupported("tool name")
-		}
-	default:
-		return unsupported("tool_choice")
-	}
-	if choice == "required" && len(req.Tools) == 0 || name != "" && (!declared[name] || choice != "function" && choice != "tool") {
-		return unsupported("unavailable tool_choice")
-	}
-	if name != "" {
-		req.ToolChoice = irToolChoice{Mode: "tool", Name: name}
-	} else {
-		req.ToolChoice = irToolChoice{Mode: choice}
-	}
-	return nil
 }
 
 func extractTextOnlyContent(v any) (string, error) {

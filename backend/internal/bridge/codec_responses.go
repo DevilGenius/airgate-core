@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
+	"maps"
 	"strings"
 
 	"github.com/DevilGenius/airgate-sdk/protocol"
@@ -32,13 +33,17 @@ func parseResponsesImage(p object) (irPart, error) {
 // not allocate encrypted_content, replay summaries or vendor metadata. Keep
 // union-valued content/output and tool arguments on their original type path.
 type responseInputItem struct {
-	Type      any `json:"type"`
-	Role      any `json:"role"`
-	Content   any `json:"content"`
-	CallID    any `json:"call_id"`
-	Name      any `json:"name"`
-	Arguments any `json:"arguments"`
-	Output    any `json:"output"`
+	Type      any    `json:"type"`
+	Role      any    `json:"role"`
+	Content   any    `json:"content"`
+	CallID    any    `json:"call_id"`
+	Name      any    `json:"name"`
+	Arguments any    `json:"arguments"`
+	Output    any    `json:"output"`
+	Namespace string `json:"namespace"`
+	Input     any    `json:"input"`
+	Tools     any    `json:"tools"`
+	Execution string `json:"execution"`
 }
 
 func decodeResponsesEnvelope(body []byte) (object, []responseInputItem, error) {
@@ -61,8 +66,20 @@ func decodeResponsesEnvelope(body []byte) (object, []responseInputItem, error) {
 					return nil, nil, unsupported("input")
 				}
 				items = []responseInputItem{{Role: "user", Content: text.String()}}
-			} else if err := json.UnmarshalDecode(d, &items, protocol.PreserveNumbers()); err != nil {
-				return nil, nil, unsupported("input items")
+			} else {
+				// Growing a slice of wide union items repeatedly copies every
+				// slot. Bound this allocation hint even for very large inputs;
+				// it never decides which items are parsed or accepted.
+				if len(body) >= 64<<10 && d.PeekKind() == '[' {
+					const sampleSize = 32 << 10
+					sample := body[:sampleSize]
+					n := bytes.Count(sample, []byte(`"role"`)) + bytes.Count(sample, []byte(`"reasoning"`))
+					estimate := n * (len(body)/sampleSize + 1)
+					items = make([]responseInputItem, 0, min(estimate, len(body)/256, 4096))
+				}
+				if err := json.UnmarshalDecode(d, &items, protocol.PreserveNumbers()); err != nil {
+					return nil, nil, unsupported("input items")
+				}
 			}
 			continue
 		}
@@ -106,25 +123,8 @@ func parseResponsesRequest(m object, rawItems []responseInputItem) (*irRequest, 
 	extractCommonEffort(m, req)
 
 	// Tools
-	if m["tools"] != nil && list(m["tools"]) == nil {
-		return nil, unsupported("tools")
-	}
-	declared := make(map[string]bool)
-	for _, v := range list(m["tools"]) {
-		t := obj(v)
-		if t["type"] != "function" || str(t["name"]) == "" {
-			return nil, unsupported("tool definition")
-		}
-		if t["input_schema"] != nil {
-			return nil, unsupported("input_schema")
-		}
-		tool, err := parseToolDef(t, declared)
-		if err != nil {
-			return nil, err
-		}
-		req.Tools = append(req.Tools, tool)
-	}
-	if err := parseOpenAIToolChoice(m, req, declared); err != nil {
+	tools, err := readOpenAITools(m, rawItems, req, false)
+	if err != nil {
 		return nil, err
 	}
 
@@ -141,24 +141,61 @@ func parseResponsesRequest(m object, rawItems []responseInputItem) (*irRequest, 
 		return nil, unsupported("empty history")
 	}
 	req.Messages = make([]irMessage, 0, len(rawItems))
+	var callTypes map[string]string
 	for i := range rawItems {
 		item := &rawItems[i]
 		switch str(item.Type) {
-		case "function_call":
-			id, name := str(item.CallID), str(item.Name)
-			if id == "" || name == "" {
-				return nil, unsupported("tool identity")
-			}
-			req.Messages = append(req.Messages, irMessage{
-				Role:  "assistant",
-				Parts: []irPart{{Kind: kindToolCall, ID: id, Name: name, Arguments: str(item.Arguments)}},
-			})
+		case "additional_tools":
+			// A non-message item may be interleaved with the history; its
+			// declarations are collected before resolving tool_choice.
 			continue
-		case "function_call_output":
+		case "function_call", "custom_tool_call", "tool_search_call":
+			part, err := tools.responsesHistoryCall(item)
+			if err != nil {
+				return nil, err
+			}
+			if item.Type != "function_call" || part.Namespace != "" {
+				// Past calls can outlive a declaration (including a stripped
+				// tool). History never authorizes a new call to that alias.
+				req.ToolChoice.Restricted = true
+			}
+			if callTypes == nil {
+				callTypes = make(map[string]string)
+			}
+			if callTypes[part.ID] != "" {
+				return nil, unsupported("conflicting tool call id")
+			}
+			callTypes[part.ID] = str(item.Type)
+			// Chat requires parallel calls in one assistant message before any results.
+			if n := len(req.Messages); n > 0 && req.Messages[n-1].Role == "assistant" {
+				last := &req.Messages[n-1]
+				last.Parts = append(last.Parts, part)
+			} else {
+				req.Messages = append(req.Messages, irMessage{Role: "assistant", Parts: []irPart{part}})
+			}
+			continue
+		case "tool_search_output":
+			if item.Execution == "server" {
+				continue // discovery only; no client call to answer
+			}
 			id := str(item.CallID)
-			if id == "" {
+			if id == "" || callTypes[id] != "tool_search_call" {
+				return nil, unsupported("tool search result")
+			}
+			delete(callTypes, id)
+			if req.searchResults == nil {
+				req.searchResults = make(map[int][]toolRef)
+			}
+			req.searchResults[len(req.Messages)] = tools.found[i]
+			req.Messages = append(req.Messages, irMessage{Role: "user", Parts: []irPart{{Kind: kindToolResult, CallID: id, Text: "No matching tools."}}})
+			continue
+		case "function_call_output", "custom_tool_call_output":
+			id := str(item.CallID)
+			prior := callTypes[id]
+			if id == "" || (prior != "" && prior+"_output" != item.Type) || (item.Type == "custom_tool_call_output" && prior == "") {
 				return nil, unsupported("tool result")
 			}
+			delete(callTypes, id)
 			text, imgs, err := parseOpenAIToolResultContent(item.Output, "responses")
 			if err != nil {
 				return nil, err
@@ -233,6 +270,34 @@ func parseResponsesRequest(m object, rawItems []responseInputItem) (*irRequest, 
 		req.System = strings.Join(instructions, "\n\n")
 	}
 	return req, nil
+}
+
+func (s *openAITools) responsesHistoryCall(item *responseInputItem) (irPart, error) {
+	p := irPart{Kind: kindToolCall, ID: str(item.CallID), Name: str(item.Name), Namespace: item.Namespace, Arguments: str(item.Arguments)}
+	var err error
+	switch item.Type {
+	case "custom_tool_call":
+		p.Arguments, err = wrapCustomInput(item.Input)
+	case "tool_search_call":
+		if item.Execution == "server" || item.Namespace != "" {
+			return irPart{}, unsupported("hosted tool search")
+		}
+		p.Name = clientSearch
+		if args := obj(item.Arguments); args != nil {
+			data, marshalErr := json.Marshal(args, json.Deterministic(true))
+			p.Arguments, err = string(data), marshalErr
+		}
+		if !(call{Arguments: p.Arguments}).validJSONArgs() {
+			return irPart{}, unsupported("search arguments")
+		}
+	}
+	if p.ID == "" || !portableName(p.Name) {
+		return irPart{}, unsupported("tool identity")
+	}
+	if def, ok := s.defs[toolRef{p.Namespace, p.Name}]; ok && ((def.Kind == customTool) != (item.Type == "custom_tool_call") || (def.Kind == clientSearch) != (item.Type == "tool_search_call")) {
+		return irPart{}, unsupported("conflicting tool call kind")
+	}
+	return p, err
 }
 
 func buildResponsesRequest(r *irRequest) (object, error) {
@@ -524,8 +589,16 @@ func buildResponsesDoc(r *Response, m object, text, reasoning, reason string, to
 		output = append(output, r.message(text, "completed"))
 	}
 	for _, t := range tools {
-		obj(t)["status"] = "completed"
-		obj(t)["id"] = "fc_" + str(obj(t)["call_id"])
+		item := obj(t)
+		prefix := "fc_"
+		switch item["type"] {
+		case "custom_tool_call":
+			prefix = "ctc_"
+		case "tool_search_call":
+			prefix = "tsc_"
+		}
+		item["status"] = "completed"
+		item["id"] = prefix + str(item["call_id"])
 	}
 	m["output"] = append(output, tools...)
 	return m
@@ -546,9 +619,25 @@ func (r *Response) finishResponsesStream(emit emitEvent, m object) {
 		default:
 			idx := r.outIndex
 			r.outIndex++
-			emit("response.output_item.added", object{"output_index": idx, "item": object{"id": id, "type": "function_call", "status": "in_progress", "name": item["name"], "call_id": item["call_id"], "arguments": ""}})
-			emit("response.function_call_arguments.delta", object{"output_index": idx, "item_id": id, "delta": item["arguments"]})
-			emit("response.function_call_arguments.done", object{"output_index": idx, "item_id": id, "arguments": item["arguments"]})
+			start := maps.Clone(item)
+			start["status"] = "in_progress"
+			switch item["type"] {
+			case "custom_tool_call":
+				start["input"] = ""
+			case "tool_search_call":
+				start["arguments"] = object{}
+			default:
+				start["arguments"] = ""
+			}
+			emit("response.output_item.added", object{"output_index": idx, "item": start})
+			switch item["type"] {
+			case "custom_tool_call":
+				emit("response.custom_tool_call_input.delta", object{"output_index": idx, "item_id": id, "delta": item["input"]})
+				emit("response.custom_tool_call_input.done", object{"output_index": idx, "item_id": id, "input": item["input"]})
+			case "function_call":
+				emit("response.function_call_arguments.delta", object{"output_index": idx, "item_id": id, "delta": item["arguments"]})
+				emit("response.function_call_arguments.done", object{"output_index": idx, "item_id": id, "arguments": item["arguments"]})
+			}
 			emit("response.output_item.done", object{"output_index": idx, "item": item})
 		}
 	}

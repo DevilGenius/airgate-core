@@ -291,6 +291,48 @@ func TestBridgeReframesFragmentedUpstreamSSE(t *testing.T) {
 	}
 }
 
+func TestCustomToolTerminalReleasedAfterSettlement(t *testing.T) {
+	prepared, err := bridge.Convert("responses", "messages", protocol.RawRequest{Body: []byte(`{"input":"go","tools":[{"type":"namespace","name":"editor","tools":[{"type":"custom","name":"patch"}]}]}`)}, bridge.Conversion{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	resolver := &attempt.NativeResolver{Interface: protocol.Interface{Protocol: "responses"}, Upstream: "messages", ToolNames: prepared.Names}
+	sink := &nativeHTTPSink{writer: c.Writer, stream: true, model: "visible", resolver: resolver}
+	for _, event := range []string{
+		`{"type":"message_start","message":{"id":"m","model":"private"}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","name":"editor__patch","input":{}}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"input\":\"diff"}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\\nend\"}"}}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":10}}`,
+		`{"type":"message_stop"}`,
+	} {
+		frame := "data: " + event + "\n\n"
+		for _, fragment := range []string{frame[:12], frame[12:]} {
+			if err := sink.Emit(t.Context(), protocol.Output{Native: &protocol.RawChunk{Data: []byte(fragment)}}); err != nil {
+				t.Fatal(event, err)
+			}
+		}
+	}
+	if err := sink.Complete(); err != nil || w.Body.Len() != 0 {
+		t.Fatal("premature tool delivery", err, w.Body.String())
+	}
+	if err := sink.ReleaseSuccess(); err != nil {
+		t.Fatal(err)
+	}
+	got := w.Body.String()
+	for _, want := range []string{`"model":"visible"`, `"namespace":"editor"`, `"name":"patch"`, `"input":"diff\nend"`, `"call_id":"call_1"`, `"id":"ctc_call_1"`, "event: response.custom_tool_call_input.done", "event: response.completed"} {
+		if !strings.Contains(got, want) {
+			t.Fatal(want, got)
+		}
+	}
+	if strings.Contains(got, "editor__patch") || strings.Contains(got, "private") || strings.Contains(got, "function_call_arguments") {
+		t.Fatal(got)
+	}
+}
+
 func TestNativeTerminalWaitsForUsageCommit(t *testing.T) {
 	for _, frame := range []string{`{"type":"response.completed"}`, `{"type":"response.incomplete"}`, `{"type":"image_generation.completed"}`, `{"type":"image_edit.completed"}`, `{"type":"message_stop"}`, `{"choices":[{"finish_reason":"stop"}]}`, `[DONE]`} {
 		w := httptest.NewRecorder()
