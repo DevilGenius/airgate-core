@@ -83,6 +83,18 @@ func ReadEffort(id protocol.ID, fields map[string]jsontext.Value) (string, error
 			err = json.Unmarshal(raw, &opts)
 			value = opts.Effort
 		}
+		if id == "messages" && err == nil && fields["thinking"] != nil {
+			var th struct {
+				Type   string `json:"type"`
+				Budget int64  `json:"budget_tokens"`
+			}
+			err = json.Unmarshal(fields["thinking"], &th)
+			if th.Type == "disabled" {
+				value = "none"
+			} else if th.Type == "enabled" && value == "" && th.Budget > 0 {
+				value = effortFromBudget(th.Budget)
+			}
+		}
 	case "chat":
 		if raw := fields["reasoning_effort"]; raw != nil {
 			err = json.Unmarshal(raw, &value)
@@ -113,7 +125,7 @@ func SupportsEffort(i protocol.Interface, caps protocol.Capabilities, effort str
 	if !Standard(i) || effort != "none" && !slices.Contains(caps.Features, "reasoning") {
 		return false
 	}
-	return i.Protocol != "messages" || slices.Contains([]string{"low", "medium", "high", "max"}, effort)
+	return i.Protocol != "messages" || slices.Contains([]string{"none", "low", "medium", "high", "max"}, effort)
 }
 
 // ConversionFor supplies a bounded default only where the wire protocol

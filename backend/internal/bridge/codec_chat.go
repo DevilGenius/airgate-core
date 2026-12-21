@@ -97,6 +97,12 @@ func parseChatRequest(m object) (*irRequest, error) {
 						return nil, unsupported("text block")
 					}
 					parts = append(parts, irPart{Kind: kindText, Text: text})
+				case "file":
+					file, err := parsePDF(p, role)
+					if err != nil {
+						return nil, err
+					}
+					parts = append(parts, file)
 				case "image_url":
 					if role != "user" {
 						return nil, unsupported("image role")
@@ -205,8 +211,8 @@ func buildChatRequest(r *irRequest) (object, error) {
 	if r.MaxTokens != nil {
 		dst["max_completion_tokens"] = r.MaxTokens
 	}
-	if r.Effort != "" {
-		dst["reasoning_effort"] = r.Effort
+	if effort := r.openAIEffort(); effort != "" {
+		dst["reasoning_effort"] = effort
 	}
 
 	// Tools
@@ -313,6 +319,11 @@ func buildChatRequest(r *irRequest) (object, error) {
 				userBlocks = append(userBlocks, object{"type": "text", "text": p.Text})
 				textOnly = append(textOnly, p.Text)
 			case kindFile:
+				if file := p.pdfBlock("chat"); file != nil {
+					userBlocks = append(userBlocks, file)
+					hasNonText = true
+					continue
+				}
 				t := attachmentText(p)
 				userBlocks = append(userBlocks, object{"type": "text", "text": t})
 				textOnly = append(textOnly, t)
@@ -428,41 +439,6 @@ func firstNonNil(vals ...any) any {
 		}
 	}
 	return nil
-}
-
-func extractCommonEffort(m object, req *irRequest) {
-	if s := normalizeEffort(str(m["reasoning_effort"])); s != "" {
-		req.Effort = s
-	}
-	if th := obj(m["thinking"]); th != nil {
-		switch str(th["type"]) {
-		case "enabled", "adaptive":
-			req.WantReasoning = true
-			if req.Effort == "" && th["budget_tokens"] != nil {
-				if n, ok := th["budget_tokens"].(protocol.JSONNumber); ok {
-					if b, err := n.Int64(); err == nil && b > 0 {
-						req.WantReasoning = true
-					}
-				}
-			}
-		case "disabled":
-			req.WantReasoning = false
-		}
-	}
-	for _, key := range []string{"reasoning", "output_config"} {
-		if v := m[key]; v != nil {
-			o := obj(v)
-			if o == nil {
-				continue
-			}
-			if key == "reasoning" {
-				req.WantReasoning = true
-			}
-			if s := normalizeEffort(str(o["effort"])); s != "" && req.Effort == "" {
-				req.Effort = s
-			}
-		}
-	}
 }
 
 func parseToolDef(t object, declared map[string]bool) (irTool, error) {

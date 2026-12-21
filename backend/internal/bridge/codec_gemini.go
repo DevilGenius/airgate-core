@@ -228,8 +228,9 @@ func parseGeminiRequest(m object) (*irRequest, error) {
 		req.TopP = gc["topP"]
 		req.Stop = parseStopField(gc["stopSequences"])
 		if tc := obj(gc["thinkingConfig"]); tc != nil {
-			req.Effort = geminiThinkingEffort(tc)
-			req.WantReasoning = (req.Effort != "" && req.Effort != "none") || tc["includeThoughts"] == true
+			if err := req.readGeminiThinking(tc); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -436,6 +437,9 @@ func parseGeminiRequest(m object) (*irRequest, error) {
 }
 
 func buildGeminiRequest(r *irRequest) (object, error) {
+	if r.ParallelTools != nil && !*r.ParallelTools && len(r.Tools) > 0 && r.ToolChoice.Mode != "none" {
+		return nil, unsupported("disable parallel tools")
+	}
 	dst := object{}
 	if r.System != "" {
 		dst["systemInstruction"] = object{"parts": []any{object{"text": r.System}}}
@@ -594,16 +598,8 @@ func buildGeminiRequest(r *irRequest) (object, error) {
 	if len(r.Stop) > 0 {
 		gen["stopSequences"] = r.Stop
 	}
-	if r.Effort == "none" {
-		gen["thinkingConfig"] = object{"thinkingBudget": 0}
-	} else if r.Effort != "" {
-		tc := object{"includeThoughts": true}
-		if level := geminiThinkingLevel(r.Effort); level != "" {
-			tc["thinkingLevel"] = level
-		}
+	if tc := r.geminiThinking(); tc != nil {
 		gen["thinkingConfig"] = tc
-	} else if r.WantReasoning {
-		gen["thinkingConfig"] = object{"includeThoughts": true}
 	}
 	if len(gen) > 0 {
 		dst["generationConfig"] = gen

@@ -153,6 +153,12 @@ func parseMessagesRequest(m object) (*irRequest, error) {
 					parts = append(parts, irPart{Kind: kindText, Text: text})
 				case "thinking", "redacted_thinking":
 					// Anthropic thinking blocks cannot be replayed unsigned to other protocols.
+				case "document":
+					file, err := parsePDF(p, role)
+					if err != nil {
+						return nil, err
+					}
+					parts = append(parts, file)
 				case "image":
 					if role != "user" {
 						return nil, unsupported("image role")
@@ -311,8 +317,8 @@ func buildMessagesRequest(r *irRequest) (object, error) {
 	if r.System != "" {
 		dst["system"] = r.System
 	}
-	if r.Effort != "" {
-		dst["output_config"] = object{"effort": r.Effort}
+	if err := r.writeMessagesThinking(dst); err != nil {
+		return nil, err
 	}
 
 	// Tools
@@ -382,6 +388,10 @@ func buildMessagesRequest(r *irRequest) (object, error) {
 					history = append(history, object{"role": m.Role, "content": p.Text})
 				}
 			case kindFile:
+				if doc := p.pdfBlock("messages"); doc != nil && m.Role == "user" {
+					appendBlock(m.Role, doc)
+					continue
+				}
 				t := attachmentText(p)
 				if len(history) > 0 && obj(history[len(history)-1])["role"] == m.Role {
 					appendBlock(m.Role, object{"type": "text", "text": t})

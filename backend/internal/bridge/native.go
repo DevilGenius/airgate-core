@@ -28,34 +28,47 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 		return "", false, r, err
 	}
 	r.MaxOutputTokens = limit
-	if r.MaxOutputTokens == nil {
-		rawGC := fields["generationConfig"]
-		if len(rawGC) == 0 {
-			rawGC = fields["generation_config"]
-		}
-		if len(rawGC) > 0 && !bytes.Equal(bytes.TrimSpace(rawGC), []byte("null")) {
-			var gc struct {
-				MaxCamel *int64 `json:"maxOutputTokens"`
-				MaxSnake *int64 `json:"max_output_tokens"`
-			}
-			if json.Unmarshal(rawGC, &gc) == nil {
-				if gc.MaxCamel != nil && *gc.MaxCamel > 0 {
-					r.MaxOutputTokens = gc.MaxCamel
-				} else if gc.MaxSnake != nil && *gc.MaxSnake > 0 {
-					r.MaxOutputTokens = gc.MaxSnake
-				}
-			}
-		}
-	}
-	for _, field := range []struct{ key, feature string }{{"tools", "tools"}, {"tool_choice", "tool_choice"}, {"toolConfig", "tool_choice"}, {"tool_config", "tool_choice"}, {"parallel_tool_calls", "parallel_tools"}, {"service_tier", "service_tier"}} {
-		if v, ok := fields[field.key]; ok && !bytes.Equal(v, []byte("null")) && !slices.Contains(r.Features, field.feature) {
-			r.Features = append(r.Features, field.feature)
-		}
-	}
 	add := func(feature string) {
 		if !slices.Contains(r.Features, feature) {
 			r.Features = append(r.Features, feature)
 		}
+	}
+	if needsStructuredOutput(fields) {
+		add("structured_output")
+	}
+	rawGC := fields["generationConfig"]
+	if len(rawGC) == 0 {
+		rawGC = fields["generation_config"]
+	}
+	if rawGC.Kind() == '{' {
+		var gc struct {
+			MaxCamel        *int64    `json:"maxOutputTokens"`
+			MaxSnake        *int64    `json:"max_output_tokens"`
+			Mime            string    `json:"responseMimeType"`
+			MimeSnake       string    `json:"response_mime_type"`
+			Schema          *struct{} `json:"responseSchema"`
+			SchemaSnake     *struct{} `json:"response_schema"`
+			JSONSchema      *struct{} `json:"responseJsonSchema"`
+			JSONSchemaSnake *struct{} `json:"response_json_schema"`
+		}
+		if json.Unmarshal(rawGC, &gc) == nil {
+			if gc.Mime == "application/json" || gc.MimeSnake == "application/json" || gc.Schema != nil || gc.SchemaSnake != nil || gc.JSONSchema != nil || gc.JSONSchemaSnake != nil {
+				add("structured_output")
+			}
+			if r.MaxOutputTokens == nil && gc.MaxCamel != nil && *gc.MaxCamel > 0 {
+				r.MaxOutputTokens = gc.MaxCamel
+			} else if r.MaxOutputTokens == nil && gc.MaxSnake != nil && *gc.MaxSnake > 0 {
+				r.MaxOutputTokens = gc.MaxSnake
+			}
+		}
+	}
+	for _, field := range []struct{ key, feature string }{{"tools", "tools"}, {"tool_choice", "tool_choice"}, {"toolConfig", "tool_choice"}, {"tool_config", "tool_choice"}, {"parallel_tool_calls", "parallel_tools"}, {"service_tier", "service_tier"}} {
+		if v, ok := fields[field.key]; ok && !bytes.Equal(v, []byte("null")) {
+			add(field.feature)
+		}
+	}
+	if bytes.Equal(fields["parallel_tool_calls"], []byte("false")) {
+		add("disable_parallel_tools")
 	}
 	if raw := fields["mcp_servers"]; len(raw) > 0 && raw.Kind() != 'n' {
 		add("mcp")
@@ -72,8 +85,11 @@ func Inspect(fields map[string]jsontext.Value) (string, bool, protocol.Requireme
 			return "", false, r, errors.New("invalid tool_choice")
 		}
 		inspectTools([]toolDeclaration{choice.toolDeclaration}, add)
-		if choice.Disable != nil && fields["parallel_tool_calls"] == nil {
-			r.Features = append(r.Features, "parallel_tools")
+		if choice.Disable != nil {
+			add("parallel_tools")
+			if *choice.Disable {
+				add("disable_parallel_tools")
+			}
 		}
 	}
 	if choice := fields["tool_choice"]; len(choice) > 0 && choice[0] == '"' {

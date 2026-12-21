@@ -30,7 +30,7 @@ func inspectContent(raw jsontext.Value, add func(string)) error {
 	if len(raw) == 0 || raw[0] == '"' {
 		return nil
 	}
-	for _, hint := range []string{"image", "audio", "video", "file", "tools", `\u`} {
+	for _, hint := range []string{"image", "audio", "video", "file", "document", "tools", `\u`} {
 		if bytes.Contains(raw, []byte(hint)) {
 			return inspectBlocks(raw, add, 0)
 		}
@@ -68,7 +68,7 @@ func inspectBlocks(raw jsontext.Value, add func(string), depth int) error {
 			add("audio")
 		case "video", "input_video", "video_url":
 			add("video")
-		case "input_file", "file":
+		case "input_file", "file", "document":
 			add("file")
 		case "additional_tools", "tool_search_output":
 			inspectTools(b.Tools, add)

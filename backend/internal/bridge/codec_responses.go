@@ -149,6 +149,12 @@ func parseResponsesRequest(m object) (*irRequest, error) {
 						return nil, unsupported("text block")
 					}
 					parts = append(parts, irPart{Kind: kindText, Text: text})
+				case "input_file":
+					file, err := parsePDF(p, role)
+					if err != nil {
+						return nil, err
+					}
+					parts = append(parts, file)
 				case "input_image":
 					if role != "user" {
 						return nil, unsupported("image role")
@@ -210,14 +216,17 @@ func buildResponsesRequest(r *irRequest) (object, error) {
 	if r.System != "" {
 		dst["instructions"] = r.System
 	}
-	if r.Effort != "" {
-		if r.Effort != "none" {
-			dst["reasoning"] = object{"effort": r.Effort, "summary": "auto"}
-		} else {
-			dst["reasoning"] = object{"effort": r.Effort}
+	if effort := r.openAIEffort(); effort != "" || r.WantReasoning {
+		reasoning := object{}
+		if effort != "" {
+			reasoning["effort"] = effort
 		}
-	} else if r.WantReasoning {
-		dst["reasoning"] = object{"summary": "auto"}
+		if effort != "none" && (r.IncludeThoughts == nil || *r.IncludeThoughts) {
+			reasoning["summary"] = "auto"
+		}
+		if len(reasoning) > 0 {
+			dst["reasoning"] = reasoning
+		}
 	}
 
 	// Tools
@@ -268,7 +277,11 @@ func buildResponsesRequest(r *irRequest) (object, error) {
 			case kindText:
 				content = append(content, object{"type": textKind, "text": p.Text})
 			case kindFile:
-				content = append(content, object{"type": textKind, "text": attachmentText(p)})
+				if file := p.pdfBlock("responses"); file != nil && m.Role == "user" {
+					content = append(content, file)
+				} else {
+					content = append(content, object{"type": textKind, "text": attachmentText(p)})
+				}
 			case kindImage:
 				img := object{"type": "input_image", "image_url": p.dataURI()}
 				if p.Detail != "" {

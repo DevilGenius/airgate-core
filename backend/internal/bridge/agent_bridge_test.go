@@ -71,7 +71,6 @@ func TestResponsesAgentTurnToMessages(t *testing.T) {
 func TestAgentOptionsFilterUnsupportedFields(t *testing.T) {
 	for _, body := range []string{
 		`{"input":"a","reasoning":{"summary":"detailed"}}`,
-		`{"input":"a","text":{"format":{"type":"json_schema"}}}`,
 		`{"input":"a","prompt_cache_key":"key","prompt_cache_retention":"24h"}`,
 		`{"input":"a","prompt_cache_key":false}`,
 		`{"input":[{"role":"assistant","content":[{"type":"output_text","text":"x","annotations":[{"type":"url_citation"}]}]}]}`,
@@ -206,7 +205,7 @@ func TestCrossProtocolReasoningHistoryAndSummaryTranslation(t *testing.T) {
 				t.Fatalf("messages->%s leaked %q: %s", out, stripped, wire.Body)
 			}
 		}
-		if out == "responses" && !bytes.Contains(wire.Body, []byte(`"reasoning":{"summary":"auto"}`)) {
+		if out == "responses" && !bytes.Contains(wire.Body, []byte(`"reasoning":{"effort":"medium","summary":"auto"}`)) {
 			t.Fatalf("messages->responses missing reasoning summary auto: %s", wire.Body)
 		}
 	}

@@ -37,6 +37,7 @@ type irPart struct {
 	MediaType string
 	Data      string // base64 payload (without data: prefix)
 	URL       string // http(s) URL or provider file URI
+	Filename  string // original PDF filename when supplied
 	Detail    string // auto | low | high | original
 
 	// Tool call
@@ -79,8 +80,8 @@ type irRequest struct {
 	Temperature   any
 	TopP          any
 	Stop          []string
-	Effort        string
-	WantReasoning bool
+	irReasoning
+	OutputFormat *irOutputFormat
 
 	// OpenAI-family optional controls (forwarded to chat/responses, filtered elsewhere)
 	ServiceTier    any

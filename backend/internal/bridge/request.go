@@ -123,6 +123,13 @@ func Normalize(id protocol.ID, body []byte, fields map[string]jsontext.Value) ([
 							kind = "output_text"
 						}
 						converted = append(converted, object{"type": kind, "text": p["text"]})
+					case "file":
+						file := obj(p["file"])
+						if file == nil {
+							return nil, unsupported("file")
+						}
+						file["type"] = "input_file"
+						converted = append(converted, file)
 					case "image_url":
 						u := obj(p["image_url"])
 						img := object{"type": "input_image", "image_url": u["url"]}
@@ -201,6 +208,10 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 	if err != nil {
 		return protocol.RawRequest{}, err
 	}
+	req.OutputFormat, err = parseOutputFormat(in, m)
+	if err != nil {
+		return protocol.RawRequest{}, err
+	}
 	if req.Model == "" && opts.Model != "" {
 		req.Model = opts.Model
 	}
@@ -216,6 +227,7 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 	}
 	if opts.Effort != "" {
 		req.Effort = normalizeEffort(opts.Effort)
+		req.Mode, req.Budget = "", nil
 	}
 	*names, err = projectIRToolNames(req, out)
 	if err != nil {
@@ -223,6 +235,9 @@ func convert(in, out protocol.ID, raw protocol.RawRequest, opts Conversion, name
 	}
 	target, err := buildRequest(out, req)
 	if err != nil {
+		return protocol.RawRequest{}, err
+	}
+	if err := req.OutputFormat.apply(out, target); err != nil {
 		return protocol.RawRequest{}, err
 	}
 	data, err := json.Marshal(target, json.Deterministic(true))
@@ -278,23 +293,55 @@ func rewriteEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
 				return nil, unsupported(key)
 			}
 		}
-		options["effort"] = value
-		fields[key], _ = json.Marshal(options, json.Deterministic(true))
+		if id == "messages" && effort == "none" {
+			delete(options, "effort")
+			fields["thinking"] = jsontext.Value(`{"type":"disabled"}`)
+		} else {
+			options["effort"] = value
+			if id == "messages" {
+				var thinking struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(fields["thinking"], &thinking) == nil && thinking.Type == "disabled" {
+					delete(fields, "thinking")
+				}
+			}
+		}
+		if len(options) == 0 {
+			delete(fields, key)
+		} else {
+			fields[key], _ = json.Marshal(options, json.Deterministic(true))
+		}
 	case "chat":
 		fields["reasoning_effort"] = value
 	case "gemini":
+		genKey, thinkingKey := "generationConfig", "thinkingConfig"
+		if fields["generation_config"] != nil {
+			if fields[genKey] != nil {
+				return nil, unsupported("ambiguous generationConfig")
+			}
+			genKey = "generation_config"
+		}
 		gen := map[string]jsontext.Value{}
-		if raw := fields["generationConfig"]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		if raw := fields[genKey]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 			if err := json.Unmarshal(raw, &gen); err != nil || gen == nil {
 				return nil, unsupported("generationConfig")
 			}
 		}
+		if gen["thinking_config"] != nil {
+			if gen[thinkingKey] != nil {
+				return nil, unsupported("ambiguous thinkingConfig")
+			}
+			thinkingKey = "thinking_config"
+		}
 		tc := map[string]jsontext.Value{}
-		if raw := gen["thinkingConfig"]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		if raw := gen[thinkingKey]; len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 			if err := json.Unmarshal(raw, &tc); err != nil || tc == nil {
 				return nil, unsupported("thinkingConfig")
 			}
 		}
+		delete(tc, "thinking_budget")
+		delete(tc, "thinking_level")
 		if normalizeEffort(effort) == "none" {
 			delete(tc, "thinkingLevel")
 			tc["thinkingBudget"] = jsontext.Value("0")
@@ -302,8 +349,8 @@ func rewriteEffort(body []byte, id protocol.ID, effort string) ([]byte, error) {
 			delete(tc, "thinkingBudget")
 			tc["thinkingLevel"], _ = json.Marshal(level)
 		}
-		gen["thinkingConfig"], _ = json.Marshal(tc, json.Deterministic(true))
-		fields["generationConfig"], _ = json.Marshal(gen, json.Deterministic(true))
+		gen[thinkingKey], _ = json.Marshal(tc, json.Deterministic(true))
+		fields[genKey], _ = json.Marshal(gen, json.Deterministic(true))
 	default:
 		return nil, unsupported("reasoning effort")
 	}
