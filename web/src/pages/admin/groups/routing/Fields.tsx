@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useState, type ReactNode } from 'reac
 import { Accordion, Checkbox, ComboBox, Input, Label, ListBox, Select as HeroSelect } from '@heroui/react';
 import type { RoutingPricing } from '../../../../shared/api/routing';
 import { DropdownIndicator } from '../../../../shared/components/DropdownIndicator';
-import { baseRate, canonicalKey, conditionalRateCount, defaultPricing, efforts, imageDimension, imagePricing, priceDimensions, setBaseRate, tokenPricingForKey } from '../routingEditor';
+import { baseRate, canonicalKey, conditionalRateCount, defaultPricing, efforts, imageDimension, imageMeter, imagePricing, priceDimensions, setBaseRate, tokenPricingForKey } from '../routingEditor';
 import { useRoutingConfirmation } from './Confirmation';
 import { isImagePrice } from './imageRouting';
 import styles from '../RoutingConfigModal.module.css';
@@ -279,6 +279,15 @@ export function Collapsible({ title, children, collapsed = false }: { title: str
   );
 }
 
+const meterSchemes = [
+  { value: 'openai.api.tokens', label: 'OpenAI API', dimension: 'tokens' },
+  { value: 'claude.messages.tokens', label: 'Claude Messages', dimension: 'tokens' },
+  { value: 'google.gemini.tokens', label: 'Google Gemini', dimension: 'tokens' },
+  { value: imageMeter, label: 'OpenAI Images', dimension: imageDimension },
+  { value: 'kiro.generation.requests', label: 'Kiro 生成请求', dimension: 'generation_requests' },
+  { value: 'kiro.search.requests', label: 'Kiro 搜索请求', dimension: 'search_requests' },
+];
+
 export function PriceFields({ modelKey, pricing, onChange, disabled, label = '售价' }: {
   modelKey: string;
   pricing: RoutingPricing;
@@ -291,6 +300,8 @@ export function PriceFields({ modelKey, pricing, onChange, disabled, label = '�
   const conditional = conditionalRateCount(pricing);
   const automatic = (pricing.meter_scheme ?? 'auto') === 'auto';
   const tokenRates = pricing.rates.every((rate) => priceDimensions.some(({ id }) => id === rate.dimension));
+  const meterOptions = meterSchemes.filter(({ dimension }) => dimension === 'tokens'
+    ? tokenRates : !tokenRates && pricing.rates.every(rate => rate.dimension === dimension));
   const dimensions = image ? [{ id: imageDimension, label: '输出图片单价' }]
     : tokenRates ? priceDimensions : [...new Set(pricing.rates.map((rate) => rate.dimension))].map((id) => ({ id, label: id }));
 
@@ -332,23 +343,16 @@ export function PriceFields({ modelKey, pricing, onChange, disabled, label = '�
         {image && <p className={styles.imagePriceHint}>按实际返回的图片数量计费。请使用 OpenAI API Key 线路，出站协议选择 Images。</p>}
       </div>
       <Collapsible title={`高级计价设置${conditional > 0 ? ` · ${conditional} 条条件价` : ''}${pricing.tiering ? ' · 阶梯价' : ''}`}>
-        <div className={styles.priceMetaGrid} data-manual={!automatic || undefined}>
+        <div className={styles.priceMetaGrid}>
           <Field label="货币">
             <TextInput value={pricing.currency} disabled={disabled} onChange={currency => onChange({ ...pricing, currency })} />
           </Field>
-          <Field label="计量绑定">
-            <Select value={automatic ? 'auto' : 'manual'} disabled={disabled || image}
-              options={[{ value: 'auto', label: '自动' }, { value: 'manual', label: '手动绑定' }]}
-              onChange={(mode) => onChange({ ...pricing, meter_scheme: mode === 'auto' ? 'auto' : '', meter_scheme_version: 1 })} />
+          <Field label="计量方案">
+            <Select value={pricing.meter_scheme ?? 'auto'} disabled={disabled || image}
+              placeholder={pricing.meter_scheme}
+              options={[{ value: 'auto', label: '自动' }, ...meterOptions]}
+              onChange={meter_scheme => onChange({ ...pricing, meter_scheme, meter_scheme_version: 1 })} />
           </Field>
-          {!automatic && <>
-            <Field label="计量方案">
-              <TextInput value={pricing.meter_scheme ?? ''} placeholder="输入方案 ID" disabled={disabled || image} onChange={meter_scheme => onChange({ ...pricing, meter_scheme })} />
-            </Field>
-            <Field label="版本">
-              <NumberInput value={pricing.meter_scheme_version} disabled={disabled || image} onChange={version => onChange({ ...pricing, meter_scheme_version: version ?? 1 })} />
-            </Field>
-          </>}
         </div>
         <p className={styles.hint}>{automatic ? '售价按入站协议自动计量，成本按上游平台和执行协议自动计量。' : '手动绑定优先于自动计量。'} 条件价、阶梯价在 DSL 中维护。</p>
       </Collapsible>

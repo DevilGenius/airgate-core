@@ -75,7 +75,6 @@ function Get-AvailablePluginSpecs {
     New-PluginSpec 'gateway-kiro'       'airgate-kiro'       'gateway'
     New-PluginSpec 'airgate-playground' 'airgate-playground' 'playground'
     New-PluginSpec 'payment-epay'       'airgate-epay'       'payment'
-    New-PluginSpec 'airgate-health'     'airgate-health'     'health'
     New-PluginSpec 'airgate-studio'     'airgate-studio'     'studio'
   )
   foreach ($plugin in $declared) {

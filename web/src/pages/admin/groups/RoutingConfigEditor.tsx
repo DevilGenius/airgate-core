@@ -305,7 +305,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
             op = { draftVersion: saved.draft_version, key: crypto.randomUUID() };
             operations.current.set(saved.id, op);
           }
-          const { bundle_id: id, revision } = await routingApi.publish(saved, op.key);
+          const { bundle_id: id, revision, event_id: eventID } = await routingApi.publish(saved, op.key);
           operations.current.delete(saved.id);
           const head = { id, title: saved.title, state: 'published', revision, draft_version: undefined };
           if (value) setDocument(makeDocument(value, saved.title, head, id));
@@ -313,7 +313,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
             .filter((item) => item.id !== saved.id || item.id === id)
             .map((item) => item.id === id ? { ...item, ...head, validation_status: undefined, validation_error: undefined } : item) }));
           if (updatesOpenBundle) install(await loadDocument({ ...other, ...head }));
-          setNotice(`配置 #${id} 已发布`);
+          setNotice(eventID === 0 ? `配置 #${id} 已发布，内容未变化，沿用修订 ${revision}` : `配置 #${id} 已发布`);
           await refresh();
         }),
       });

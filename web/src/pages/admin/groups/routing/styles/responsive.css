@@ -106,9 +106,6 @@
   .grid3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .priceMetaGrid[data-manual='true'] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @container routing-workspace (46rem < width <= 55rem) {
@@ -209,8 +206,7 @@
 @container routing-workspace (width <= 30rem) {
   .grid3,
   .previewControls,
-  .priceMetaGrid,
-  .priceMetaGrid[data-manual='true'] {
+  .priceMetaGrid {
     grid-template-columns: minmax(0, 1fr);
   }
   .fieldSpan2 {

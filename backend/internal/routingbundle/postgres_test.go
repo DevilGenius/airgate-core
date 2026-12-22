@@ -393,8 +393,26 @@ func testPostgresReplacePublished(t *testing.T, db *sql.DB, repo *store.Reposito
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pub.PublishDraft(ctx, repo, draftID, 1, uuid.NewString()); err == nil {
-		t.Fatal("unchanged update draft created a revision")
+	noop := uuid.NewString()
+	want := rb.PublishResult{BundleID: id, Revision: 1}
+	for range 2 {
+		if result, err := pub.PublishDraft(ctx, repo, draftID, 1, noop); err != nil || result != want {
+			t.Fatal("unchanged draft should reuse the live revision", result, err)
+		}
+	}
+	if _, err := repo.Draft(ctx, draftID); err == nil {
+		t.Fatal("unchanged publication left an editable draft")
+	}
+	var emitted bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM routing_outbox WHERE operation_id=$1)`, noop).Scan(&emitted); err != nil || emitted {
+		t.Fatal("unchanged publication emitted an event", err)
+	}
+	draftID, err = repo.CreateUpdateDraft(ctx, id, unchanged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pub.PublishDraft(ctx, repo, draftID, 1, noop); err == nil {
+		t.Fatal("unchanged operation ID reused for another draft")
 	}
 	staleID, err := repo.CreateUpdateDraft(ctx, id, change)
 	if err != nil {

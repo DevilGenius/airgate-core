@@ -25,7 +25,8 @@ func (r *Repository) PriorPublication(ctx context.Context, draftID int64, operat
 	var p rb.PublishResult
 	var versionID int64
 	err := r.db.QueryRowContext(ctx, `SELECT e.bundle_id,CASE WHEN b.active_version_id IS NULL THEN b.base_bundle_id ELSE b.id END,b.revision,e.event_id FROM public.routing_outbox e
-JOIN public.routing_bundles b ON b.id=e.bundle_id WHERE e.operation_id=$1::uuid AND e.event_kind='published'`, operationID).Scan(&versionID, &p.BundleID, &p.Revision, &p.EventID)
+JOIN public.routing_bundles b ON b.id=e.bundle_id WHERE e.operation_id=$1::uuid AND e.event_kind='published'
+UNION ALL SELECT id,base_bundle_id,revision,0 FROM public.routing_bundles WHERE unchanged_operation_id=$1::uuid`, operationID).Scan(&versionID, &p.BundleID, &p.Revision, &p.EventID)
 	if err == nil && versionID != draftID {
 		return rb.PublishResult{}, false, &rb.DraftError{Err: errors.New("operation_id reused for another bundle")}
 	}
@@ -48,6 +49,52 @@ WHERE c.id=$1 AND c.deleted_at IS NULL AND b.revision=$2 AND b.title=$3`, id, re
 	return version, digest, err
 }
 
+// The release log and unchanged draft receipts share one operation ID namespace.
+func lockPublicationOperation(ctx context.Context, tx *sql.Tx, operation string) error {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))`, operation); err != nil {
+		return err
+	}
+	var used bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM public.routing_outbox WHERE operation_id=$1::uuid)
+OR EXISTS(SELECT FROM public.routing_bundles WHERE unchanged_operation_id=$1::uuid)`, operation).Scan(&used); err != nil {
+		return err
+	}
+	if used {
+		return &rb.DraftError{Err: errors.New("operation_id already used")}
+	}
+	return nil
+}
+
+// CommitUnchanged rechecks both versions under lock before retiring the draft.
+func (r *Repository) CommitUnchanged(ctx context.Context, p rb.Publication) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPublicationOperation(ctx, tx, p.OperationID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT public.routing_lock_draft($1,$2)`, p.DraftID, p.DraftVersion); err != nil {
+		return err
+	}
+	var head int64
+	err = tx.QueryRowContext(ctx, `SELECT root.id FROM public.routing_bundles root
+JOIN public.routing_bundles active ON active.id=root.active_version_id
+WHERE root.id=$1 AND root.deleted_at IS NULL AND active.revision=$2 FOR SHARE OF root`, p.BundleID, p.BaseRevision).Scan(&head)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &rb.DraftError{Err: errors.New("configuration revision conflict")}
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE public.routing_bundles SET deleted_at=clock_timestamp(),
+updated_at=clock_timestamp(), unchanged_operation_id=$2::uuid WHERE id=$1`, p.DraftID, p.OperationID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // The normalized source, validation receipt, head swap and outbox event share
 // one transaction. A failed publication leaves any saved draft editable.
 func (r *Repository) CommitPublication(ctx context.Context, p rb.Publication, prepare func(rb.Catalog) (rb.StoredArtifact, error)) (int64, error) {
@@ -56,6 +103,9 @@ func (r *Repository) CommitPublication(ctx context.Context, p rb.Publication, pr
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockPublicationOperation(ctx, tx, p.OperationID); err != nil {
+		return 0, err
+	}
 	id := p.DraftID
 	if change := p.Replacement; change != nil {
 		if err := tx.QueryRowContext(ctx, `SELECT public.routing_stage_replacement($1,$2,$3::jsonb,$4,$5)`, p.BundleID, change.Revision, string(change.Payload), change.Title, change.Actor).Scan(&id); err != nil {

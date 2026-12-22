@@ -421,12 +421,12 @@ describe('routing editor steps', () => {
     expect(screen.getByText('USD · 自动计量')).toBeInTheDocument();
     const user = userEvent.setup();
     expect(screen.getByRole('button', { name: /高级计价设置/ })).toHaveAttribute('aria-expanded', 'true');
-    const meter = await screen.findByRole('button', { name: /计量绑定$/ });
+    const meter = await screen.findByRole('button', { name: /计量方案$/ });
     expect(meter).toHaveTextContent('自动');
-    await selectOption(user, meter, '手动绑定');
-    fireEvent.change(screen.getByRole('textbox', { name: '计量方案' }), { target: { value: 'custom.tokens' } });
-    expect(screen.getByText('USD · custom.tokens v1')).toBeInTheDocument();
+    await selectOption(user, meter, 'Claude Messages');
+    expect(screen.getByText('USD · claude.messages.tokens v1')).toBeInTheDocument();
     await selectOption(user, meter, '自动');
+    expect(screen.getByText('USD · 自动计量')).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: '计量方案' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '能力与用量限制' })).toHaveAttribute('aria-expanded', 'true');
     expect(await screen.findByTitle('不限制')).toHaveTextContent('不限制');
@@ -893,6 +893,22 @@ describe('routing editor steps', () => {
     expect(routingApi.save).not.toHaveBeenCalled();
     expect(await screen.findByText('未发布')).toBeInTheDocument();
     expect(sidebar.getAllByRole('article')).toHaveLength(2);
+  });
+
+  it('clears an identical update draft and reports the retained revision', async () => {
+    const original = publishedConfig(22, 'Main');
+    const draft = { ...original, id: 30, state: 'draft', base_bundle_id: 22, draft_version: 2 };
+    vi.mocked(routingApi.drafts).mockResolvedValueOnce({ items: [draft] }).mockResolvedValueOnce({ items: [] });
+    vi.mocked(routingApi.draft).mockResolvedValueOnce({ ...draft, payload: emptyCatalog() });
+    vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [original], next_before: 0 })
+      .mockResolvedValueOnce({ items: [original], next_before: 0 });
+    vi.mocked(routingApi.publish).mockResolvedValueOnce({ state: 'published', bundle_id: 22, revision: 1, event_id: 0 });
+    render(<RoutingConfigEditor onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '发布「Main」 #22' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认发布' }));
+    await screen.findByText('配置 #22 已发布，内容未变化，沿用修订 1');
+    expect(screen.queryByTitle('有未发布的草稿')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存到服务器' })).toBeDisabled();
   });
 
   it('opens the saved update on the original card and discards only the draft', async () => {

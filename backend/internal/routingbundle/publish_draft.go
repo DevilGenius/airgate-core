@@ -17,6 +17,7 @@ type DraftStore interface {
 	Draft(context.Context, int64) (Draft, error)
 	PublishedDigest(context.Context, int64, int64, string) (int64, string, error)
 	PriorPublication(context.Context, int64, string) (PublishResult, bool, error)
+	CommitUnchanged(context.Context, Publication) error
 	CommitPublication(context.Context, Publication, func(Catalog) (StoredArtifact, error)) (int64, error)
 }
 
@@ -59,7 +60,10 @@ func (p *Publisher) PublishDraft(ctx context.Context, r DraftStore, id, draftVer
 			return PublishResult{}, err
 		}
 		if same {
-			return PublishResult{}, &DraftError{errors.New("draft is identical to the published configuration")}
+			if err := r.CommitUnchanged(ctx, publication); err != nil {
+				return PublishResult{}, err
+			}
+			return PublishResult{BundleID: publication.BundleID, Revision: d.Revision}, nil
 		}
 	}
 	source.ID = publication.BundleID
