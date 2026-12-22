@@ -235,8 +235,6 @@ describe('routing editor steps', () => {
     fireEvent.change(name, { target: { value: 'Main' } });
     expect(save).toBeDisabled();
     fireEvent.change(json, { target: { value: JSON.stringify({ ...emptyCatalog(), bundle_id: 0 }) } });
-    fireEvent.click(save);
-    await screen.findByText('内容未变化');
     expect(save).toBeDisabled();
     expect(routingApi.save).not.toHaveBeenCalled();
     fireEvent.change(name, { target: { value: 'Next' } });
@@ -788,6 +786,24 @@ describe('routing editor steps', () => {
     });
     expect(steps[0]).toHaveAttribute('aria-current', 'step');
     expect(screen.getByText('1 个模型')).toBeInTheDocument();
+  });
+
+  it('clears the unsaved marker when an initially absent display name is cleared again', async () => {
+    const original = publishedConfig(22, 'Original bundle');
+    vi.mocked(routingApi.bundles).mockResolvedValueOnce({ items: [original], next_before: 0 });
+    vi.mocked(routingApi.bundle).mockResolvedValueOnce({ ...original, catalog: { ...emptyCatalog(), models: [newModel('model-a')] } });
+    const onClose = vi.fn();
+    render(<RoutingConfigEditor onClose={onClose} />);
+    await screen.findByRole('button', { name: /Original bundle.*#22/, pressed: true });
+    fireEvent.click(step('实际模型'));
+    const name = screen.getByRole('textbox', { name: /^显示名称/ });
+    fireEvent.change(name, { target: { value: 'Temporary' } });
+    expect(screen.getByTitle('有未保存的修改')).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: '' } });
+    expect(screen.queryByTitle('有未保存的修改')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存到服务器' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it('edits a published model in memory and discards the temporary draft when reopened', async () => {

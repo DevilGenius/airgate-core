@@ -185,6 +185,35 @@ function validateToolCosts(costs: unknown) {
   if (costs !== undefined && (!object(costs) || Object.entries(costs).some(([name, value]) => !meteredTools.includes(name) || !amount(value))))
     throw Error('工具成本格式无效');
 }
+// Compare form defaults like omitted optional fields, without rewriting the DSL.
+// Object key order is irrelevant; array order (especially fallback routes) is not.
+export function routingComparisonKey(catalog: RoutingCatalog) {
+  const { models, requests, contracts } = catalog;
+  return JSON.stringify({
+    ...catalog, bundle_id: 0,
+    models: models.map(model => ({
+      ...model, display_name: model.display_name ?? '',
+      profile: { ...model.profile, series: model.profile?.series ?? '', edition: model.profile?.edition ?? '',
+        max_effort: model.profile?.max_effort ?? '', tags: model.profile?.tags ?? [] },
+    })),
+    contracts: contracts.map(contract => ({
+      ...contract, series: contract.series ?? '', edition: contract.edition ?? '', min_effort: contract.min_effort ?? '',
+      tags: contract.tags ?? [], cognition_passed: contract.cognition_passed ?? false, min_success_rate: contract.min_success_rate ?? 0,
+    })),
+    requests: requests.map(request => ({
+      ...request, contract: request.contract ?? '',
+      layers: request.layers.map(layer => ({
+        ...layer, routes: layer.routes.map(route => ({
+          ...route, disabled: route.disabled ?? false, upstream_model: route.upstream_model ?? '',
+          protocol: route.protocol ?? '', max_effort: route.max_effort ?? '',
+          capability_overrides: { ...route.capability_overrides, features: route.capability_overrides?.features ?? [] },
+        })),
+      })),
+    })),
+  }, (_, value: unknown) => object(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+}
+
 export function parseCatalog(text: string): RoutingCatalog {
   if (new TextEncoder().encode(text).length > 16 * 1024 * 1024) throw Error('配置超过 16 MiB');
   const value: unknown = JSON.parse(text);

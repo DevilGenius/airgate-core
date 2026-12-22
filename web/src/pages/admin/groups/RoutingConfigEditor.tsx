@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertDialog, Button, InputGroup, useOverlayState } from '@heroui/react';
 import { Braces, PanelsTopLeft, Save } from 'lucide-react';
 import { CommonModal } from '../../../shared/components/CommonModal';
@@ -6,7 +6,7 @@ import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim'
 import { groupsApi } from '../../../shared/api/groups';
 import { routingApi, type RoutingBinding, type RoutingBindingChange, type RoutingCatalog, type RoutingDraft, type RoutingDraftSummary } from '../../../shared/api/routing';
 import { usePlatforms } from '../../../shared/hooks/usePlatforms';
-import { emptyCatalog, formatRouting, parseCatalog, timestampConfigName } from './routingEditor';
+import { emptyCatalog, formatRouting, parseCatalog, routingComparisonKey, timestampConfigName } from './routingEditor';
 import { RoutingConfirmationContext, type Confirmation } from './routing/Confirmation';
 import { CatalogSidebar, useCatalogSelection } from './routing/CatalogSection';
 import { DraftsPanel, routingConfigRows, sidebarConfigs } from './routing/DraftsPanel';
@@ -23,13 +23,13 @@ interface EditorDocument {
   text: string;
   row: RoutingDraft | null;
   baseBundleID: number | null;
-  savedText: string;
+  savedKey: string;
 }
 
 function makeDocument(catalog = emptyCatalog(), title = '', row: RoutingDraft | null = null, baseBundleID: number | null = null): EditorDocument {
   const normalized = { ...catalog, bundle_id: 0 };
   const text = formatRouting(normalized);
-  return { catalog: normalized, title, text, row, baseBundleID, savedText: text };
+  return { catalog: normalized, title, text, row, baseBundleID, savedKey: routingComparisonKey(normalized) };
 }
 
 async function loadDocument(summary: RoutingDraftSummary): Promise<EditorDocument> {
@@ -76,8 +76,16 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
   const groupsRequest = useRef<Promise<GroupOption[]> | null>(null);
   const operations = useRef(new Map<number, { draftVersion: number; key: string }>());
   const { platforms, platformName } = usePlatforms();
-  const { catalog, title, text, row, savedText, baseBundleID } = document;
-  const dirty = title.trim() !== (row?.title ?? '') || text !== savedText;
+  const { catalog, title, text, row, savedKey, baseBundleID } = document;
+  const contentChanged = useMemo(() => {
+    try {
+      return routingComparisonKey(dsl ? parseCatalog(text) : catalog) !== savedKey;
+    } catch {
+      // Invalid DSL is still an unsaved edit.
+      return true;
+    }
+  }, [catalog, dsl, text, savedKey]);
+  const dirty = title.trim() !== (row?.title ?? '') || contentChanged;
   const published = row?.state === 'published';
   const bindingBundle = published ? row : row && row.revision > 0
     ? index.rows.find((item) => item.id === baseBundleID && item.state === 'published') : null;
@@ -246,8 +254,7 @@ export function RoutingConfigEditor({ onClose }: { onClose: () => void }) {
 
   async function persist(value = currentCatalog()) {
     const name = title.trim() || timestampConfigName();
-    // Compare parsed DSL only on commit, not on every keystroke.
-    if (row && name === row.title && formatRouting({ ...value, bundle_id: 0 }) === savedText) {
+    if (row && name === row.title && !contentChanged) {
       setDocument(makeDocument(value, name, row, baseBundleID));
       return row;
     }
