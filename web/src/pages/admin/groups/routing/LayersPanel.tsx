@@ -258,8 +258,14 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
   const imageCost = isImageCost(route.actual_pricing ?? model?.pricing);
   const available = supportsImages(route);
   const summary = `${image ? 'Images' : route.protocol || '自动桥接'} · ${route.actual_pricing ? '自定义' : '模型'}`;
-  const protocols = [{ value: 'bps', label: 'BPS' }];
-  if (available) protocols.unshift({ value: 'images', label: '图片生成 / 编辑（Images）' });
+  const protocols = [
+    { value: 'chat', label: 'Chat Completions（chat）' },
+    { value: 'responses', label: 'Responses（responses）' },
+    { value: 'messages', label: 'Anthropic Messages（messages）' },
+    { value: 'gemini', label: 'Gemini（gemini）' },
+    ...(available ? [{ value: 'images', label: '图片生成 / 编辑（Images）' }] : []),
+    { value: 'bps', label: 'BPS' },
+  ];
   const custom = !!(route.protocol || route.actual_pricing || route.upstream_model || route.max_effort || caps?.features?.length || caps?.context_window || caps?.max_output_tokens);
   return <>
     <tr className={styles.routeRow} data-inactive={!!route.disabled} data-expanded={open}>
@@ -311,7 +317,7 @@ function RouteRow({ rank, route, model, disabled, full, pools, scopes, platformO
         <div className={styles.formGrid}>
           <Field label="上游模型"><TextInput value={route.upstream_model ?? ''} placeholder={route.model} disabled={disabled}
             onChange={(v) => update({ upstream_model: v || undefined })} /></Field>
-          <Field label="出站协议"><SuggestedInput value={route.protocol ?? ''} options={protocols} placeholder="自动桥接" disabled={disabled}
+          <Field label="出站协议" hint="留空自动桥接；指定协议须由执行模板支持。"><SuggestedInput value={route.protocol ?? ''} options={protocols} placeholder="自动桥接" disabled={disabled}
             onChange={(v) => update({ protocol: v || undefined })} /></Field>
           <Field label="推理上限"><EffortInput value={route.max_effort} emptyLabel="继承模型" disabled={disabled}
             onChange={(max_effort) => update({ max_effort })} /></Field>

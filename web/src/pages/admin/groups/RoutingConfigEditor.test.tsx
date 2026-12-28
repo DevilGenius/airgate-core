@@ -443,7 +443,16 @@ describe('routing editor steps', () => {
     expect(table.queryByRole('textbox', { name: '上游模型' })).not.toBeInTheDocument();
     fireEvent.click(table.getByRole('button', { name: '高级设置', expanded: false }));
     expect(screen.getByRole('textbox', { name: '上游模型' })).toHaveAttribute('placeholder', 'coding-upstream');
-    expect(screen.getByPlaceholderText('自动桥接')).toHaveAccessibleName('出站协议');
+    const protocol = screen.getByPlaceholderText('自动桥接');
+    expect(protocol).toHaveAccessibleName('出站协议');
+    await user.click(within(protocol.parentElement!).getByRole('button'));
+    const chat = await screen.findByRole('option', { name: /Chat Completions/ });
+    for (const name of [/Responses/, /Anthropic Messages/, /Gemini/, /BPS/]) {
+      expect(screen.getByRole('option', { name })).toBeInTheDocument();
+    }
+    await user.click(chat);
+    expect(protocol).toHaveValue('chat');
+    await user.clear(protocol);
     expect(screen.queryByRole('textbox', { name: /Base URL/ })).not.toBeInTheDocument();
     expect(table.queryByRole('button', { name: /添加同级线路|顺位 1 操作/ })).not.toBeInTheDocument();
     expect(table.getByRole('cell', { name: /^顺位 1：/ }).querySelector('[draggable]')).toBeNull();
@@ -1088,7 +1097,7 @@ describe('routing editor steps', () => {
 
   it('previews the sidebar catalog regardless of group binding and shows the credential and zero priority', async () => {
     const user = userEvent.setup();
-    vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Production' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
+    vi.mocked(groupsApi.listAll).mockResolvedValueOnce([{ id: 1, name: 'Production' }, { id: 2, name: 'Sandbox' }] as Awaited<ReturnType<typeof groupsApi.listAll>>);
     vi.mocked(routingApi.bindings).mockResolvedValueOnce({ items: [{ group_id: 1, bundle_id: 12, revision: 1 }] });
     const selected = publishedConfig(20, 'Selected catalog');
     const catalog = { ...emptyCatalog(), bundle_id: 0, requests: [{ key: 'coding', layers: ['actual-model'].map(newLayer) }] };
@@ -1112,7 +1121,12 @@ describe('routing editor steps', () => {
     expect(screen.getByRole('region', { name: '分组绑定' }).nextElementSibling).toBe(previewSection);
     const preview = within(previewSection);
     expect(preview.queryByRole('heading', { name: '路由预览' })).not.toBeInTheDocument();
-    await waitFor(() => expect(preview.getByRole('button', { name: /凭证分组$/ })).toHaveTextContent('分组：Production'));
+    const groupSelect = preview.getByRole('button', { name: /凭证分组$/ });
+    await waitFor(() => expect(groupSelect).toHaveTextContent('分组：Production · 已绑定 Bound catalog · #12'));
+    await user.click(groupSelect);
+    expect(await screen.findByRole('option', { name: /Sandbox · 未绑定/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Production · 已绑定 Bound catalog · #12/ })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
     expect(preview.queryByRole('button', { name: /配置来源/ })).not.toBeInTheDocument();
     expect(preview.queryByRole('button', { name: /请求模型$/ })).not.toBeInTheDocument();
     expect(preview.queryByRole('button', { name: '预览候选' })).not.toBeInTheDocument();

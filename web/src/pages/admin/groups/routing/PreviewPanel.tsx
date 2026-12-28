@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Table } from '@heroui/react';
-import { routingApi, type RoutingCatalog } from '../../../../shared/api/routing';
+import { routingApi, type RoutingBinding, type RoutingCatalog, type RoutingDraftSummary } from '../../../../shared/api/routing';
 import styles from '../RoutingConfigModal.module.css';
 import { efforts, routesOf } from '../routingEditor';
 import { Field, Select, TextInput } from './Fields';
@@ -67,8 +67,10 @@ function PreviewResults({ result, busy, refreshing, emptyText }: {
   );
 }
 
-export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
+export function PreviewPanel({ catalog, model, groupList, bindings, bundles, onRetryGroups }: {
   catalog: RoutingCatalog;
+  bindings: RoutingBinding[];
+  bundles: RoutingDraftSummary[];
   model: string;
   groupList?: RoutingGroupList;
   onRetryGroups: () => void;
@@ -80,8 +82,17 @@ export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
   const entrypoint = selectedPath?.image === imageRoute ? selectedPath.value : imageRoute ? imageGenerationPath : '/v1/responses';
   const [customPath, setCustomPath] = useState('');
   const [selectedEffort, setEffort] = useState('');
-  const groups = groupList?.items ?? [];
-  const group = groups.some((item) => item.id === selectedGroup) ? selectedGroup : groups[0]?.id ?? 0;
+  const groupOptions = useMemo(() => {
+    const assigned = new Map(bindings.map(({ group_id, bundle_id }) => [group_id, bundle_id]));
+    const titles = new Map(bundles.map(({ id, title }) => [id, title]));
+    return (groupList?.items ?? []).map(({ id, name }) => {
+      const bundle = assigned.get(id);
+      const binding = bundle ? `已绑定 ${titles.get(bundle) || '已发布配置'} · #${bundle}` : '未绑定';
+      return { value: String(id), label: `分组：${name} · ${binding}`, binding };
+    });
+  }, [groupList, bindings, bundles]);
+  const selected = groupOptions.find((item) => item.value === String(selectedGroup)) ?? groupOptions[0];
+  const group = Number(selected?.value ?? 0);
   const loadingGroups = !groupList;
   const groupError = groupList?.error;
   const path = entrypoint === 'custom' ? customPath.trim() : entrypoint;
@@ -126,12 +137,13 @@ export function PreviewPanel({ catalog, model, groupList, onRetryGroups }: {
       <div className={styles.previewForm}>
         <fieldset className={styles.previewControls}>
           <Select ariaLabel="凭证分组" value={group ? String(group) : ''} onChange={(value) => setSelectedGroup(Number(value))}
-            disabled={!groups.length} options={groups.map((item) => ({ value: String(item.id), label: `分组：${item.name}` }))}
+            disabled={!groupOptions.length} options={groupOptions}
             placeholder={loadingGroups ? '加载分组…' : '暂无分组'} />
           <Select ariaLabel="入站协议" value={entrypoint} onChange={(value) => setSelectedPath({ image: imageRoute, value })} options={entrypoints} />
           <Select ariaLabel="推理档位" value={effort} onChange={setEffort} disabled={imagePath}
             options={efforts.map((value) => ({ value, label: `推理：${value || '默认'}` }))} />
         </fieldset>
+        {selected && <p className={styles.hint}>该分组{selected.binding}。预览使用当前编辑的配置，不会更改实际绑定。</p>}
         {imagePath && entrypoint !== 'custom' && <p className={styles.hint}>{path} · {imageRoute
           ? '图片接口不使用推理档位' : '当前请求未启用图片协议，请在线路编排的「协议 / 成本」中选择 Images。'}</p>}
         {entrypoint === 'custom' && <Field className={styles.fieldCompact} label="自定义入口路径" hint="以 / 开头">
