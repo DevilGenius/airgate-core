@@ -34,6 +34,41 @@
   gap: 0.5rem;
 }
 
+.previewGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.previewGroupName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bindingTag {
+  --binding-tone: var(--muted);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.0625rem 0.3125rem;
+  border: 1px solid color-mix(in oklab, var(--binding-tone) 28%, transparent);
+  border-radius: 0.25rem;
+  background: color-mix(in oklab, var(--binding-tone) 10%, transparent);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+
+.bindingTag[data-bound='true'] {
+  --binding-tone: var(--success);
+}
+
+.bindingTag svg {
+  color: var(--binding-tone);
+}
+
 .previewControls > [data-slot='select'] {
   width: 100%;
   min-width: 0;
@@ -53,7 +88,7 @@
   box-sizing: border-box;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .candidateScroller:focus-visible {

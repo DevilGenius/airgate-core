@@ -1122,10 +1122,12 @@ describe('routing editor steps', () => {
     const preview = within(previewSection);
     expect(preview.queryByRole('heading', { name: '路由预览' })).not.toBeInTheDocument();
     const groupSelect = preview.getByRole('button', { name: /凭证分组$/ });
-    await waitFor(() => expect(groupSelect).toHaveTextContent('分组：Production · 已绑定 Bound catalog · #12'));
+    await waitFor(() => expect(groupSelect).toHaveTextContent('分组：Production'));
+    expect(within(groupSelect).getByText('已绑定')).toHaveAttribute('data-bound', 'true');
     await user.click(groupSelect);
-    expect(await screen.findByRole('option', { name: /Sandbox · 未绑定/ })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /Production · 已绑定 Bound catalog · #12/ })).toBeInTheDocument();
+    const sandbox = await screen.findByRole('option', { name: /Sandbox\s*未绑定/ });
+    expect(within(sandbox).getByText('未绑定')).toHaveAttribute('data-bound', 'false');
+    expect(screen.getByRole('option', { name: /^分组：Production\s*已绑定$/ })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(preview.queryByRole('button', { name: /配置来源/ })).not.toBeInTheDocument();
     expect(preview.queryByRole('button', { name: /请求模型$/ })).not.toBeInTheDocument();

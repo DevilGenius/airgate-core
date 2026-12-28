@@ -188,6 +188,7 @@ export function Toggle({ checked, onChange, label, disabled, className }: {
 export interface SelectOption {
   value: string;
   label: string;
+  labelContent?: ReactNode;
 }
 
 export function Select({ value, onChange, options, placeholder, disabled, ariaLabel, className }: {
@@ -200,7 +201,8 @@ export function Select({ value, onChange, options, placeholder, disabled, ariaLa
   className?: string;
 }) {
   const labelId = useContext(FieldLabelContext);
-  const selected = options.some((option) => option.value === value) ? `value:${value}` : null;
+  const current = options.find((option) => option.value === value);
+  const selected = current ? `value:${value}` : null;
   return (
     <HeroSelect
       fullWidth
@@ -218,7 +220,7 @@ export function Select({ value, onChange, options, placeholder, disabled, ariaLa
         <HeroSelect.Value className={styles.selectValue}>
           {({ isPlaceholder, selectedText }) => {
             const text = isPlaceholder ? placeholder ?? '请选择' : selectedText;
-            return <span className={styles.selectText} title={text}>{text}</span>;
+            return <span className={styles.selectText} title={text}>{current?.labelContent ?? text}</span>;
           }}
         </HeroSelect.Value>
         <HeroSelect.Indicator><DropdownIndicator /></HeroSelect.Indicator>
@@ -227,7 +229,7 @@ export function Select({ value, onChange, options, placeholder, disabled, ariaLa
         <ListBox className={styles.dropdownList}>
           {options.map((option) => (
             <ListBox.Item key={option.value} id={`value:${option.value}`} textValue={option.label} className={styles.dropdownOption}>
-              <span>{option.label}</span><ListBox.ItemIndicator />
+              <span>{option.labelContent ?? option.label}</span><ListBox.ItemIndicator />
             </ListBox.Item>
           ))}
         </ListBox>

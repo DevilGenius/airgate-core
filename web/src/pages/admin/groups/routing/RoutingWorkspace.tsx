@@ -150,7 +150,7 @@ export function RoutingWorkspace({ catalog, selection, bindings, bundles, bindin
                   </>}
               </section>
               <section ref={previewSection} tabIndex={-1} aria-label="路由预览" className={styles.previewCard}>
-                <PreviewPanel catalog={catalog} model={activeRequestKey} groupList={groupList} bindings={bindings} bundles={bundles} onRetryGroups={onRetryGroups} />
+                <PreviewPanel catalog={catalog} model={activeRequestKey} groupList={groupList} bindings={bindings} onRetryGroups={onRetryGroups} />
               </section>
             </>} />}
           {view === 'layers' && <OrchestrationPanel {...panelProps('requests')} modelOrder={models}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Table } from '@heroui/react';
-import { routingApi, type RoutingBinding, type RoutingCatalog, type RoutingDraftSummary } from '../../../../shared/api/routing';
+import { Link2, Link2Off } from 'lucide-react';
+import { routingApi, type RoutingBinding, type RoutingCatalog } from '../../../../shared/api/routing';
 import styles from '../RoutingConfigModal.module.css';
 import { efforts, routesOf } from '../routingEditor';
 import { Field, Select, TextInput } from './Fields';
@@ -67,10 +68,9 @@ function PreviewResults({ result, busy, refreshing, emptyText }: {
   );
 }
 
-export function PreviewPanel({ catalog, model, groupList, bindings, bundles, onRetryGroups }: {
+export function PreviewPanel({ catalog, model, groupList, bindings, onRetryGroups }: {
   catalog: RoutingCatalog;
   bindings: RoutingBinding[];
-  bundles: RoutingDraftSummary[];
   model: string;
   groupList?: RoutingGroupList;
   onRetryGroups: () => void;
@@ -83,14 +83,25 @@ export function PreviewPanel({ catalog, model, groupList, bindings, bundles, onR
   const [customPath, setCustomPath] = useState('');
   const [selectedEffort, setEffort] = useState('');
   const groupOptions = useMemo(() => {
-    const assigned = new Map(bindings.map(({ group_id, bundle_id }) => [group_id, bundle_id]));
-    const titles = new Map(bundles.map(({ id, title }) => [id, title]));
+    const assigned = new Set(bindings.filter(({ bundle_id }) => bundle_id > 0).map(({ group_id }) => group_id));
     return (groupList?.items ?? []).map(({ id, name }) => {
-      const bundle = assigned.get(id);
-      const binding = bundle ? `已绑定 ${titles.get(bundle) || '已发布配置'} · #${bundle}` : '未绑定';
-      return { value: String(id), label: `分组：${name} · ${binding}`, binding };
+      const bound = assigned.has(id);
+      const status = bound ? '已绑定' : '未绑定';
+      const Icon = bound ? Link2 : Link2Off;
+      return {
+        value: String(id),
+        label: `分组：${name} ${status}`,
+        labelContent: (
+          <span className={styles.previewGroup}>
+            <span className={styles.previewGroupName}>分组：{name}</span>
+            <span className={styles.bindingTag} data-bound={bound}>
+              <Icon size={13} aria-hidden="true" />{status}
+            </span>
+          </span>
+        ),
+      };
     });
-  }, [groupList, bindings, bundles]);
+  }, [groupList, bindings]);
   const selected = groupOptions.find((item) => item.value === String(selectedGroup)) ?? groupOptions[0];
   const group = Number(selected?.value ?? 0);
   const loadingGroups = !groupList;
@@ -143,9 +154,7 @@ export function PreviewPanel({ catalog, model, groupList, bindings, bundles, onR
           <Select ariaLabel="推理档位" value={effort} onChange={setEffort} disabled={imagePath}
             options={efforts.map((value) => ({ value, label: `推理：${value || '默认'}` }))} />
         </fieldset>
-        {selected && <p className={styles.hint}>该分组{selected.binding}。预览使用当前编辑的配置，不会更改实际绑定。</p>}
-        {imagePath && entrypoint !== 'custom' && <p className={styles.hint}>{path} · {imageRoute
-          ? '图片接口不使用推理档位' : '当前请求未启用图片协议，请在线路编排的「协议 / 成本」中选择 Images。'}</p>}
+        {imagePath && !imageRoute && entrypoint !== 'custom' && <p className={styles.hint}>{path} · 当前请求未启用图片协议，请在线路编排的「协议 / 成本」中选择 Images。</p>}
         {entrypoint === 'custom' && <Field className={styles.fieldCompact} label="自定义入口路径" hint="以 / 开头">
           <TextInput value={customPath} onChange={setCustomPath} placeholder="例如 /responses" />
         </Field>}
