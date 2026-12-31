@@ -1,7 +1,5 @@
-import type { EChartsOption, LineSeriesOption } from 'echarts';
-import type { ChartTheme } from './BaseChart';
-
 export type ChartValue = number | null;
+
 export interface TrendSeries {
   key: string;
   label: string;
@@ -13,18 +11,31 @@ export interface TrendSeries {
   format?: (value: number) => string;
   costs?: ChartValue[];
 }
+
 export interface TrendAxis {
   max?: number;
   format?: (value: number) => string;
 }
+
 type TooltipCostTone = 'actual' | 'standard';
-export interface TooltipDetail { label: string; value: string; costTone?: TooltipCostTone }
+
+export interface TooltipDetail {
+  label: string;
+  value: string;
+  costTone?: TooltipCostTone;
+}
+
 export interface TimeSeriesModel {
   times: string[];
   series: TrendSeries[];
   axes?: TrendAxis[];
   sortTooltip?: boolean;
   details?: (index: number) => TooltipDetail[];
+}
+
+export interface PlotPoint {
+  x: number;
+  y: number;
 }
 
 export function compactNumber(value: number): string {
@@ -42,82 +53,269 @@ export function chartTimeLabel(value: string): string {
   return time ? `${day}\n${time.slice(0, 5)}` : day;
 }
 
-function escapeHTML(value: string): string {
-  return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+const numberStyle = 'text-align:right;min-width:4.25rem;font-variant-numeric:tabular-nums;white-space:nowrap';
+
+function tooltipCell(parent: HTMLElement, style = '') {
+  const cell = document.createElement('span');
+  cell.style.cssText = style;
+  parent.append(cell);
+  return cell;
 }
 
-// 与 CostValue 保持一致：只给美元符号着色，金额数字继承提示框文字颜色。
-function tooltipValue(value: string, tone?: TooltipCostTone): string {
-  if (!tone || !value.startsWith('$')) return escapeHTML(value);
-  const colorClass = tone === 'actual' ? 'text-warning' : 'text-success';
-  return `<span class="${colorClass}">$</span>${escapeHTML(value.slice(1))}`;
-}
-
-export function tooltipIndex(params: unknown): number {
-  const first = Array.isArray(params) ? params[0] : params;
-  return first && typeof first === 'object' && 'dataIndex' in first && typeof first.dataIndex === 'number' ? first.dataIndex : -1;
-}
-
-export function formatTimeSeriesTooltip(model: TimeSeriesModel, index: number, visible?: Set<string>): string {
-  if (index < 0 || index >= model.times.length) return '';
-  const rows = model.series.filter(series => !visible || visible.has(series.key));
-  if (model.sortTooltip) rows.sort((a, b) => (b.values[index] ?? 0) - (a.values[index] ?? 0));
-  const moneyColumn = rows.some(series => series.costs);
-  const numberStyle = 'text-align:right;min-width:4.25rem;font-variant-numeric:tabular-nums;white-space:nowrap';
-  const cells = rows.map(series => {
-    const value = series.values[index];
-    const amount = value == null ? '-' : (series.format ?? compactNumber)(value);
-    const cost = series.costs?.[index];
-    const costCell = moneyColumn ? `<span style="${numberStyle}">${cost == null ? '-' : tooltipValue('$' + cost.toFixed(2), 'actual')}</span>` : '';
-    return `<span style="width:7px;height:7px;border-radius:50%;background:${escapeHTML(series.color)}"></span><span>${escapeHTML(series.label)}</span><span style="${numberStyle}">${escapeHTML(amount)}</span>${costCell}`;
-  }).join('');
-  const details = model.details?.(index) ?? [];
-  const footer = details.length ? `<div style="border-top:1px solid var(--ag-border);margin-top:6px;padding-top:6px;display:grid;grid-template-columns:1fr auto;gap:4px 12px">${details.map(detail => `<span>${escapeHTML(detail.label)}</span><span style="${numberStyle}">${tooltipValue(detail.value, detail.costTone)}</span>`).join('')}</div>` : '';
-  return `<div style="font-weight:600;margin-bottom:6px">${escapeHTML(model.times[index]!)}</div><div style="display:grid;grid-template-columns:7px minmax(0,1fr) auto${moneyColumn ? ' auto' : ''};align-items:center;gap:5px 10px">${cells}</div>${footer}`;
-}
-
-export function timeSeriesOption(model: TimeSeriesModel, theme: ChartTheme): EChartsOption {
-  const series = model.series.map(item => ({ ...item, color: theme.color(item.color) }));
-  const resolved = { ...model, series };
-  const axes = model.axes ?? [{}];
-  const labels = new Map(series.map(item => [item.key, item.label]));
-  const lines: LineSeriesOption[] = series.map(item => ({
-    id: item.key,
-    name: item.key,
-    type: 'line',
-    data: item.values,
-    yAxisIndex: item.axis ?? 0,
-    smooth: 0.25,
-    smoothMonotone: 'x',
-    connectNulls: false,
-    showSymbol: item.values.filter(value => value != null).length <= 12,
-    symbol: 'circle',
-    symbolSize: model.times.length === 1 ? 7 : 5,
-    lineStyle: { width: item.dashed ? 1.6 : 2.2, type: item.dashed ? 'dashed' : 'solid', color: item.color },
-    itemStyle: { color: item.color },
-    emphasis: { focus: 'series' },
-    areaStyle: item.area ? { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: item.color }, { offset: 1, color: 'transparent' }] }, opacity: 0.16 } : undefined,
-  }));
-  return {
-    animation: !theme.reducedMotion,
-    animationDuration: 240,
-    animationDurationUpdate: 180,
-    textStyle: { fontFamily: theme.font },
-    aria: { enabled: true },
-    grid: { top: 40, left: 4, right: 4, bottom: 4, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
-    legend: { type: 'scroll', top: 0, left: 0, right: 0, data: series.map(item => item.key), formatter: name => labels.get(name) ?? name, textStyle: { color: theme.muted, fontSize: 11 }, pageTextStyle: { color: theme.muted }, pageIconColor: theme.text, itemWidth: 16, itemHeight: 8, itemGap: 16 },
-    tooltip: {
-      trigger: 'axis', confine: true, backgroundColor: theme.surface, borderWidth: 0, padding: [10, 14],
-      textStyle: { color: theme.text, fontFamily: theme.font, fontSize: 12 },
-      extraCssText: 'border-radius:12px;box-shadow:0 6px 24px rgb(0 0 0 / 15%);max-width:100%;',
-      axisPointer: { type: 'line', lineStyle: { color: theme.pointer, type: 'dashed', width: 1 } },
-      formatter: params => {
-        const values = Array.isArray(params) ? params : [params];
-        return formatTimeSeriesTooltip(resolved, tooltipIndex(params), new Set(values.map(item => String(item.seriesName))));
-      },
-    },
-    xAxis: { type: 'category', data: model.times, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: theme.muted, fontSize: 10, hideOverlap: true, lineHeight: 14, formatter: chartTimeLabel }, axisPointer: { label: { show: false } } },
-    yAxis: axes.map((axis, index) => ({ type: 'value', min: 0, max: axis.max, position: index === 0 ? 'left' : 'right', splitNumber: 3, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: theme.muted, fontSize: 10, formatter: axis.format ?? compactNumber }, splitLine: { show: index === 0, lineStyle: { color: theme.grid, type: 'dashed' } } })),
-    series: lines,
+function amountCell(parent: HTMLElement) {
+  const cell = tooltipCell(parent, numberStyle);
+  const currency = tooltipCell(cell);
+  const number = document.createTextNode('');
+  cell.append(number);
+  return (value: string, tone?: TooltipCostTone) => {
+    const money = tone && value.startsWith('$');
+    const sign = money ? '$' : '';
+    const color = money ? (tone === 'actual' ? 'text-warning' : 'text-success') : '';
+    if (currency.textContent !== sign) currency.textContent = sign;
+    if (currency.className !== color) currency.className = color;
+    const text = money ? value.slice(1) : value;
+    if (number.data !== text) number.data = text;
   };
+}
+
+// 每个数据版本首次悬停才创建网格；跨时间桶复用单元格，不解析 HTML 或测量布局。
+export function createTooltipRenderer(root: HTMLElement, model: TimeSeriesModel, visible?: ReadonlySet<string>) {
+  const series = model.series.filter(item => !visible || visible.has(item.key));
+  const moneyColumn = series.some(item => item.costs);
+  const title = document.createElement('div');
+  title.style.cssText = 'font-weight:600;margin-bottom:6px';
+  const grid = document.createElement('div');
+  const compact = series.length >= 10;
+  grid.style.cssText = `display:grid;grid-template-columns:7px minmax(0,1fr) auto${moneyColumn ? ' auto' : ''};align-items:center;gap:${compact ? 2 : 5}px 10px;line-height:${compact ? 15 : 18}px`;
+  const cells = series.map(() => ({
+    dot: tooltipCell(grid, 'width:7px;height:7px;border-radius:50%'),
+    label: tooltipCell(grid),
+    value: tooltipCell(grid, numberStyle),
+    cost: moneyColumn ? amountCell(grid) : null,
+    item: undefined as TrendSeries | undefined,
+  }));
+  const footer = document.createElement('div');
+  footer.style.cssText = 'border-top:1px solid var(--ag-border);margin-top:6px;padding-top:6px;display:grid;grid-template-columns:1fr auto;gap:4px 12px';
+  const extra: { label: HTMLElement; value: ReturnType<typeof amountCell> }[] = [];
+  root.replaceChildren(title, grid);
+  return (index: number) => {
+    if (index < 0 || index >= model.times.length) return false;
+    title.textContent = model.times[index]!;
+    const rows = model.sortTooltip
+      ? series.slice().sort((a, b) => (b.values[index] ?? 0) - (a.values[index] ?? 0))
+      : series;
+    rows.forEach((item, row) => {
+      const cell = cells[row]!;
+      if (cell.item !== item) {
+        cell.item = item;
+        cell.dot.style.backgroundColor = item.color;
+        cell.label.textContent = item.label;
+      }
+      const value = item.values[index];
+      const text = value == null ? '-' : (item.format ?? compactNumber)(value);
+      if (cell.value.textContent !== text) cell.value.textContent = text;
+      const cost = item.costs?.[index];
+      cell.cost?.(cost == null ? '-' : '$' + cost.toFixed(2), 'actual');
+    });
+    const details = model.details?.(index) ?? [];
+    if (details.length !== extra.length) {
+      footer.replaceChildren();
+      extra.length = 0;
+      for (let i = 0; i < details.length; i++) extra.push({ label: tooltipCell(footer), value: amountCell(footer) });
+      if (details.length) root.append(footer);
+      else footer.remove();
+    }
+    details.forEach((detail, i) => {
+      const cell = extra[i]!;
+      if (cell.label.textContent !== detail.label) cell.label.textContent = detail.label;
+      cell.value(detail.value, detail.costTone);
+    });
+    return true;
+  };
+}
+
+/**
+ * Computes human-readable Y-axis ticks starting at 0 with roughly `splitCount`
+ * intervals (matching ECharts' default nice-number axis scaling).
+ */
+export function computeNiceTicks(rawMax: number, fixedMax?: number, splitCount = 3): { max: number; ticks: number[] } {
+  if (fixedMax != null && Number.isFinite(fixedMax) && fixedMax > 0) {
+    if (fixedMax === 100 && splitCount === 3) {
+      return { max: 100, ticks: [0, 25, 50, 75, 100] };
+    }
+    const step = fixedMax / splitCount;
+    const ticks: number[] = [];
+    for (let i = 0; i <= splitCount; i += 1) {
+      ticks.push(Number((step * i).toPrecision(10)));
+    }
+    return { max: fixedMax, ticks };
+  }
+
+  const safeMax = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 1;
+  const roughStep = safeMax / Math.max(1, splitCount);
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const residual = roughStep / magnitude;
+
+  let niceFraction: number;
+  if (residual <= 1) niceFraction = 1;
+  else if (residual <= 2) niceFraction = 2;
+  else if (residual <= 2.5) niceFraction = 2.5;
+  else if (residual <= 5) niceFraction = 5;
+  else niceFraction = 10;
+
+  const step = niceFraction * magnitude;
+  const max = Math.max(step, Math.ceil(safeMax / step) * step);
+  const count = Math.round(max / step);
+  const ticks: number[] = [];
+  for (let i = 0; i <= count; i += 1) {
+    ticks.push(Number((step * i).toPrecision(10)));
+  }
+  return { max: Number(max.toPrecision(10)), ticks };
+}
+
+/**
+ * Picks non-overlapping X-axis tick indices based on available plot width.
+ */
+export function pickXAxisTickIndices(count: number, plotWidth: number, minLabelSpacing = 54): number[] {
+  if (count <= 0) return [];
+  if (count === 1) return [0];
+  const maxTicks = Math.max(2, Math.floor(plotWidth / Math.max(24, minLabelSpacing)) + 1);
+  if (count <= maxTicks) {
+    return Array.from({ length: count }, (_, idx) => idx);
+  }
+  const step = Math.ceil((count - 1) / (maxTicks - 1));
+  const indices: number[] = [];
+  for (let idx = 0; idx < count; idx += step) {
+    indices.push(idx);
+  }
+  const last = indices[indices.length - 1] ?? 0;
+  if (last !== count - 1 && ((count - 1 - last) / (count - 1)) * plotWidth >= minLabelSpacing * 0.72) {
+    indices.push(count - 1);
+  }
+  return indices;
+}
+
+function fmtCoord(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+}
+
+/**
+ * Builds an SVG path for contiguous non-null segments using Fritsch–Carlson
+ * monotone cubic Hermite splines (smooth, never overshoots data extrema or 0,
+ * matching ECharts' `smooth: 0.25, smoothMonotone: 'x', connectNulls: false`).
+ */
+export function buildMonotoneSegments(
+  points: readonly (PlotPoint | null)[],
+  smoothness = 0.25,
+  baselineY?: number,
+): { linePath: string; areaPath: string; segments: PlotPoint[][] } {
+  const segments: PlotPoint[][] = [];
+  let current: PlotPoint[] = [];
+
+  for (const point of points) {
+    if (point) {
+      current.push(point);
+    } else if (current.length > 0) {
+      segments.push(current);
+      current = [];
+    }
+  }
+  if (current.length > 0) segments.push(current);
+
+  const areas: string[] = [];
+  const lines: string[] = [];
+  for (const seg of segments) {
+    if (seg.length < 2) continue;
+    const first = seg[0]!;
+    const line = buildSegmentPath(seg);
+    lines.push(line);
+    if (baselineY != null) {
+      const last = seg[seg.length - 1]!;
+      areas.push(`${line} L${fmtCoord(last.x)} ${fmtCoord(baselineY)} L${fmtCoord(first.x)} ${fmtCoord(baselineY)} Z`);
+    }
+  }
+  return { linePath: lines.join(' '), areaPath: areas.join(' '), segments };
+
+  function buildSegmentPath(seg: PlotPoint[]) {
+    const first = seg[0]!;
+    const parts: string[] = [];
+    parts.push(`M${fmtCoord(first.x)} ${fmtCoord(first.y)}`);
+    if (seg.length === 2) {
+      const second = seg[1]!;
+      parts.push(`L${fmtCoord(second.x)} ${fmtCoord(second.y)}`);
+      return parts.join(' ');
+    }
+
+    const n = seg.length;
+    const dx: number[] = new Array(n - 1);
+    const slopes: number[] = new Array(n - 1);
+    for (let i = 0; i < n - 1; i += 1) {
+      const p0 = seg[i]!;
+      const p1 = seg[i + 1]!;
+      const d = p1.x - p0.x;
+      dx[i] = d;
+      slopes[i] = d !== 0 ? (p1.y - p0.y) / d : 0;
+    }
+
+    const tangents: number[] = new Array(n);
+    tangents[0] = slopes[0] ?? 0;
+    tangents[n - 1] = slopes[n - 2] ?? 0;
+    for (let i = 1; i < n - 1; i += 1) {
+      const sPrev = slopes[i - 1] ?? 0;
+      const sNext = slopes[i] ?? 0;
+      if (sPrev * sNext <= 0) {
+        tangents[i] = 0;
+      } else {
+        const w1 = 2 * (dx[i] ?? 0) + (dx[i - 1] ?? 0);
+        const w2 = (dx[i] ?? 0) + 2 * (dx[i - 1] ?? 0);
+        tangents[i] = (w1 + w2) / (w1 / sPrev + w2 / sNext);
+      }
+    }
+
+    // Clamp tangents to preserve strict monotonicity.
+    for (let i = 0; i < n - 1; i += 1) {
+      const slope = slopes[i] ?? 0;
+      if (slope === 0) {
+        tangents[i] = 0;
+        tangents[i + 1] = 0;
+      } else {
+        const alpha = (tangents[i] ?? 0) / slope;
+        const beta = (tangents[i + 1] ?? 0) / slope;
+        const hypot = Math.hypot(alpha, beta);
+        if (hypot > 3) {
+          const scale = 3 / hypot;
+          tangents[i] = scale * alpha * slope;
+          tangents[i + 1] = scale * beta * slope;
+        }
+      }
+    }
+
+    const tension = Math.min(1, Math.max(0, smoothness)) / 0.3333;
+    const handleScale = Math.min(1, tension) / 3;
+    for (let i = 0; i < n - 1; i += 1) {
+      const p0 = seg[i]!;
+      const p1 = seg[i + 1]!;
+      const stepX = dx[i] ?? 0;
+      const c1x = p0.x + stepX * handleScale;
+      const c1y = p0.y + (tangents[i] ?? 0) * stepX * handleScale;
+      const c2x = p1.x - stepX * handleScale;
+      const c2y = p1.y - (tangents[i + 1] ?? 0) * stepX * handleScale;
+      parts.push(
+        `C${fmtCoord(c1x)} ${fmtCoord(c1y)} ${fmtCoord(c2x)} ${fmtCoord(c2y)} ${fmtCoord(p1.x)} ${fmtCoord(p1.y)}`,
+      );
+    }
+    return parts.join(' ');
+  }
+}
+
+// 同色标记合成一个路径；密集曲线只绘制两侧断开的孤立点。
+export function buildSymbolPath(segments: PlotPoint[][], radius: number, sparse: boolean) {
+  const diameter = radius * 2;
+  const circle = `a${radius} ${radius} 0 1 0 ${diameter} 0a${radius} ${radius} 0 1 0 -${diameter} 0Z`;
+  const parts: string[] = [];
+  for (const segment of segments) {
+    if (!sparse && segment.length > 1) continue;
+    for (const point of segment) parts.push(`M${fmtCoord(point.x - radius)} ${fmtCoord(point.y)}${circle}`);
+  }
+  return parts.join(' ');
 }

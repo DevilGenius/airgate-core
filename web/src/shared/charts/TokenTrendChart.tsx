@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TimeSeriesChart } from './TimeSeriesChart';
 import { buildTokenTrendModel, TOKEN_METRICS, type TokenMetric, type TokenTrendInput } from './tokenTrend';
 
-export function TokenTrendChart({ data, lineLabels, metrics = TOKEN_METRICS }: {
+export const TokenTrendChart = memo(function TokenTrendChart({ data, lineLabels, metrics = TOKEN_METRICS }: {
   data: TokenTrendInput[];
   lineLabels?: Record<string, string>;
   metrics?: readonly TokenMetric[];
@@ -17,4 +17,4 @@ export function TokenTrendChart({ data, lineLabels, metrics = TOKEN_METRICS }: {
     ...lineLabels,
   }, metrics), [data, lineLabels, metrics, t]);
   return <TimeSeriesChart model={model} label={t('dashboard.token_trend')} />;
-}
+});

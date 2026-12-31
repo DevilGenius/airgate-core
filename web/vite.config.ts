@@ -108,7 +108,6 @@ const MANUAL_CHUNK_PACKAGES: Record<string, string[]> = {
   floating: ['@floating-ui'],
   intlDate: ['@internationalized/date', '@internationalized/number'],
   icons: ['lucide-react'],
-  charts: ['echarts', 'zrender'],
 };
 
 function getHeroUiComponentChunk(normalizedId: string) {

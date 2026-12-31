@@ -781,11 +781,13 @@ export default function DashboardPage() {
             selectedKey={range}
             onSelectionChange={(key) => setRange(key as RangePreset)}
           >
-            <Tabs.List className="w-full">
+            <Tabs.List
+              className="w-full ag-dashboard-range-list"
+              style={{ '--range-index': RANGE_PRESETS.indexOf(range), '--range-count': RANGE_PRESETS.length } as CSSProperties}
+            >
               {RANGE_PRESETS.map((item, index) => (
                 <Tabs.Tab id={item} key={item} className="flex-1 min-w-0">
                   {index > 0 ? <Tabs.Separator /> : null}
-                  <Tabs.Indicator />
                   <span>{t(`dashboard.range_${item}`)}</span>
                 </Tabs.Tab>
               ))}

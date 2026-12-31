@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { buildAPIKeyTrendModel, sortTopAPIKeysByTokens, topAPIKeyTotalTokens } from './apiKeyTrend';
 import { buildTokenTrendModel } from './tokenTrend';
-import { chartTimeLabel, formatTimeSeriesTooltip, timeSeriesOption, tooltipIndex, type TimeSeriesModel } from './timeSeries';
-import type { ChartTheme } from './BaseChart';
+import {
+  createTooltipRenderer,
+  buildMonotoneSegments,
+  buildSymbolPath,
+  chartTimeLabel,
+  computeNiceTicks,
+  pickXAxisTickIndices,
+  type TimeSeriesModel,
+} from './timeSeries';
 
-const theme: ChartTheme = { text: '#111', muted: '#666', surface: '#fff', grid: '#eee', pointer: '#aaa', font: 'sans-serif', reducedMotion: false, color: value => value };
 const tokenData = [
   { time: '2026-08-16 10:00', input: 100, output: 100, cacheRead: 50, cacheCreation: 50, actualCost: 12.5, standardCost: 20 },
   { time: '2026-08-16 11:00', input: 300, output: 0, cacheRead: 0, cacheCreation: 0, actualCost: 0, standardCost: 0 },
@@ -58,16 +64,54 @@ describe('API key trend data contract', () => {
   });
 });
 
-describe('shared ECharts options and tooltips', () => {
-  it('keeps sparse points visible and does not connect missing observations', () => {
-    const model: TimeSeriesModel = { times: ['a', 'b', 'c'], series: [{ key: 'one', label: 'One', color: '#000', values: [null, 5, null] }] };
-    const option = timeSeriesOption(model, { ...theme, reducedMotion: true });
-    expect(option.animation).toBe(false);
-    expect(option.series).toEqual([expect.objectContaining({ id: 'one', data: [null, 5, null], showSymbol: true, connectNulls: false })]);
+describe('shared time-series geometry and tooltips', () => {
+  it('splits segments around null values without connecting missing observations', () => {
+    const sparse = buildMonotoneSegments([null, { x: 50, y: 20 }, null]);
+    expect(sparse.segments).toHaveLength(1);
+    expect(sparse.segments[0]).toHaveLength(1);
+    expect(sparse.linePath).toBe('');
+
+    const split = buildMonotoneSegments([
+      { x: 0, y: 100 },
+      { x: 20, y: 50 },
+      null,
+      { x: 60, y: 80 },
+      { x: 80, y: 40 },
+      { x: 100, y: 60 },
+    ]);
+    expect(split.segments).toHaveLength(2);
+    expect(split.linePath).toContain('M0 100 L20 50');
+    expect(split.linePath).toContain('M60 80 C');
+
+    const { areaPath: area } = buildMonotoneSegments([{ x: 0, y: 60 }, { x: 50, y: 20 }, { x: 100, y: 40 }], 0.25, 100);
+    expect(area).toContain('L100 100 L0 100 Z');
+
     expect(chartTimeLabel('2026-08-16 10:00')).toBe('08/16\n10:00');
     expect(chartTimeLabel('2026-08-16')).toBe('08/16');
-    expect(tooltipIndex([{ dataIndex: 2 }])).toBe(2);
-    expect(tooltipIndex([])).toBe(-1);
+  });
+
+  it('closes each area separately and keeps isolated markers on dense lines', () => {
+    const result = buildMonotoneSegments([
+      { x: 0, y: 10 }, { x: 10, y: 20 }, null, { x: 30, y: 10 }, null,
+      { x: 50, y: 10 }, { x: 60, y: 20 },
+    ], 0.25, 100);
+    expect(result.areaPath).toBe('M0 10 L10 20 L10 100 L0 100 Z M50 10 L60 20 L60 100 L50 100 Z');
+    expect(buildSymbolPath(result.segments, 2.5, false)).toMatch(/^M27.50 10a[^M]+Z$/);
+    expect(buildSymbolPath(result.segments, 2.5, true).match(/M/g)).toHaveLength(5);
+  });
+
+  it('computes nice Y-axis ticks and non-overlapping X-axis tick indices', () => {
+    expect(computeNiceTicks(100, 100)).toEqual({ max: 100, ticks: [0, 25, 50, 75, 100] });
+    const dynamic = computeNiceTicks(1350);
+    expect(dynamic.max).toBeGreaterThanOrEqual(1350);
+    expect(dynamic.ticks[0]).toBe(0);
+    expect(dynamic.ticks[dynamic.ticks.length - 1]).toBe(dynamic.max);
+
+    expect(pickXAxisTickIndices(1, 400)).toEqual([0]);
+    expect(pickXAxisTickIndices(4, 400)).toEqual([0, 1, 2, 3]);
+    const crowded = pickXAxisTickIndices(90, 300, 56);
+    expect(crowded.length).toBeLessThanOrEqual(7);
+    expect(crowded[0]).toBe(0);
   });
 
   it('renders aligned values and costs in descending hovered-bucket token order', () => {
@@ -77,15 +121,16 @@ describe('shared ECharts options and tooltips', () => {
       { key: 'c', label: 'C', color: '#222', values: [10], costs: [0] },
     ] };
     const element = document.createElement('div');
-    element.innerHTML = formatTimeSeriesTooltip(model, 0);
+    const show = createTooltipRenderer(element, model);
+    show(0);
     const grid = element.children[1] as HTMLElement;
     expect(grid.style.gridTemplateColumns).toBe('7px minmax(0,1fr) auto auto');
     const cells = Array.from(grid.children);
     expect(cells.filter((_, index) => index % 4 === 1).map(cell => cell.textContent)).toEqual(['B', 'A', 'C']);
     expect(cells.filter((_, index) => index % 4 === 2).map(cell => cell.textContent)).toEqual(['1.20M', '10', '10']);
     expect(cells.filter((_, index) => index % 4 === 3).map(cell => cell.textContent)).toEqual(['$20.00', '$1.25', '$0.00']);
-    expect(formatTimeSeriesTooltip(model, -1)).toBe('');
-    expect(formatTimeSeriesTooltip(model, 2)).toBe('');
+    expect(show(-1)).toBe(false);
+    expect(show(2)).toBe(false);
   });
 
   it('escapes API key names and shows only selected series', () => {
@@ -94,7 +139,7 @@ describe('shared ECharts options and tooltips', () => {
       { key: 'hidden', label: 'Hidden', color: '#111', values: [10] },
     ] };
     const element = document.createElement('div');
-    element.innerHTML = formatTimeSeriesTooltip(model, 0, new Set(['safe']));
+    createTooltipRenderer(element, model, new Set(['safe']))(0);
     expect(element.querySelector('img, script')).toBeNull();
     expect(element.textContent).toContain('<img src=x onerror=alert(1)>');
     expect(element.textContent).not.toContain('Hidden');
@@ -103,7 +148,7 @@ describe('shared ECharts options and tooltips', () => {
   it('keeps token tooltip rows in metric order and includes actual and standard cost', () => {
     const model = buildTokenTrendModel(tokenData, labels);
     const element = document.createElement('div');
-    element.innerHTML = formatTimeSeriesTooltip(model, 0);
+    createTooltipRenderer(element, model)(0);
     const grid = element.children[1]!;
     expect(Array.from(grid.children).filter((_, index) => index % 3 === 1).map(cell => cell.textContent)).toEqual(Object.values(labels).slice(0, 2).concat(['Cache creation', 'Cache read', 'Ratio', 'Cumulative']));
     expect(element.textContent).toContain('33.3%');

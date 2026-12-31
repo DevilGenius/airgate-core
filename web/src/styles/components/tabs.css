@@ -46,6 +46,7 @@
   color: var(--segment-foreground);
 }
 
+.ag-dashboard-range-list::before,
 .ag-page-tabs :where(.tabs__indicator, [data-slot="tabs-indicator"]),
 .ag-segmented-tabs :where(.tabs__indicator, [data-slot="tabs-indicator"]) {
   border-radius: var(--ag-tabs-inner-radius);
@@ -110,8 +111,31 @@
   justify-content: center;
 }
 
-.ag-segmented-tabs-dashboard :where(.tabs__indicator, [data-slot="tabs-indicator"]) {
+/* 等宽区间共用一个滑块，避免切换时测量新旧 Tab 并逐帧插值宽高。 */
+.ag-segmented-tabs-dashboard .ag-dashboard-range-list {
+  position: relative;
+  isolation: isolate;
+}
+
+.ag-segmented-tabs-dashboard .ag-dashboard-range-list::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-block: 0.1875rem;
+  inset-inline-start: 0.1875rem;
+  width: calc((100% - 0.375rem) / var(--range-count));
   border-radius: calc(var(--ag-control-radius) - 0.1875rem);
+  transform: translateX(calc(100% * var(--range-index)));
+}
+
+.ag-dashboard-range-list:dir(rtl)::before {
+  transform: translateX(calc(-100% * var(--range-index)));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ag-dashboard-range-list::before {
+    transition: transform 250ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
 }
 
 .ag-page-tabs-auto :where(.tabs__tab, [data-slot="tabs-tab"]),
