@@ -37,7 +37,6 @@ type RoutingAffinity struct {
 	target                   RouteTarget
 	required, implicit       bool
 	hostGroup                int64
-	cacheMiss                bool
 }
 
 // ForHostGroup scopes the next successful delivery to its actual serving group.
@@ -60,59 +59,17 @@ func (a RoutingAffinity) ImplicitAnchor() string {
 	return ""
 }
 
-// ResolveHostContinuation looks up the automatic namespace first. For existing
-// group-scoped anchors, read only authorized groups in one round trip. Never
-// guess between multiple old session bindings, or fall back on Redis errors.
-func (s *Scheduler) ResolveHostContinuation(ctx context.Context, scope, wire, session, previous string, implicit bool, groupScopes func() map[int64]string) (RoutingAffinity, error) {
+// ResolveHostContinuation requires a binding in the automatic namespace that
+// identifies the serving group. Never infer the issuer from other groups.
+func (s *Scheduler) ResolveHostContinuation(ctx context.Context, scope, wire, session, previous string, implicit bool) (RoutingAffinity, error) {
 	a, err := s.ResolveAffinity(ctx, scope, wire, session, previous, implicit)
-	if err == nil {
-		if !a.required || a.target.HostGroup <= 0 {
-			return a, ErrContinuationAffinityMissing
-		}
-		return a.ForHostGroup(a.target.HostGroup), nil
-	}
-	if !errors.Is(err, ErrContinuationAffinityMissing) || !a.cacheMiss || groupScopes == nil {
+	if err != nil {
 		return a, err
 	}
-	groups := groupScopes()
-	ids := make([]int64, 0, len(groups))
-	keys := make([]string, 0, len(groups))
-	for id, owner := range groups {
-		if id <= 0 || owner == "" {
-			continue
-		}
-		_, key := affinityKeys(owner, wire, session, previous, implicit)
-		ids = append(ids, id)
-		keys = append(keys, key)
-	}
-	if len(keys) == 0 {
-		return a, err
-	}
-	lookup, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	defer cancel()
-	values, lookupErr := s.rdb.MGet(lookup, keys...).Result()
-	if lookupErr != nil {
-		return a, ErrContinuationCapacityExceeded
-	}
-	var match RouteTarget
-	for i, value := range values {
-		raw, ok := value.(string)
-		if !ok {
-			continue
-		}
-		var target RouteTarget
-		if json.Unmarshal([]byte(raw), &target) != nil || !target.validAnchor(previous) || target.HostGroup != 0 || match.AccountID != 0 {
-			return a, ErrContinuationAffinityMissing
-		}
-		target.HostGroup = ids[i]
-		match = target
-	}
-	if match.AccountID == 0 {
+	if !a.required || a.target.HostGroup <= 0 {
 		return a, ErrContinuationAffinityMissing
 	}
-	a.target = match
-	a.cacheMiss = false
-	return a.ForHostGroup(match.HostGroup), nil
+	return a.ForHostGroup(a.target.HostGroup), nil
 }
 
 func (t RouteTarget) validAnchor(previous string) bool {
@@ -144,8 +101,7 @@ func (s *Scheduler) ResolveAffinity(ctx context.Context, scope, wire, session, p
 		lookup, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
 		raw, err := s.rdb.Get(lookup, key).Bytes()
-		a.cacheMiss = errors.Is(err, redis.Nil)
-		if err != nil && !a.cacheMiss && a.required {
+		if err != nil && a.required && !errors.Is(err, redis.Nil) {
 			return a, ErrContinuationCapacityExceeded
 		}
 		var target RouteTarget

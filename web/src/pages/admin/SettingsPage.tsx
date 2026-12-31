@@ -70,6 +70,27 @@ const PLUGIN_ROUTING_DEFAULTS = {
   plugin_route_max_attempts: '6',
 } as const;
 
+type PluginRoutingKey = keyof typeof PLUGIN_ROUTING_DEFAULTS;
+
+const PLUGIN_ROUTING_MAX: Record<Exclude<PluginRoutingKey, 'plugin_route_failover'>, number> = {
+  plugin_route_timeout_seconds: 3600,
+  plugin_route_max_attempts: 32,
+};
+
+export function normalizePluginRoutingValue(key: PluginRoutingKey, raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (key === 'plugin_route_failover') {
+    return trimmed === 'true' || trimmed === 'false' ? trimmed : PLUGIN_ROUTING_DEFAULTS[key];
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    if (Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= PLUGIN_ROUTING_MAX[key]) {
+      return String(parsed);
+    }
+  }
+  return PLUGIN_ROUTING_DEFAULTS[key];
+}
+
 const SCHEDULING_KEYS = [
   ...Object.keys(PLUGIN_ROUTING_DEFAULTS),
   'family_transient_backoff_seconds',
@@ -156,7 +177,11 @@ function buildSettingsMap(settings?: SettingItem[]): Record<string, string> {
   const map: Record<string, string> = {};
   if (!settings) return map;
   for (const s of settings) {
-    map[s.key] = s.value;
+    if (s.key in PLUGIN_ROUTING_DEFAULTS) {
+      map[s.key] = normalizePluginRoutingValue(s.key as PluginRoutingKey, s.value);
+    } else {
+      map[s.key] = s.value;
+    }
   }
   return map;
 }
@@ -265,7 +290,7 @@ export default function SettingsPage() {
         return valOrDefault(key, DEFAULT_NOTIFICATION_BODY);
       }
       if (tab === 'scheduling' && key in PLUGIN_ROUTING_DEFAULTS) {
-        return valOrDefault(key, PLUGIN_ROUTING_DEFAULTS[key as keyof typeof PLUGIN_ROUTING_DEFAULTS]);
+        return valOrDefault(key, PLUGIN_ROUTING_DEFAULTS[key as keyof typeof PLUGIN_ROUTING_DEFAULTS]).trim();
       }
       if (tab === 'scheduling' && key === 'family_transient_backoff_seconds') {
         return val(key).trim() || '-1';

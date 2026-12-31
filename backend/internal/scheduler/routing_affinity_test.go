@@ -57,22 +57,25 @@ func TestAutomaticHostContinuationAcrossGroups(t *testing.T) {
 			key, previous = a.sessionKey, ""
 		}
 		mock.ExpectGet(key).SetVal(string(raw))
-		pinned, err := s.ResolveHostContinuation(ctx, owner, "responses", session, previous, implicit, func() map[int64]string { t.Fatal("unexpected second lookup"); return nil })
+		pinned, err := s.ResolveHostContinuation(ctx, owner, "responses", session, previous, implicit)
 		if err != nil || !pinned.Required() || pinned.HostGroup() != 19 || !pinned.Allows(target) || pinned.ForHostGroup(18).Allows(target) {
 			t.Fatal(pinned, err)
 		}
+		mock.ExpectGet(key).RedisNil()
+		if _, err := s.ResolveHostContinuation(ctx, owner, "responses", session, previous, implicit); !errors.Is(err, ErrContinuationAffinityMissing) {
+			t.Fatal(err)
+		}
 	}
-	_, oldKey := affinityKeys("group-b", "responses", session, anchor, false)
 	stored.HostGroup = 0
 	raw, _ = json.Marshal(stored)
-	mock.ExpectGet(anchorKey).RedisNil()
-	mock.ExpectMGet(oldKey).SetVal([]any{string(raw)})
-	pinned, err := s.ResolveHostContinuation(ctx, owner, "responses", session, anchor, false, func() map[int64]string { return map[int64]string{19: "group-b"} })
-	if err != nil || pinned.HostGroup() != 19 || !pinned.Allows(target) {
-		t.Fatal(pinned, err)
+	for _, invalid := range []string{string(raw), `{}`, `{"account":42,"host_group":19,"anchor":"abc"}`, `{"endpoint":"api","host_group":19,"anchor":"abc"}`} {
+		mock.ExpectGet(a.sessionKey).SetVal(invalid)
+		if _, err := s.ResolveHostContinuation(ctx, owner, "responses", session, "", true); !errors.Is(err, ErrContinuationAffinityMissing) {
+			t.Fatalf("invalid binding %s: %v", invalid, err)
+		}
 	}
 	mock.ExpectGet(anchorKey).SetErr(errors.New("offline"))
-	if _, err := s.ResolveHostContinuation(ctx, owner, "responses", session, anchor, false, nil); !errors.Is(err, ErrContinuationCapacityExceeded) {
+	if _, err := s.ResolveHostContinuation(ctx, owner, "responses", session, anchor, false); !errors.Is(err, ErrContinuationCapacityExceeded) {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

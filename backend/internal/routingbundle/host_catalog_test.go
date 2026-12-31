@@ -77,3 +77,44 @@ func TestHostCatalogSeparatesPermissionsAliasesAndProbeModels(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHostRoutesRejectsFailedGroupWithSnapshot(t *testing.T) {
+	c := fixture()
+	c.ID = 1
+	c.Requests = []RequestModel{{Key: "public", PriceModel: "a", Layers: c.Requests[0].Layers[:1]}}
+	s, err := Compile(c, responsePaths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.executors = map[string]execution.Executor{c.Requests[0].Layers[0].Routes[0].Platform: &capturedExecutor{}}
+
+	r := &Runtime{}
+	r.root.Store((&runtimeRoot{
+		groups: map[int64]groupRoute{
+			1: {bundleID: 1, revision: 1, snapshot: s, failure: "validation failed"},
+			2: {bundleID: 1, revision: 1, snapshot: s},
+		},
+		checks: map[int64]string{1: "validation failed"},
+	}).indexed())
+	allowAll := func(id int64) (int, float64, bool) { return int(id), 1, true }
+
+	// Explicit failed group must return ErrDenied and never degrade to another healthy group.
+	if routes, err := r.HostRoutes(1, "/v1/chat/completions", "public", allowAll); !errors.Is(err, ErrDenied) || len(routes) != 0 {
+		t.Fatalf("explicit failed group: routes=%v err=%v", routes, err)
+	}
+	// Auto selection excludes the failed group and keeps only the healthy group.
+	auto, err := r.HostRoutes(0, "/v1/chat/completions", "public", allowAll)
+	if err != nil || len(auto) != 1 || auto[0].GroupID != 2 {
+		t.Fatalf("auto selection with failed group: routes=%v err=%v", auto, err)
+	}
+	// Republishing clears failure and restores routing for both explicit and automatic selection.
+	r.swapPublished(1, s)
+	explicit, err := r.HostRoutes(1, "/v1/chat/completions", "public", allowAll)
+	if err != nil || len(explicit) != 1 || explicit[0].GroupID != 1 {
+		t.Fatalf("republished explicit group: routes=%v err=%v", explicit, err)
+	}
+	autoAfter, err := r.HostRoutes(0, "/v1/chat/completions", "public", allowAll)
+	if err != nil || len(autoAfter) != 2 {
+		t.Fatalf("republished auto selection: routes=%v err=%v", autoAfter, err)
+	}
+}

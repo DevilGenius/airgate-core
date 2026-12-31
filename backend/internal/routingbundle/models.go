@@ -68,8 +68,9 @@ func (r *Runtime) HostRoutes(groupID int64, path, model string, authorize func(i
 	key := ingressKey{canonicalModel(model), path}
 	ids := root.byIngress[key]
 	if groupID > 0 {
-		s := root.groups[groupID].snapshot
-		if s == nil || len(s.byIngress[key]) == 0 || !s.plans[key.model].Policy.Allows(s.nativeHTTP[path].Operation) {
+		group := root.groups[groupID]
+		s := group.snapshot
+		if s == nil || group.failure != "" || len(s.byIngress[key]) == 0 || !s.plans[key.model].Policy.Allows(s.nativeHTTP[path].Operation) {
 			return nil, ErrDenied
 		}
 		ids = []int64{groupID}

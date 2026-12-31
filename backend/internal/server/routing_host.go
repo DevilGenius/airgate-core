@@ -68,13 +68,7 @@ func (run *hostRun) prepare(ctx context.Context, sched *scheduler.Scheduler, req
 		if sched == nil {
 			return nil, 503, "continuation temporarily unavailable"
 		}
-		run.affinity, err = sched.ResolveHostContinuation(ctx, hostSessionScope(int(req.UserID), 0, req.Plugin), string(run.wire), c.Session, c.Previous, c.NeedsPrevious, func() map[int64]string {
-			owners := make(map[int64]string, len(routes))
-			for _, r := range routes {
-				owners[r.GroupID] = hostSessionScope(int(req.UserID), int(r.GroupID), req.Plugin)
-			}
-			return owners
-		})
+		run.affinity, err = sched.ResolveHostContinuation(ctx, hostSessionScope(int(req.UserID), 0, req.Plugin), string(run.wire), c.Session, c.Previous, c.NeedsPrevious)
 		if err != nil && !errors.Is(err, scheduler.ErrContinuationAffinityMissing) {
 			return nil, 503, "continuation temporarily unavailable"
 		}

@@ -72,22 +72,26 @@ func LoadOrInitializeFamilyTransientBackoffPolicy(ctx context.Context, settings 
 }
 
 func (s *Scheduler) ValidateSettingsUpdate(items []appsettings.ItemInput) error {
-	if s == nil || s.state == nil {
+	if s == nil {
 		return nil
 	}
 	if _, _, err := pluginRoutingUpdate(s.PluginRouting(), items); err != nil {
 		return err
+	}
+	if s.state == nil {
+		return nil
 	}
 	_, _, err := applyFamilyTransientBackoffSettingsUpdate(s.state.familyTransientBackoffPolicy(), items)
 	return err
 }
 
 func (s *Scheduler) ApplySettingsUpdate(items []appsettings.ItemInput) {
-	if s == nil || s.state == nil {
+	if s == nil {
 		return
 	}
-	if next, changed, err := pluginRoutingUpdate(s.PluginRouting(), items); err == nil && changed {
-		s.pluginRouting.Store(&next)
+	s.applyPluginRoutingUpdate(items)
+	if s.state == nil {
+		return
 	}
 	policy, changed, err := applyFamilyTransientBackoffSettingsUpdate(s.state.familyTransientBackoffPolicy(), items)
 	if err != nil || !changed {
