@@ -13,6 +13,20 @@ import (
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
+func TestHostGenerationPaymentAndCapacityAreDistinct(t *testing.T) {
+	payload, _ := json.Marshal(hostForwardRequest{UserID: 4, Model: "alias", Method: "POST", Path: "/v1/chat/completions", Body: `{"model":"alias"}`})
+	for code, want := range map[int]codes.Code{402: codes.FailedPrecondition, 429: codes.ResourceExhausted} {
+		h := HostService{BeginGeneration: func(context.Context, string) (HostGenerator, func(int)) {
+			return func(context.Context, HostGeneration, func(http.Header, []byte) error) (int, string) {
+				return code, http.StatusText(code)
+			}, func(int) {}
+		}}
+		if _, err := h.generate(t.Context(), "client", payload, nil); status.Code(err) != want {
+			t.Fatalf("HTTP %d: %v", code, err)
+		}
+	}
+}
+
 func TestHostGenerationUsesBrokerIdentityAndOneExecution(t *testing.T) {
 	calls := 0
 	var results []int

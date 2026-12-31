@@ -123,7 +123,9 @@ func (h *HostService) generate(ctx context.Context, pluginID string, payload []b
 			kind = codes.InvalidArgument
 		case 403:
 			kind = codes.PermissionDenied
-		case 402, 429:
+		case http.StatusPaymentRequired:
+			kind = codes.FailedPrecondition
+		case http.StatusTooManyRequests:
 			kind = codes.ResourceExhausted
 		}
 		return nil, status.Error(kind, message)

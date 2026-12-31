@@ -1628,6 +1628,7 @@
     "download_failed": "Image download failed",
     "close_image_preview": "Close image preview",
     "retry": "Retry",
+    "response_unfinished": "Response was interrupted before the assistant replied.",
     "regenerate": "Regenerate",
     "retry_image": "Retry image",
     "no_image_prompt": "No prompt found for this image",
