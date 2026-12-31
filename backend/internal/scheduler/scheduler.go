@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -65,8 +66,9 @@ type familyCooldownTracker interface {
 //
 // 其它 method 都是对内部子组件（rpm/session/msgQueue/windowCost/state）的薄封装。
 type Scheduler struct {
-	db  *ent.Client
-	rdb *redis.Client
+	pluginRouting atomic.Pointer[PluginRoutingPolicy]
+	db            *ent.Client
+	rdb           *redis.Client
 
 	sticky           *StickySession
 	windowCost       windowCostTracker

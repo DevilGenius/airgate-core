@@ -2,12 +2,15 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Accordion,
   Button,
   Chip,
   Description,
   Input,
   Label,
+  ListBox,
   Modal,
+  Select,
   Spinner,
   TextField as HeroTextField,
   useOverlayState,
@@ -87,7 +90,6 @@ export function GroupFormModal({
     subscription_type: group?.subscription_type ?? 'standard' as const,
   });
   const [quotas, setQuotas] = useState(parseQuotas(group?.quotas as Record<string, unknown> | undefined));
-  const [claudeCodeOnly, setClaudeCodeOnly] = useState(group?.plugin_settings?.claude?.claude_code_only === 'true');
   const [tools, setTools] = useState(() => groupTools(group?.operation_policies));
   const [copyFromGroupIds, setCopyFromGroupIds] = useState<number[]>([]);
 
@@ -128,14 +130,11 @@ export function GroupFormModal({
     if (!rateMultiplierEmpty && !isValidRateMultiplierValue(rateMultiplierValue)) return;
     const rateMultiplier = rateMultiplierEmpty ? null : rateMultiplierValue;
 
-    const pluginSettings = clonePluginSettings(group?.plugin_settings);
-    pluginSettings.claude = { ...pluginSettings.claude, claude_code_only: String(claudeCodeOnly) };
-
     onSubmit({
       ...form,
       rate_multiplier: rateMultiplier,
       operation_policies: groupOperations(tools),
-      plugin_settings: pluginSettings,
+      plugin_settings: clonePluginSettings(group?.plugin_settings),
       quotas: form.subscription_type === 'subscription' ? buildQuotas(quotas) : undefined,
       subscription_type: form.subscription_type as 'standard' | 'subscription',
       ...(!isEdit && copyFromGroupIds.length > 0
@@ -286,39 +285,51 @@ export function GroupFormModal({
           <Description>{t('groups.note_hint')}</Description>
         </HeroTextField>
 
-        <details>
-          <summary className="cursor-pointer text-sm font-medium">{t('groups.tool_policies')} · {Object.values(tools).filter(Boolean).length}</summary>
-          <p className="mt-1 text-xs text-text-tertiary">{t('groups.tool_policies_hint')}</p>
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            {[...new Set([...toolNames, ...Object.keys(tools)])].map((name) => (
-              <label key={name} className="flex flex-col gap-1 text-xs text-text-secondary">
-                {name}
-                <select aria-label={name} className="rounded-lg border border-default-200 bg-transparent p-2 text-text"
-                  value={tools[name] ?? ''} onChange={(event) => setTools({ ...tools, [name]: event.target.value })}>
-                  <option value="">{t('groups.tool_inherit')}</option>
-                  <option value="strip">{t('groups.tool_strip')}</option>
-                  <option value="deny">{t('groups.tool_deny')}</option>
-                </select>
-              </label>
-            ))}
-          </div>
-        </details>
-
-        <section className="space-y-3">
-          <h3 className="text-sm font-medium">Claude</h3>
-          <NativeSwitch
-            isSelected={claudeCodeOnly}
-            label={(
-              <span>
-                <span className="block text-sm">{t('groups.claude_code_only')}</span>
-                <span className="mt-1 block text-[11px] text-text-tertiary">
-                  {t('groups.claude_code_only_hint')}
-                </span>
-              </span>
-            )}
-            onChange={setClaudeCodeOnly}
-          />
-        </section>
+        <Accordion hideSeparator>
+          <Accordion.Item id="tool-policies">
+            <Accordion.Heading>
+              <Accordion.Trigger className="text-sm font-medium">
+                {t('groups.tool_policies')} · {Object.values(tools).filter(Boolean).length}
+                <Accordion.Indicator />
+              </Accordion.Trigger>
+            </Accordion.Heading>
+            <Accordion.Panel>
+              <Accordion.Body>
+                <Description>{t('groups.tool_policies_hint')}</Description>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {[...new Set([...toolNames, ...Object.keys(tools)])].map((name) => (
+                    <Select
+                      key={name}
+                      fullWidth
+                      className="min-w-0"
+                      value={tools[name] || 'inherit'}
+                      onChange={(key) => {
+                        if (key == null) return;
+                        setTools((prev) => ({ ...prev, [name]: key === 'inherit' ? '' : String(key) }));
+                      }}
+                    >
+                      <Label className="truncate" title={name}>{name}</Label>
+                      <Select.Trigger>
+                        <Select.Value />
+                        <Select.Indicator />
+                      </Select.Trigger>
+                      <Select.Popover placement="bottom start">
+                        <ListBox>
+                          {(['inherit', 'strip', 'deny'] as const).map((action) => (
+                            <ListBox.Item key={action} id={action} textValue={t(`groups.tool_${action}`)}>
+                              {t(`groups.tool_${action}`)}
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                          ))}
+                        </ListBox>
+                      </Select.Popover>
+                    </Select>
+                  ))}
+                </div>
+              </Accordion.Body>
+            </Accordion.Panel>
+          </Accordion.Item>
+        </Accordion>
 
         {form.subscription_type === 'subscription' ? (
           <div>

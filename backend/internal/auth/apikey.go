@@ -21,6 +21,7 @@ import (
 	"github.com/DevilGenius/airgate-core/ent/apikey"
 	entsetting "github.com/DevilGenius/airgate-core/ent/setting"
 	"github.com/DevilGenius/airgate-core/ent/user"
+	appgroup "github.com/DevilGenius/airgate-core/internal/app/group"
 	"github.com/DevilGenius/airgate-core/internal/pkg/ratevalue"
 )
 
@@ -137,7 +138,7 @@ type APIKeyInfo struct {
 	GroupRateMultiplier    float64                      // 分组倍率
 	GroupServiceTier       string                       // 分组 service tier
 	GroupOperationPolicies map[string]bool              // 分组操作开关
-	GroupPluginSettings    map[string]map[string]string // 分组插件级开关（claude_code_only 等）
+	GroupPluginSettings    map[string]map[string]string // 分组插件级开关
 }
 
 // UserGroupRate 返回当前 key 所属分组在 user.group_rates 中的倍率（若存在）。
@@ -339,7 +340,7 @@ func validateAPIKeyUncached(ctx context.Context, db *ent.Client, hash string) (*
 		GroupRateMultiplier:    g.RateMultiplier,
 		GroupServiceTier:       g.ServiceTier,
 		GroupOperationPolicies: g.OperationPolicies,
-		GroupPluginSettings:    g.PluginSettings,
+		GroupPluginSettings:    appgroup.NormalizePluginSettings(g.PluginSettings),
 	}
 	cacheAPIKeyResult(hash, info, nil)
 	return info, nil
@@ -399,6 +400,7 @@ func loadAPIKeyCacheFromRedis(ctx context.Context, hash string) (*APIKeyInfo, er
 		return nil, nil, false
 	}
 	if entry.Info != nil {
+		entry.Info.GroupPluginSettings = appgroup.NormalizePluginSettings(entry.Info.GroupPluginSettings)
 		return entry.Info, nil, true
 	}
 	if entry.Err != "" {

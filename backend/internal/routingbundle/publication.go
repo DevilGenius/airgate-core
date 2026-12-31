@@ -170,7 +170,7 @@ func (p *Publisher) reconcile(ctx context.Context, full bool) error {
 			next.retain(previous, binding)
 		}
 	}
-	p.Runtime.root.Store(next)
+	p.Runtime.root.Store(next.indexed())
 	return nil
 }
 
@@ -259,6 +259,7 @@ func (p *Publisher) ActivateGateway(ctx context.Context, discover DiscoverFunc, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	next.indexed()
 	return activate(func() { p.Runtime.root.Store(next) })
 }
 

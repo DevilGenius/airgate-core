@@ -36,6 +36,7 @@ type Resolver interface {
 }
 
 type AttemptRecord struct {
+	GroupID        int64
 	RequestID      string
 	AttemptID      string
 	BundleID       int64
@@ -67,6 +68,7 @@ const (
 )
 
 type Runner struct {
+	HostChain           *HostChain
 	Controller          *Controller
 	Resolver            Resolver
 	Journal             Journal
@@ -151,7 +153,8 @@ type RunRequest struct {
 // Run owns the retry budget and uses the pre-resolved route and prices for every attempt.
 // The optional report belongs to this call, not the resolver or the provider.
 func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunRequest, sink OutputSink, report *rm.Report) (result execution.Result, runErr error) {
-	if report != nil {
+	// Automatic groups share a single monitor timeline and dispatch sequence.
+	if report != nil && (r.HostChain == nil || r.HostChain.current == nil) {
 		*report = rm.Report{}
 	}
 	if r.Controller == nil || r.Resolver == nil || r.Journal == nil || sink == nil {
@@ -163,6 +166,20 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	if req.RequestID == "" || req.Deadline.IsZero() || req.MaxAttempts < 1 || req.MaxAttempts > 32 || req.MaxRepairs < 0 || req.MaxRepairs >= req.MaxAttempts {
 		return result, errors.New("invalid root execution budget")
 	}
+	chain := r.HostChain
+	var blockedAtStart int
+	if chain != nil {
+		chain.Next = false
+		blockedAtStart = chain.blocked
+		if blockedAtStart >= maxBlockedPerChain {
+			return result, ErrNoCandidate
+		}
+		if chain.Remaining < 1 || req.HostPlugin == "" || req.APIKeyID != 0 {
+			return result, ErrJournalConflict
+		}
+		req.MaxAttempts = min(req.MaxAttempts, chain.Remaining)
+		req.MaxRepairs = min(req.MaxRepairs, req.MaxAttempts-1)
+	}
 	req.MaxAttempts = min(req.MaxAttempts, plan.Policy.MaxAttempts)
 	req.MaxRepairs = min(req.MaxRepairs, plan.Policy.MaxRepairs)
 	deadline := time.Now().Add(time.Duration(plan.Policy.TimeoutSeconds) * time.Second)
@@ -172,15 +189,25 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	ctx, policyCancel := context.WithDeadline(ctx, req.Deadline)
 	defer policyCancel()
 	root := billing.RequestRecord{HostPlugin: req.HostPlugin, OriginName: req.OriginName, RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, RuntimeDigest: plan.RuntimeDigest, ChargePriceKey: plan.ChargePriceKey(), Policy: plan.Policy, SellRate: req.SellRate}
-	if err := r.Journal.BeginRequest(ctx, root); err != nil {
-		return result, err
-	}
-	if report != nil {
-		report.Started = true
+	startedRoot := false
+	if chain == nil {
+		if err := r.Journal.BeginRequest(ctx, root); err != nil {
+			return result, err
+		}
+		startedRoot = true
+		if report != nil {
+			report.Started = true
+		}
 	}
 	var delivered []string
 	completed, provisional := false, false
 	defer func() {
+		if !startedRoot || (chain != nil && chain.Next) {
+			return
+		}
+		if chain != nil {
+			chain.current = nil
+		}
 		persistCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer stop()
 		finishErr := r.Journal.FinishRequest(persistCtx, root, delivered, completed, runErr)
@@ -245,6 +272,9 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	for count := 0; count < req.MaxAttempts; {
 		if err := ctx.Err(); err != nil {
 			return result, err
+		}
+		if chain != nil && (chain.blocked >= maxBlockedPerChain || chain.blocked-blockedAtStart >= maxBlockedPerGroup) {
+			break
 		}
 		if start >= len(plan.Candidates) {
 			if !plan.NextLayer() {
@@ -358,7 +388,17 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 		attempt.AttemptID = rand.Text()
 		attempt.Deadline = req.Deadline
 		attempt.Model = binding.UpstreamModel
+		if !startedRoot {
+			if err := chain.begin(ctx, r.Journal, root); err != nil {
+				return result, err
+			}
+			startedRoot = true
+			if report != nil {
+				report.Started = true
+			}
+		}
 		record := AttemptRecord{
+			GroupID:   req.GroupID,
 			RequestID: req.RequestID, AttemptID: attempt.AttemptID, BundleID: plan.BundleID,
 			RouteID: binding.RouteID, Pool: binding.Pool, Layer: binding.Layer, Platform: binding.Platform, Effort: binding.Effort,
 			RequestedModel: plan.RequestedModel, EffectiveModel: binding.RegisteredModel,
@@ -388,6 +428,13 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 			return r.Journal.Checkpoint(persist, record, snapshot)
 		}
 		result, err = r.Controller.Execute(ctx, selected.Executor, attempt, sink, control)
+		if chain != nil {
+			chain.observe(record, result, dispatched)
+			if !dispatched && !continuing {
+				count--
+				layerAttempts--
+			}
+		}
 		if report != nil {
 			if !dispatched {
 				report.Blocked++
@@ -529,6 +576,9 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	}
 	if report != nil {
 		report.NoUpstream = selectionEmpty && report.Blocked == 0 && !sawCapacityBlock && !UnsupportedParameter(result)
+	}
+	if chain != nil && chain.More && chain.blocked < maxBlockedPerChain && chain.Remaining > 0 && !chain.unsafe && !sink.Committed() && !continuing && ctx.Err() == nil {
+		chain.Next = true
 	}
 	return result, errors.Join(ErrNoCandidate, lastErr)
 }

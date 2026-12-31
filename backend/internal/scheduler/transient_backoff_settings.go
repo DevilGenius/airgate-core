@@ -75,6 +75,9 @@ func (s *Scheduler) ValidateSettingsUpdate(items []appsettings.ItemInput) error 
 	if s == nil || s.state == nil {
 		return nil
 	}
+	if _, _, err := pluginRoutingUpdate(s.PluginRouting(), items); err != nil {
+		return err
+	}
 	_, _, err := applyFamilyTransientBackoffSettingsUpdate(s.state.familyTransientBackoffPolicy(), items)
 	return err
 }
@@ -82,6 +85,9 @@ func (s *Scheduler) ValidateSettingsUpdate(items []appsettings.ItemInput) error 
 func (s *Scheduler) ApplySettingsUpdate(items []appsettings.ItemInput) {
 	if s == nil || s.state == nil {
 		return
+	}
+	if next, changed, err := pluginRoutingUpdate(s.PluginRouting(), items); err == nil && changed {
+		s.pluginRouting.Store(&next)
 	}
 	policy, changed, err := applyFamilyTransientBackoffSettingsUpdate(s.state.familyTransientBackoffPolicy(), items)
 	if err != nil || !changed {

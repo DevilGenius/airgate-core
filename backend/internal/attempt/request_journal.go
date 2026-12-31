@@ -146,7 +146,20 @@ func projectRequest(record billing.RequestRecord, meta UsageContext, history Req
 		if err := json.Unmarshal(row.Identity, &a); err != nil {
 			return Posting{}, err
 		}
-		if a.BundleID != record.BundleID || a.RequestedModel != record.RequestedModel || a.RequestID != record.RequestID || a.AttemptID != id {
+		if a.GroupID <= 0 {
+			return Posting{}, ErrJournalConflict
+		}
+		if a.GroupID != record.GroupID {
+			var prior recordedOutcome
+			if record.HostPlugin == "" || row.State != "not_executed" || wanted[id] || len(row.Cost) != 0 ||
+				json.Unmarshal(row.Outcome, &prior) != nil || prior.Usage != nil ||
+				(prior.Evidence != execution.NotSent && prior.Evidence != execution.Rejected) {
+				return Posting{}, ErrJournalConflict
+			}
+		} else if a.BundleID != record.BundleID {
+			return Posting{}, ErrJournalConflict
+		}
+		if a.RequestedModel != record.RequestedModel || a.RequestID != record.RequestID || a.AttemptID != id {
 			return Posting{}, ErrJournalConflict
 		}
 		if row.State == "not_executed" {

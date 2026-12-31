@@ -76,13 +76,38 @@ ON CONFLICT(request_id) DO NOTHING`, r.RequestID, r.BundleID, string(identity), 
 	return exactlyOne(attempt.ErrJournalConflict, result, err)
 }
 
+// Serialize against StartAttempt and Settle on the original request row. The
+// second statement gets a fresh snapshot after any competing writer commits.
+// A billing state alone is not proof that execution never happened.
+func (s *Store) MoveHostRequest(ctx context.Context, r billing.RequestRecord, old, next []byte) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		var locked int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM public.routing_execution_requests
+WHERE request_id=$1 AND state='started' AND identity=$2::jsonb FOR UPDATE`, r.RequestID, string(old)).Scan(&locked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return attempt.ErrJournalConflict
+		}
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE public.routing_execution_requests root SET bundle_id=$2,identity=$3::jsonb
+FROM public.users u JOIN public.groups g ON g.id=$5
+WHERE root.request_id=$1 AND u.id=$4 AND u.status='active' AND u.balance>0 AND (NOT g.is_exclusive OR EXISTS
+ (SELECT 1 FROM public.user_allowed_groups a WHERE a.user_id=u.id AND a.group_id=g.id))
+AND NOT EXISTS (SELECT 1 FROM public.routing_execution_attempts a WHERE a.request_id=root.request_id AND
+ (a.state<>'not_executed' OR COALESCE((a.identity->>'GroupID')::bigint,0)<=0 OR a.base_cost IS NOT NULL OR a.outcome ? 'usage' OR
+ COALESCE(a.outcome->>'evidence','') NOT IN ('not_sent','rejected_before_execution')))`, r.RequestID, r.BundleID, string(next), r.UserID, r.GroupID)
+		return exactlyOne(attempt.ErrJournalConflict, result, err)
+	})
+}
+
 func (s *Store) StartAttempt(ctx context.Context, r attempt.AttemptRecord, identity []byte) error {
 	result, err := s.db.ExecContext(ctx, `WITH root AS (
  SELECT request_id,bundle_id FROM public.routing_execution_requests
- WHERE request_id=$2 AND bundle_id=$3 AND state='started' AND identity->>'RequestedModel'=$6 FOR UPDATE
+ WHERE request_id=$2 AND bundle_id=$3 AND state='started' AND identity->>'RequestedModel'=$6 AND (identity->>'GroupID')::bigint=$7 FOR UPDATE
 )
 INSERT INTO public.routing_execution_attempts(attempt_id,request_id,bundle_id,route_id,identity)
-SELECT $1,request_id,bundle_id,$4,$5::jsonb FROM root ON CONFLICT (attempt_id) DO NOTHING`, r.AttemptID, r.RequestID, r.BundleID, r.RouteID, string(identity), r.RequestedModel)
+SELECT $1,request_id,bundle_id,$4,$5::jsonb FROM root ON CONFLICT (attempt_id) DO NOTHING`, r.AttemptID, r.RequestID, r.BundleID, r.RouteID, string(identity), r.RequestedModel, r.GroupID)
 	return exactlyOne(attempt.ErrJournalConflict, result, err)
 }
 

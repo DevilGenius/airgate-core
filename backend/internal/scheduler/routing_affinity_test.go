@@ -33,6 +33,53 @@ func TestRoutePreferenceNeverBypassesEligibility(t *testing.T) {
 	}
 }
 
+func TestAutomaticHostContinuationAcrossGroups(t *testing.T) {
+	rdb, mock := redismock.NewClientMock()
+	t.Cleanup(func() { _ = rdb.Close() })
+	s := NewScheduler(nil, rdb)
+	ctx := t.Context()
+	const owner, session, anchor = "auto-owner", "sid:chat", "resp-b"
+	a, anchorKey := affinityKeys(owner, "responses", session, anchor, false)
+	soft, _ := affinityKeys(owner, "responses", session, "", false)
+	target := NewRouteTarget(42, "openai", "oauth", "responses", "api")
+	stored := target
+	stored.HostGroup = 19
+	stored.Anchor = digest(anchor)
+	raw, _ := json.Marshal(stored)
+	mock.ExpectSetNX(anchorKey, raw, responseAffinityTTL).SetVal(true)
+	mock.ExpectSet(a.sessionKey, raw, stickyTTL).SetVal("OK")
+	if err := s.BindAffinity(ctx, soft.ForHostGroup(19), target, anchor); err != nil {
+		t.Fatal(err)
+	}
+	for _, implicit := range []bool{false, true} {
+		key, previous := anchorKey, anchor
+		if implicit {
+			key, previous = a.sessionKey, ""
+		}
+		mock.ExpectGet(key).SetVal(string(raw))
+		pinned, err := s.ResolveHostContinuation(ctx, owner, "responses", session, previous, implicit, func() map[int64]string { t.Fatal("unexpected second lookup"); return nil })
+		if err != nil || !pinned.Required() || pinned.HostGroup() != 19 || !pinned.Allows(target) || pinned.ForHostGroup(18).Allows(target) {
+			t.Fatal(pinned, err)
+		}
+	}
+	_, oldKey := affinityKeys("group-b", "responses", session, anchor, false)
+	stored.HostGroup = 0
+	raw, _ = json.Marshal(stored)
+	mock.ExpectGet(anchorKey).RedisNil()
+	mock.ExpectMGet(oldKey).SetVal([]any{string(raw)})
+	pinned, err := s.ResolveHostContinuation(ctx, owner, "responses", session, anchor, false, func() map[int64]string { return map[int64]string{19: "group-b"} })
+	if err != nil || pinned.HostGroup() != 19 || !pinned.Allows(target) {
+		t.Fatal(pinned, err)
+	}
+	mock.ExpectGet(anchorKey).SetErr(errors.New("offline"))
+	if _, err := s.ResolveHostContinuation(ctx, owner, "responses", session, anchor, false, nil); !errors.Is(err, ErrContinuationCapacityExceeded) {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRoutingAffinityAcrossWiresAndOwners(t *testing.T) {
 	rdb, mock := redismock.NewClientMock()
 	t.Cleanup(func() { _ = rdb.Close() })

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"slices"
@@ -221,6 +222,7 @@ type nativeWriter interface {
 }
 
 type nativeCall struct {
+	host                                        *hostRun
 	info                                        *auth.APIKeyInfo
 	snapshot                                    *routingbundle.Snapshot
 	iface                                       protocol.Interface
@@ -232,15 +234,38 @@ type nativeCall struct {
 	writer                                      nativeWriter
 }
 
+// Only intrinsically group-local pre-dispatch failures may advance the chain.
+// Input, authorization, admission and persistence failures are terminal.
+func (call nativeCall) groupFailure(ctx context.Context, code int, message string) (int, string) {
+	if run := call.host; run != nil && run.chain.More && !run.affinity.Required() && ctx.Err() == nil && !call.writer.Written() {
+		run.chain.Next = true
+	}
+	return code, message
+}
+
+func normalizeNativeBody(id protocol.ID, body []byte, fields map[string]jsontext.Value, headers http.Header) ([]byte, bridge.Conversation, error) {
+	body, err := bridge.Normalize(id, body, fields)
+	if err != nil {
+		return nil, bridge.Conversation{}, err
+	}
+	conversation, err := bridge.ReadConversation(id, fields, headers.Get)
+	if err != nil {
+		return nil, conversation, err
+	}
+	body, err = conversation.Normalize(body, fields)
+	return body, conversation, err
+}
+
 func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call nativeCall, body []byte) (status int, message string) {
 	info, snapshot, iface := call.info, call.snapshot, call.iface
 	o.principal(info)
 	o.event.Stage, o.event.Protocol = "parse", string(iface.Protocol)
+	priorErrors := len(o.event.Report.Errors)
 	defer func() {
 		o.event.OutputWritten = call.writer.Written()
 		// Validation and admission can reject a request before any provider
 		// executes. Preserve the actual reason, not just the stage/status.
-		if status >= 400 && o.event.Message == "" && len(o.event.Report.Errors) == 0 {
+		if status >= 400 && o.event.Message == "" && len(o.event.Report.Errors) == priorErrors {
 			o.event.Message = boundedLabel(message, 500)
 		}
 	}()
@@ -256,7 +281,8 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		}
 	}
 	if !ok {
-		return o.routingFailure(errors.New("routing generation unavailable"))
+		code, reason := o.routingFailure(errors.New("routing generation unavailable"))
+		return call.groupFailure(ctx, code, reason)
 	}
 	defer releaseExecutors()
 	snapshot = pinned
@@ -265,12 +291,21 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if len(body) > protocol.MaxPayloadBytes {
 		return 413, "request body exceeds limit"
 	}
-	fields, err := bridge.DecodeFields(body)
-	if err != nil {
-		return 400, "invalid JSON request"
-	}
-	if fields == nil {
-		fields = map[string]jsontext.Value{}
+	var fields map[string]jsontext.Value
+	var conversation bridge.Conversation
+	var err error
+	if call.host != nil {
+		// ApplyToolPolicy rewrites the map; never leak stripped tools across groups.
+		fields = maps.Clone(call.host.fields)
+		conversation = call.host.conversation
+	} else {
+		fields, err = bridge.DecodeFields(body)
+		if err != nil {
+			return 400, "invalid JSON request"
+		}
+		if fields == nil {
+			fields = map[string]jsontext.Value{}
+		}
 	}
 	var injectedModel, injectedStream jsontext.Value
 	if iface.Protocol == "gemini" {
@@ -286,17 +321,13 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if o.recorder != nil && o.recorder.RequestTraceEnabled() {
 		o.body = body
 	}
-	body, err = bridge.Normalize(iface.Protocol, body, fields)
-	if err != nil {
-		return 400, err.Error()
-	}
-	conversation, err := bridge.ReadConversation(iface.Protocol, fields, call.headers.Get)
-	if err != nil {
-		return 400, err.Error()
-	}
-	body, err = conversation.Normalize(body, fields)
-	if err != nil {
-		return 400, err.Error()
+	if call.host != nil {
+		body = call.host.body
+	} else {
+		body, conversation, err = normalizeNativeBody(iface.Protocol, body, fields, call.headers)
+		if err != nil {
+			return 400, err.Error()
+		}
 	}
 	if bridge.Standard(iface) {
 		var requested string
@@ -319,7 +350,8 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 			fields["stream"] = injectedStream
 		}
 		if errors.Is(err, bridge.ErrToolDenied) {
-			return 403, err.Error()
+			o.event.Stage = "tool_policy"
+			return call.groupFailure(ctx, 403, err.Error())
 		}
 		if err != nil {
 			return 400, err.Error()
@@ -344,7 +376,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	o.event.Stage = "routing"
 	plan, err := snapshot.ResolveFirst(route)
 	if err != nil {
-		return 403, "request denied by routing bundle"
+		return call.groupFailure(ctx, 403, "request denied by routing bundle")
 	}
 	o.event.Stage = "balance"
 	if info.UserBalance <= 0 {
@@ -354,31 +386,56 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	if s.scheduler == nil || s.concurrency == nil || !s.concurrency.Distributed() {
 		return 503, "distributed admission unavailable"
 	}
-	ctx, release, err := s.concurrency.AdmitClient(ctx, scheduler.ClientLimits{
-		UserID: info.UserID, KeyID: info.KeyID,
-		UserConcurrency: info.UserMaxConcurrency, KeyConcurrency: info.KeyMaxConcurrency,
-		TotalRPM: info.KeyMaxRPM, NonResponsesRPM: info.KeyMaxNonResponsesRPM,
-		CountNonResponses: iface.Protocol != "responses",
-	})
-	if errors.Is(err, scheduler.ErrConcurrencyLimit) {
-		o.event.Stage = "concurrency"
-		return 429, "request concurrency limit reached"
-	}
-	if err != nil {
-		if errors.Is(err, scheduler.ErrClientRPM) {
-			o.event.Stage = "rpm"
+	if call.host != nil && call.host.admitted != nil {
+		ctx = call.host.admitted
+	} else {
+		var release func()
+		ctx, release, err = s.concurrency.AdmitClient(ctx, scheduler.ClientLimits{
+			UserID: info.UserID, KeyID: info.KeyID,
+			UserConcurrency: info.UserMaxConcurrency, KeyConcurrency: info.KeyMaxConcurrency,
+			TotalRPM: info.KeyMaxRPM, NonResponsesRPM: info.KeyMaxNonResponsesRPM,
+			CountNonResponses: iface.Protocol != "responses",
+		})
+		if errors.Is(err, scheduler.ErrConcurrencyLimit) {
+			o.event.Stage = "concurrency"
+			return 429, "request concurrency limit reached"
 		}
-		return 429, "request rate admission unavailable"
+		if err != nil {
+			if errors.Is(err, scheduler.ErrClientRPM) {
+				o.event.Stage = "rpm"
+			}
+			return 429, "request rate admission unavailable"
+		}
+		if call.host != nil {
+			call.host.admitted, call.host.release = ctx, release
+		} else {
+			defer release()
+		}
 	}
-	defer release()
 	id := o.event.RequestID
 	headers := nativeInputHeaders(call.headers, info, iface.Protocol)
-	if call.plugin != "" && headers["x-airgate-session-scope"] != "" {
-		scope := sha256.Sum256([]byte(headers["x-airgate-session-scope"] + "\x00" + call.plugin))
-		headers["x-airgate-session-scope"] = hex.EncodeToString(scope[:])
+	if call.plugin != "" && info.UserID > 0 {
+		headers["x-airgate-session-scope"] = hostSessionScope(info.UserID, info.GroupID, call.plugin)
 	}
 	o.event.Stage = "selection"
-	affinity, err := s.scheduler.ResolveAffinity(ctx, headers["x-airgate-session-scope"], string(iface.Protocol), conversation.Session, conversation.Previous, conversation.NeedsPrevious)
+	var affinity scheduler.RoutingAffinity
+	if call.host != nil && call.host.affinity.Required() {
+		affinity = call.host.affinity
+		if affinity.HostGroup() != int64(info.GroupID) {
+			return 403, "continuation group mismatch"
+		}
+	} else {
+		scope := headers["x-airgate-session-scope"]
+		// Keep the upstream session isolated by group. Only the automatic
+		// Responses affinity lookup is independent of the next group's rank.
+		if call.host != nil && iface.Protocol == "responses" {
+			scope = hostSessionScope(info.UserID, 0, call.plugin)
+		}
+		affinity, err = s.scheduler.ResolveAffinity(ctx, scope, string(iface.Protocol), conversation.Session, conversation.Previous, conversation.NeedsPrevious)
+		if call.host != nil && iface.Protocol == "responses" {
+			affinity = affinity.ForHostGroup(int64(info.GroupID))
+		}
+	}
 	if errors.Is(err, scheduler.ErrContinuationAffinityMissing) {
 		return http.StatusBadRequest, "continuation not found or expired; resend the complete history without an anchor"
 	}
@@ -410,10 +467,29 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 		CapacityWaitTimeout: time.Second,
 		TransientRetryDelay: 250 * time.Millisecond,
 	}
+	deadline := time.Now().Add(10 * time.Minute)
+	if call.host != nil {
+		deadline, _ = ctx.Deadline()
+		chain := &call.host.chain
+		runner.HostChain, resolver.HostChain = chain, chain
+		if affinity.Required() {
+			chain.More = false
+		}
+		// Skip per-group capacity waits while another authorized group is available.
+		if chain.More {
+			runner.CapacityQueue = nil
+		}
+	}
 	call.writer.Header().Set("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	call.writer.Header().Set("X-Request-ID", id)
 	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
-	result, err := runner.Run(ctx, plan, attempt.RunRequest{HostPlugin: call.plugin, OriginName: call.originName, RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink, &o.event.Report)
+	result, err := runner.Run(ctx, plan, attempt.RunRequest{HostPlugin: call.plugin, OriginName: call.originName, RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: deadline, MaxAttempts: 32, MaxRepairs: 31}, sink, &o.event.Report)
+	if runner.HostChain != nil && runner.HostChain.Next {
+		if resolver.BridgeError == nil && !attempt.UnsupportedParameter(result) && !sink.Committed() {
+			return http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests)
+		}
+		runner.HostChain.Next = false
+	}
 	if sink.delivered {
 		if bindErr := resolver.Delivered(ctx, sink.anchor.ID()); bindErr != nil {
 			slog.WarnContext(ctx, "native_affinity_write_failed", "request_id", id)
@@ -450,6 +526,16 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	return 0, ""
 }
 
+func nativeSessionScope(user, key, group int) string {
+	scope := sha256.Sum256([]byte(strconv.Itoa(user) + ":" + strconv.Itoa(key) + ":" + strconv.Itoa(group)))
+	return hex.EncodeToString(scope[:])
+}
+
+func hostSessionScope(user, group int, plugin string) string {
+	scope := sha256.Sum256([]byte(nativeSessionScope(user, 0, group) + "\x00" + plugin))
+	return hex.EncodeToString(scope[:])
+}
+
 func nativeInputHeaders(src http.Header, info *auth.APIKeyInfo, id protocol.ID) map[string]string {
 	headers := map[string]string{}
 	names := []string{"anthropic-version", "anthropic-beta", "openai-beta"}
@@ -457,8 +543,7 @@ func nativeInputHeaders(src http.Header, info *auth.APIKeyInfo, id protocol.ID) 
 		names = append(names, "x-openai-internal-codex-responses-lite", "x-codex-beta-features", "originator", "session-id", "session_id", "x-session-id", "conversation-id", "conversation_id", "x-codex-turn-metadata")
 	}
 	if info.UserID > 0 {
-		scope := sha256.Sum256([]byte(strconv.Itoa(info.UserID) + ":" + strconv.Itoa(info.KeyID) + ":" + strconv.Itoa(info.GroupID)))
-		headers["x-airgate-session-scope"] = hex.EncodeToString(scope[:])
+		headers["x-airgate-session-scope"] = nativeSessionScope(info.UserID, info.KeyID, info.GroupID)
 	}
 	if info.GroupServiceTier != "" {
 		headers["x-airgate-service-tier"] = info.GroupServiceTier

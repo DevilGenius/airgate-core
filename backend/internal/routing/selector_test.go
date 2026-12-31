@@ -51,7 +51,7 @@ func TestListEligibleGroups(t *testing.T) {
 		SaveX(ctx)
 	tieSamePriority := db.Group.Create().
 		SetName("tie same priority").
-		SetRateMultiplier(0.8).
+		SetRateMultiplier(0.7).
 		SetPriority(10).
 		SaveX(ctx)
 	db.Group.Create().
@@ -81,21 +81,21 @@ func TestListEligibleGroups(t *testing.T) {
 		t.Fatalf("len(routes) = %d, want 4", len(routes))
 	}
 
-	wantIDs := []int{publicSlow.ID, allowedFast.ID, tieHighPriority.ID, tieSamePriority.ID}
+	wantIDs := []int{tieHighPriority.ID, tieSamePriority.ID, publicSlow.ID, allowedFast.ID}
 	for i, want := range wantIDs {
 		if routes[i].GroupID != want {
 			t.Fatalf("routes[%d].GroupID = %d, want %d", i, routes[i].GroupID, want)
 		}
 	}
-	if routes[0].EffectiveRate != 0.3 {
-		t.Fatalf("routes[0].EffectiveRate = %v, want 0.3", routes[0].EffectiveRate)
+	if routes[2].EffectiveRate != 0.3 {
+		t.Fatalf("routes[2].EffectiveRate = %v, want 0.3", routes[2].EffectiveRate)
 	}
 
 	claudeRoutes, err := ListEligibleGroups(ctx, db, u.ID, "claude", nil, RequestInput{
 		Method: "POST", Path: "/v1/messages", ClientModel: "qwen3.8-flash-next",
 	})
-	if err != nil || len(claudeRoutes) != 2 || claudeRoutes[0].GroupID != other.ID ||
-		claudeRoutes[1].GroupID != publicSlow.ID || claudeRoutes[1].Platform != "claude" {
+	if err != nil || len(claudeRoutes) != 2 || claudeRoutes[0].GroupID != publicSlow.ID ||
+		claudeRoutes[1].GroupID != other.ID || claudeRoutes[1].Platform != "claude" {
 		t.Fatalf("expected both groups with Claude accounts: %+v, %v", claudeRoutes, err)
 	}
 
@@ -107,8 +107,7 @@ func TestListEligibleGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNoOverride := []int{allowedFast.ID, tieHighPriority.ID, publicSlow.ID, tieSamePriority.ID}
-	for i, want := range wantNoOverride {
+	for i, want := range wantIDs {
 		if routesNoOverride[i].GroupID != want {
 			t.Fatalf("routesNoOverride[%d].GroupID = %d, want %d", i, routesNoOverride[i].GroupID, want)
 		}

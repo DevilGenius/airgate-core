@@ -64,7 +64,14 @@ const STORAGE_KEYS = [
   'asset_retention_generated_days',
 ] as const;
 
+const PLUGIN_ROUTING_DEFAULTS = {
+  plugin_route_failover: 'true',
+  plugin_route_timeout_seconds: '600',
+  plugin_route_max_attempts: '6',
+} as const;
+
 const SCHEDULING_KEYS = [
+  ...Object.keys(PLUGIN_ROUTING_DEFAULTS),
   'family_transient_backoff_seconds',
 ] as const;
 
@@ -256,6 +263,9 @@ export default function SettingsPage() {
       }
       if (tab === 'notification' && key === 'notification_webhook_body') {
         return valOrDefault(key, DEFAULT_NOTIFICATION_BODY);
+      }
+      if (tab === 'scheduling' && key in PLUGIN_ROUTING_DEFAULTS) {
+        return valOrDefault(key, PLUGIN_ROUTING_DEFAULTS[key as keyof typeof PLUGIN_ROUTING_DEFAULTS]);
       }
       if (tab === 'scheduling' && key === 'family_transient_backoff_seconds') {
         return val(key).trim() || '-1';
@@ -638,25 +648,45 @@ export default function SettingsPage() {
               <Card.Title>{t('settings.scheduling_title')}</Card.Title>
             </Card.Header>
             <Card.Content>
-              <SettingsSection
-                description={t('settings.family_transient_backoff_description')}
-                title={t('settings.family_transient_backoff_title')}
-              >
-                <div className="max-w-xl">
-                  <Field
-                    hint={t('settings.family_transient_backoff_seconds_hint')}
-                    label={t('settings.family_transient_backoff_seconds')}
-                  >
-                    <Input
-                      min="-1"
-                      onChange={(event) => set('family_transient_backoff_seconds', event.target.value)}
-                      step="1"
-                      type="number"
-                      value={valOrDefault('family_transient_backoff_seconds', '-1')}
-                    />
-                  </Field>
+              <SettingsSection title={t('settings.plugin_routing')} description={t('settings.plugin_routing_hint')}>
+                <div className="space-y-4">
+                  <NativeSwitch
+                    label={t('settings.plugin_route_failover')}
+                    isSelected={valOrDefault('plugin_route_failover', PLUGIN_ROUTING_DEFAULTS.plugin_route_failover) === 'true'}
+                    onChange={(v) => set('plugin_route_failover', String(v))}
+                  />
+                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                    {(['plugin_route_timeout_seconds', 'plugin_route_max_attempts'] as const).map((key) => (
+                      <Field key={key} label={t(`settings.${key}`)} hint={t(`settings.${key}_hint`)}>
+                        <Input type="number" min="1" step="1" max={key === 'plugin_route_timeout_seconds' ? '3600' : '32'}
+                          aria-label={t(`settings.${key}`)} value={valOrDefault(key, PLUGIN_ROUTING_DEFAULTS[key])}
+                          onChange={(event) => set(key, event.target.value)} />
+                      </Field>
+                    ))}
+                  </div>
                 </div>
               </SettingsSection>
+              <div className="mt-6">
+                <SettingsSection
+                  description={t('settings.family_transient_backoff_description')}
+                  title={t('settings.family_transient_backoff_title')}
+                >
+                  <div className="max-w-xl">
+                    <Field
+                      hint={t('settings.family_transient_backoff_seconds_hint')}
+                      label={t('settings.family_transient_backoff_seconds')}
+                    >
+                      <Input
+                        min="-1"
+                        onChange={(event) => set('family_transient_backoff_seconds', event.target.value)}
+                        step="1"
+                        type="number"
+                        value={valOrDefault('family_transient_backoff_seconds', '-1')}
+                      />
+                    </Field>
+                  </div>
+                </SettingsSection>
+              </div>
               {saveAction}
             </Card.Content>
           </Card>

@@ -114,7 +114,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		if err := j.BeginRequest(ctx, root); err != nil {
 			t.Fatal(err)
 		}
-		a := attempt.AttemptRecord{RequestID: id, AttemptID: id + "-1", BundleID: root.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+		a := attempt.AttemptRecord{GroupID: root.GroupID, RequestID: id, AttemptID: id + "-1", BundleID: root.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 		if err := j.Begin(ctx, a); err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +197,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 				baseCost = cost
 			}
 			for i, result := range results {
-				a := attempt.AttemptRecord{RequestID: id, AttemptID: id + strconv.Itoa(i), BundleID: r.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: r.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+				a := attempt.AttemptRecord{GroupID: r.GroupID, RequestID: id, AttemptID: id + strconv.Itoa(i), BundleID: r.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: r.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 				if err := local.Begin(ctx, a); err != nil {
 					t.Fatal(err)
 				}
@@ -297,7 +297,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 	if err := j.BeginRequest(ctx, root); err != nil {
 		t.Fatal(err)
 	}
-	a := attempt.AttemptRecord{RequestID: root.RequestID, AttemptID: "repair-1", BundleID: root.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+	a := attempt.AttemptRecord{GroupID: root.GroupID, RequestID: root.RequestID, AttemptID: "repair-1", BundleID: root.BundleID, RouteID: cost.RouteID, Platform: "openai", RequestedModel: root.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
 	if err := j.Begin(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +511,7 @@ func TestPostgresRoutingUsage(t *testing.T) {
 		}
 		credential := client.Account.Create().SetName("cross-meter").SetPlatform("claude").SetType("apikey").AddGroups(group).SaveX(ctx)
 		r := billing.RequestRecord{RequestID: "cross", BundleID: id, GroupID: 19, UserID: 1, APIKeyID: 3, RequestedModel: requested, ChargePriceKey: p.ChargePriceKey(), RuntimeDigest: p.RuntimeDigest, SellRate: "1", Policy: p.Policy}
-		a := attempt.AttemptRecord{RequestID: r.RequestID, AttemptID: "cross-1", BundleID: id, RouteID: price.RouteID, Platform: "claude", RequestedModel: requested, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: strconv.Itoa(credential.ID), Interface: messages.Interface}
+		a := attempt.AttemptRecord{GroupID: r.GroupID, RequestID: r.RequestID, AttemptID: "cross-1", BundleID: id, RouteID: price.RouteID, Platform: "claude", RequestedModel: requested, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: strconv.Itoa(credential.ID), Interface: messages.Interface}
 		if err := j.BeginRequest(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -710,5 +710,61 @@ SELECT request_id,request_id,bundle_id,'primary','{}','not_executed',created_at,
 			t.Logf("pruned %d roots and their attempts in %s", n.Removed, time.Since(start))
 		}
 		check(`SELECT count(*)=0 FROM routing_execution_attempts WHERE request_id LIKE 'batch-%'`)
+	})
+	t.Run("host failover keeps one task receipt and charges only the serving plan", func(t *testing.T) {
+		id, err := repo.CreateDraft(ctx, nil, "first-group", raw, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pub.PublishDraft(ctx, repo, id, 1, uuid.NewString()); err != nil {
+			t.Fatal(err)
+		}
+		first := billing.RequestRecord{RequestID: "task:9801", HostPlugin: "gateway-openai", OriginName: "Studio", UserID: 1, GroupID: 20, BundleID: id, RequestedModel: plan.RequestedModel, ChargePriceKey: plan.ChargePriceKey(), SellRate: "1", Policy: plan.Policy}
+		first.Policy.ChargeMultiplier = "9"
+		second := first
+		second.GroupID, second.BundleID, second.Policy = 19, plan.BundleID, plan.Policy
+		if err := j.BeginRequest(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		a := attempt.AttemptRecord{RequestID: first.RequestID, AttemptID: "auto-a", Platform: "openai", GroupID: first.GroupID, BundleID: id, RouteID: priced.RouteID, RequestedModel: first.RequestedModel, ExecutionModel: upstream, EffectiveModel: upstream, AccountID: "656", Interface: endpoint.Interface}
+		if err := j.Begin(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.MoveHostRequest(ctx, first, second); !errors.Is(err, attempt.ErrJournalConflict) {
+			t.Fatal("moved in-flight attempt", err)
+		}
+		if err := j.Finish(ctx, a, execution.Result{Status: execution.Failed, Evidence: execution.NotSent, Failure: &execution.Failure{Class: execution.Authentication}}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		wrong := second
+		wrong.UserID = 2
+		if err := j.MoveHostRequest(ctx, first, wrong); !errors.Is(err, attempt.ErrJournalConflict) {
+			t.Fatal("changed payer", err)
+		}
+		if err := j.MoveHostRequest(ctx, first, second); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.MoveHostRequest(ctx, first, second); !errors.Is(err, attempt.ErrJournalConflict) {
+			t.Fatal("stale transition", err)
+		}
+		a.AttemptID, a.GroupID, a.BundleID = "auto-b", second.GroupID, second.BundleID
+		if err := j.Begin(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Finish(ctx, a, execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: usage}, &priced, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.MoveHostRequest(ctx, second, first); !errors.Is(err, attempt.ErrJournalConflict) {
+			t.Fatal("replayed completed attempt", err)
+		}
+		for range 2 {
+			if err := j.FinishRequest(ctx, second, []string{a.AttemptID}, true, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		assertStored(t, `SELECT count(*)=1 FROM routing_task_receipts WHERE request_id='task:9801'`)
+		assertStored(t, `SELECT count(*)=2 AND count(DISTINCT bundle_id)=2 FROM routing_execution_attempts WHERE request_id='task:9801'`)
+		assertStored(t, `SELECT count(*)=1 FROM usage_logs WHERE billing_event_id='routing:task:9801' AND api_key_usage_logs IS NULL AND group_usage_logs=19 AND actual_cost=0.00618 AND usage_metadata->>'routing.plugin_name'='Studio'`)
+		assertStored(t, `SELECT balance=9.91409599 FROM users WHERE id=1`)
 	})
 }

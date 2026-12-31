@@ -15,7 +15,8 @@ import (
 var ErrNotReady = errors.New("routing data plane not ready")
 
 type runtimeRoot struct {
-	groups map[int64]groupRoute
+	groups    map[int64]groupRoute
+	byIngress map[ingressKey][]int64
 	// Keyed by immutable execution version, including unbound publications.
 	// Missing means not checked yet; an empty message means success.
 	checks  map[int64]string
@@ -99,7 +100,7 @@ func (r *Runtime) Replace(bundles map[int64]*Snapshot, bindings []GroupBinding) 
 func (r *Runtime) replace(bundles map[int64]*Snapshot, bindings []GroupBinding, checks map[int64]string) error {
 	root, err := buildRoot(bundles, bindings, checks)
 	if err == nil {
-		r.root.Store(root)
+		r.root.Store(root.indexed())
 	}
 	return err
 }
@@ -169,7 +170,7 @@ func (r *Runtime) InvalidateBindings(changes []GroupBinding) {
 		delete(groups, change.GroupID)
 	}
 	if groups != nil {
-		r.root.Store(&runtimeRoot{groups: groups, checks: current.checks})
+		r.root.Store((&runtimeRoot{groups: groups, checks: current.checks}).indexed())
 	}
 }
 
@@ -195,7 +196,7 @@ func (r *Runtime) swapPublished(id int64, next *Snapshot) {
 			checks = make(map[int64]string)
 		}
 		checks[next.ID()] = ""
-		if r.root.CompareAndSwap(current, &runtimeRoot{groups: groups, checks: checks}) {
+		if r.root.CompareAndSwap(current, (&runtimeRoot{groups: groups, checks: checks}).indexed()) {
 			return
 		}
 	}

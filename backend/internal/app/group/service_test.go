@@ -287,7 +287,10 @@ func TestUpdateClonesPluginSettings(t *testing.T) {
 	}, stubConcurrencyReader{})
 
 	rate := 1.25
-	pluginSettings := map[string]map[string]string{"openai": {"image_enabled": "true", "basispoints": "true"}}
+	pluginSettings := map[string]map[string]string{
+		"openai": {"image_enabled": "true", "basispoints": "true"},
+		"claude": {"claude_code_only": "true"},
+	}
 
 	if _, err := service.Update(t.Context(), 1, UpdateInput{
 		RateMultiplier: &rate,
@@ -298,6 +301,9 @@ func TestUpdateClonesPluginSettings(t *testing.T) {
 
 	if _, ok := captured.PluginSettings["openai"]["basispoints"]; ok || pluginSettings["openai"]["basispoints"] != "true" {
 		t.Fatal("retired transport setting persisted or input mutated")
+	}
+	if _, ok := captured.PluginSettings["claude"]; ok {
+		t.Fatal("retired Claude client restriction persisted")
 	}
 	pluginSettings["openai"]["image_enabled"] = "false"
 	if captured.PluginSettings["openai"]["image_enabled"] != "true" {

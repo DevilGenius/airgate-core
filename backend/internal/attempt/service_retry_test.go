@@ -67,7 +67,7 @@ func TestServiceFailureFollowsRouteBudgets(t *testing.T) {
 				}
 				history.Attempts = append(history.Attempts, RecordedAttempt{ID: record.AttemptID, State: c.State, Identity: identity, Outcome: c.Outcome, Cost: c.Cost})
 			}
-			root := billing.RequestRecord{RequestID: req.RequestID, BundleID: plan.BundleID, RequestedModel: plan.RequestedModel,
+			root := billing.RequestRecord{GroupID: req.GroupID, RequestID: req.RequestID, BundleID: plan.BundleID, RequestedModel: plan.RequestedModel,
 				ChargePriceKey: plan.ChargePriceKey(), SellRate: "1", Policy: plan.Policy}
 			post, err := projectRequest(root, UsageContext{}, history, j.delivered, true, "", false)
 			if err != nil || post.State != "settled" || post.Settlement == nil || post.Settlement.Debit != "2.00000000" ||

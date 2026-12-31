@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/DevilGenius/airgate-core/ent"
+	entaccount "github.com/DevilGenius/airgate-core/ent/account"
 	entapikey "github.com/DevilGenius/airgate-core/ent/apikey"
 	entgroup "github.com/DevilGenius/airgate-core/ent/group"
 	entuser "github.com/DevilGenius/airgate-core/ent/user"
 	"github.com/DevilGenius/airgate-core/internal/accountscope"
+	appgroup "github.com/DevilGenius/airgate-core/internal/app/group"
 	"github.com/DevilGenius/airgate-core/internal/modelpolicy"
 	"github.com/DevilGenius/airgate-core/internal/plantype"
 )
@@ -27,17 +29,18 @@ type Snapshot struct {
 }
 
 type GroupNode struct {
-	ID                int
-	Name              string
-	RateMultiplier    float64
-	IsExclusive       bool
-	AllowedUsers      map[int]struct{}
-	OperationPolicies map[string]bool
-	PluginSettings    map[string]map[string]string
-	ServiceTier       string
-	Priority          int
-	UpdatedAt         time.Time
-	Accounts          []*AccountNode
+	ID                    int
+	Name                  string
+	RateMultiplier        float64
+	IsExclusive           bool
+	AllowedUsers          map[int]struct{}
+	OperationPolicies     map[string]bool
+	PluginSettings        map[string]map[string]string
+	ServiceTier           string
+	Priority              int
+	UpdatedAt             time.Time
+	Accounts              []*AccountNode
+	HasEnabledCredentials bool
 
 	accountRefs         []*ent.Account
 	credentialByID      map[int]*AccountNode
@@ -55,6 +58,20 @@ type AccountNode struct {
 
 	modelPolicy  modelpolicy.Compiled
 	categoryKeys []string
+}
+
+// HasHostPool excludes pools without a matching enabled member. Never cache
+// time-dependent cooldowns or available slots in the group snapshot.
+func (g *GroupNode) HasHostPool(platform, accountType, pool, model string) bool {
+	if !g.HasEnabledCredentials {
+		return false
+	}
+	for _, a := range g.CredentialAccounts(platform, accountType, pool, model) {
+		if a.State != entaccount.StateDisabled {
+			return true
+		}
+	}
+	return false
 }
 
 // CredentialAccounts is the live authorization view for bundle routing. It
@@ -589,7 +606,7 @@ func (members membershipIndex) groupNode(group *ent.Group) *GroupNode {
 		IsExclusive:       group.IsExclusive,
 		AllowedUsers:      make(map[int]struct{}, len(group.Edges.AllowedUsers)),
 		OperationPolicies: cloneOperationPolicies(group.OperationPolicies),
-		PluginSettings:    clonePluginSettings(group.PluginSettings),
+		PluginSettings:    appgroup.NormalizePluginSettings(group.PluginSettings),
 		ServiceTier:       group.ServiceTier,
 		Priority:          group.Priority,
 		UpdatedAt:         group.UpdatedAt,
@@ -651,6 +668,7 @@ func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 	next.Accounts = make([]*AccountNode, 0, len(accounts))
 	next.accountRefs = make([]*ent.Account, 0, len(accounts))
 	next.hasModelConstraints = false
+	next.HasEnabledCredentials = false
 	for _, account := range accounts {
 		if account == nil || account.Account == nil {
 			next.Accounts = append(next.Accounts, account)
@@ -660,6 +678,7 @@ func withAccountNodes(group *GroupNode, accounts []*AccountNode) *GroupNode {
 			continue
 		}
 		next.Accounts = append(next.Accounts, account)
+		next.HasEnabledCredentials = next.HasEnabledCredentials || account.State != entaccount.StateDisabled
 		next.accountRefs = append(next.accountRefs, account.Account)
 		scope := [3]string{account.Platform, account.Type, account.pool}
 		next.credentialByID[account.ID] = account
@@ -939,24 +958,6 @@ func cloneOperationPolicies(input map[string]bool) map[string]bool {
 	cloned := make(map[string]bool, len(input))
 	for key, value := range input {
 		cloned[key] = value
-	}
-	return cloned
-}
-
-func clonePluginSettings(input map[string]map[string]string) map[string]map[string]string {
-	if input == nil {
-		return nil
-	}
-	cloned := make(map[string]map[string]string, len(input))
-	for plugin, settings := range input {
-		if len(settings) == 0 {
-			continue
-		}
-		next := make(map[string]string, len(settings))
-		for key, value := range settings {
-			next[key] = value
-		}
-		cloned[plugin] = next
 	}
 	return cloned
 }

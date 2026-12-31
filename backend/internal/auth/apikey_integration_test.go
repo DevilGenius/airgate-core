@@ -206,7 +206,7 @@ func TestValidateAPIKeyCoversCacheAndFailureBranches(t *testing.T) {
 	if info.GroupRateMultiplier != 2 || info.GroupServiceTier != "priority" {
 		t.Fatalf("group fields = %+v", info)
 	}
-	if info.GroupOperationPolicies["responses"] != true || info.GroupPluginSettings["claude"]["claude_code_only"] != "true" {
+	if info.GroupOperationPolicies["responses"] != true || info.GroupPluginSettings["claude"]["mode"] != "standard" || len(info.GroupPluginSettings["claude"]) != 1 {
 		t.Fatalf("group policy fields = %+v", info)
 	}
 
@@ -351,7 +351,7 @@ func createAPIKeyTestGroup(t *testing.T, ctx context.Context, db *ent.Client, na
 		SetRateMultiplier(2).
 		SetServiceTier("priority").
 		SetOperationPolicies(map[string]bool{"responses": true}).
-		SetPluginSettings(map[string]map[string]string{"claude": {"claude_code_only": "true"}}).
+		SetPluginSettings(map[string]map[string]string{"claude": {"claude_code_only": "true", "mode": "standard"}}).
 		Save(ctx)
 	if err != nil {
 		t.Fatalf("create group %q: %v", name, err)

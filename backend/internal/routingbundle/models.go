@@ -1,7 +1,9 @@
 package routingbundle
 
 import (
+	"cmp"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 
@@ -13,37 +15,90 @@ func (s *Snapshot) NativeHTTP(path string) (protocol.Interface, bool) {
 	return iface, ok
 }
 
-// CaptureRequest chooses one authorized binding for a Host request from a
-// single immutable root. An explicit group is never replaced. Auto selection
-// uses group priority, then stable ID; no platform or model-name guessing.
-func (r *Runtime) CaptureRequest(groupID int64, path, model string, authorize func(int64) (int, bool)) (int64, *Snapshot, error) {
+// Build only after all retained or replaced bindings have been installed. User
+// permissions and priorities live in the independently refreshed route graph.
+func (root *runtimeRoot) indexed() *runtimeRoot {
+	root.byIngress = make(map[ingressKey][]int64)
+	for id, group := range root.groups {
+		s := group.snapshot
+		if s == nil || group.failure != "" {
+			continue
+		}
+		for key, candidates := range s.byIngress {
+			if len(candidates) > 0 && s.plans[key.model].Policy.Allows(s.nativeHTTP[key.path].Operation) {
+				root.byIngress[key] = append(root.byIngress[key], id)
+			}
+		}
+	}
+	return root
+}
+
+type HostRoute struct {
+	GroupID  int64
+	Snapshot *Snapshot
+	priority int
+	rate     float64
+}
+
+// HasHostPool cheaply skips unrelated pools before decoding potentially large
+// media bodies. This is not an admission decision: health, capacity and live
+// membership are still checked by the resolver and again before dispatch.
+func (s *Snapshot) HasHostPool(path, model string, available func(platform, accountType, pool, upstream string) bool) bool {
+	key := ingressKey{canonicalModel(model), path}
+	plan := s.plans[key.model]
+	for _, index := range s.byIngress[key] {
+		b := &plan.Candidates[index]
+		if available(b.Platform, b.AccountType(), b.Pool, b.UpstreamModel) {
+			return true
+		}
+	}
+	return false
+}
+
+// HostRoutes captures all authorized matches from one publication. Never fall
+// back from an explicit group, even if it is unbound or unauthorized.
+func (r *Runtime) HostRoutes(groupID int64, path, model string, authorize func(int64) (int, float64, bool)) ([]HostRoute, error) {
 	root := r.root.Load()
 	if root == nil || root.blocked != "" {
-		return 0, nil, ErrNotReady
+		return nil, ErrNotReady
 	}
 	if groupID < 0 || authorize == nil {
-		return 0, nil, ErrDenied
+		return nil, ErrDenied
 	}
 	key := ingressKey{canonicalModel(model), path}
-	var chosen int64
-	var bestPriority int
-	for id, group := range root.groups {
-		if groupID > 0 && id != groupID || group.snapshot == nil || group.failure != "" {
-			continue
+	ids := root.byIngress[key]
+	if groupID > 0 {
+		s := root.groups[groupID].snapshot
+		if s == nil || len(s.byIngress[key]) == 0 || !s.plans[key.model].Policy.Allows(s.nativeHTTP[path].Operation) {
+			return nil, ErrDenied
 		}
-		s := group.snapshot
-		if len(s.byIngress[key]) == 0 || !s.plans[key.model].Policy.Allows(s.nativeHTTP[path].Operation) {
-			continue
-		}
-		priority, ok := authorize(id)
-		if ok && (chosen == 0 || priority > bestPriority || priority == bestPriority && id < chosen) {
-			chosen, bestPriority = id, priority
+		ids = []int64{groupID}
+	}
+	routes := make([]HostRoute, 0, len(ids))
+	for _, id := range ids {
+		if priority, rate, ok := authorize(id); ok {
+			routes = append(routes, HostRoute{id, root.groups[id].snapshot, priority, rate})
 		}
 	}
-	if chosen == 0 {
-		return 0, nil, ErrDenied
+	if len(routes) == 0 {
+		return nil, ErrDenied
 	}
-	return chosen, root.groups[chosen].snapshot, nil
+	OrderHostGroups(routes, func(r HostRoute) (int, float64) { return r.priority, r.rate })
+	return routes, nil
+}
+
+// OrderHostGroups uses configured multipliers, not personal overrides. The
+// initial permutation breaks exact ties without using IDs or database order.
+func OrderHostGroups[T any](routes []T, rank func(T) (int, float64)) {
+	if len(routes) < 2 {
+		return
+	}
+	rand.Shuffle(len(routes), func(i, j int) { routes[i], routes[j] = routes[j], routes[i] })
+	slices.SortFunc(routes, func(a, b T) int {
+		ap, ar := rank(a)
+		bp, br := rank(b)
+		return cmp.Or(cmp.Compare(bp, ap), cmp.Compare(ar, br))
+	})
 }
 
 func (s *Snapshot) NativeModels() []string {

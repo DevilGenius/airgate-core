@@ -14,7 +14,7 @@ import (
 )
 
 func journalFixture() (AttemptRecord, execution.Result, *routingbundle.BaseCost) {
-	r := AttemptRecord{RequestID: "root", AttemptID: "one", BundleID: 1, RouteID: "target", RequestedModel: "original", EffectiveModel: "original", ExecutionModel: "fallback", AccountID: "1", Interface: testRequest().Interface}
+	r := AttemptRecord{GroupID: 1, RequestID: "root", AttemptID: "one", BundleID: 1, RouteID: "target", RequestedModel: "original", EffectiveModel: "original", ExecutionModel: "fallback", AccountID: "1", Interface: testRequest().Interface}
 	result := execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: runnerUsage()}
 	cost := &routingbundle.BaseCost{BundleID: 1, RouteID: "target", EffectiveModel: "original", Actual: pricing.Cost{PriceKey: "actual", Currency: "USD", Amount: big.NewRat(1, 3)}, Charge: pricing.Cost{PriceKey: "charge", Currency: "USD", Amount: big.NewRat(2, 7)}}
 	return r, result, cost

@@ -1,9 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { GroupFormModal } from './EditGroupModal';
 import type { GroupResp } from '../../../shared/types';
 
-vi.mock('@heroui/react', async () => import('../../../test/herouiMock'));
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Accordion, Label, ListBox, Select } = await importOriginal<typeof import('@heroui/react')>();
+  return { ...await import('../../../test/herouiMock'), Accordion, Label, ListBox, Select };
+});
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: undefined, isLoading: false }) }));
 vi.mock('../../../shared/components/DialogTriggerShim', () => ({ DialogTriggerShim: () => null }));
 vi.mock('react-i18next', () => ({
@@ -33,10 +37,10 @@ describe('Group configuration boundaries', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ priority: -15 }));
   });
 
-  it('shows independent plugin settings without a group platform', () => {
+  it('preserves unrelated plugin settings without rendering client restrictions', () => {
     const onSubmit = mount();
     expect(screen.queryByText('groups.platform')).not.toBeInTheDocument();
-    expect(screen.getByText('groups.claude_code_only')).toBeInTheDocument();
+    expect(screen.queryByText('Claude')).not.toBeInTheDocument();
     expect(screen.queryByText('groups.openai_basispoints')).not.toBeInTheDocument();
     expect(screen.queryByText('OpenAI')).not.toBeInTheDocument();
     expect(screen.queryByText('groups.account_type_model_policies')).not.toBeInTheDocument();
@@ -52,14 +56,23 @@ describe('Group configuration boundaries', () => {
     expect(payload.plugin_settings.openai).not.toHaveProperty('basispoints');
     expect(payload.plugin_settings.openai).not.toHaveProperty('image_price_1k');
     expect(payload.plugin_settings.openai).not.toHaveProperty('basispoints_standard_key_billing');
+    expect(payload.plugin_settings).not.toHaveProperty('claude');
     expect(payload.plugin_settings.openai.existing_setting).toBe('keep');
   });
 
-  it('saves only tool restrictions in operation policies', () => {
+  it('saves only tool restrictions in operation policies', async () => {
+    const user = userEvent.setup();
     const onSubmit = mount();
-    fireEvent.click(screen.getByText(/groups.tool_policies ·/));
-    fireEvent.change(screen.getByLabelText('web_search'), { target: { value: 'deny' } });
-    fireEvent.change(screen.getByLabelText('image_generation'), { target: { value: 'strip' } });
+    await user.click(screen.getByRole('button', { name: /groups.tool_policies · 0/ }));
+    const choose = async (name: string, action: string) => {
+      await user.click(screen.getByRole('button', { name: new RegExp(name) }));
+      await user.click(await screen.findByRole('option', { name: `groups.tool_${action}` }));
+    };
+    await choose('web_search', 'deny');
+    await choose('image_generation', 'strip');
+    await choose('file_search', 'deny');
+    await choose('file_search', 'inherit');
+    expect(screen.getByRole('button', { name: /groups.tool_policies · 2/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       operation_policies: { 'tools.strip.image_generation': true, 'tools.deny.web_search': true },

@@ -93,6 +93,9 @@ func NewServer(cfg *config.Config, db *ent.Client, rdb *redis.Client, sqlDBOpt .
 	}
 	sched := scheduler.NewScheduler(db, rdb)
 	sched.SetFamilyTransientBackoffPolicy(familyBackoffPolicy)
+	if err := sched.LoadPluginRouting(context.Background(), monitorSettingsService); err != nil {
+		return nil, fmt.Errorf("初始化插件路由设置失败: %w", err)
+	}
 	sched.SetAccountEventPublisher(events)
 	concurrency := scheduler.NewConcurrencyManager(rdb)
 	concurrency.SetCapacityEventPublisher(events)

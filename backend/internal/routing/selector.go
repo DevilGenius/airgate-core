@@ -4,12 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"sort"
 
 	"github.com/DevilGenius/airgate-core/ent"
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/dispatchresolver"
 	"github.com/DevilGenius/airgate-core/internal/routegraph"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -65,15 +65,7 @@ func ListEligibleGroups(ctx context.Context, _ *ent.Client, userID int, platform
 		})
 	}
 
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].EffectiveRate != candidates[j].EffectiveRate {
-			return candidates[i].EffectiveRate < candidates[j].EffectiveRate
-		}
-		if candidates[i].Priority != candidates[j].Priority {
-			return candidates[i].Priority > candidates[j].Priority
-		}
-		return candidates[i].GroupID < candidates[j].GroupID
-	})
+	routingbundle.OrderHostGroups(candidates, func(c Candidate) (int, float64) { return c.Priority, c.GroupRateMultiplier })
 
 	requiredOperation := RequirementsFromDispatchPlans(firstDispatchPlans(candidates)).RequiredOperation
 	if len(candidates) == 0 {

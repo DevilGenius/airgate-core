@@ -24,6 +24,7 @@ type CompletionDigest [sha256.Size]byte
 // locked root and its ordered attempts, never an unlocked or live route view.
 type JournalStore interface {
 	StartRequest(context.Context, billing.RequestRecord, []byte) error
+	MoveHostRequest(context.Context, billing.RequestRecord, []byte, []byte) error
 	StartAttempt(context.Context, AttemptRecord, []byte) error
 	CheckpointAttempt(context.Context, string, []byte, []byte) error
 	CompleteAttempt(context.Context, string, []byte, AttemptCompletion) error
@@ -76,7 +77,7 @@ type recordedOutcome struct {
 }
 
 func identityJSON(record AttemptRecord) ([]byte, error) {
-	if record.RequestID == "" || record.AttemptID == "" || record.BundleID <= 0 || record.RouteID == "" || record.AccountID == "" || record.RequestedModel == "" || record.EffectiveModel == "" || record.ExecutionModel == "" {
+	if record.GroupID <= 0 || record.RequestID == "" || record.AttemptID == "" || record.BundleID <= 0 || record.RouteID == "" || record.AccountID == "" || record.RequestedModel == "" || record.EffectiveModel == "" || record.ExecutionModel == "" {
 		return nil, errors.New("incomplete attempt identity")
 	}
 	if err := record.Interface.Validate(); err != nil {

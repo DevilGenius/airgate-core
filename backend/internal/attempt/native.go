@@ -53,6 +53,7 @@ type preparedInput struct {
 
 // NativeResolver is request-scoped. Plugins always receive their own wire format.
 type NativeResolver struct {
+	HostChain       *HostChain
 	Filter          func(UpstreamFacts) bool
 	Upstream        protocol.ID
 	ToolNames       bridge.ToolNames
@@ -138,6 +139,7 @@ func (r *NativeResolver) eligibleAccounts(group *routegraph.GroupNode, b *routin
 	var kept []*routegraph.AccountNode
 	for i, account := range accounts {
 		if account.State == entaccount.StateDisabled || !usableProxy(account.Account) ||
+			r.HostChain.excluded(r.GroupID, account.ID, b.UpstreamModel) ||
 			(excluded != nil && excluded[account.ID]) ||
 			(r.unsupported != nil && r.unsupported[endpointScope{b.Platform, b.AccountType(), endpoint.BaseURLRule.Key(account.Credentials["base_url"]), endpoint.Interface}]) ||
 			!r.acceptsState(account.Account, endpoint) || !r.allows(b, account.Account) {

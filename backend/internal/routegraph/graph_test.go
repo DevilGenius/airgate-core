@@ -654,11 +654,11 @@ func TestCloneAndCategoryHelpers(t *testing.T) {
 		t.Fatalf("cloneOperationPolicies source=%+v clone=%+v", ops, opsClone)
 	}
 	settings := map[string]map[string]string{"openai": {"mode": "fast"}, "empty": {}}
-	settingsClone := clonePluginSettings(settings)
+	settingsClone := buildGroupNode(&ent.Group{PluginSettings: settings}).PluginSettings
 	settingsClone["openai"]["mode"] = "slow"
 	_, hasEmptySettings := settingsClone["empty"]
-	if settings["openai"]["mode"] != "fast" || hasEmptySettings || clonePluginSettings(nil) != nil {
-		t.Fatalf("clonePluginSettings source=%+v clone=%+v", settings, settingsClone)
+	if settings["openai"]["mode"] != "fast" || hasEmptySettings || buildGroupNode(&ent.Group{}).PluginSettings != nil {
+		t.Fatalf("group plugin settings source=%+v clone=%+v", settings, settingsClone)
 	}
 }
 

@@ -162,7 +162,8 @@ func NormalizePluginSettings(input map[string]map[string]string) map[string]map[
 	for plugin, kv := range input {
 		inner := make(map[string]string, len(kv))
 		for k, v := range kv {
-			if strings.EqualFold(plugin, "openai") && strings.EqualFold(k, "basispoints") {
+			if (strings.EqualFold(plugin, "openai") && strings.EqualFold(k, "basispoints")) ||
+				(strings.EqualFold(plugin, "claude") && strings.EqualFold(k, "claude_code_only")) {
 				continue
 			}
 			inner[k] = v
