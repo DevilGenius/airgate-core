@@ -570,6 +570,7 @@ export const AccountTableRow = memo(function AccountTableRow({
       {columns.map((column) => (
         <td
           data-slot="td"
+          data-cell-hover={column.key === 'usage_window' ? column.key : undefined}
           key={column.key}
           className={columnAlignClass(column.align)}
           style={columnWidthStyle(column)}

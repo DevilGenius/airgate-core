@@ -3,6 +3,7 @@ import { EmptyState } from '@heroui/react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import type { AccountResp } from '../../../shared/types';
 import { useMediaQuery } from '../../../shared/hooks/useMediaQuery';
+import { TableHoverPill } from '../../../shared/components/TableHoverPill';
 import { useTableRowWindow } from '../../../shared/hooks/useTableRowWindow';
 import { MobileRecordList, type MobileRecordField, type MobileRecordItem } from '../../../shared/components/MobileRecordList';
 import { BulkActionsBar } from './BulkActionsBar';
@@ -361,6 +362,7 @@ export const AccountsTableSection = memo(function AccountsTableSection({
             )}
           </tbody>
         </table>
+        <TableHoverPill />
       </div>
     </div>
   );

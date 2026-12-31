@@ -35,7 +35,7 @@ export interface UsageColumnConfig<T extends UsageRow = UsageRow> {
   render: (row: T) => ReactNode;
 }
 
-const RICH_TOOLTIP_TRIGGER_CLASS = 'flex h-full w-full cursor-default items-center justify-center rounded-[var(--radius)] px-1.5 py-0 text-center transition-colors hover:bg-bg-hover';
+const RICH_TOOLTIP_TRIGGER_CLASS = 'flex h-full w-full cursor-default items-center justify-center rounded-[var(--radius)] px-1.5 py-0 text-center';
 const RICH_TOOLTIP_OFFSET_PX = 8;
 const RICH_TOOLTIP_VIEWPORT_PADDING_PX = 8;
 const RICH_TOOLTIP_WIDTH_PX = 336;
@@ -117,6 +117,7 @@ interface RichTooltipRequest {
 
 interface RichTooltipState extends RichTooltipRequest {
   open: boolean;
+  sliding?: boolean;
 }
 
 interface RichTooltipContextValue {
@@ -223,7 +224,7 @@ export function UsageRichTooltipProvider({ children }: { children: ReactNode }) 
   const showTooltip = useCallback((request: RichTooltipRequest) => {
     cancelPendingHide();
     activeOwnerRef.current = request.owner;
-    setTooltip({ ...request, open: true });
+    setTooltip(current => ({ ...request, open: true, sliding: current?.open && current.owner !== request.owner }));
   }, [cancelPendingHide]);
 
   const hideTooltip = useCallback((owner: RichTooltipOwner) => {
@@ -277,7 +278,7 @@ export function UsageRichTooltipProvider({ children }: { children: ReactNode }) 
           const position = getRichTooltipPosition(current.trigger, current.placement);
           return richTooltipPositionsEqual(position, current.position)
             ? current
-            : { ...current, position };
+            : { ...current, position, sliding: false };
         });
       });
     };
@@ -326,6 +327,7 @@ export function UsageRichTooltipProvider({ children }: { children: ReactNode }) 
             aria-hidden={tooltip.open ? undefined : true}
             className="ag-usage-rich-tooltip-content"
             data-hover-mode={canHover ? 'true' : undefined}
+            data-sliding={canHover && tooltip.open && tooltip.sliding ? 'true' : undefined}
             data-placement={tooltip.placement}
             role={tooltip.open ? 'tooltip' : undefined}
             style={{

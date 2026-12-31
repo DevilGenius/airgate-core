@@ -15,11 +15,6 @@
 
 .ag-accounts-table .ag-account-usage-cell--refreshable {
   cursor: pointer;
-  transition: background-color 0.16s ease;
-}
-
-.ag-accounts-table .ag-account-usage-cell--refreshable:hover {
-  background: var(--ag-glass-border);
 }
 
 .ag-accounts-table .ag-account-usage-layout {

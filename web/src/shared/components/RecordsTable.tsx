@@ -5,6 +5,7 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTableRowWindow } from '../hooks/useTableRowWindow';
 import { DEFAULT_PAGINATION_PAGE_SIZE_OPTIONS, getTotalPages } from '../utils/pagination';
 import { MobileRecordList, type MobileRecordItem } from './MobileRecordList';
+import { TableHoverPill } from './TableHoverPill';
 import { TableLoadingRow } from './TableLoadingRow';
 import { TablePaginationFooter } from './TablePaginationFooter';
 
@@ -83,6 +84,7 @@ const RecordsTableRow = memo(function RecordsTableRow({
         return (
           <td
             data-slot="td"
+            data-cell-hover={fullCellContent ? column.key : undefined}
             key={column.key}
             className={cx(
               getColumnClassName(column.key),
@@ -356,6 +358,7 @@ function RecordsTableInner<T extends RecordRow>({
                   })}
             </tbody>
           </table>
+          {columns.some(column => FULL_CELL_CONTENT_COLUMNS.has(column.key)) ? <TableHoverPill /> : null}
         </div>
       ) : (
         <div className="ag-usage-table-mobile">

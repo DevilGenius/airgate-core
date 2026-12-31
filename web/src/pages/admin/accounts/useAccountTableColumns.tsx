@@ -673,7 +673,7 @@ export function useAccountTableColumns({
             <div
               className={
                 prepared.canRefresh
-                  ? 'flex items-center gap-1 cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-[var(--ag-glass-border)]'
+                  ? 'flex items-center gap-1 cursor-pointer rounded px-1 py-0.5'
                   : 'flex items-center gap-1 rounded px-1 py-0.5'
               }
               {...refreshProps}

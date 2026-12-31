@@ -186,6 +186,16 @@
   overscroll-behavior-x: contain;
 }
 
+.ag-table-hover-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  will-change: transform, opacity;
+}
+
 .ag-resource-table-content {
   table-layout: auto;
 }

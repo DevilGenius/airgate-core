@@ -11,7 +11,7 @@ import {
   type MenuPillFrame,
   type MenuPillTarget,
   type PillRect,
-} from './menuHoverPill';
+} from '../../shared/ui/menuHoverPill';
 
 const NAV_ITEM_SELECTOR = '[data-sidebar-nav-item]';
 /**
