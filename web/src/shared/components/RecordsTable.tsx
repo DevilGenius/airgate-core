@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo, useRef, type AnimationEvent, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, type AnimationEvent, type CSSProperties, type ReactNode } from 'react';
 import { useNewRowMarkers } from '../hooks/useNewRowMarkers';
 import { Inbox } from 'lucide-react';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { useTableRowWindow } from '../hooks/useTableRowWindow';
 import { DEFAULT_PAGINATION_PAGE_SIZE_OPTIONS, getTotalPages } from '../utils/pagination';
 import { MobileRecordList, type MobileRecordItem } from './MobileRecordList';
 import { TableLoadingRow } from './TableLoadingRow';
@@ -144,6 +145,12 @@ function RecordsTableInner<T extends RecordRow>({
   mobileLayout?: RecordsMobileLayout;
 }) {
   const isMobileLayoutActive = useMediaQuery('(max-width: 767px)');
+  const getRecordRowHeight = useCallback(() => 40, []);
+  const rowWindow = useTableRowWindow({
+    disabled: isMobileLayoutActive || isLoading,
+    getRowHeight: getRecordRowHeight,
+    rowCount: rows.length,
+  });
   const totalPages = getTotalPages(total, pageSize);
   useEffect(() => {
     if (!RECORDS_PAGE_SIZE_OPTIONS.some((option) => option === pageSize)) {
@@ -319,7 +326,7 @@ function RecordsTableInner<T extends RecordRow>({
                 ))}
               </tr>
             </thead>
-            <tbody data-slot="tbody">
+            <tbody ref={rowWindow.containerRef} data-slot="tbody">
               {isLoading
                 ? <TableLoadingRow colSpan={columns.length} />
                 : rows.length === 0
@@ -330,15 +337,23 @@ function RecordsTableInner<T extends RecordRow>({
                       </td>
                     </tr>
                   )
-                : rows.map((row) => (
-                    <RecordsTableRow
-                      key={row.id}
-                      columns={columns as RecordColumnConfig[]}
-                      isNew={markedRowIds.has(String(row.id))}
-                      onNewAnimationEnd={clearMarkedRowId}
-                      row={row}
-                    />
-                  ))}
+                : rowWindow.slots.map(slot => {
+                    if (typeof slot !== 'number') return (
+                      <tr key={`gap-${slot.start}`} aria-hidden="true" data-virtual-spacer="pending">
+                        <td colSpan={columns.length} style={{ height: slot.height, padding: 0, border: 0 }} />
+                      </tr>
+                    );
+                    const row = rows[slot]!;
+                    return (
+                      <RecordsTableRow
+                        key={row.id}
+                        columns={columns as RecordColumnConfig[]}
+                        isNew={markedRowIds.has(String(row.id))}
+                        onNewAnimationEnd={clearMarkedRowId}
+                        row={row}
+                      />
+                    );
+                  })}
             </tbody>
           </table>
         </div>

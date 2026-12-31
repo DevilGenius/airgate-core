@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 export type AccountModalPerfTarget = 'create' | 'edit' | 'delete' | 'bulk-edit' | 'bulk-delete' | 'bulk-refresh' | 'bulk-test' | 'test' | 'stats';
 
@@ -20,10 +20,6 @@ type AccountToolbarMenuPerfSample = {
 
 const ACCOUNT_MODAL_ARIA_HIDE_MAX_FRAMES = 8;
 const ACCOUNT_MODAL_ARIA_HIDE_FALLBACK_MS = 160;
-
-function readElementHeight(element: HTMLElement | null) {
-  return element ? Math.ceil(element.getBoundingClientRect().height) : 0;
-}
 
 function getNodeCount(selector: string) {
   if (typeof document === 'undefined') return 0;
@@ -98,40 +94,38 @@ export function useAccountModalRootIsolation(isActive: boolean) {
   }, [isActive]);
 }
 
+/**
+ * Tracks the table frame height passively in a ref without forcing a
+ * synchronous getBoundingClientRect() or extra mount re-render during commit.
+ * The height is only read when replacing the table with a modal placeholder.
+ */
 export function useMeasuredElementHeight<T extends HTMLElement>() {
-  const [height, setHeight] = useState(0);
-  const [observedElement, setObservedElement] = useState<T | null>(null);
+  const heightRef = useRef(0);
+  const elementRef = useRef<T | null>(null);
+  const observerRef = useRef<ResizeObserver | null>(null);
 
   const ref = useCallback((element: T | null) => {
-    setObservedElement(element);
-    const nextHeight = readElementHeight(element);
-    if (nextHeight > 0) {
-      setHeight(nextHeight);
-    }
-  }, []);
-
-  useLayoutEffect(() => {
-    const element = observedElement;
-    if (!element || typeof ResizeObserver === 'undefined') return undefined;
-
-    let frameId = 0;
+    if (elementRef.current === element) return;
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    elementRef.current = element;
+    if (!element || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver((entries) => {
       const nextHeight = Math.ceil(entries[0]?.contentRect.height ?? 0);
-      if (nextHeight <= 0) return;
-      window.cancelAnimationFrame(frameId);
-      frameId = window.requestAnimationFrame(() => {
-        setHeight((current) => (current === nextHeight ? current : nextHeight));
-      });
+      if (nextHeight > 0) {
+        heightRef.current = nextHeight;
+      }
     });
-
     observer.observe(element);
-    return () => {
-      window.cancelAnimationFrame(frameId);
-      observer.disconnect();
-    };
-  }, [observedElement]);
+    observerRef.current = observer;
+  }, []);
 
-  return [ref, height] as const;
+  useEffect(() => () => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+  }, []);
+
+  return [ref, heightRef] as const;
 }
 
 export function useAccountModalPerfMonitor(isModalOpen: boolean) {
@@ -207,15 +201,15 @@ export function useAccountSelectionPerfMonitor() {
     const frameId = window.requestAnimationFrame(() => {
       const paintedAt = performance.now();
       window.setTimeout(() => {
+        const checkedCount = getCheckedAccountRowCount();
         const metric = {
           action,
           changed,
-          checkedAfter: getCheckedAccountRowCount(),
+          checkedAfter: checkedCount,
           nextSelected,
           paintMs: Math.round((paintedAt - startedAt) * 10) / 10,
           rows,
-          selectedCount: getCheckedAccountRowCount(),
-          tableNodesAfter: getNodeCount('.ag-accounts-table *'),
+          selectedCount: checkedCount,
           workMs: Math.round((workedAt - startedAt) * 10) / 10,
         };
         console.info('[accounts:selection]', JSON.stringify(metric));

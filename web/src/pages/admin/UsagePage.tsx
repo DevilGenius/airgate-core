@@ -548,15 +548,17 @@ export default function UsagePage() {
 
   const selectedColumnCount = selectedVisibleColumnKeys.size;
   const handleColumnToggle = useCallback((key: string) => {
-    setSelectedColumnKeys((current) => {
-      const next = new Set(current);
-      if (next.has(key)) {
-        if (next.size <= 1) return current;
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
+    startTransition(() => {
+      setSelectedColumnKeys((current) => {
+        const next = new Set(current);
+        if (next.has(key)) {
+          if (next.size <= 1) return current;
+          next.delete(key);
+        } else {
+          next.add(key);
+        }
+        return next;
+      });
     });
   }, []);
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eraser, Pencil, Play, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
 import { TableSelectionCheckbox } from './accountTableSupport';
@@ -12,7 +12,7 @@ import { TableSelectionCheckbox } from './accountTableSupport';
  *             覆盖层从选择列右侧开始，全选复选框由表头常驻单元格承担，
  *             因此 overlay 变体不渲染 selectAllControl。
  */
-export function BulkActionsBar({
+export const BulkActionsBar = memo(function BulkActionsBar({
   allVisibleSelected,
   inline = false,
   isActive,
@@ -162,7 +162,7 @@ export function BulkActionsBar({
       {actionButtons}
     </div>
   );
-}
+});
 
 function ActionButton({
   disabled = false,

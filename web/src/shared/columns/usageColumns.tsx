@@ -198,6 +198,8 @@ function richTooltipPositionsEqual(left: RichTooltipPosition, right: RichTooltip
   return left.left === right.left && left.top === right.top && left.width === right.width;
 }
 
+const RICH_TOOLTIP_HIDE_DELAY_MS = 32;
+
 /**
  * 计量与费用共用一个持久 Portal。
  * 关闭时只隐藏而不卸载最后一棵明细树，跨行重新打开时 React 可以复用同类型组件和 DOM，
@@ -206,32 +208,60 @@ function richTooltipPositionsEqual(left: RichTooltipPosition, right: RichTooltip
 export function UsageRichTooltipProvider({ children }: { children: ReactNode }) {
   const [tooltip, setTooltip] = useState<RichTooltipState | null>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  const activeOwnerRef = useRef<RichTooltipOwner | null>(null);
+  const hideTimerRef = useRef<number>(0);
   const repositionFrameRef = useRef(0);
   const canHover = useCanHover();
 
-  const showTooltip = useCallback((request: RichTooltipRequest) => {
-    setTooltip({ ...request, open: true });
+  const cancelPendingHide = useCallback(() => {
+    if (hideTimerRef.current !== 0) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = 0;
+    }
   }, []);
+
+  const showTooltip = useCallback((request: RichTooltipRequest) => {
+    cancelPendingHide();
+    activeOwnerRef.current = request.owner;
+    setTooltip({ ...request, open: true });
+  }, [cancelPendingHide]);
 
   const hideTooltip = useCallback((owner: RichTooltipOwner) => {
-    setTooltip((current) => (
-      current?.owner === owner && current.open
-        ? { ...current, open: false }
-        : current
-    ));
-  }, []);
+    if (activeOwnerRef.current !== owner) return;
+    cancelPendingHide();
+    if (typeof window === 'undefined') return;
+    // Moving mouse directly between adjacent rows/cells cancels this timer inside
+    // showTooltip so the shared portal never flickers hidden -> visible or forces
+    // extra layout/layerize passes.
+    hideTimerRef.current = window.setTimeout(() => {
+      hideTimerRef.current = 0;
+      // Hidden content still belongs to this trigger until it unmounts or is replaced.
+      setTooltip((current) => (
+        current?.owner === owner && current.open
+          ? { ...current, open: false }
+          : current
+      ));
+    }, RICH_TOOLTIP_HIDE_DELAY_MS);
+  }, [cancelPendingHide]);
 
   const releaseTooltip = useCallback((owner: RichTooltipOwner) => {
+    if (activeOwnerRef.current !== owner) return;
+    cancelPendingHide();
+    activeOwnerRef.current = null;
     setTooltip((current) => (current?.owner === owner ? null : current));
-  }, []);
+  }, [cancelPendingHide]);
 
   const toggleTooltip = useCallback((request: RichTooltipRequest) => {
+    cancelPendingHide();
+    activeOwnerRef.current = request.owner;
     setTooltip((current) => (
       current?.owner === request.owner && current.open
         ? { ...current, open: false }
         : { ...request, open: true }
     ));
-  }, []);
+  }, [cancelPendingHide]);
+
+  useEffect(() => cancelPendingHide, [cancelPendingHide]);
 
   // 滚动/缩放时仅由共享浮层执行一次定位更新。
   useEffect(() => {
@@ -297,12 +327,17 @@ export function UsageRichTooltipProvider({ children }: { children: ReactNode }) 
             className="ag-usage-rich-tooltip-content"
             data-hover-mode={canHover ? 'true' : undefined}
             data-placement={tooltip.placement}
-            hidden={!tooltip.open}
             role={tooltip.open ? 'tooltip' : undefined}
             style={{
-              left: tooltip.position.left,
-              top: tooltip.position.top,
+              contain: 'layout style paint',
+              left: 0,
+              opacity: tooltip.open ? 1 : 0,
+              pointerEvents: tooltip.open && !canHover ? 'auto' : 'none',
+              top: 0,
+              transform: `translate3d(${tooltip.position.left}px, ${tooltip.position.top}px, 0) translateY(-50%)`,
+              visibility: tooltip.open ? 'visible' : 'hidden',
               width: tooltip.position.width,
+              willChange: 'transform, opacity',
             }}
           >
             {tooltip.content}
@@ -324,7 +359,10 @@ function RichTooltip({
   placement?: RichTooltipPlacement;
 }) {
   const { canHover, hideTooltip, releaseTooltip, showTooltip, toggleTooltip } = useRichTooltipContext();
-  const ownerRef = useRef<RichTooltipOwner>(Symbol('usage-rich-tooltip'));
+  const ownerRef = useRef<RichTooltipOwner | null>(null);
+  if (ownerRef.current === null) {
+    ownerRef.current = Symbol('usage-rich-tooltip');
+  }
   const triggerRef = useRef<HTMLSpanElement>(null);
 
   const createRequest = (): RichTooltipRequest | null => {
@@ -332,7 +370,7 @@ function RichTooltip({
     if (!trigger || typeof window === 'undefined') return null;
     return {
       content: content(),
-      owner: ownerRef.current,
+      owner: ownerRef.current!,
       placement,
       position: getRichTooltipPosition(trigger, placement),
       trigger,
@@ -340,7 +378,7 @@ function RichTooltip({
   };
 
   useEffect(() => {
-    const owner = ownerRef.current;
+    const owner = ownerRef.current!;
     return () => releaseTooltip(owner);
   }, [releaseTooltip]);
 
@@ -356,7 +394,7 @@ function RichTooltip({
         const request = createRequest();
         if (request) showTooltip(request);
       } : undefined}
-      onMouseLeave={canHover ? () => hideTooltip(ownerRef.current) : undefined}
+      onMouseLeave={canHover ? () => hideTooltip(ownerRef.current!) : undefined}
     >
       {children}
     </span>

@@ -3,6 +3,7 @@ import { EmptyState } from '@heroui/react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import type { AccountResp } from '../../../shared/types';
 import { useMediaQuery } from '../../../shared/hooks/useMediaQuery';
+import { useTableRowWindow } from '../../../shared/hooks/useTableRowWindow';
 import { MobileRecordList, type MobileRecordField, type MobileRecordItem } from '../../../shared/components/MobileRecordList';
 import { BulkActionsBar } from './BulkActionsBar';
 import {
@@ -52,12 +53,12 @@ const AccountsBulkActionsOverlay = memo(function AccountsBulkActionsOverlay({
     selectionStore.getSelectedCount,
   );
   const selectedVisibleCount = useSyncExternalStore(
-    useCallback((listener) => selectionStore.subscribe(listener), [selectionStore]),
-    useCallback(() => selectionStore.countVisible(visibleRowIds), [selectionStore, visibleRowIds]),
+    useCallback((listener) => (overlay ? () => {} : selectionStore.subscribe(listener)), [overlay, selectionStore]),
+    useCallback(() => (overlay ? 0 : selectionStore.countVisible(visibleRowIds)), [overlay, selectionStore, visibleRowIds]),
     () => 0,
   );
-  const allVisibleSelected = visibleRowIds.length > 0 && selectedVisibleCount === visibleRowIds.length;
-  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
+  const allVisibleSelected = !overlay && visibleRowIds.length > 0 && selectedVisibleCount === visibleRowIds.length;
+  const someVisibleSelected = !overlay && selectedVisibleCount > 0 && !allVisibleSelected;
 
   return (
     <div onClick={(event) => event.stopPropagation()}>
@@ -160,6 +161,19 @@ export const AccountsTableSection = memo(function AccountsTableSection({
   visibleRowIds: number[];
 }) {
   const isMobileLayoutActive = useMediaQuery('(max-width: 767px)');
+  const getAccountRowHeight = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      return row && expandedUsageRowIds.has(row.id) ? 96 : 48;
+    },
+    [expandedUsageRowIds, rows],
+  );
+  const rowWindow = useTableRowWindow({
+    disabled: isMobileLayoutActive || isLoading,
+    batchSize: 5,
+    getRowHeight: getAccountRowHeight,
+    rowCount: rows.length,
+  });
   const mobileItems = useMemo<MobileRecordItem[]>(() => {
     if (!isMobileLayoutActive) return [];
     const columnByKey = new Map(columns.map((column) => [column.key, column]));
@@ -312,7 +326,7 @@ export const AccountsTableSection = memo(function AccountsTableSection({
               })}
             </tr>
           </thead>
-          <tbody data-slot="tbody">
+          <tbody ref={rowWindow.containerRef} data-slot="tbody">
             {isLoading ? (
               <AccountsTableLoadingRow colSpan={columns.length + 1} />
             ) : rows.length === 0 ? (
@@ -324,18 +338,26 @@ export const AccountsTableSection = memo(function AccountsTableSection({
                 </td>
               </tr>
             ) : (
-              rows.map((row) => (
-                <AccountTableRow
-                  key={row.id}
-                  columns={columns}
-                  isUsageExpanded={expandedUsageRowIds.has(row.id)}
-                  row={row}
-                  rowMeta={rowMetaById.get(row.id)}
-                  selectRowAriaLabel={selectRowAriaLabel}
-                  selectionStore={selectionStore}
-                  onSelectedChange={onRowSelected}
-                />
-              ))
+              rowWindow.slots.map(slot => {
+                if (typeof slot !== 'number') return (
+                  <tr key={`gap-${slot.start}`} aria-hidden="true" data-virtual-spacer="pending">
+                    <td colSpan={columns.length + 1} style={{ height: slot.height, padding: 0, border: 0 }} />
+                  </tr>
+                );
+                const row = rows[slot]!;
+                return (
+                  <AccountTableRow
+                    key={row.id}
+                    columns={columns}
+                    isUsageExpanded={expandedUsageRowIds.has(row.id)}
+                    row={row}
+                    rowMeta={rowMetaById.get(row.id)}
+                    selectRowAriaLabel={selectRowAriaLabel}
+                    selectionStore={selectionStore}
+                    onSelectedChange={onRowSelected}
+                  />
+                );
+              })
             )}
           </tbody>
         </table>

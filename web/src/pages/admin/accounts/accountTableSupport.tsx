@@ -44,10 +44,8 @@ export function TableSelectionCheckbox({
   useLayoutEffect(() => {
     const checkbox = checkboxRef.current;
     if (!checkbox) return;
-    if (isSelected !== undefined) {
-      checkbox.checked = isSelected;
-    }
-    checkbox.indeterminate = !!isIndeterminate;
+    if (isSelected !== undefined) checkbox.checked = isSelected;
+    if (checkbox.indeterminate !== !!isIndeterminate) checkbox.indeterminate = !!isIndeterminate;
   }, [isIndeterminate, isSelected]);
 
   return (

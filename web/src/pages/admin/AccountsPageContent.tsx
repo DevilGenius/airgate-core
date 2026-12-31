@@ -299,9 +299,12 @@ export default function AccountsPageContent() {
   const markModalOpenStart = useAccountModalPerfMonitor(isAnyAccountModalOpen);
   const runSelectionPerf = useAccountSelectionPerfMonitor();
   const markToolbarMenuOpenStart = useAccountToolbarMenuPerfMonitor();
-  const [accountsTableFrameRef, accountsTableHeight] = useMeasuredElementHeight<HTMLDivElement>();
+  const [accountsTableFrameRef, accountsTableHeightRef] = useMeasuredElementHeight<HTMLDivElement>();
   const shouldRenderAccountsTable = !isAnyAccountModalOpen;
-  const accountsTablePlaceholderHeight = Math.max(accountsTableHeight, ACCOUNT_MODAL_TABLE_PLACEHOLDER_MIN_HEIGHT);
+  const accountsTablePlaceholderHeight = Math.max(
+    shouldRenderAccountsTable ? 0 : accountsTableHeightRef.current,
+    ACCOUNT_MODAL_TABLE_PLACEHOLDER_MIN_HEIGHT,
+  );
   const clearSelection = useCallback(() => {
     selectionStore.clear();
   }, [selectionStore]);
