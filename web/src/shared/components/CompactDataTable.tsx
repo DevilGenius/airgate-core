@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type UIEvent } from 'react';
 import styles from './CompactDataTable.module.css';
 
 type RowKey = string | number;
@@ -59,6 +59,21 @@ function CompactDataTableComponent<T>({
   const end = windowed ? Math.min(rows.length, start + visibleCount + 12) : rows.length;
   const visibleRows = windowed ? rows.slice(start, end) : rows;
 
+  // Browser scroll events are already aligned to vsync; skip state updates
+  // whenever the computed visible slice [start, end] has not changed.
+  const handleScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    const scrollTop = event.currentTarget.scrollTop;
+    setViewport((current) => {
+      if (current.scrollTop === scrollTop) return current;
+      const curVisibleCount = Math.ceil(current.height / current.rowHeight);
+      const maxStart = Math.max(0, rows.length - curVisibleCount);
+      const curStart = Math.min(maxStart, Math.max(0, Math.floor(Math.max(0, current.scrollTop - current.headerHeight) / current.rowHeight) - 6));
+      const nextStart = Math.min(maxStart, Math.max(0, Math.floor(Math.max(0, scrollTop - current.headerHeight) / current.rowHeight) - 6));
+      if (curStart === nextStart) return current;
+      return { ...current, scrollTop };
+    });
+  }, [rows.length]);
+
   useLayoutEffect(() => {
     if (!windowed) return;
     const wrapper = wrapperRef.current;
@@ -99,10 +114,7 @@ function CompactDataTableComponent<T>({
         className={windowed ? styles.virtualViewport : undefined}
         tabIndex={windowed ? 0 : undefined}
         ref={wrapperRef}
-        onScroll={windowed ? (event) => {
-          const scrollTop = event.currentTarget.scrollTop;
-          setViewport((current) => current.scrollTop === scrollTop ? current : { ...current, scrollTop });
-        } : undefined}
+        onScroll={windowed ? handleScroll : undefined}
       >
         <table
           aria-label={ariaLabel}

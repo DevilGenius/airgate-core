@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useRef,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -59,9 +60,25 @@ const SidebarNavLink = memo(function SidebarNavLink({
   onNavigate,
 }: SidebarNavLinkProps) {
   const active = isMenuItemActive(item.path, activePath);
-  const preload = useCallback(() => {
+  const preloadTimerRef = useRef<number | null>(null);
+  const cancelPendingPreload = useCallback(() => {
+    if (preloadTimerRef.current !== null) {
+      window.clearTimeout(preloadTimerRef.current);
+      preloadTimerRef.current = null;
+    }
+  }, []);
+  const preloadNow = useCallback(() => {
+    cancelPendingPreload();
     void preloadRoutePath(item.path, { deep: false });
+  }, [cancelPendingPreload, item.path]);
+  const scheduleHoverPreload = useCallback(() => {
+    if (preloadTimerRef.current !== null) return;
+    preloadTimerRef.current = window.setTimeout(() => {
+      preloadTimerRef.current = null;
+      void preloadRoutePath(item.path, { deep: false });
+    }, 60);
   }, [item.path]);
+  useEffect(() => cancelPendingPreload, [cancelPendingPreload]);
   const navigate = useCallback(() => {
     onNavigate(item.path);
   }, [item.path, onNavigate]);
@@ -73,8 +90,9 @@ const SidebarNavLink = memo(function SidebarNavLink({
     if (event.pointerType && event.pointerType !== 'mouse') return;
     event.preventDefault();
     navigatedOnPointerDownRef.current = true;
+    preloadNow();
     navigate();
-  }, [navigate]);
+  }, [navigate, preloadNow]);
 
   const handleClick = useCallback((event: ReactMouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || isModifiedNavigation(event)) return;
@@ -95,9 +113,10 @@ const SidebarNavLink = memo(function SidebarNavLink({
       aria-label={collapsed ? label : undefined}
       className={`ag-sidebar-nav-item group relative flex items-center transition-colors duration-150 ${collapsed ? 'mx-auto h-10 w-10 justify-center p-0' : 'px-2 py-1.5'}`}
       onClick={handleClick}
-      onFocus={preload}
+      onFocus={preloadNow}
       onPointerDown={handlePointerDown}
-      onPointerEnter={preload}
+      onPointerEnter={scheduleHoverPreload}
+      onPointerLeave={cancelPendingPreload}
     >
       <span className="flex shrink-0 items-center justify-center">{item.icon}</span>
       {!collapsed && (
@@ -130,7 +149,7 @@ const SidebarBrand = memo(function SidebarBrand({
       <div className="flex h-20 items-center px-4">
         <div className={`flex min-w-0 ${collapsed ? 'w-full flex-col items-center justify-center' : 'w-full items-center gap-3'}`}>
           <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[var(--radius)] bg-primary-subtle">
-            <img src={site.site_logo || defaultLogoUrl} alt="" className="h-full w-full object-cover" />
+            <img src={site.site_logo || defaultLogoUrl} alt="" decoding="async" className="h-full w-full object-cover" />
           </div>
           {!collapsed && (
             <div className="min-w-0 flex-1">

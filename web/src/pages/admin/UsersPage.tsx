@@ -69,9 +69,10 @@ export default function UsersPage() {
     placeholderData: keepPreviousData,
   });
 
-  const { data: settings } = useQuery({
+  const { data: settings, isError: settingsFailed, refetch: retrySettings, isFetching: loadingSettings } = useQuery({
     queryKey: queryKeys.settings(),
     queryFn: settingsApi.list,
+    enabled: showCreateModal,
   });
 
   const createMutation = useCrudMutation({
@@ -362,13 +363,16 @@ export default function UsersPage() {
       </CommonTable>
       )}
 
-      <CreateUserModal
-        open={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        onSubmit={(data) => createMutation.mutate(data)}
-        loading={createMutation.isPending}
-        defaultMaxConcurrency={defaultUserMaxConcurrency(settings)}
-      />
+      {showCreateModal ? (
+        <CreateUserModal
+          open={showCreateModal}
+          onClose={() => setShowCreateModal(false)}
+          onSubmit={(data) => createMutation.mutate(data)}
+          loading={createMutation.isPending}
+          defaultMaxConcurrency={settings ? defaultUserMaxConcurrency(settings) : undefined}
+          onRetryDefaults={settingsFailed && !loadingSettings ? () => void retrySettings() : undefined}
+        />
+      ) : null}
 
       {editingUser && (
         <EditUserModal
@@ -391,73 +395,77 @@ export default function UsersPage() {
         />
       )}
 
-      <AlertDialog
-        isOpen={!!disablingUser}
-        onOpenChange={(open) => {
-          if (!open) setDisablingUser(null);
-        }}
-      >
-        <DialogTriggerShim />
-        <AlertDialog.Backdrop>
-          <AlertDialog.Container placement="center" size="sm">
-            <AlertDialog.Dialog className="ag-elevation-modal">
-              <AlertDialog.Header>
-                <AlertDialog.Icon status="danger" />
-                <AlertDialog.Heading>{t('users.disable_title')}</AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>{t('users.disable_confirm', { email: disablingUser?.email })}</AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button variant="secondary" onPress={() => setDisablingUser(null)}>
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  aria-busy={toggleMutation.isPending}
-                  isDisabled={toggleMutation.isPending}
-                  variant="danger"
-                  onPress={() => disablingUser && toggleMutation.mutate(disablingUser.id)}
-                >
-                  {toggleMutation.isPending ? <Spinner size="sm" /> : null}
-                  {t('common.confirm')}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
+      {disablingUser ? (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setDisablingUser(null);
+          }}
+        >
+          <DialogTriggerShim />
+          <AlertDialog.Backdrop>
+            <AlertDialog.Container placement="center" size="sm">
+              <AlertDialog.Dialog className="ag-elevation-modal">
+                <AlertDialog.Header>
+                  <AlertDialog.Icon status="danger" />
+                  <AlertDialog.Heading>{t('users.disable_title')}</AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>{t('users.disable_confirm', { email: disablingUser.email })}</AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button variant="secondary" onPress={() => setDisablingUser(null)}>
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    aria-busy={toggleMutation.isPending}
+                    isDisabled={toggleMutation.isPending}
+                    variant="danger"
+                    onPress={() => toggleMutation.mutate(disablingUser.id)}
+                  >
+                    {toggleMutation.isPending ? <Spinner size="sm" /> : null}
+                    {t('common.confirm')}
+                  </Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>
+      ) : null}
 
-      <AlertDialog
-        isOpen={!!deletingUser}
-        onOpenChange={(open) => {
-          if (!open) setDeletingUser(null);
-        }}
-      >
-        <DialogTriggerShim />
-        <AlertDialog.Backdrop>
-          <AlertDialog.Container placement="center" size="sm">
-            <AlertDialog.Dialog className="ag-elevation-modal">
-              <AlertDialog.Header>
-                <AlertDialog.Icon status="danger" />
-                <AlertDialog.Heading>{t('users.delete_title')}</AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>{t('users.delete_confirm', { email: deletingUser?.email })}</AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button variant="secondary" onPress={() => setDeletingUser(null)}>
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  aria-busy={deleteMutation.isPending}
-                  isDisabled={deleteMutation.isPending}
-                  variant="danger"
-                  onPress={() => deletingUser && deleteMutation.mutate(deletingUser.id)}
-                >
-                  {deleteMutation.isPending ? <Spinner size="sm" /> : null}
-                  {t('common.confirm')}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
+      {deletingUser ? (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setDeletingUser(null);
+          }}
+        >
+          <DialogTriggerShim />
+          <AlertDialog.Backdrop>
+            <AlertDialog.Container placement="center" size="sm">
+              <AlertDialog.Dialog className="ag-elevation-modal">
+                <AlertDialog.Header>
+                  <AlertDialog.Icon status="danger" />
+                  <AlertDialog.Heading>{t('users.delete_title')}</AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>{t('users.delete_confirm', { email: deletingUser.email })}</AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button variant="secondary" onPress={() => setDeletingUser(null)}>
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    aria-busy={deleteMutation.isPending}
+                    isDisabled={deleteMutation.isPending}
+                    variant="danger"
+                    onPress={() => deleteMutation.mutate(deletingUser.id)}
+                  >
+                    {deleteMutation.isPending ? <Spinner size="sm" /> : null}
+                    {t('common.confirm')}
+                  </Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>
+      ) : null}
 
       {apiKeysUser && (
         <UserApiKeysModal open user={apiKeysUser} onClose={() => setApiKeysUser(null)} />

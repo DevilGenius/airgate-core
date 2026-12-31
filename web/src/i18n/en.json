@@ -286,6 +286,7 @@
   },
 
   "users": {
+    "retry_concurrency": "Could not load default concurrency. Retry",
     "title": "Users",
     "description": "Manage system users, roles and balances",
     "create": "Create User",

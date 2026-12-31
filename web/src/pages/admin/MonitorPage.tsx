@@ -701,45 +701,47 @@ export default function MonitorPage() {
           resolvePending={resolveMutation.isPending}
         />
       )}
-      <AlertDialog
-        isOpen={pendingClearAction != null}
-        onOpenChange={(open) => {
-          if (!open && !clearPending) setPendingClearAction(null);
-        }}
-      >
-        <DialogTriggerShim />
-        <AlertDialog.Backdrop>
-          <AlertDialog.Container placement="center" size="sm">
-            <AlertDialog.Dialog className="ag-elevation-modal">
-              <AlertDialog.Header>
-                <AlertDialog.Icon status="danger" />
-                <AlertDialog.Heading>
-                  {pendingClearAction === 'traces'
-                    ? t('monitor.clear_request_traces')
-                    : pendingClearAction === 'monitor_events'
-                      ? t('monitor.clear_monitor_events')
-                      : t('monitor.clear_request_events')}
-                </AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>{t('monitor.confirm_clear')}</AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button isDisabled={clearPending} variant="secondary" onPress={() => setPendingClearAction(null)}>
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  aria-busy={clearPending}
-                  isDisabled={clearPending}
-                  variant="danger"
-                  onPress={handleConfirmClear}
-                >
-                  {clearPending ? <Spinner size="sm" /> : null}
-                  {t('common.confirm')}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
+      {pendingClearAction != null ? (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (!open && !clearPending) setPendingClearAction(null);
+          }}
+        >
+          <DialogTriggerShim />
+          <AlertDialog.Backdrop>
+            <AlertDialog.Container placement="center" size="sm">
+              <AlertDialog.Dialog className="ag-elevation-modal">
+                <AlertDialog.Header>
+                  <AlertDialog.Icon status="danger" />
+                  <AlertDialog.Heading>
+                    {pendingClearAction === 'traces'
+                      ? t('monitor.clear_request_traces')
+                      : pendingClearAction === 'monitor_events'
+                        ? t('monitor.clear_monitor_events')
+                        : t('monitor.clear_request_events')}
+                  </AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>{t('monitor.confirm_clear')}</AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button isDisabled={clearPending} variant="secondary" onPress={() => setPendingClearAction(null)}>
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    aria-busy={clearPending}
+                    isDisabled={clearPending}
+                    variant="danger"
+                    onPress={handleConfirmClear}
+                  >
+                    {clearPending ? <Spinner size="sm" /> : null}
+                    {t('common.confirm')}
+                  </Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>
+      ) : null}
     </div>
   );
 }

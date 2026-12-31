@@ -11,7 +11,7 @@ import {
   credKeyApi,
   type ManagedAPIKeyResp,
 } from '../../shared/api/adminApiKey';
-import { defaultLogoUrl } from '../../app/providers/SiteSettingsProvider';
+import { defaultLogoUrl, useLogoUrl } from '../../app/providers/SiteSettingsProvider';
 import { useCrudMutation } from '../../shared/hooks/useCrudMutation';
 import { useClipboard } from '../../shared/hooks/useClipboard';
 import { queryKeys } from '../../shared/queryKeys';
@@ -145,13 +145,21 @@ const TAB_KEYS: Record<SaveTabKey, readonly string[]> = {
 
 // ==================== Component ====================
 
+function buildSettingsMap(settings?: SettingItem[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (!settings) return map;
+  for (const s of settings) {
+    map[s.key] = s.value;
+  }
+  return map;
+}
+
 export default function SettingsPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
   const [activeTab, setActiveTab] = useState<TabKey>('site');
-  const [values, setValues] = useState<Record<string, string>>({});
   const [hasChanges, setHasChanges] = useState(false);
   const [emailTplType, setEmailTplType] = useState<'verify' | 'balance_alert'>('verify');
   const [isEmailPreviewOpen, setEmailPreviewOpen] = useState(false);
@@ -163,14 +171,14 @@ export default function SettingsPage() {
     queryFn: () => settingsApi.list(),
   });
 
-  // 初始化
+  const [values, setValues] = useState<Record<string, string>>(() => buildSettingsMap(settings));
+  const syncedSettingsRef = useRef<SettingItem[] | undefined>(settings);
+
+  // 初始化（仅在服务端数据引用变化时同步，避免命中缓存的二次重渲染）
   useEffect(() => {
-    if (settings) {
-      const map: Record<string, string> = {};
-      for (const s of settings) {
-        map[s.key] = s.value;
-      }
-      setValues(map);
+    if (settings && settings !== syncedSettingsRef.current) {
+      syncedSettingsRef.current = settings;
+      setValues(buildSettingsMap(settings));
       setHasChanges(false);
     }
   }, [settings]);
@@ -657,12 +665,14 @@ export default function SettingsPage() {
         {activeTab === 'system' && <SystemUpdatePanel />}
       </div>
 
-      <SmtpTestModal
-        isPending={smtpTestMutation.isPending}
-        open={isSmtpTestOpen}
-        onClose={() => setSmtpTestOpen(false)}
-        onSubmit={submitSmtpTest}
-      />
+      {isSmtpTestOpen ? (
+        <SmtpTestModal
+          isPending={smtpTestMutation.isPending}
+          open={isSmtpTestOpen}
+          onClose={() => setSmtpTestOpen(false)}
+          onSubmit={submitSmtpTest}
+        />
+      ) : null}
     </ContentPage>
   );
 }
@@ -1490,10 +1500,12 @@ function LogoUpload({ value, onChange }: { value: string; onChange: (url: string
     e.target.value = '';
   };
 
+  const previewLogoUrl = useLogoUrl(value || defaultLogoUrl);
+
   return (
     <div className="flex items-center gap-3">
       <div className="relative group">
-        <img src={value || defaultLogoUrl} alt="Logo" className="w-14 h-14 rounded-sm object-cover" />
+        <img src={previewLogoUrl || undefined} alt="Logo" decoding="async" className="w-14 h-14 rounded-sm object-cover" />
         {value && (
           <Button
             aria-label={t('settings.restore_default_logo')}

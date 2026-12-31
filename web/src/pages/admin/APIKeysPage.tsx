@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, Copy, Plus, RefreshCw } from 'lucide-react';
@@ -144,8 +144,9 @@ export default function APIKeysPage() {
   });
 
   const rows = data?.list ?? [];
-  const groupById = new Map<number, GroupResp>(
-    (groupsData?.list ?? []).map((group: GroupResp) => [group.id, group]),
+  const groupById = useMemo(
+    () => new Map<number, GroupResp>((groupsData?.list ?? []).map((group: GroupResp) => [group.id, group])),
+    [groupsData?.list],
   );
   const total = data?.total ?? 0;
   const totalPages = getTotalPages(total, pageSize);
@@ -457,97 +458,103 @@ export default function APIKeysPage() {
       </CommonTable>
       )}
 
-      <CreateKeyModal
-        open={showCreateModal}
-        groups={groupsData?.list ?? []}
-        onClose={() => setShowCreateModal(false)}
-        onSubmit={(data) => createMutation.mutate(data)}
-        loading={createMutation.isPending}
-      />
+      {showCreateModal ? (
+        <CreateKeyModal
+          open={showCreateModal}
+          groups={groupsData?.list ?? []}
+          onClose={() => setShowCreateModal(false)}
+          onSubmit={(data) => createMutation.mutate(data)}
+          loading={createMutation.isPending}
+        />
+      ) : null}
 
-      <Modal state={createdKeyModalState}>
-        <DialogTriggerShim />
-        <Modal.Backdrop>
-          <Modal.Container placement="center" scroll="inside" size="md">
-            <Modal.Dialog className="ag-elevation-modal">
-              <Modal.Header>
-                <Modal.Heading>{t('api_keys.key_created')}</Modal.Heading>
-                <Modal.CloseTrigger />
-              </Modal.Header>
-              <Modal.Body>
-                <div className="space-y-4">
-                  <Alert status="warning">
-                    <Alert.Indicator>
-                      <AlertTriangle className="h-4 w-4" />
-                    </Alert.Indicator>
-                    <Alert.Content>
-                      <Alert.Description>{t('api_keys.key_created_warning')}</Alert.Description>
-                    </Alert.Content>
-                  </Alert>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 break-all rounded-md border border-glass-border bg-surface px-3 py-2 font-mono text-sm text-text">
-                      {createdKey ?? ''}
-                    </code>
-                    <Button size="sm" variant="secondary" onPress={() => copy(createdKey ?? '')}>
-                      <Copy className="h-3.5 w-3.5" />
-                      {t('common.copy')}
-                    </Button>
-                  </div>
-                </div>
-              </Modal.Body>
-              <Modal.Footer>
-                <Button variant="primary" onPress={() => setCreatedKey(null)}>
-                  {t('api_keys.key_saved_close')}
-                </Button>
-              </Modal.Footer>
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
-
-      <Modal state={revealedKeyModalState}>
-        <DialogTriggerShim />
-        <Modal.Backdrop>
-          <Modal.Container placement="center" scroll="inside" size="md">
-            <Modal.Dialog className="ag-elevation-modal">
-              <Modal.Header>
-                <Modal.Heading>{t('api_keys.reveal')}</Modal.Heading>
-                <Modal.CloseTrigger />
-              </Modal.Header>
-              <Modal.Body>
-                <div className="space-y-4">
-                  <Alert status="warning">
-                    <Alert.Indicator>
-                      <AlertTriangle className="h-4 w-4" />
-                    </Alert.Indicator>
-                    <Alert.Content>
-                      <Alert.Description>{t('api_keys.key_reveal_warning')}</Alert.Description>
-                    </Alert.Content>
-                  </Alert>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 break-all rounded-md border border-glass-border bg-surface px-3 py-2 font-mono text-sm text-text">
-                      {revealedKey ?? ''}
-                    </code>
-                    <Button size="sm" variant="secondary" onPress={handleCopyRevealedKey}>
-                      {revealedKeyCopied
-                        ? <Check className="h-3.5 w-3.5 text-success" />
-                        : <Copy className="h-3.5 w-3.5" />}
-                      <span className={revealedKeyCopied ? 'text-success' : undefined}>
+      {createdKey ? (
+        <Modal state={createdKeyModalState}>
+          <DialogTriggerShim />
+          <Modal.Backdrop>
+            <Modal.Container placement="center" scroll="inside" size="md">
+              <Modal.Dialog className="ag-elevation-modal">
+                <Modal.Header>
+                  <Modal.Heading>{t('api_keys.key_created')}</Modal.Heading>
+                  <Modal.CloseTrigger />
+                </Modal.Header>
+                <Modal.Body>
+                  <div className="space-y-4">
+                    <Alert status="warning">
+                      <Alert.Indicator>
+                        <AlertTriangle className="h-4 w-4" />
+                      </Alert.Indicator>
+                      <Alert.Content>
+                        <Alert.Description>{t('api_keys.key_created_warning')}</Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 break-all rounded-md border border-glass-border bg-surface px-3 py-2 font-mono text-sm text-text">
+                        {createdKey}
+                      </code>
+                      <Button size="sm" variant="secondary" onPress={() => copy(createdKey)}>
+                        <Copy className="h-3.5 w-3.5" />
                         {t('common.copy')}
-                      </span>
-                    </Button>
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </Modal.Body>
-              <Modal.Footer>
-                <Button variant="primary" onPress={closeRevealedKeyModal}>
-                  {t('common.close')}
-                </Button>
-              </Modal.Footer>
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+                </Modal.Body>
+                <Modal.Footer>
+                  <Button variant="primary" onPress={() => setCreatedKey(null)}>
+                    {t('api_keys.key_saved_close')}
+                  </Button>
+                </Modal.Footer>
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
+        </Modal>
+      ) : null}
+
+      {revealedKey ? (
+        <Modal state={revealedKeyModalState}>
+          <DialogTriggerShim />
+          <Modal.Backdrop>
+            <Modal.Container placement="center" scroll="inside" size="md">
+              <Modal.Dialog className="ag-elevation-modal">
+                <Modal.Header>
+                  <Modal.Heading>{t('api_keys.reveal')}</Modal.Heading>
+                  <Modal.CloseTrigger />
+                </Modal.Header>
+                <Modal.Body>
+                  <div className="space-y-4">
+                    <Alert status="warning">
+                      <Alert.Indicator>
+                        <AlertTriangle className="h-4 w-4" />
+                      </Alert.Indicator>
+                      <Alert.Content>
+                        <Alert.Description>{t('api_keys.key_reveal_warning')}</Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 break-all rounded-md border border-glass-border bg-surface px-3 py-2 font-mono text-sm text-text">
+                        {revealedKey}
+                      </code>
+                      <Button size="sm" variant="secondary" onPress={handleCopyRevealedKey}>
+                        {revealedKeyCopied
+                          ? <Check className="h-3.5 w-3.5 text-success" />
+                          : <Copy className="h-3.5 w-3.5" />}
+                        <span className={revealedKeyCopied ? 'text-success' : undefined}>
+                          {t('common.copy')}
+                        </span>
+                      </Button>
+                    </div>
+                  </div>
+                </Modal.Body>
+                <Modal.Footer>
+                  <Button variant="primary" onPress={closeRevealedKeyModal}>
+                    {t('common.close')}
+                  </Button>
+                </Modal.Footer>
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
+        </Modal>
+      ) : null}
 
       {editingKey && (
         <EditKeyModal
@@ -561,39 +568,41 @@ export default function APIKeysPage() {
         />
       )}
 
-      <AlertDialog
-        isOpen={!!deletingKey}
-        onOpenChange={(open) => {
-          if (!open) setDeletingKey(null);
-        }}
-      >
-        <DialogTriggerShim />
-        <AlertDialog.Backdrop>
-          <AlertDialog.Container placement="center" size="sm">
-            <AlertDialog.Dialog className="ag-elevation-modal">
-              <AlertDialog.Header>
-                <AlertDialog.Icon status="danger" />
-                <AlertDialog.Heading>{t('api_keys.delete_key')}</AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>{t('api_keys.delete_key_confirm', { name: deletingKey?.name })}</AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button variant="secondary" onPress={() => setDeletingKey(null)}>
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  aria-busy={deleteMutation.isPending}
-                  isDisabled={deleteMutation.isPending}
-                  variant="danger"
-                  onPress={() => deletingKey && deleteMutation.mutate(deletingKey.id)}
-                >
-                  {deleteMutation.isPending ? <Spinner size="sm" /> : null}
-                  {t('common.confirm')}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
+      {deletingKey ? (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setDeletingKey(null);
+          }}
+        >
+          <DialogTriggerShim />
+          <AlertDialog.Backdrop>
+            <AlertDialog.Container placement="center" size="sm">
+              <AlertDialog.Dialog className="ag-elevation-modal">
+                <AlertDialog.Header>
+                  <AlertDialog.Icon status="danger" />
+                  <AlertDialog.Heading>{t('api_keys.delete_key')}</AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>{t('api_keys.delete_key_confirm', { name: deletingKey.name })}</AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button variant="secondary" onPress={() => setDeletingKey(null)}>
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    aria-busy={deleteMutation.isPending}
+                    isDisabled={deleteMutation.isPending}
+                    variant="danger"
+                    onPress={() => deleteMutation.mutate(deletingKey.id)}
+                  >
+                    {deleteMutation.isPending ? <Spinner size="sm" /> : null}
+                    {t('common.confirm')}
+                  </Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>
+      ) : null}
     </TablePage>
   );
 }

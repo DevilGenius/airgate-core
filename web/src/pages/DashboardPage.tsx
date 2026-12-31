@@ -2,8 +2,8 @@ import { Panel } from '../shared/components/Panel';
 import { TokenTrendChart } from '../shared/charts/TokenTrendChart';
 import { TimeSeriesChart } from '../shared/charts/TimeSeriesChart';
 import { buildAPIKeyTrendModel } from '../shared/charts/apiKeyTrend';
-import { Fragment, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Fragment, memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { keepPreviousData, useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Card } from '../shared/components/Card';
 import { Alert, Skeleton, Tabs } from '@heroui/react';
@@ -344,7 +344,7 @@ function StatsSkeleton() {
   );
 }
 
-function StatsCards({ stats }: { stats: DashboardStatsResp }) {
+const StatsCards = memo(function StatsCards({ stats }: { stats: DashboardStatsResp }) {
   const { t } = useTranslation();
   const todayImageRequests = stats.today_image_requests ?? 0;
   const todayTextRequests = Math.max(0, (stats.today_requests ?? 0) - todayImageRequests);
@@ -461,7 +461,7 @@ function StatsCards({ stats }: { stats: DashboardStatsResp }) {
       />
     </div>
   );
-}
+});
 
 type DashboardDistributionTableRow = {
   actualCost: number;
@@ -514,7 +514,7 @@ const DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS = {
   standard: '17%',
 } as const;
 
-export function ModelDistributionCard({ trend }: { trend: DashboardTrendResp }) {
+export const ModelDistributionCard = memo(function ModelDistributionCard({ trend }: { trend: DashboardTrendResp }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<DashboardDistributionTab>('model');
   const tabTitleKeys = {
@@ -534,6 +534,49 @@ export function ModelDistributionCard({ trend }: { trend: DashboardTrendResp }) 
     account: 'usage.upstream_credential',
     group: 'groups.group',
   }[tab]);
+  const rowKey = useCallback((row: DashboardDistributionTableRow) => row.key, []);
+  const columns = useMemo(() => [
+    {
+      key: 'name',
+      title: firstColumnTitle,
+      width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.name,
+      render: (row: DashboardDistributionTableRow, index: number) => (
+        <>
+          <span className="shrink-0 font-mono text-[11px] font-semibold text-text">#{index + 1}</span>
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: DISTRIBUTION_DOT_COLORS[index % DISTRIBUTION_DOT_COLORS.length] }} />
+          <span className="min-w-0 truncate font-medium text-text" title={row.name}>{row.name}</span>
+        </>
+      ),
+    },
+    {
+      align: 'end' as const,
+      key: 'requests',
+      title: t('dashboard.requests'),
+      width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.requests,
+      render: (row: DashboardDistributionTableRow) => <span className="truncate font-mono text-text">{row.requests.toLocaleString()}</span>,
+    },
+    {
+      align: 'end' as const,
+      key: 'tokens',
+      title: t('dashboard.tokens'),
+      width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.tokens,
+      render: (row: DashboardDistributionTableRow) => <span className="truncate font-mono text-text">{fmtNum(row.tokens)}</span>,
+    },
+    {
+      align: 'end' as const,
+      key: 'actual',
+      title: t('dashboard.actual'),
+      width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.actual,
+      render: (row: DashboardDistributionTableRow) => <CostValue className="truncate font-mono" value={row.actualCost} tone="actual" />,
+    },
+    {
+      align: 'end' as const,
+      key: 'standard',
+      title: t('dashboard.standard'),
+      width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.standard,
+      render: (row: DashboardDistributionTableRow) => <CostValue className="truncate font-mono" value={row.standardCost} tone="standard" />,
+    },
+  ], [firstColumnTitle, t]);
   const distributionTabs = (
     <Tabs className="ag-segmented-tabs ag-segmented-tabs-compact ag-segmented-tabs-auto" selectedKey={tab} onSelectionChange={(key) => setTab(key as DashboardDistributionTab)}>
       <Tabs.List>
@@ -558,63 +601,25 @@ export function ModelDistributionCard({ trend }: { trend: DashboardTrendResp }) 
           className="ag-compact-data-table--dense ag-dashboard-distribution-table"
           emptyText={t('common.no_data')}
           minWidth={480}
-          rowKey={(row) => row.key}
+          rowKey={rowKey}
           rows={tableRows}
-          columns={[
-            {
-              key: 'name',
-              title: firstColumnTitle,
-              width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.name,
-              render: (row, index) => (
-                <>
-                  <span className="shrink-0 font-mono text-[11px] font-semibold text-text">#{index + 1}</span>
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: DISTRIBUTION_DOT_COLORS[index % DISTRIBUTION_DOT_COLORS.length] }} />
-                  <span className="min-w-0 truncate font-medium text-text" title={row.name}>{row.name}</span>
-                </>
-              ),
-            },
-            {
-              align: 'end',
-              key: 'requests',
-              title: t('dashboard.requests'),
-              width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.requests,
-              render: (row) => <span className="truncate font-mono text-text">{row.requests.toLocaleString()}</span>,
-            },
-            {
-              align: 'end',
-              key: 'tokens',
-              title: t('dashboard.tokens'),
-              width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.tokens,
-              render: (row) => <span className="truncate font-mono text-text">{fmtNum(row.tokens)}</span>,
-            },
-            {
-              align: 'end',
-              key: 'actual',
-              title: t('dashboard.actual'),
-              width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.actual,
-              render: (row) => <CostValue className="truncate font-mono" value={row.actualCost} tone="actual" />,
-            },
-            {
-              align: 'end',
-              key: 'standard',
-              title: t('dashboard.standard'),
-              width: DASHBOARD_DISTRIBUTION_COLUMN_WIDTHS.standard,
-              render: (row) => <CostValue className="truncate font-mono" value={row.standardCost} tone="standard" />,
-            },
-          ]}
+          columns={columns}
         />
       </div>
     </Panel>
   );
-}
+}, (a, b) => a.trend.model_distribution === b.trend.model_distribution
+  && a.trend.user_ranking === b.trend.user_ranking
+  && a.trend.account_distribution === b.trend.account_distribution
+  && a.trend.group_distribution === b.trend.group_distribution);
 
-function TokenTrendCard({ trend }: { trend: DashboardTrendResp }) {
+const TokenTrendCard = memo(function TokenTrendCard({ rows }: { rows: DashboardTrendResp['token_trend'] }) {
   const { t } = useTranslation();
-  const data = useMemo(() => (trend.token_trend ?? []).map(item => ({
+  const data = useMemo(() => (rows ?? []).map(item => ({
     time: item.time, input: item.input_tokens, output: item.output_tokens,
     cacheRead: item.cached_input, cacheCreation: item.cache_creation,
     actualCost: item.actual_cost, standardCost: item.standard_cost,
-  })), [trend.token_trend]);
+  })), [rows]);
   return (
     <Panel title={t('dashboard.token_trend')}>
       <div className="ag-dashboard-token-trend-chart h-[248px] w-full min-w-0">
@@ -624,11 +629,11 @@ function TokenTrendCard({ trend }: { trend: DashboardTrendResp }) {
       </div>
     </Panel>
   );
-}
+});
 
-function TopAPIKeysCard({ trend }: { trend: DashboardTrendResp }) {
+const TopAPIKeysCard = memo(function TopAPIKeysCard({ rows }: { rows: DashboardTrendResp['top_api_keys'] }) {
   const { t } = useTranslation();
-  const model = useMemo(() => buildAPIKeyTrendModel(trend.top_api_keys ?? [], t('usage.api_key_plugin_call')), [trend.top_api_keys, t]);
+  const model = useMemo(() => buildAPIKeyTrendModel(rows ?? [], t('usage.api_key_plugin_call')), [rows, t]);
   return (
     <Panel title={t('dashboard.top_api_keys')}>
       <div className="ag-dashboard-api-key-trend-chart h-[268px] w-full min-w-0">
@@ -638,68 +643,136 @@ function TopAPIKeysCard({ trend }: { trend: DashboardTrendResp }) {
       </div>
     </Panel>
   );
-}
+});
 
-function TrendCharts({ trend }: { trend: DashboardTrendResp }) {
+const TrendCharts = memo(function TrendCharts({ trend }: { trend: DashboardTrendResp }) {
   return (
     <div className="ag-dashboard-trends">
       <div className="ag-dashboard-trend-grid grid grid-cols-1 gap-4">
         <ModelDistributionCard trend={trend} />
-        <TokenTrendCard trend={trend} />
+        <TokenTrendCard rows={trend.token_trend} />
       </div>
-      <TopAPIKeysCard trend={trend} />
+      <TopAPIKeysCard rows={trend.top_api_keys} />
     </div>
   );
+});
+
+type TrendParams = Parameters<typeof dashboardApi.trend>[0];
+
+const DashboardStats = memo(function DashboardStats({ userId }: { userId?: number }) {
+  const { t } = useTranslation();
+  const { data, isLoading, error } = useQuery({
+    queryKey: queryKeys.dashboard(userId),
+    queryFn: () => dashboardApi.stats(userId ? { user_id: userId } : undefined),
+  });
+  return (
+    <>
+      {error ? (
+        <Alert status="danger">
+          {t('dashboard.load_failed', { error: error instanceof Error ? error.message : '' })}
+        </Alert>
+      ) : null}
+      {isLoading ? <StatsSkeleton /> : data ? <StatsCards stats={data} /> : null}
+    </>
+  );
+});
+
+function DashboardRefresh({ params }: { params: TrendParams }) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const [autoRefresh, setAutoRefresh] = usePersistentAutoRefresh(DASHBOARD_AUTO_REFRESH_STORAGE_KEY, 0, DASHBOARD_AUTO_REFRESH_OPTIONS);
+  const statsKey = queryKeys.dashboard(params.user_id);
+  const trendKey = queryKeys.dashboardTrend(params);
+  const statsFetching = useIsFetching({ queryKey: statsKey, exact: true });
+  const trendFetching = useIsFetching({ queryKey: trendKey, exact: true });
+  const refreshing = statsFetching + trendFetching > 0;
+  const refresh = useCallback(() => {
+    void client.refetchQueries({ queryKey: queryKeys.dashboard(params.user_id), exact: true, type: 'active' });
+    void client.refetchQueries({ queryKey: queryKeys.dashboardTrend(params), exact: true, type: 'active' });
+  }, [client, params]);
+  return (
+    <RefreshControl
+      value={autoRefresh}
+      options={DASHBOARD_AUTO_REFRESH_OPTIONS}
+      ariaLabel={t('dashboard.auto_refresh')}
+      refreshAriaLabel={t('common.refresh', 'Refresh')}
+      onChange={setAutoRefresh}
+      onAutoRefresh={refresh}
+      onRefresh={refresh}
+      isRefreshing={refreshing}
+      isAutoRefreshing={refreshing}
+      isAutoRefreshDisabled={params.range !== 'today'}
+    />
+  );
 }
+
+const DashboardFilters = memo(function DashboardFilters({ userId, isToday, granularity, onUser, onGranularity }: {
+  userId?: number;
+  isToday: boolean;
+  granularity: Granularity;
+  onUser: (id?: number) => void;
+  onGranularity: (value: Granularity) => void;
+}) {
+  const { t } = useTranslation();
+  const [label, setLabel] = useState('');
+  const options = useMemo(() => [
+    { key: 'day', label: t('dashboard.granularity_day') },
+    { key: 'hour', label: t('dashboard.granularity_hour') },
+  ], [t]);
+  const selectUser = useCallback((value: string, name: string) => {
+    onUser(value ? Number(value) : undefined);
+    setLabel(value ? name : '');
+  }, [onUser]);
+  return (
+    <div className="ag-dashboard-toolbar-col-4">
+      <div className="ag-dashboard-toolbar-control">
+        <UserSearchFilterComboBox
+          ariaLabel={t('dashboard.all_users')}
+          emptyPrompt={t('dashboard.all_users')}
+          loadingLabel={t('common.loading')}
+          noDataLabel={t('common.no_data')}
+          placeholder={t('dashboard.all_users')}
+          selectedKey={userId ? String(userId) : null}
+          selectedLabel={label}
+          onSelectionChange={selectUser}
+        />
+      </div>
+      <div className="ag-dashboard-toolbar-control">
+        <SimpleSelect
+          ariaLabel={t('dashboard.granularity')}
+          fullWidth
+          isDisabled={isToday}
+          items={options}
+          selectedKey={granularity}
+          selectedLabel={(
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <CalendarDays className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+              <span className="min-w-0 truncate">{options.find(item => item.key === granularity)?.label}</span>
+            </span>
+          )}
+          onSelectionChange={key => onGranularity(key as Granularity)}
+        />
+      </div>
+    </div>
+  );
+});
 
 export default function DashboardPage() {
   const { t } = useTranslation();
   const [range, setRange] = useState<RangePreset>('today');
   const [granularity, setGranularity] = useState<Granularity>('day');
   const [selectedUserId, setSelectedUserId] = useState<number | undefined>();
-  const [selectedUserLabel, setSelectedUserLabel] = useState('');
-  const [autoRefresh, setAutoRefresh] = usePersistentAutoRefresh(DASHBOARD_AUTO_REFRESH_STORAGE_KEY, 0, DASHBOARD_AUTO_REFRESH_OPTIONS);
-  const granularityOptions = [
-    { id: 'day', label: t('dashboard.granularity_day') },
-    { id: 'hour', label: t('dashboard.granularity_hour') },
-  ];
   const isTodayRange = range === 'today';
   const selectedGranularity = isTodayRange ? 'hour' : granularity;
-  const selectedGranularityLabel = granularityOptions.find((item) => item.id === selectedGranularity)?.label ?? '';
-  const userFilter = selectedUserId ? { user_id: selectedUserId } : undefined;
-
-  const statsQuery = useQuery({
-    queryKey: queryKeys.dashboard(selectedUserId),
-    queryFn: () => dashboardApi.stats(userFilter),
-  });
-
   const trendParams = useMemo(() => ({
     range,
-    granularity: isTodayRange ? 'hour' as const : granularity,
+    granularity: selectedGranularity,
     ...(selectedUserId ? { user_id: selectedUserId } : {}),
-  }), [range, isTodayRange, granularity, selectedUserId]);
-
-  const trendQuery = useQuery({
-    queryKey: queryKeys.dashboardTrend(trendParams),
-    queryFn: () => dashboardApi.trend(trendParams),
-    placeholderData: keepPreviousData,
-  });
-
-  const refresh = () => {
-    statsQuery.refetch();
-    trendQuery.refetch();
-  };
-  const isDashboardRefreshing = statsQuery.isFetching || trendQuery.isFetching;
+  }), [range, selectedGranularity, selectedUserId]);
 
   return (
     <div className="ag-dashboard-page">
-      {statsQuery.error ? (
-        <Alert status="danger">
-          {t('dashboard.load_failed', { error: statsQuery.error instanceof Error ? statsQuery.error.message : '' })}
-        </Alert>
-      ) : null}
-
-      {statsQuery.isLoading ? <StatsSkeleton /> : statsQuery.data ? <StatsCards stats={statsQuery.data} /> : null}
+      <DashboardStats userId={selectedUserId} />
 
       <div className="ag-dashboard-toolbar py-1">
         <div className="ag-dashboard-toolbar-col-1">
@@ -722,82 +795,48 @@ export default function DashboardPage() {
 
         <div className="ag-dashboard-toolbar-col-3">
           <div className="ag-dashboard-toolbar-refresh">
-            <RefreshControl
-              value={autoRefresh}
-              options={DASHBOARD_AUTO_REFRESH_OPTIONS}
-              ariaLabel={t('dashboard.auto_refresh')}
-              refreshAriaLabel={t('common.refresh', 'Refresh')}
-              onChange={setAutoRefresh}
-              onAutoRefresh={refresh}
-              onRefresh={refresh}
-              isRefreshing={isDashboardRefreshing}
-              isAutoRefreshing={isDashboardRefreshing}
-              isAutoRefreshDisabled={!isTodayRange}
-            />
+            <DashboardRefresh params={trendParams} />
           </div>
         </div>
 
-        <div className="ag-dashboard-toolbar-col-4">
-          <div className="ag-dashboard-toolbar-control">
-            <UserSearchFilterComboBox
-              ariaLabel={t('dashboard.all_users')}
-              emptyPrompt={t('dashboard.all_users')}
-              loadingLabel={t('common.loading')}
-              noDataLabel={t('common.no_data')}
-              placeholder={t('dashboard.all_users')}
-              selectedKey={selectedUserId ? String(selectedUserId) : null}
-              selectedLabel={selectedUserLabel}
-              onSelectionChange={(value, label) => {
-                if (!value) {
-                  setSelectedUserId(undefined);
-                  setSelectedUserLabel('');
-                  return;
-                }
-                setSelectedUserId(Number(value));
-                setSelectedUserLabel(label);
-              }}
-            />
-          </div>
-
-          <div className="ag-dashboard-toolbar-control">
-            <SimpleSelect
-              ariaLabel={t('dashboard.granularity')}
-              fullWidth
-              isDisabled={isTodayRange}
-              items={granularityOptions.map((item) => ({ key: item.id, label: item.label }))}
-              selectedKey={selectedGranularity}
-              selectedLabel={(
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <CalendarDays className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
-                  <span className="min-w-0 truncate">{selectedGranularityLabel}</span>
-                </span>
-              )}
-              onSelectionChange={(key) => setGranularity(key as Granularity)}
-            />
-          </div>
-        </div>
+        <DashboardFilters
+          userId={selectedUserId}
+          isToday={isTodayRange}
+          granularity={selectedGranularity}
+          onUser={setSelectedUserId}
+          onGranularity={setGranularity}
+        />
       </div>
 
-      {trendQuery.isLoading && !trendQuery.data ? (
-        <div className="ag-dashboard-trends">
-          <div className="ag-dashboard-trend-grid grid grid-cols-1 gap-4">
-            {Array.from({ length: 2 }).map((_, index) => (
-              <Card className="ag-dashboard-panel" key={index}>
-                <Card.Content>
-                  <Skeleton className="ag-dashboard-token-trend-skeleton h-[280px] w-full" />
-                </Card.Content>
-              </Card>
-            ))}
-          </div>
-          <Card className="ag-dashboard-panel">
+      <DashboardTrends params={trendParams} />
+    </div>
+  );
+}
+
+function DashboardTrends({ params }: { params: TrendParams }) {
+  const { data, isLoading } = useQuery({
+    queryKey: queryKeys.dashboardTrend(params),
+    queryFn: () => dashboardApi.trend(params),
+    placeholderData: keepPreviousData,
+  });
+  if (data) return <TrendCharts trend={data} />;
+  if (!isLoading) return null;
+  return (
+    <div className="ag-dashboard-trends">
+      <div className="ag-dashboard-trend-grid grid grid-cols-1 gap-4">
+        {Array.from({ length: 2 }).map((_, index) => (
+          <Card className="ag-dashboard-panel" key={index}>
             <Card.Content>
-              <Skeleton className="ag-dashboard-api-key-trend-skeleton h-[300px] w-full" />
+              <Skeleton className="ag-dashboard-token-trend-skeleton h-[280px] w-full" />
             </Card.Content>
           </Card>
-        </div>
-      ) : trendQuery.data ? (
-        <TrendCharts trend={trendQuery.data} />
-      ) : null}
+        ))}
+      </div>
+      <Card className="ag-dashboard-panel">
+        <Card.Content>
+          <Skeleton className="ag-dashboard-api-key-trend-skeleton h-[300px] w-full" />
+        </Card.Content>
+      </Card>
     </div>
   );
 }

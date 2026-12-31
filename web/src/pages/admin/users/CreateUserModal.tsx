@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Label, Modal, Spinner, TextField as HeroTextField, useOverlayState } from '@heroui/react';
 import { DialogTriggerShim } from '../../../shared/components/DialogTriggerShim';
@@ -11,42 +11,18 @@ interface CreateUserModalProps {
   onClose: () => void;
   onSubmit: (data: CreateUserReq) => void;
   loading: boolean;
-  defaultMaxConcurrency: number;
+  defaultMaxConcurrency?: number;
+  onRetryDefaults?: () => void;
 }
 
-function createDefaultForm(defaultMaxConcurrency: number): CreateUserReq {
-  return {
-    email: '',
-    max_concurrency: defaultMaxConcurrency,
-    password: '',
-    role: 'user',
-    username: '',
-  };
-}
-
-export function CreateUserModal({ open, onClose, onSubmit, loading, defaultMaxConcurrency }: CreateUserModalProps) {
+export function CreateUserModal({ open, onClose, onSubmit, loading, defaultMaxConcurrency, onRetryDefaults }: CreateUserModalProps) {
   const { t } = useTranslation();
   const copy = useClipboard();
-  const [form, setForm] = useState<CreateUserReq>(() => createDefaultForm(defaultMaxConcurrency));
+  const [form, setForm] = useState({ email: '', password: '', username: '' });
   const [showPassword, setShowPassword] = useState(false);
-  const [maxConcurrencyTouched, setMaxConcurrencyTouched] = useState(false);
-
-  useEffect(() => {
-    if (!open) {
-      setForm(createDefaultForm(defaultMaxConcurrency));
-      setMaxConcurrencyTouched(false);
-      return;
-    }
-    if (!maxConcurrencyTouched) {
-      setForm((prev) => ({ ...prev, max_concurrency: defaultMaxConcurrency }));
-    }
-  }, [defaultMaxConcurrency, maxConcurrencyTouched, open]);
-
-  const handleClose = () => {
-    setForm(createDefaultForm(defaultMaxConcurrency));
-    setMaxConcurrencyTouched(false);
-    onClose();
-  };
+  const [override, setOverride] = useState<string>();
+  const concurrency = override ?? defaultMaxConcurrency?.toString() ?? '';
+  const validConcurrency = concurrency !== '' && Number.isSafeInteger(Number(concurrency)) && Number(concurrency) >= 0;
 
   const generatePassword = () => {
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%&*';
@@ -58,13 +34,13 @@ export function CreateUserModal({ open, onClose, onSubmit, loading, defaultMaxCo
   };
 
   const handleSubmit = () => {
-    if (!form.email || !form.password) return;
-    onSubmit(form);
+    if (loading || !validConcurrency || !form.email || !form.password) return;
+    onSubmit({ ...form, role: 'user', max_concurrency: Number(concurrency) });
   };
   const modalState = useOverlayState({
     isOpen: open,
     onOpenChange: (nextOpen) => {
-      if (!nextOpen) handleClose();
+      if (!nextOpen) onClose();
     },
   });
 
@@ -136,20 +112,23 @@ export function CreateUserModal({ open, onClose, onSubmit, loading, defaultMaxCo
                   <Input
                     type="number"
                     min="0"
-                    value={String(form.max_concurrency ?? 0)}
-                    onChange={(e) => {
-                      setMaxConcurrencyTouched(true);
-                      setForm({ ...form, max_concurrency: Number(e.target.value) });
-                    }}
+                    value={concurrency}
+                    placeholder={defaultMaxConcurrency == null && !onRetryDefaults ? t('common.loading') : undefined}
+                    onChange={(e) => setOverride(e.target.value)}
                   />
                 </HeroTextField>
+                {defaultMaxConcurrency == null && onRetryDefaults ? (
+                  <Button size="sm" variant="secondary" onPress={onRetryDefaults}>
+                    {t('users.retry_concurrency')}
+                  </Button>
+                ) : null}
               </div>
             </Modal.Body>
             <Modal.Footer>
-              <Button variant="secondary" onPress={handleClose}>
+              <Button variant="secondary" onPress={onClose}>
                 {t('common.cancel')}
               </Button>
-              <Button variant="primary" isDisabled={loading} onPress={handleSubmit}>
+              <Button variant="primary" isDisabled={loading || !validConcurrency} onPress={handleSubmit}>
                 {loading ? <Spinner size="sm" /> : null}
                 {t('common.create')}
               </Button>

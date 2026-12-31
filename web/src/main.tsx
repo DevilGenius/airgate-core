@@ -113,9 +113,11 @@ function PluginAPIBridge() {
     setPending(null);
   };
 
+  if (!pending) return null;
+
   return (
     <AlertDialog
-      isOpen={pending !== null}
+      isOpen
       onOpenChange={(open) => {
         if (!open) handleClose(false);
       }}
@@ -125,15 +127,15 @@ function PluginAPIBridge() {
         <AlertDialog.Container placement="center" size="sm">
           <AlertDialog.Dialog className="ag-elevation-modal">
             <AlertDialog.Header>
-              <AlertDialog.Icon status={pending?.danger ? 'danger' : 'accent'} />
-              <AlertDialog.Heading>{pending?.title ?? '请确认'}</AlertDialog.Heading>
+              <AlertDialog.Icon status={pending.danger ? 'danger' : 'accent'} />
+              <AlertDialog.Heading>{pending.title ?? '请确认'}</AlertDialog.Heading>
             </AlertDialog.Header>
-            <AlertDialog.Body>{pending?.message ?? ''}</AlertDialog.Body>
+            <AlertDialog.Body>{pending.message}</AlertDialog.Body>
             <AlertDialog.Footer>
               <Button variant="secondary" onPress={() => handleClose(false)}>
                 取消
               </Button>
-              <Button variant={pending?.danger ? 'danger' : 'primary'} onPress={() => handleClose(true)}>
+              <Button variant={pending.danger ? 'danger' : 'primary'} onPress={() => handleClose(true)}>
                 确认
               </Button>
             </AlertDialog.Footer>

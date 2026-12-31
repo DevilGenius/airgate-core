@@ -286,6 +286,7 @@
   },
 
   "users": {
+    "retry_concurrency": "默认并发数加载失败，点击重试",
     "title": "用户管理",
     "description": "管理系统用户、角色与余额",
     "create": "创建用户",

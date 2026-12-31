@@ -26,6 +26,14 @@ interface UseMenuHoverPillOptions {
   collapsed: boolean;
 }
 
+interface AppliedPillStyles {
+  height: string;
+  opacity: string;
+  transform: string;
+  visible: boolean;
+  width: string;
+}
+
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false;
@@ -82,6 +90,17 @@ export function useMenuHoverPill({ activePath, collapsed }: UseMenuHoverPillOpti
   }
 
   const activeItemRef = useRef<HTMLElement | null>(null);
+  // Cached target rect measured once per hover/resize change so rAF animation
+  // frames never read getBoundingClientRect() after writing styles.
+  const cachedTargetRef = useRef<MenuPillTarget>({ active: false });
+  const reducedMotionRef = useRef(false);
+  const appliedRef = useRef<AppliedPillStyles>({
+    height: '',
+    opacity: '0',
+    transform: '',
+    visible: false,
+    width: '',
+  });
   const pointerInsideRef = useRef(false);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const rafIdRef = useRef<number | null>(null);
@@ -105,28 +124,56 @@ export function useMenuHoverPill({ activePath, collapsed }: UseMenuHoverPillOpti
     const pill = pillRef.current;
     if (!pill) return;
 
+    const applied = appliedRef.current;
     if (!frame.visible) {
-      pill.style.opacity = '0';
-      pill.style.visibility = 'hidden';
-      pill.dataset.visible = 'false';
+      if (applied.opacity !== '0') {
+        pill.style.opacity = '0';
+        applied.opacity = '0';
+      }
+      if (applied.visible) {
+        pill.style.visibility = 'hidden';
+        pill.dataset.visible = 'false';
+        applied.visible = false;
+      }
       return;
     }
 
-    pill.style.visibility = 'visible';
-    pill.style.transform = `translate3d(${frame.rect.x}px, ${frame.rect.y}px, 0)`;
-    pill.style.width = `${frame.rect.width}px`;
-    pill.style.height = `${frame.rect.height}px`;
-    pill.style.opacity = `${frame.opacity}`;
-    pill.dataset.visible = 'true';
+    if (!applied.visible) {
+      pill.style.visibility = 'visible';
+      pill.dataset.visible = 'true';
+      applied.visible = true;
+    }
+
+    const nextTransform = `translate3d(${frame.rect.x}px, ${frame.rect.y}px, 0)`;
+    if (applied.transform !== nextTransform) {
+      pill.style.transform = nextTransform;
+      applied.transform = nextTransform;
+    }
+
+    const nextWidth = `${frame.rect.width}px`;
+    if (applied.width !== nextWidth) {
+      pill.style.width = nextWidth;
+      applied.width = nextWidth;
+    }
+
+    const nextHeight = `${frame.rect.height}px`;
+    if (applied.height !== nextHeight) {
+      pill.style.height = nextHeight;
+      applied.height = nextHeight;
+    }
+
+    const nextOpacity = `${frame.opacity}`;
+    if (applied.opacity !== nextOpacity) {
+      pill.style.opacity = nextOpacity;
+      applied.opacity = nextOpacity;
+    }
   }, []);
 
   const tick = useCallback((nowMs: number) => {
-    const nav = navRef.current;
     const engine = engineRef.current;
-    if (!nav || !engine) return;
+    if (!engine) return;
 
-    const target = targetFromItem(nav, activeItemRef.current);
-    const frame = engine.step(nowMs, target, prefersReducedMotion());
+    const frame = engine.step(nowMs, cachedTargetRef.current, reducedMotionRef.current);
     applyFrame(frame);
 
     if (frame.animating && typeof requestAnimationFrame === 'function') {
@@ -137,7 +184,11 @@ export function useMenuHoverPill({ activePath, collapsed }: UseMenuHoverPillOpti
     }
   }, [applyFrame]);
 
-  const scheduleUpdate = useCallback(() => {
+  const measureAndUpdate = useCallback(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    cachedTargetRef.current = targetFromItem(nav, activeItemRef.current);
+    reducedMotionRef.current = prefersReducedMotion();
     stopLoop();
     tick(typeof performance !== 'undefined' ? performance.now() : Date.now());
   }, [stopLoop, tick]);
@@ -148,8 +199,8 @@ export function useMenuHoverPill({ activePath, collapsed }: UseMenuHoverPillOpti
       return;
     }
     activeItemRef.current = item;
-    scheduleUpdate();
-  }, [clearGapTimer, scheduleUpdate]);
+    measureAndUpdate();
+  }, [clearGapTimer, measureAndUpdate]);
 
   const scheduleGapClear = useCallback(() => {
     if (activeItemRef.current === null || gapTimerRef.current !== null) return;
@@ -157,10 +208,10 @@ export function useMenuHoverPill({ activePath, collapsed }: UseMenuHoverPillOpti
       gapTimerRef.current = null;
       if (activeItemRef.current !== null) {
         activeItemRef.current = null;
-        scheduleUpdate();
+        measureAndUpdate();
       }
     }, INTER_ITEM_GAP_GRACE_MS);
-  }, [scheduleUpdate]);
+  }, [measureAndUpdate]);
 
   const isInsideMenuList = useCallback((target: EventTarget | null, clientY: number): boolean => {
     const list = listRef.current;
@@ -242,21 +293,42 @@ export function useMenuHoverPill({ activePath, collapsed }: UseMenuHoverPillOpti
     }
   }, [clearGapTimer, isInsideMenuList, scheduleGapClear, setHoveredItem]);
 
+  // Keep cached target geometry accurate if the nav container resizes while hovered.
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      if (activeItemRef.current !== null) {
+        measureAndUpdate();
+      }
+    });
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [measureAndUpdate]);
+
   // Smoothly re-evaluate active item strength when navigation switches routes under the cursor.
   useEffect(() => {
     if (activeItemRef.current !== null) {
-      scheduleUpdate();
+      measureAndUpdate();
     }
-  }, [activePath, scheduleUpdate]);
+  }, [activePath, measureAndUpdate]);
 
   // Clear stale geometry cleanly when the sidebar collapses or expands.
   useEffect(() => {
     clearGapTimer();
     stopLoop();
     activeItemRef.current = null;
+    cachedTargetRef.current = { active: false };
     pointerInsideRef.current = false;
     lastPointerRef.current = null;
     engineRef.current?.reset();
+    appliedRef.current = {
+      height: '',
+      opacity: '0',
+      transform: '',
+      visible: false,
+      width: '',
+    };
     const pill = pillRef.current;
     if (pill) {
       pill.style.opacity = '0';

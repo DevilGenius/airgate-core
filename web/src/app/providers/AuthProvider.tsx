@@ -30,6 +30,24 @@ const AuthContext = createContext<AuthContextType>({
 
 const USER_BALANCE_EVENT = 'airgate:user-balance-updated';
 
+let inFlightMeToken: string | null = null;
+let inFlightMePromise: Promise<UserResp> | null = null;
+
+function fetchCurrentUserDeduped(token: string): Promise<UserResp> {
+  if (inFlightMePromise && inFlightMeToken === token) {
+    return inFlightMePromise;
+  }
+  const promise = usersApi.me().finally(() => {
+    if (inFlightMePromise === promise) {
+      inFlightMePromise = null;
+      inFlightMeToken = null;
+    }
+  });
+  inFlightMeToken = token;
+  inFlightMePromise = promise;
+  return promise;
+}
+
 function normalizeSessionUser(user: UserResp, token = getToken()): UserResp {
   const role = getTokenRole(token);
   const apiKeyID = getTokenAPIKeyID(token);
@@ -52,7 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const revision = authRevisionRef.current;
     const token = getToken();
     if (token) {
-      usersApi.me()
+      fetchCurrentUserDeduped(token)
         .then((userData) => {
           const currentToken = getToken();
           if (!cancelled && authRevisionRef.current === revision && currentToken) {
@@ -105,7 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(normalizeSessionUser(userData, token));
     // 登录响应可能不包含全部用户字段（例如 API Key 登录时缺少 quota / expires_at），
     // 异步用 /me 拉一次完整数据补齐，避免首屏额度等信息显示不准。
-    usersApi.me()
+    fetchCurrentUserDeduped(token)
       .then((freshUser) => {
         const currentToken = getToken();
         if (authRevisionRef.current === revision && currentToken) {

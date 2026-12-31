@@ -4,7 +4,9 @@ import { PageFooterProvider } from '../../shared/components/PageFooter';
 import { normalizePath, scheduleAfterPaint } from './navigationUtils';
 import styles from './AppShell.module.css';
 
-const ROUTE_CONTENT_ACTIVATION_DELAY_MS = 300;
+// Mount the incoming route on the next frame after paint via startTransition so
+// old-page teardown and new-page mount never stack into a single blocking frame.
+const ROUTE_CONTENT_ACTIVATION_DELAY_MS = 0;
 
 function RouteRenderPlaceholder() {
   return <div className="min-h-[320px]" aria-hidden="true" />;
