@@ -187,12 +187,6 @@
   background: color-mix(in srgb, var(--mc-blue) 8%, transparent);
 }
 .mc-query-choice[aria-pressed='true']::before { content: '✓'; }
-.mc-query-choice--example {
-  color: var(--mc-blue);
-  background: color-mix(in srgb, var(--mc-blue) 6%, transparent);
-  border-color: transparent;
-}
-.mc-query-choice--example:hover { border-color: currentColor; }
 
 /* Inline summary placed beside the query bar (outside its card-matched width) */
 .mc-inline-summary {

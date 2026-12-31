@@ -1057,7 +1057,7 @@
     "chain_diagnostic": "执行链 / 故障诊断",
     "result_status": "结果 / 状态",
     "query_aria": "监控筛选",
-    "query_placeholder": "多个条件用空格分隔，例如 Max 重试 503",
+    "query_placeholder": "多个条件用空格分隔",
     "query_placeholder_more": "继续添加条件…",
     "query_add_condition": "添加筛选条件",
     "query_help": "空格表示同时满足 · 回车生成标签 · 退格删除",

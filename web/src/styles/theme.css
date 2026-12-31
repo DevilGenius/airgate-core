@@ -152,11 +152,13 @@ html[data-theme="dark"] {
 [data-theme="light"],
 [data-theme="default"] {
   color-scheme: light;
+  --ag-sidebar-nav-pill-bg: rgba(24, 27, 34, 0.09);
 }
 
 .dark,
 [data-theme="dark"] {
   color-scheme: dark;
+  --ag-sidebar-nav-pill-bg: rgba(255, 255, 255, 0.12);
   --backdrop: rgba(0, 0, 0, 0.6);
   --surface-shadow: 0 0 0 0 transparent inset;
   --overlay-shadow: 0 0 0 0 transparent inset;

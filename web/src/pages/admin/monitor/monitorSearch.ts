@@ -6,7 +6,7 @@ export interface MonitorSearchTerm {
 }
 
 export interface MonitorSuggestGroup {
-  kind: 'condition' | 'field' | 'example';
+  kind: 'condition' | 'field';
   name: string;
   items: readonly string[];
 }
@@ -18,7 +18,6 @@ export const MONITOR_SUGGEST_GROUPS: readonly MonitorSuggestGroup[] = [
   { kind: 'condition', name: '执行', items: ['重试', '未重试', '未调用上游'] },
   { kind: 'condition', name: '时间', items: ['5分钟', '15分钟', '1小时'] },
   { kind: 'field', name: '字段', items: ['密钥', '分组', '模型', '凭证', '错误码', 'HTTP', '任务', '接口', 'ID'] },
-  { kind: 'example', name: '示例', items: ['Max 重试 503', '后台巡检 未恢复', '分组:Dev 事件:待对账'] },
 ] as const;
 
 const EXCLUSIVE_FIELDS = new Set(['来源', '时间', '状态', '执行', 'HTTP']);

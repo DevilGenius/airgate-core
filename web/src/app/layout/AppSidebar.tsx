@@ -16,6 +16,7 @@ import type { MenuItem, MenuSection } from './menuModel';
 import { isMenuItemActive } from './navigationUtils';
 import type { ShellIdentity } from './useShellIdentity';
 import { useMenuNavigation } from './useMenuNavigation';
+import { useMenuHoverPill } from './useMenuHoverPill';
 import { STORAGE_KEYS } from '../../shared/storageKeys';
 import styles from './AppShell.module.css';
 
@@ -89,6 +90,7 @@ const SidebarNavLink = memo(function SidebarNavLink({
     <a
       href={item.path}
       data-active={active ? 'true' : undefined}
+      data-sidebar-nav-item={item.path}
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? label : undefined}
       className={`ag-sidebar-nav-item group relative flex items-center transition-colors duration-150 ${collapsed ? 'mx-auto h-10 w-10 justify-center p-0' : 'px-2 py-1.5'}`}
@@ -196,43 +198,60 @@ const SidebarNav = memo(function SidebarNav({
   sections: MenuSection[];
 }) {
   const { t } = useTranslation();
+  const { listRef, navHandlers, navRef, pillRef } = useMenuHoverPill({
+    activePath,
+    collapsed,
+  });
 
   return (
-    <nav className={`ag-sidebar-nav flex-1 overflow-y-auto pb-4 space-y-5 ${collapsed ? 'px-0' : 'px-3'}`}>
-      {sections.map((section, sectionIndex) => (
-        <div key={section.titleKey ?? `section-${sectionIndex}`}>
-          {section.titleKey && !collapsed && (
-            <p className="px-2.5 pb-2 text-[10px] font-medium uppercase text-text-tertiary">
-              {t(section.titleKey)}
-            </p>
-          )}
-          {collapsed && sectionIndex > 0 && (
-            <div className="mx-3 mb-2.5 h-px bg-border" />
-          )}
-          <div className="space-y-1">
-            {section.items.map((item) => {
-              const label = t(item.labelKey, { defaultValue: item.labelKey });
-              const link = (
-                <SidebarNavLink
-                  key={item.path}
-                  activePath={activePath}
-                  collapsed={collapsed}
-                  item={item}
-                  label={label}
-                  onNavigate={onNavigate}
-                />
-              );
+    <nav
+      ref={navRef}
+      className={`ag-sidebar-nav relative flex-1 overflow-y-auto overflow-x-hidden pb-4 ${collapsed ? 'px-0' : 'px-3'}`}
+      {...navHandlers}
+    >
+      <div
+        ref={pillRef}
+        aria-hidden="true"
+        className="ag-sidebar-nav-pill"
+        data-sidebar-nav-pill=""
+        data-visible="false"
+      />
+      <div ref={listRef} className="relative z-[1] space-y-5">
+        {sections.map((section, sectionIndex) => (
+          <div key={section.titleKey ?? `section-${sectionIndex}`}>
+            {section.titleKey && !collapsed && (
+              <p className="px-2.5 pb-2 text-[10px] font-medium uppercase text-text-tertiary">
+                {t(section.titleKey)}
+              </p>
+            )}
+            {collapsed && sectionIndex > 0 && (
+              <div className="mx-3 mb-2.5 h-px bg-border" />
+            )}
+            <div className="space-y-1">
+              {section.items.map((item) => {
+                const label = t(item.labelKey, { defaultValue: item.labelKey });
+                const link = (
+                  <SidebarNavLink
+                    key={item.path}
+                    activePath={activePath}
+                    collapsed={collapsed}
+                    item={item}
+                    label={label}
+                    onNavigate={onNavigate}
+                  />
+                );
 
-              return collapsed ? (
-                <Tooltip key={item.path}>
-                  <Tooltip.Trigger className="block w-full">{link}</Tooltip.Trigger>
-                  <Tooltip.Content>{label}</Tooltip.Content>
-                </Tooltip>
-              ) : link;
-            })}
+                return collapsed ? (
+                  <Tooltip key={item.path}>
+                    <Tooltip.Trigger className="block w-full">{link}</Tooltip.Trigger>
+                    <Tooltip.Content>{label}</Tooltip.Content>
+                  </Tooltip>
+                ) : link;
+              })}
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
     </nav>
   );
 });

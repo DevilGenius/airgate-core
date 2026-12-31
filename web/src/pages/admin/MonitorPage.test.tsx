@@ -105,6 +105,7 @@ it('shows both requests and incidents in one unified table and supports the V6 s
   // Focus opens the V6 suggestion popover; clicking conditions creates chips and filters server-side.
   fireEvent.focus(input);
   expect(screen.getByText('添加筛选条件')).toBeInTheDocument();
+  expect(screen.queryByText('示例')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '后台巡检' }));
   fireEvent.click(screen.getByRole('button', { name: '未恢复' }));
   await waitFor(() => expect(monitorApi.list).toHaveBeenCalledWith(

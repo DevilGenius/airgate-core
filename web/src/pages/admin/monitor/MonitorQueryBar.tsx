@@ -103,13 +103,6 @@ export const MonitorQueryBar = memo(function MonitorQueryBar({
     inputRef.current?.focus({ preventScroll: true });
   };
 
-  const handleSelectExample = (example: string) => {
-    onTermsChange(parseQueryTerms(example));
-    emitSearchChange('');
-    setMenuOpen(false);
-    inputRef.current?.focus({ preventScroll: true });
-  };
-
   return (
     <div
       ref={rootRef}
@@ -244,18 +237,6 @@ export const MonitorQueryBar = memo(function MonitorQueryBar({
                           onClick={() => handleSelectField(item)}
                         >
                           {item}:
-                        </button>
-                      );
-                    }
-                    if (group.kind === 'example') {
-                      return (
-                        <button
-                          key={item}
-                          type="button"
-                          className="mc-query-choice mc-query-choice--example"
-                          onClick={() => handleSelectExample(item)}
-                        >
-                          {item}
                         </button>
                       );
                     }
