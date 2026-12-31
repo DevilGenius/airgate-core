@@ -167,8 +167,10 @@ func TestUsageModelVisibility(t *testing.T) {
 	record.UsageMetadata["routing.requested_model"] = "gpt-6.2-sol"
 	record.UsageMetadata["routing.execution_model"] = "private-upstream"
 	record.UsageMetadata["routing.billing_state"] = "provisional"
+	record.UsageMetadata["routing.host_plugin"] = "gateway-openai"
+	record.UsageMetadata["routing.plugin_name"] = "创作中心"
 	visible := userVisibleUsage(record)
-	if visible.Model != "gpt-6.2-sol" || len(visible.UsageMetadata) != 2 || visible.UsageMetadata["request_id"] != "req-1" || visible.UsageMetadata["routing.billing_state"] != "provisional" {
+	if visible.Model != "gpt-6.2-sol" || len(visible.UsageMetadata) != 3 || visible.UsageMetadata["routing.plugin_name"] != "创作中心" || visible.UsageMetadata["request_id"] != "req-1" || visible.UsageMetadata["routing.billing_state"] != "provisional" {
 		t.Fatalf("unexpected user model: %s, metadata: %v", visible.Model, visible.UsageMetadata)
 	}
 	admin := toUsageLogResp(record)

@@ -65,7 +65,7 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 		return 403, "inactive user"
 	}
 	info := &auth.APIKeyInfo{UserID: user.ID, UserEmail: user.Email, UserBalance: user.Balance, UserMaxConcurrency: user.MaxConcurrency, SellRate: 1}
-	principal := req.Plugin
+	principal, originName := req.Plugin, req.OriginName
 	if req.APIKeyID > 0 {
 		if req.TaskID <= 0 || req.GroupID <= 0 || s.db == nil {
 			return 403, "task key requires a bound group"
@@ -76,7 +76,7 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 		}
 		info.KeyID, info.KeyName, info.SellRate = key.ID, key.Name, key.SellRate
 		info.KeyMaxConcurrency, info.KeyMaxRPM, info.KeyMaxNonResponsesRPM = key.MaxConcurrency, key.MaxRpm, key.MaxNonResponsesRpm
-		principal = ""
+		principal, originName = "", ""
 	}
 	o.event.Stage = "routing"
 	groupID, snapshot, err := s.routingRuntime.CaptureRequest(req.GroupID, req.Path, req.Model, func(id int64) (int, bool) {
@@ -106,5 +106,5 @@ func (s *Server) generateForHost(ctx context.Context, req plugin.HostGeneration,
 		info.GroupOperationPolicies = group.OperationPolicies
 	}
 	writer := &hostWriter{header: make(http.Header), emit: emit}
-	return s.executeNative(ctx, o, nativeCall{info: info, snapshot: snapshot, iface: iface, path: req.Path, writer: writer, plugin: principal, expectedModel: req.Model, expectedStream: &req.Stream}, req.Body)
+	return s.executeNative(ctx, o, nativeCall{info: info, snapshot: snapshot, iface: iface, path: req.Path, writer: writer, plugin: principal, originName: originName, expectedModel: req.Model, expectedStream: &req.Stream}, req.Body)
 }

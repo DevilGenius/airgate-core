@@ -103,6 +103,42 @@ ORDER BY m.model_key`, prefix)
 	return keys, rows.Err()
 }
 
+// PublishedProbePrices captures one consistent price snapshot before execution.
+// Prefer configurations bound to this credential. Unbound credentials use the
+// same global physical inventory as PublishedModelKeys, never drafts/history.
+func (r *Repository) PublishedProbePrices(ctx context.Context, accountID int, model string) ([]rb.ProbeCard, error) {
+	rows, err := r.db.QueryContext(ctx, `WITH scoped AS (
+ SELECT DISTINCT g.bundle_id FROM public.account_groups a
+ JOIN public.routing_group_bindings g ON g.group_id=a.group_id
+ WHERE a.account_id=$1 AND g.bundle_id IS NOT NULL
+)
+SELECT jsonb_build_object('version_id',v.id,'model',m.model_key,'tool_policies',v.tool_policies,'tool_costs',m.tool_costs,
+ 'pricing',jsonb_build_object('currency',m.currency,'meter_scheme',m.meter_scheme,'meter_scheme_version',m.meter_scheme_version,'rates',m.rates,'tiering',m.tiering))
+FROM public.routing_bundles b
+JOIN public.routing_bundles v ON v.id=b.active_version_id
+JOIN public.routing_models m ON m.bundle_id=v.id
+WHERE b.deleted_at IS NULL AND b.state='published' AND m.enabled AND m.model_key=$2
+ AND (NOT EXISTS (SELECT FROM scoped) OR b.id IN (SELECT bundle_id FROM scoped))
+ORDER BY v.id`, accountID, model)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var cards []rb.ProbeCard
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var card rb.ProbeCard
+		if err := json.Unmarshal(raw, &card); err != nil {
+			return nil, err
+		}
+		cards = append(cards, card)
+	}
+	return cards, rows.Err()
+}
+
 // PublishedVersions lists only current heads, never drafts or superseded
 // versions referenced by historical requests.
 func (r *Repository) PublishedVersions(ctx context.Context) ([]int64, error) {

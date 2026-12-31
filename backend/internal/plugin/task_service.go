@@ -158,7 +158,20 @@ func publicTaskID(t *ent.Task) string {
 	return *t.PublicTaskID
 }
 
+// The broker identifies the initiating plugin; the task's plugin_id identifies its executor.
+const taskOriginName = "core.origin_plugin_name"
+
+func (h *HostService) pluginLabel(id string) string {
+	if h.manager != nil {
+		if inst := h.manager.GetInstance(id); inst != nil && inst.DisplayName != "" {
+			return inst.DisplayName
+		}
+	}
+	return id
+}
+
 func (h *HostService) createTask(ctx context.Context, pluginID string, req hostCreateTaskRequest) (map[string]interface{}, error) {
+	originID := pluginID
 	taskType := req.TaskType
 	if taskType == "" {
 		return nil, status.Error(codes.InvalidArgument, "task_type is required")
@@ -255,9 +268,11 @@ func (h *HostService) createTask(ctx context.Context, pluginID string, req hostC
 	if req.PublicTaskID != "" {
 		create.SetPublicTaskID(req.PublicTaskID)
 	}
-	if req.Attributes != nil {
-		create.SetAttributes(req.Attributes)
+	if req.Attributes == nil {
+		req.Attributes = map[string]interface{}{}
 	}
+	req.Attributes[taskOriginName] = h.pluginLabel(originID)
+	create.SetAttributes(req.Attributes)
 	if req.Execution != nil {
 		create.SetExecution(req.Execution)
 	}
@@ -312,6 +327,10 @@ func (h *HostService) updateTask(ctx context.Context, pluginID string, req hostU
 		update.SetOutput(req.Output)
 	}
 	if req.Attributes != nil {
+		delete(req.Attributes, taskOriginName)
+		if name, ok := t.Attributes[taskOriginName].(string); ok {
+			req.Attributes[taskOriginName] = name
+		}
 		update.SetAttributes(req.Attributes)
 	}
 	if req.Execution != nil {

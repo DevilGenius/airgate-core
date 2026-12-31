@@ -28,6 +28,7 @@ import (
 	"github.com/DevilGenius/airgate-core/internal/pkg/usagemodel"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
 	"github.com/DevilGenius/airgate-core/internal/reporting"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-core/internal/safego"
 )
 
@@ -80,11 +81,12 @@ type AccountDeletionObserver interface {
 
 type PublishedModels interface {
 	PublishedModelKeys(ctx context.Context, prefix string) ([]string, error)
+	PublishedProbePrices(ctx context.Context, accountID int, model string) ([]routingbundle.ProbeCard, error)
 }
 
 type ConnectivityTestBilling interface {
-	Begin(userID int) (string, func(), error)
-	Record(context.Context, billing.UsageRecord, *sdk.Usage, plugin.ForwardUsageRates) (int, error)
+	BeginProbe(userID int) (func(), error)
+	RecordProbe(context.Context, billing.UsageRecord, plugin.ProbeResult, float64, []routingbundle.ProbeCard) (int, error)
 }
 
 // Service 提供账号域用例编排；账号用量探测与缓存由内部 accountUsageService 负责。
@@ -1138,15 +1140,21 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 		AccountType: item.Type,
 		ModelID:     modelID,
 		run: func(runCtx context.Context, writer http.ResponseWriter) (ConnectivityTestTiming, error) {
-			var userEmail string
+			var prices []routingbundle.ProbeCard
 			if s.testBilling != nil {
-				var release func()
-				var err error
-				userEmail, release, err = s.testBilling.Begin(userID)
+				release, err := s.testBilling.BeginProbe(userID)
 				if err != nil {
 					return ConnectivityTestTiming{}, err
 				}
 				defer release()
+				// Freeze the price before upstream I/O. A failed catalog read is
+				// not an absent price: do not start a test with unknown state.
+				if s.publishedModels != nil {
+					prices, err = s.publishedModels.PublishedProbePrices(runCtx, item.ID, modelID)
+					if err != nil {
+						return ConnectivityTestTiming{}, fmt.Errorf("load probe price: %w", err)
+					}
+				}
 			}
 			capture := &cognitionResponseWriter{ResponseWriter: writer}
 			if policy.Enabled {
@@ -1160,8 +1168,8 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 			}
 			// Confirmed usage is independent of probe success and client cancellation.
 			if s.testBilling != nil && outcome.Usage != nil {
-				s.recordProbeUsage(runCtx, logger, item.RateMultiplier, outcome.Usage, billing.UsageRecord{
-					UserID: userID, UserEmail: userEmail, AccountID: item.ID,
+				s.recordProbeUsage(runCtx, logger, item.RateMultiplier, outcome, prices, billing.UsageRecord{
+					UserID: userID, AccountID: item.ID,
 					Platform: item.Platform, Model: modelID, Endpoint: outcome.Usage.Metadata["endpoint"],
 					Stream: true, DurationMs: time.Since(started).Milliseconds(),
 				})
@@ -1188,11 +1196,10 @@ func (s *Service) PrepareConnectivityTest(ctx context.Context, id int, modelID s
 	}, nil
 }
 
-func (s *Service) recordProbeUsage(ctx context.Context, logger *slog.Logger, rate float64, usage *sdk.Usage, record billing.UsageRecord) {
+func (s *Service) recordProbeUsage(ctx context.Context, logger *slog.Logger, rate float64, outcome plugin.ProbeResult, prices []routingbundle.ProbeCard, record billing.UsageRecord) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	rates := plugin.ForwardUsageRates{Billing: 1, Sell: 1, Account: rate}
-	if _, err := s.testBilling.Record(ctx, record, usage, rates); err != nil {
+	if _, err := s.testBilling.RecordProbe(ctx, record, outcome, rate, prices); err != nil {
 		logger.Error("account_test_record_usage_failed", sdk.LogFieldUserID, record.UserID, sdk.LogFieldAccountID, record.AccountID, sdk.LogFieldError, err)
 	}
 }

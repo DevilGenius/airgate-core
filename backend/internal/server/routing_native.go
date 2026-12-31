@@ -221,15 +221,15 @@ type nativeWriter interface {
 }
 
 type nativeCall struct {
-	info                            *auth.APIKeyInfo
-	snapshot                        *routingbundle.Snapshot
-	iface                           protocol.Interface
-	path, ip, plugin, expectedModel string
-	expectedStream                  *bool
-	pathModel                       string
-	pathStream                      *bool
-	headers                         http.Header
-	writer                          nativeWriter
+	info                                        *auth.APIKeyInfo
+	snapshot                                    *routingbundle.Snapshot
+	iface                                       protocol.Interface
+	path, ip, plugin, originName, expectedModel string
+	expectedStream                              *bool
+	pathModel                                   string
+	pathStream                                  *bool
+	headers                                     http.Header
+	writer                                      nativeWriter
 }
 
 func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call nativeCall, body []byte) (status int, message string) {
@@ -413,7 +413,7 @@ func (s *Server) executeNative(ctx context.Context, o *nativeObservation, call n
 	call.writer.Header().Set("X-AirGate-Bundle-ID", strconv.FormatInt(snapshot.ID(), 10))
 	call.writer.Header().Set("X-Request-ID", id)
 	sink := &nativeHTTPSink{writer: call.writer, stream: stream, model: plan.RequestedModel, resolver: resolver}
-	result, err := runner.Run(ctx, plan, attempt.RunRequest{HostPlugin: call.plugin, RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink, &o.event.Report)
+	result, err := runner.Run(ctx, plan, attempt.RunRequest{HostPlugin: call.plugin, OriginName: call.originName, RequestID: id, UserID: int64(info.UserID), APIKeyID: int64(info.KeyID), GroupID: int64(info.GroupID), SellRate: strconv.FormatFloat(info.SellRate, 'f', -1, 64), Deadline: time.Now().Add(10 * time.Minute), MaxAttempts: 32, MaxRepairs: 31}, sink, &o.event.Report)
 	if sink.delivered {
 		if bindErr := resolver.Delivered(ctx, sink.anchor.ID()); bindErr != nil {
 			slog.WarnContext(ctx, "native_affinity_write_failed", "request_id", id)

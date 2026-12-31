@@ -14,6 +14,7 @@ import (
 type RequestRecord struct {
 	RequestID                                     string
 	HostPlugin                                    string `json:"host_plugin,omitempty"`
+	OriginName                                    string `json:"origin_name,omitempty"`
 	BundleID, GroupID, UserID, APIKeyID           int64
 	RequestedModel, RuntimeDigest, ChargePriceKey string
 	Policy                                        routingbundle.Policy

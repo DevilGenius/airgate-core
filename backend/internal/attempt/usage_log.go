@@ -37,6 +37,9 @@ func newUsageSummary(root billing.RequestRecord, meta UsageContext, started time
 	}, dimensionCosts: make(map[string]*big.Rat)}
 	if root.HostPlugin != "" {
 		summary.record.UsageMetadata["routing.host_plugin"] = root.HostPlugin
+		if root.OriginName != "" {
+			summary.record.UsageMetadata["routing.plugin_name"] = root.OriginName
+		}
 	}
 	return summary
 }

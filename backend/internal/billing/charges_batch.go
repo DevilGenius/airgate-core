@@ -21,6 +21,10 @@ func sortedBillingIDs[V any](values map[int]V) []int {
 func applyUsageChargesBatch(ctx context.Context, tx *ent.Tx, batch []UsageRecord) error {
 	deltas := make([]usage.Delta, 0, len(batch))
 	for _, rec := range batch {
+		// Virtual payer costs are recorded in usage and rollups, not users.
+		if rec.SystemProbe {
+			continue
+		}
 		if rec.ActualCost <= 0 && (rec.APIKeyID <= 0 || rec.BilledCost <= 0) {
 			continue
 		}

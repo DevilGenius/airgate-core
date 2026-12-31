@@ -9,9 +9,9 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/billing"
 	"github.com/DevilGenius/airgate-core/internal/plugin"
+	"github.com/DevilGenius/airgate-core/internal/routingbundle"
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
 type testConnectivityBilling struct {
@@ -19,17 +19,24 @@ type testConnectivityBilling struct {
 	released     bool
 	beginErr     error
 	records      []billing.UsageRecord
-	rates        []plugin.ForwardUsageRates
+	rates        []float64
+	probe        plugin.ProbeResult
+	prices       []routingbundle.ProbeCard
 	contextErr   error
 	beforeRecord func()
 }
 
-func (b *testConnectivityBilling) Begin(userID int) (string, func(), error) {
-	b.userID = userID
-	return "admin@example.com", func() { b.released = true }, b.beginErr
+func (keys probeModelSource) PublishedProbePrices(_ context.Context, _ int, model string) ([]routingbundle.ProbeCard, error) {
+	return []routingbundle.ProbeCard{{Model: model, VersionID: 5}}, nil
 }
 
-func (b *testConnectivityBilling) Record(ctx context.Context, record billing.UsageRecord, _ *sdk.Usage, rates plugin.ForwardUsageRates) (int, error) {
+func (b *testConnectivityBilling) BeginProbe(userID int) (func(), error) {
+	b.userID = userID
+	return func() { b.released = true }, b.beginErr
+}
+
+func (b *testConnectivityBilling) RecordProbe(ctx context.Context, record billing.UsageRecord, probe plugin.ProbeResult, rates float64, cards []routingbundle.ProbeCard) (int, error) {
+	b.probe, b.prices = probe, cards
 	if b.beforeRecord != nil {
 		b.beforeRecord()
 	}
@@ -63,7 +70,7 @@ func TestConnectivityUsageSettlement(t *testing.T) {
 				},
 				execute: func(context.Context, execution.Request, execution.Sink) (execution.Result, error) {
 					calls++
-					outcome := execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: &metering.Measurement{Scheme: "openai.api.tokens", Version: 1, Items: []metering.Item{{Dimensions: map[string]string{"input": "7"}}}}}
+					outcome := execution.Result{Status: execution.Completed, Evidence: execution.Executed, Usage: &metering.Measurement{Scheme: "openai.api.tokens", Version: 1, Items: []metering.Item{{Dimensions: map[string]string{"input": "7", metering.SearchRequests: "2"}, Attributes: map[string]string{"service_tier": "priority"}}}}}
 					if name == "cancelled-before-usage" {
 						cancel()
 						return execution.Result{}, context.Canceled
@@ -90,6 +97,7 @@ func TestConnectivityUsageSettlement(t *testing.T) {
 					return Account{ID: 11}, nil
 				},
 			}, accountGatewayCatalog{instances: map[string]*plugin.PluginInstance{"openai": runtime.instance}}, nil, nil)
+			service.SetPublishedModels(probeModelSource{"model-test"})
 			service.SetConnectivityTestBilling(biller)
 			plan, err := service.PrepareConnectivityTest(ctx, 11, "model-test", 7)
 			if err != nil {
@@ -126,10 +134,13 @@ func TestConnectivityUsageSettlement(t *testing.T) {
 				t.Fatalf("billing=%+v", biller)
 			}
 			record := biller.records[0]
-			if record.UserID != 7 || record.AccountID != 11 || record.APIKeyID != 0 || record.GroupID != 0 || record.UserEmail != "admin@example.com" {
+			if record.UserID != 7 || record.AccountID != 11 || record.APIKeyID != 0 || record.GroupID != 0 || record.UserEmail != "" {
 				t.Fatalf("record=%+v", record)
 			}
-			if biller.rates[0] != (plugin.ForwardUsageRates{Billing: 1, Sell: 1, Account: 0.5}) {
+			if biller.probe.Meter.ID != "openai.api.tokens" || biller.probe.Usage.InputTokens != 7 || biller.probe.Usage.Metadata["service_tier"] != "priority" || biller.probe.Usage.Metadata["tool.web_search.count"] != "2" {
+				t.Fatalf("lost physical measurement: %+v", biller.probe.Usage)
+			}
+			if biller.rates[0] != 0.5 || len(biller.prices) != 1 || biller.prices[0].Model != "model-test" {
 				t.Fatalf("rates=%+v", biller.rates)
 			}
 		})

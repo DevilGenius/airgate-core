@@ -164,7 +164,9 @@ func TestTaskServiceSQLiteAdditionalBranches(t *testing.T) {
 		t.Fatalf("create missing user error = %v", err)
 	}
 
+	host.manager = &Manager{instances: map[string]*PluginInstance{"plugin-a": {DisplayName: "创作中心"}}}
 	created, err := host.createTask(ctx, "plugin-a", hostCreateTaskRequest{
+		Attributes:     map[string]interface{}{taskOriginName: "forged"},
 		PluginID:       "plugin-b",
 		UserID:         7,
 		TaskType:       "image",
@@ -215,7 +217,7 @@ func TestTaskServiceSQLiteAdditionalBranches(t *testing.T) {
 		Progress:     &progress,
 		Stage:        &stage,
 		Output:       map[string]interface{}{"partial": true},
-		Attributes:   map[string]interface{}{"kind": "edge"},
+		Attributes:   map[string]interface{}{"kind": "edge", taskOriginName: "forged"},
 		Execution:    map[string]interface{}{"phase": "run"},
 		ErrorType:    "temporary",
 		ErrorCode:    "warming_up",
@@ -226,6 +228,9 @@ func TestTaskServiceSQLiteAdditionalBranches(t *testing.T) {
 		t.Fatalf("update processing task: %v", err)
 	}
 	updatedTask := updated["task"].(map[string]interface{})
+	if got := updatedTask["attributes"].(map[string]interface{})[taskOriginName]; got != "创作中心" {
+		t.Fatalf("task origin changed to %v", got)
+	}
 	if updatedTask["stage"] != stage || updatedTask["progress"] != progress || updatedTask["started_at"] == nil || updatedTask["usage_id"] != usageID {
 		t.Fatalf("updated processing task = %+v", updatedTask)
 	}

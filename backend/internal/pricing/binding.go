@@ -157,6 +157,18 @@ func (b Binding) ActualMeter() string { return b.actual.MeterID() }
 func (b Binding) ActualKey() string   { return b.actual.Key() }
 func (b Binding) MeterDigest() string { return b.source.digest }
 
+// CalculateActual prices only the physical meter, without requiring a sale
+// model or applying a user charge (e.g. an administrator's direct probe).
+func (b Binding) CalculateActual(usage metering.Measurement) (Cost, error) {
+	if b.source == nil || b.actual == nil {
+		return Cost{}, errors.New("unbound target price")
+	}
+	if err := b.source.validate(usage); err != nil {
+		return Cost{}, err
+	}
+	return b.actual.calculate(b.source, usage, b.costTools)
+}
+
 func (b Binding) Calculate(usage metering.Measurement) (charge, actual Cost, err error) {
 	if b.charge == nil || b.actual == nil {
 		return Cost{}, Cost{}, errors.New("unbound request or target price")

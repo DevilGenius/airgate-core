@@ -897,12 +897,23 @@ function FallbackCostDetail({ row, t, adminView }: { row: UsageRow; t: TFunction
 }
 
 function provisionalSettlement(row: UsageRow, t: TFunction) {
-  return row.usage_metadata?.['routing.billing_state'] === 'provisional'
+  return row.usage_metadata?.['routing.billing_state'] === 'provisional' || row.usage_metadata?.['probe.pricing'] === 'provisional'
     ? <span className="mt-1 text-xs text-warning">{t('usage.pending_reconciliation', '待对账')}</span>
     : null;
 }
 
 function pendingSettlement(row: UsageRow, t: TFunction) {
+  const meta = row.usage_metadata;
+  // Older direct tests recorded the meter and quantities but no price snapshot.
+  // Never infer a missing price from a zero bill alone (free keys are valid).
+  const legacyProbe = !meta?.['probe.pricing'] && !meta?.['routing.billing_state'] && meta?.meter_scheme
+    && row.api_key_id === 0 && 'account_cost' in row && row.account_cost === 0 && row.total_cost === 0
+    && row.input_price === 0 && row.output_price === 0 && row.cached_input_price === 0 && row.cache_creation_price === 0
+    && row.input_tokens + row.output_tokens + row.cached_input_tokens + row.cache_creation_tokens > 0;
+  if (meta?.['probe.pricing'] === 'unpriced' || legacyProbe) {
+    const conflict = meta?.['probe.reason'] === 'conflicting_prices';
+    return <span className="text-xs text-warning">{t(conflict ? 'usage.price_conflict' : 'usage.unpriced')}</span>;
+  }
   return row.usage_metadata?.['routing.billing_state'] === 'pending_reconciliation'
     ? <span className="text-xs text-warning">{t('usage.pending_reconciliation', '待对账')}</span>
     : null;

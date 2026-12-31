@@ -137,6 +137,7 @@ func waitWithContext(ctx context.Context, d time.Duration) error {
 
 type RunRequest struct {
 	HostPlugin  string
+	OriginName  string
 	UserID      int64
 	APIKeyID    int64
 	SellRate    string
@@ -170,7 +171,7 @@ func (r *Runner) Run(ctx context.Context, plan routingbundle.Plan, req RunReques
 	}
 	ctx, policyCancel := context.WithDeadline(ctx, req.Deadline)
 	defer policyCancel()
-	root := billing.RequestRecord{HostPlugin: req.HostPlugin, RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, RuntimeDigest: plan.RuntimeDigest, ChargePriceKey: plan.ChargePriceKey(), Policy: plan.Policy, SellRate: req.SellRate}
+	root := billing.RequestRecord{HostPlugin: req.HostPlugin, OriginName: req.OriginName, RequestID: req.RequestID, BundleID: plan.BundleID, GroupID: req.GroupID, UserID: req.UserID, APIKeyID: req.APIKeyID, RequestedModel: plan.RequestedModel, RuntimeDigest: plan.RuntimeDigest, ChargePriceKey: plan.ChargePriceKey(), Policy: plan.Policy, SellRate: req.SellRate}
 	if err := r.Journal.BeginRequest(ctx, root); err != nil {
 		return result, err
 	}

@@ -77,6 +77,42 @@ func TestJournalRecoversConfirmedEventAfterProcessExit(t *testing.T) {
 	}
 }
 
+func TestSystemProbeJournalKeepsCostsWithoutPostingRealDebits(t *testing.T) {
+	db := openBillingRecorderDB(t, "journal_system_probe")
+	defer closeBillingDB(t, db)
+	ctx := t.Context()
+	user, group, account, key := createBillingFixture(t, ctx, db, "mixed")
+	db.User.UpdateOneID(user.ID).SetBalance(10).ExecX(ctx)
+	r := NewRecorder(db, 1)
+	if err := r.EnableJournal(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	probe := UsageRecord{BillingEventID: "probe", SystemProbe: true, UserEmail: "system", AccountID: account.ID, Platform: "openai", Model: "test", TotalCost: 4, ActualCost: 4, BilledCost: 4, AccountCost: 2}
+	paid := UsageRecord{BillingEventID: "paid", UserID: user.ID, APIKeyID: key.ID, GroupID: group.ID, AccountID: account.ID, Platform: "openai", Model: "test", ActualCost: 2, BilledCost: 3, UsageMetadata: map[string]string{"probe.payer": "system"}}
+	for _, record := range []UsageRecord{probe, paid} {
+		if err := r.Record(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch, err := r.journal.Batch(100)
+	if err != nil || len(batch) != 2 {
+		t.Fatalf("journal batch size=%d err=%v", len(batch), err)
+	}
+	if err := r.flushJournalBatch(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.recordSyncDatabase(ctx, probe); err != nil {
+		t.Fatal(err)
+	}
+	if db.UsageLog.Query().CountX(ctx) != 2 || db.User.GetX(ctx, user.ID).Balance != 8 || db.APIKey.GetX(ctx, key.ID).UsedQuota != 3 {
+		t.Fatal("mixed payer or replay posted incorrect balances")
+	}
+	probe.UserID = user.ID
+	if err := validateUsageRecordForInsert(probe); err == nil {
+		t.Fatal("accepted a real payer with the system flag")
+	}
+}
+
 func TestJournalReplayAfterCommitDoesNotChargeTwice(t *testing.T) {
 	db := openBillingRecorderDB(t, "journal_idempotency")
 	defer closeBillingDB(t, db)

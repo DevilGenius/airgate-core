@@ -23,6 +23,19 @@ func NewForwardUsageBilling(calculator *billing.Calculator, recorder *billing.Re
 	return &ForwardUsageBilling{calculator: calculator, recorder: recorder, scheduler: scheduler}
 }
 
+// BeginProbe reserves recording capacity and checks the operator's identity,
+// not their personal credit. It is never used to admit paid forwards.
+func (b *ForwardUsageBilling) BeginProbe(userID int) (func(), error) {
+	if b.recorder == nil {
+		return nil, billing.ErrBillingBusy
+	}
+	user := routegraph.User(userID)
+	if user == nil || !user.Active() {
+		return nil, status.Error(codes.PermissionDenied, "用户不存在或已禁用")
+	}
+	return b.recorder.Reserve()
+}
+
 // Begin admits a producer before upstream consumption and checks the paying user.
 func (b *ForwardUsageBilling) Begin(userID int) (string, func(), error) {
 	if b.recorder == nil {

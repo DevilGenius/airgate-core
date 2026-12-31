@@ -74,6 +74,9 @@ type usageLogRows interface {
 
 // UsageRecord 使用记录
 type UsageRecord struct {
+	// SystemProbe is set only by Core for virtual-payer diagnostics. It must
+	// survive journal replay; never infer it from missing keys or metadata.
+	SystemProbe           bool `json:",omitzero"`
 	BillingEventID        string
 	UserID                int
 	UserEmail             string
@@ -701,6 +704,10 @@ func usageLogInsertValues(rec UsageRecord, createdAt time.Time) ([]any, error) {
 	rateMultiplier := ratevalue.NormalizeMultiplier(rec.RateMultiplier, 1)
 	sellRate := ratevalue.NormalizeSellMultiplier(rec.SellRate, 1)
 	accountRateMultiplier := ratevalue.NormalizeMultiplier(rec.AccountRateMultiplier, 1)
+	var userFK any = rec.UserID
+	if rec.SystemProbe {
+		userFK = nil
+	}
 	return []any{
 		rec.BillingEventID,
 		rec.Platform,
@@ -739,7 +746,7 @@ func usageLogInsertValues(rec UsageRecord, createdAt time.Time) ([]any, error) {
 		rec.UserID,
 		rec.UserEmail,
 		createdAt,
-		rec.UserID,
+		userFK,
 		nullablePositiveID(rec.APIKeyID),
 		rec.AccountID,
 		nullablePositiveID(rec.GroupID),
@@ -840,6 +847,9 @@ func upsertUsageHourlyRollups(ctx context.Context, tx *ent.Tx, inserted []insert
 }
 
 func validateUsageRecordForInsert(rec UsageRecord) error {
+	if rec.SystemProbe && (rec.UserID != 0 || rec.APIKeyID != 0 || rec.GroupID != 0 || rec.AccountID <= 0) {
+		return fmt.Errorf("%w: system probe must have a physical account and no real payer", ErrInvalidUsageRecord)
+	}
 	if rec.BillingEventID == "" {
 		return fmt.Errorf("%w: billing_event_id 不能为空", ErrInvalidUsageRecord)
 	}
@@ -1058,6 +1068,9 @@ func applyUsageCharges(ctx context.Context, tx *ent.Tx, batch []UsageRecord) err
 	keyActualCosts := make(map[int]float64)
 
 	for _, rec := range batch {
+		if rec.SystemProbe {
+			continue
+		}
 		if rec.ActualCost > 0 {
 			userActualCosts[rec.UserID] += rec.ActualCost
 			if rec.APIKeyID > 0 {

@@ -15,13 +15,13 @@ import (
 // HostGeneration carries the invoking plugin identity from its broker handle,
 // never from the payload. A logged-in client is not an API key owner.
 type HostGeneration struct {
-	Plugin           string
-	UserID, GroupID  int64
-	TaskID, APIKeyID int64
-	Operation        string
-	Path, Model      string
-	Body             []byte
-	Stream           bool
+	Plugin, OriginName string
+	UserID, GroupID    int64
+	TaskID, APIKeyID   int64
+	Operation          string
+	Path, Model        string
+	Body               []byte
+	Stream             bool
 }
 
 type HostGenerator func(context.Context, HostGeneration, func(http.Header, []byte) error) (int, string)
@@ -66,6 +66,7 @@ func (h *HostService) generate(ctx context.Context, pluginID string, payload []b
 		return nil, status.Error(codes.Unavailable, "generation unavailable")
 	}
 	operation := "generate"
+	originName := h.pluginLabel(pluginID)
 	if req.TaskID != 0 {
 		if h.db == nil || req.Stream {
 			return nil, status.Error(codes.InvalidArgument, "invalid task generation")
@@ -84,11 +85,14 @@ func (h *HostService) generate(ctx context.Context, pluginID string, payload []b
 			return nil, status.Error(codes.PermissionDenied, "task identity mismatch")
 		}
 		operation = job.TaskType
+		if name, ok := job.Attributes[taskOriginName].(string); ok && name != "" {
+			originName = name
+		}
 	}
 	var reply map[string]any
 	var sent bool
 	var sendErr error
-	code, message := generate(ctx, HostGeneration{Plugin: pluginID, Operation: operation, TaskID: req.TaskID, APIKeyID: req.APIKeyID, UserID: req.UserID, GroupID: req.GroupID, Path: req.Path, Model: req.Model, Body: body, Stream: req.Stream}, func(headers http.Header, data []byte) error {
+	code, message := generate(ctx, HostGeneration{Plugin: pluginID, OriginName: originName, Operation: operation, TaskID: req.TaskID, APIKeyID: req.APIKeyID, UserID: req.UserID, GroupID: req.GroupID, Path: req.Path, Model: req.Model, Body: body, Stream: req.Stream}, func(headers http.Header, data []byte) error {
 		if sendErr != nil {
 			return sendErr
 		}

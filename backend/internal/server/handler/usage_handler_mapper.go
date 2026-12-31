@@ -14,10 +14,10 @@ func userVisibleUsage(record appusage.LogRecord) appusage.LogRecord {
 	if requested := record.UsageMetadata["routing.requested_model"]; requested != "" {
 		record.Model = requested
 	}
-	// Only the billing state is public. New routing fields stay private by default.
+	// Expose the initiating plugin's public display name, not the execution plugin ID.
 	record.UsageMetadata = maps.Clone(record.UsageMetadata)
 	maps.DeleteFunc(record.UsageMetadata, func(key, _ string) bool {
-		return strings.HasPrefix(key, "routing.") && key != "routing.billing_state"
+		return strings.HasPrefix(key, "routing.") && key != "routing.billing_state" && key != "routing.plugin_name"
 	})
 	return record
 }

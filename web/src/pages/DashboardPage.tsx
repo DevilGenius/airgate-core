@@ -633,7 +633,7 @@ const TokenTrendCard = memo(function TokenTrendCard({ rows }: { rows: DashboardT
 
 const TopAPIKeysCard = memo(function TopAPIKeysCard({ rows }: { rows: DashboardTrendResp['top_api_keys'] }) {
   const { t } = useTranslation();
-  const model = useMemo(() => buildAPIKeyTrendModel(rows ?? [], t('usage.api_key_plugin_call')), [rows, t]);
+  const model = useMemo(() => buildAPIKeyTrendModel(rows ?? [], t('usage.no_api_key')), [rows, t]);
   return (
     <Panel title={t('dashboard.top_api_keys')}>
       <div className="ag-dashboard-api-key-trend-chart h-[268px] w-full min-w-0">

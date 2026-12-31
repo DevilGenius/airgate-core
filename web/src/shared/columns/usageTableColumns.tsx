@@ -46,6 +46,9 @@ export function buildUsageTableColumns(
       width: '160px',
       render: (row) => {
         if (!('user_id' in row)) return null;
+        if (row.user_id === 0 && row.usage_metadata?.['probe.payer'] === 'system') {
+          return <span className="text-[13px] text-text-tertiary">{t('usage.system_payer')}</span>;
+        }
         const fallbackLabel = row.user_deleted ? t('usage.user_deleted') : `#${row.user_id}`;
         const label = row.user_email || fallbackLabel;
 
@@ -85,7 +88,18 @@ export function buildUsageTableColumns(
     hideOnMobile: true,
     render: (row) => {
       if (row.api_key_id === 0) {
-        return <span className="block max-w-full truncate text-[13px] text-text-tertiary">{t('usage.api_key_plugin_call')}</span>;
+        const meta = row.usage_metadata;
+        // The executor may be a gateway acting on behalf of another plugin.
+        let label = t('usage.no_api_key');
+        if ('user_id' in row && row.user_id === 0 && meta?.['probe.payer'] === 'system') {
+          label = t('usage.system_call');
+        } else if (meta?.['routing.plugin_name']?.trim()) {
+          const pluginName = meta['routing.plugin_name'].trim();
+          label = pluginName === '创作中心' ? 'Studio' : pluginName;
+        } else if (meta?.['routing.host_plugin'] || meta?.['routing.billing_state']) {
+          label = t('usage.balance_only');
+        }
+        return <span className="block max-w-full truncate text-[13px] text-text-tertiary" title={label}>{label}</span>;
       }
       if ('api_key_deleted' in row && row.api_key_deleted) {
         return <span className="block max-w-full truncate text-[13px] text-text-tertiary">{t('usage.api_key_deleted')}</span>;

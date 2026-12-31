@@ -13,6 +13,7 @@ import (
 
 	"github.com/DevilGenius/airgate-core/internal/scheduler"
 	"github.com/DevilGenius/airgate-sdk/execution"
+	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
 	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
@@ -20,6 +21,7 @@ import (
 
 type ProbeResult struct {
 	Execution execution.Result
+	Meter     metering.Scheme
 	Duration  time.Duration
 	Usage     *sdk.Usage
 	Kind      sdk.OutcomeKind
@@ -37,7 +39,8 @@ func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, 
 	if err != nil {
 		return ProbeResult{}, err
 	}
-	iface, err := probeInterface(description, account.Type)
+	endpoint, err := probeEndpoint(description, account.Type)
+	iface := endpoint.Interface
 	if err != nil {
 		return ProbeResult{}, err
 	}
@@ -80,8 +83,15 @@ func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, 
 		out.Kind = sdk.OutcomeClientError
 	}
 	if result.Usage != nil && (result.Evidence == execution.Executed || result.Evidence == execution.PossiblyExecuted) {
-		// Diagnostic records carry observed quantities only, never invented
-		// model prices. User generation is settled by the routing journal.
+		// Pin the declared execution meter, not a scheme selected by the response.
+		for _, meter := range description.MeterSchemes {
+			if meter.ID == endpoint.MeterScheme && meter.Version == endpoint.MeterVersion {
+				out.Meter = meter
+				break
+			}
+		}
+		// Keep observed quantities even when a card is missing. Only Core's
+		// captured published prices may supply costs to RecordProbe.
 		u := &sdk.Usage{Model: model, FirstEventMs: result.Timing.FirstEventMs, FirstTokenMs: result.Timing.FirstTokenMs, WSDialMs: result.Timing.WSDialMs,
 			Metadata: map[string]string{"meter_scheme": result.Usage.Scheme, "endpoint": generation.HTTPPaths(iface.Protocol)[0]}}
 		add := func(dst *int, raw string) {
@@ -90,6 +100,22 @@ func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, 
 			}
 		}
 		for _, item := range result.Usage.Items {
+			for dimension, raw := range item.Dimensions {
+				if tool, ok := metering.ToolForDimension(dimension); ok {
+					key := "tool." + tool + ".count"
+					count, _ := strconv.Atoi(u.Metadata[key])
+					add(&count, raw)
+					if count > 0 {
+						u.Metadata[key] = strconv.Itoa(count)
+					}
+				}
+			}
+			if tier := item.Attributes["service_tier"]; tier != "" {
+				if previous := u.Metadata["service_tier"]; previous != "" && previous != tier {
+					tier = "mixed"
+				}
+				u.Metadata["service_tier"] = tier
+			}
 			add(&u.InputTokens, item.Dimensions["input"])
 			add(&u.OutputTokens, item.Dimensions["output"])
 			add(&u.CachedInputTokens, item.Dimensions["cache_read"])
@@ -101,18 +127,18 @@ func (inst *PluginInstance) RunProbe(ctx context.Context, account *sdk.Account, 
 	return out, err
 }
 
-func probeInterface(d execution.Description, accountType string) (protocol.Interface, error) {
+func probeEndpoint(d execution.Description, accountType string) (execution.Endpoint, error) {
 	for _, t := range d.Templates {
 		if t.AccountType != accountType {
 			continue
 		}
 		for _, e := range t.Interfaces {
 			if e.Transport == "http" && e.Operation == "generate" && len(generation.HTTPPaths(e.Protocol)) > 0 {
-				return e.Interface, nil
+				return e, nil
 			}
 		}
 	}
-	return protocol.Interface{}, errors.New("account has no supported text probe interface")
+	return execution.Endpoint{}, errors.New("account has no supported text probe interface")
 }
 
 type probeSink struct {

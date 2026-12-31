@@ -101,6 +101,43 @@ describe('shared usage table modes', () => {
     expect(html).not.toContain('↳');
   });
 
+  it.each<UsageTableMode>(['admin', 'user'])('distinguishes keyless user generation from probes in %s', (mode) => {
+    const { result } = renderHook(() => useUsageTableColumns(mode));
+    const column = result.current.allColumns.find(c => c.key === 'api_key')!;
+    const keyCell = (row: Partial<UsageLogResp>) => renderToStaticMarkup(<>{column.render({ api_key_id: 0, ...row } as UsageLogResp)}</>);
+    const metadata: Record<string, string> = { 'routing.billing_state': 'settled' };
+    if (mode === 'admin') metadata['routing.host_plugin'] = 'gateway-openai';
+    expect(keyCell({ user_id: 1, usage_metadata: metadata })).toContain('usage.balance_only');
+    for (const name of ['创作中心', 'AI Chat']) {
+      metadata['routing.plugin_name'] = name;
+      const html = keyCell({ user_id: 1, usage_metadata: metadata });
+      expect(html).toContain(name === '创作中心' ? 'Studio' : name);
+      expect(html).not.toContain('创作中心');
+      expect(html).not.toContain('gateway-openai');
+    }
+    expect(keyCell({ user_id: 1, usage_metadata: {} })).toContain('usage.no_api_key');
+    expect(keyCell({ api_key_id: 5, api_key_name: 'bound-key', usage_metadata: metadata })).toContain('bound-key');
+  });
+
+  it('distinguishes virtual payer charges, missing probe prices and intentionally free rates', () => {
+    const { result } = renderHook(() => useUsageTableColumns('admin'));
+    const render = (key: string, metadata: Record<string, string>, amount = 0) => {
+      const column = result.current.allColumns.find(c => c.key === key)!;
+      const row = { id: 1, user_id: 0, api_key_id: 0, platform: 'openai', input_tokens: 235, output_tokens: 672,
+        cached_input_tokens: 0, cache_creation_tokens: 0, total_cost: amount, actual_cost: amount, billed_cost: amount,
+        account_cost: amount, input_price: 0, output_price: 0, cached_input_price: 0, cache_creation_price: 0,
+        usage_metadata: { meter_scheme: 'openai.api.tokens', ...metadata } } as unknown as UsageLogResp;
+      return renderToStaticMarkup(<UsageRichTooltipProvider>{column.render(row)}</UsageRichTooltipProvider>);
+    };
+    expect(render('api_key', { 'probe.payer': 'system' })).toContain('usage.system_call');
+    expect(render('user_id', { 'probe.payer': 'system' })).toContain('usage.system_payer');
+    expect(render('cost', { 'probe.pricing': 'priced' }, 0.02876)).toContain('0.028760');
+    expect(render('cost', {})).toContain('usage.unpriced');
+    expect(render('cost', { 'probe.pricing': 'unpriced', 'probe.reason': 'conflicting_prices' })).toContain('usage.price_conflict');
+    expect(render('cost', { 'probe.pricing': 'priced' })).toContain('0.000000');
+    expect(render('cost', { 'probe.pricing': 'provisional' }, 0.01)).toContain('usage.pending_reconciliation');
+  });
+
   it('keeps stored admin selections before merging timing columns', () => {
     const { result } = renderHook(() => useUsageTableColumns('admin'));
     const selected = readUsageColumnSelection({ version: 2, keys: ['created_at', 'first_event_ms', 'cost'] }, ADMIN_USAGE_DEFAULT_COLUMN_KEYS);
