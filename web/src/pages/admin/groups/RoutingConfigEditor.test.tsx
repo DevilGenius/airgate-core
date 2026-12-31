@@ -1206,9 +1206,9 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
   expect(bindings.queryByRole('button', { name: '保存绑定' })).not.toBeInTheDocument();
   const cards = within(await bindings.findByRole('list', { name: '可绑定分组' }));
   expect(cards.queryByRole('button', { name: '凭证优先级' })).not.toBeInTheDocument();
-  const moving = cards.getByRole('checkbox', { name: /^Move group #1/ });
-  const adding = cards.getByRole('checkbox', { name: /^Add group #2/ });
-  const removing = cards.getByRole('checkbox', { name: /^Remove group #3/ });
+  const moving = cards.getByRole('checkbox', { name: /^#1 Move group/ });
+  const adding = cards.getByRole('checkbox', { name: /^#2 Add group/ });
+  const removing = cards.getByRole('checkbox', { name: /^#3 Remove group/ });
   const movingStatus = cards.getByTitle(`${otherTitle} · #10`);
   const addingStatus = cards.getByTitle('未绑定');
   expect(movingStatus).toHaveTextContent(`${otherTitle} · #10`);
@@ -1226,7 +1226,7 @@ it('saves binding changes directly from cards without saving the Bundle draft', 
     [12, [{ group_id: 3, action: 'unbind' }]],
   ]);
   expect(moving).toBeChecked();
-  expect(moving).toHaveAccessibleName('Move group #1，已绑定 Published bundle · #12');
+  expect(moving).toHaveAccessibleName('#1 Move group，已绑定 Published bundle · #12');
   expect(movingStatus).toHaveTextContent('Published bundle · #12');
   expect(addingStatus).toHaveTextContent('Published bundle · #12');
   expect(cards.queryByText(/当前 Bundle：/)).not.toBeInTheDocument();

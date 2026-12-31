@@ -108,10 +108,10 @@ describe('shared usage table modes', () => {
     const metadata: Record<string, string> = { 'routing.billing_state': 'settled' };
     if (mode === 'admin') metadata['routing.host_plugin'] = 'gateway-openai';
     expect(keyCell({ user_id: 1, usage_metadata: metadata })).toContain('usage.balance_only');
-    for (const name of ['创作中心', 'AI Chat']) {
+    for (const [name, label] of [['创作中心', 'usage.plugin_studio'], ['Studio', 'usage.plugin_studio'], ['AI Chat', 'usage.plugin_chat'], ['Other', 'Other']] as const) {
       metadata['routing.plugin_name'] = name;
       const html = keyCell({ user_id: 1, usage_metadata: metadata });
-      expect(html).toContain(name === '创作中心' ? 'Studio' : name);
+      expect(html).toContain(`>${label}</span>`);
       expect(html).not.toContain('创作中心');
       expect(html).not.toContain('gateway-openai');
     }

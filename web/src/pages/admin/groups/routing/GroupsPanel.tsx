@@ -29,15 +29,15 @@ export function GroupsPanel({ bundleID, groups, bindings, bundles, disabled, onB
         const locked = disabled || (!checked && !canBind);
         return <li key={group.id} className={styles.bindingCard} data-checked={checked} data-disabled={locked || undefined}>
           <Checkbox className={styles.bindingCheck}
-            aria-label={`${group.name} ${details}，${assignedID ? `已绑定 ${bundleLabel}` : bundleLabel}`}
+            aria-label={`${details} ${group.name}，${assignedID ? `已绑定 ${bundleLabel}` : bundleLabel}`}
             isSelected={checked} isDisabled={locked}
             onChange={(selected) => onBind([{ group_id: group.id, action: selected ? 'bind' : 'unbind' }])}>
             <Checkbox.Content className={styles.bindingCheckContent}>
               <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
               <span className={styles.bindingCardText}>
                 <span className={styles.bindingIdentity}>
-                  <strong title={group.name}>{group.name}</strong>
                   <small title={details}>{details}</small>
+                  <strong title={group.name}>{group.name}</strong>
                 </span>
                 <small className={styles.bindingBundle} title={bundleLabel}>
                   <GitBranch size={12} aria-hidden="true" />

@@ -149,7 +149,7 @@ export default function GroupsPage() {
         minWidth={1128}
       >
             <CommonTable.Header>
-              <CommonTable.Column id="name" style={{ width: 144 }}>{t('common.name')}</CommonTable.Column>
+              <CommonTable.Column id="name" style={{ width: 184 }}>{t('common.name')}</CommonTable.Column>
               <CommonTable.Column id="global_routing" style={{ width: 168 }}>{t('groups.global_routing')}</CommonTable.Column>
               <CommonTable.Column id="subscription_type" style={{ width: 84 }}>{t('groups.subscription_type')}</CommonTable.Column>
               <CommonTable.Column id="rate_multiplier" style={{ width: 72 }}>
@@ -189,8 +189,9 @@ export default function GroupsPage() {
                 rows.map((row) => (
                     <CommonTable.Row id={String(row.id)} key={row.id}>
                     <CommonTable.Cell>
-                      <span className="inline-flex max-w-[9.5rem] items-center">
-                        <span className="truncate font-medium text-text" title={row.name}>
+                      <span className="inline-flex max-w-full items-center gap-1.5" title={`#${row.id} ${row.name}`}>
+                        <span className="shrink-0 font-mono text-xs text-text-tertiary">#{row.id}</span>
+                        <span className="truncate font-medium text-text">
                           {row.name}
                         </span>
                       </span>

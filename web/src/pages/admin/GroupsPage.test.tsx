@@ -32,6 +32,7 @@ it('shows routing next to the name and refreshes bindings when the editor closes
   const row = await screen.findByRole('row', { name: /开发测试/ });
   expect(screen.getAllByRole('columnheader').slice(0, 3).map((cell) => cell.textContent))
     .toEqual(['名称', '全局路由', '订阅类型']);
+  expect(within(row).getAllByRole('cell')[0]).toHaveTextContent(/^#1\s*开发测试$/);
   const routing = within(row).getAllByRole('cell')[1]!;
   expect(routing).toHaveTextContent('未绑定');
   expect(routing).not.toHaveTextContent('无法路由生成请求');

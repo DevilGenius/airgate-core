@@ -95,7 +95,9 @@ export function buildUsageTableColumns(
           label = t('usage.system_call');
         } else if (meta?.['routing.plugin_name']?.trim()) {
           const pluginName = meta['routing.plugin_name'].trim();
-          label = pluginName === '创作中心' ? 'Studio' : pluginName;
+          if (pluginName === 'AI Chat') label = t('usage.plugin_chat');
+          else if (pluginName === '创作中心' || pluginName === 'Studio') label = t('usage.plugin_studio');
+          else label = pluginName;
         } else if (meta?.['routing.host_plugin'] || meta?.['routing.billing_state']) {
           label = t('usage.balance_only');
         }
